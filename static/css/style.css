@@ -453,15 +453,19 @@ textarea#message::placeholder { color: var(--muted); }
 
 /* A post's content, inside the card's padding. A long word wraps, in every
    kind of post (plain text, Markdown, HTML), so all of it shows; what can't
-   wrap (a wide table, an image or SVG of a fixed width) scrolls sideways here,
-   not past the message's edge, where .message's overflow: hidden would cut it
-   off. The scroll sits on this padded box, not on the post itself, so the
-   post's margins still collapse as before and no focus ring is cut off. */
+   wrap (a wide table, or an inline SVG of a fixed width; an image scales down)
+   scrolls sideways here, not past the message's edge, where .message's
+   overflow: hidden would cut it off. The scroll sits on this padded box, not
+   on the post itself, so the post's margins still collapse as before and the
+   focus rings inside it show whole. A box that scrolls is itself a Tab stop
+   when nothing inside it can take focus (Chrome 130 and later); its own ring
+   is drawn inside its edge, which .message would otherwise cut at the sides. */
 .content-container {
     padding: 1.1rem;
     overflow-x: auto;
     overflow-wrap: break-word;
 }
+.content-container:focus-visible { outline-offset: -2px; }
 .content-container > p:first-child {
     margin-top: 0;
     font-family: var(--mono);
@@ -703,7 +707,9 @@ textarea#message::placeholder { color: var(--muted); }
     border-radius: var(--radius);
     box-shadow: var(--shadow);
 }
-.board-name { font-weight: 700; letter-spacing: -0.01em; }
+/* A long unbroken name (up to 64 characters) wraps rather than widen the strip
+   and the page: a flex item is no narrower than its longest word otherwise. */
+.board-name { font-weight: 700; letter-spacing: -0.01em; min-width: 0; overflow-wrap: anywhere; }
 .perm-badge {
     font-family: var(--mono);
     font-size: 0.68rem;
