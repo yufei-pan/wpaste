@@ -162,7 +162,7 @@ as wpaste.
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
-- Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again)
+- Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
 - A plain-text view and headless posting for `curl`
 
