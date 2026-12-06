@@ -158,7 +158,7 @@ body {
 /* As wide as its longest state, "connecting" (CONN_LABELS in scripts.js): 10
    monospace characters, each 1ch plus the 0.1em letter-spacing. The top bar
    then keeps its width as the state changes, and nothing wraps or jumps when
-   the first poll answers. The narrow layout (Mobile, below) shows the dot
+   the first poll answers. A phone (Mobile, 600px and below) shows the dot
    alone. */
 .live-label { min-width: calc(10 * (1ch + 0.1em)); }
 
@@ -850,20 +850,18 @@ textarea#message::placeholder { color: var(--muted); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* --- Mobile ---------------------------------------------------------------- */
-/* Below 900px the page is one column (see .layout) and the top bar takes two
-   rows: the title, the status dot and Delete all, then the board field with
-   the switch beside it. On one row it needs at most 828px: measured
-   2026-12-05 with DejaVu Sans, the widest common UI font, and a 17px classic
-   scrollbar (807px without one; the scrollbar costs 828 - 807 = 21px, not
-   17, because the board field's 22vw counts it too). So 900 leaves 72px to
-   spare. The empty ::after is the line break between the rows; it makes a
-   line of its own, so the row-gap comes twice: 2 x 0.25rem between the rows.
-   Here the status shows as its dot alone. On a touch screen only the dot's
-   colour tells the state (its title needs a mouse); screen readers still
-   read the label (role="status"), which is clipped rather than display: none.
-   The first row then needs 339px in the test browser's font and up to 410px
-   with DejaVu Sans; narrower, Delete all takes a row of its own. Either way
-   the bar keeps its height as the state changes. */
+/* Below 900px the page is one column (see .layout) and the top bar wraps: the
+   title, the status and Delete all, then the board field with the switch
+   beside it (a narrow phone adds a row: see 600px below). On one row it needs
+   at most 828px: measured 2026-12-05 with DejaVu Sans, the widest common UI
+   font, and a 17px classic scrollbar (807px without one; the scrollbar costs
+   828 - 807 = 21px, not 17, because the board field's 22vw counts it too).
+   So 900 leaves 72px to spare. The empty ::after is the line break between
+   the rows; it makes a line of its own, so the row-gap comes twice:
+   2 x 0.25rem between the rows. The status keeps its word down to 601px:
+   with it, the first row fits a window down to 432px in the test browser's
+   font and 514px with DejaVu Sans and DejaVu Sans Mono (measured 2026-12-05;
+   a classic scrollbar adds its 17px), so 601 leaves 70px or more to spare. */
 @media (max-width: 899px) {
     .topbar { flex-wrap: wrap; row-gap: 0.25rem; }
     .topbar::after { content: ""; order: 2; flex-basis: 100%; }
@@ -871,6 +869,20 @@ textarea#message::placeholder { color: var(--muted); }
     .board-switch { order: 3; flex: 1; margin-left: 0; }
     .theme-toggle { order: 4; }
     .board-input { width: 100%; }
+}
+
+/* Phones: the status shows as its dot alone. On a touch screen only the dot's
+   colour tells the state (its title needs a mouse); screen readers still read
+   the label (role="status"), which is clipped rather than display: none. The
+   first row then needs 339px in the test browser's font and up to 410px with
+   DejaVu Sans; narrower, Delete all takes a row of its own and the bar has
+   three rows (at 320px in either font, at 390px with DejaVu Sans). At every
+   width the bar keeps its height as the state changes: where the word shows,
+   it is as wide as "connecting". */
+@media (max-width: 600px) {
+    .container { padding: 1.25rem 0.9rem 3rem; }
+    .uploads { grid-template-columns: 1fr; }
+    .board-actions { margin-left: 0; width: 100%; }
     .live-label {
         position: absolute;
         width: 1px;
@@ -880,10 +892,4 @@ textarea#message::placeholder { color: var(--muted); }
         clip-path: inset(50%);
         white-space: nowrap;
     }
-}
-
-@media (max-width: 600px) {
-    .container { padding: 1.25rem 0.9rem 3rem; }
-    .uploads { grid-template-columns: 1fr; }
-    .board-actions { margin-left: 0; width: 100%; }
 }
