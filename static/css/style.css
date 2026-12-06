@@ -104,11 +104,14 @@ body {
 }
 
 /* Narrow screens: everything stacks in one column (default). Wide screens get
-   a sticky compose/help sidebar with the messages filling the rest. */
+   a sticky compose/help sidebar with the messages filling the rest. The
+   messages column is minmax(0, 1fr), not 1fr (whose minimum is its content's
+   widest unbreakable part): a wide post then scrolls inside its message (see
+   .content-container) instead of widening the column and the page. */
 @media (min-width: 900px) {
     .layout {
         display: grid;
-        grid-template-columns: minmax(300px, 360px) 1fr;
+        grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
         gap: 2rem;
         align-items: start;
     }
@@ -448,7 +451,17 @@ textarea#message::placeholder { color: var(--muted); }
     color: var(--muted);
 }
 
-.content-container { padding: 1.1rem; }
+/* A post's content, inside the card's padding. A long word wraps, in every
+   kind of post (plain text, Markdown, HTML), so all of it shows; what can't
+   wrap (a wide table, an image or SVG of a fixed width) scrolls sideways here,
+   not past the message's edge, where .message's overflow: hidden would cut it
+   off. The scroll sits on this padded box, not on the post itself, so the
+   post's margins still collapse as before and no focus ring is cut off. */
+.content-container {
+    padding: 1.1rem;
+    overflow-x: auto;
+    overflow-wrap: break-word;
+}
 .content-container > p:first-child {
     margin-top: 0;
     font-family: var(--mono);
@@ -460,7 +473,6 @@ textarea#message::placeholder { color: var(--muted); }
 .message pre {
     background: var(--surface-sunken);
     white-space: pre-wrap;
-    word-wrap: break-word;
     margin: 0;
     padding: 0.9em 1em;
     border: 1px solid var(--border);
@@ -486,14 +498,17 @@ textarea#message::placeholder { color: var(--muted); }
 /* A post that sets its own colours was made for a light page: dark text with
    no background vanishes on the dark card, and a white background under the
    dark theme's light text can't be read. In dark it shows on a light card,
-   in the light palette (the :root block applies to it too), as in light. */
+   in the light palette (the :root block applies to it too), as in light.
+   The card scrolls what can't wrap itself, so its light background goes along
+   (.content-container's scroll would carry a wide table past the card, onto
+   the dark). */
 :root[data-theme="dark"] .own-colours {
     color-scheme: light;         /* the browser's own colours too: links, controls */
     background: var(--surface);
     color: var(--ink);
     padding: 0.9em 1em;          /* as .message pre */
     border-radius: var(--radius-sm);
-    overflow-x: auto;            /* a wide table or long word scrolls on the card, not past it onto the dark */
+    overflow-x: auto;
 }
 
 /* The file-download link is appended directly to the content container;
@@ -507,6 +522,7 @@ textarea#message::placeholder { color: var(--muted); }
     border-radius: var(--radius-sm);
     font-weight: 600;
     font-size: 0.9rem;
+    overflow-wrap: anywhere;     /* a long file name wraps inside the button (break-word would not narrow it) */
 }
 .content-container > a:hover { background: var(--accent-ink); }
 /* An SVG file shows above its download link. */
@@ -553,7 +569,6 @@ textarea#message::placeholder { color: var(--muted); }
 .buttons-container .delete-button:hover { background: var(--danger); border-color: var(--danger); color: var(--on-fill); }
 
 /* --- Rendered Markdown ----------------------------------------------------- */
-.markdown-body { overflow-wrap: break-word; }
 .markdown-body > :first-child { margin-top: 0; }
 .markdown-body > :last-child { margin-bottom: 0; }
 
