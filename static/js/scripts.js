@@ -33,9 +33,10 @@ function esc(s) {
 }
 
 // ===========================================================================
-// Light or dark. The head script in index.html sets <html data-theme> before
-// the first paint: the choice stored here, else the device's own scheme.
-// With no stored choice the page follows the device as it changes.
+// Light or dark: the choice stored here, else the device's own scheme. The
+// head script in index.html applies that rule before the first paint;
+// applyTheme() applies it again at load, when the device changes, and when
+// another tab stores or clears a choice (the storage event).
 // ===========================================================================
 const THEME_KEY = 'wpaste-theme';
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
@@ -53,23 +54,28 @@ function showTheme(theme) {
 	btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
 }
 
+function applyTheme() {
+	const stored = storedTheme();
+	showTheme(stored === 'light' || stored === 'dark' ? stored : deviceTheme());
+}
+
 // A click flips what is showing. Landing on the device's own scheme forgets
-// the stored choice, so the page follows the device again.
+// the stored choice, so the page follows the device again. With storage
+// blocked nothing is stored: the click lasts until the device changes or the
+// page reloads.
 function toggleTheme() {
 	const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
 	showTheme(theme);
 	try {
 		if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
-	} catch (e) { /* no storage: the choice lasts while the page is open */ }
+	} catch (e) { /* storage blocked */ }
 }
 
-deviceDark.addEventListener('change', function() {
-	const stored = storedTheme();
-	if (stored !== 'light' && stored !== 'dark') showTheme(deviceTheme());
-});
+deviceDark.addEventListener('change', applyTheme);
+window.addEventListener('storage', applyTheme);
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-showTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+applyTheme();
 
 // ===========================================================================
 // Live updates (poll the board's own update clock).

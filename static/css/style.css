@@ -41,10 +41,10 @@
     --shadow-modal: 0 12px 48px rgba(20, 28, 45, 0.25);
 }
 
-/* Dark. The head script in index.html sets data-theme on <html> before the
-   first paint: the choice the theme switch stored, else the device's own
-   scheme (and scripts.js follows the device while no choice is stored). Text
-   colours meet WCAG AA (4.5:1) on --bg, --surface and --surface-sunken. */
+/* Dark. data-theme on <html> is the choice the theme switch stored, else the
+   device's own scheme: set by the head script in index.html before the first
+   paint, and kept current by scripts.js (applyTheme). Text colours meet WCAG
+   AA (4.5:1) on --bg, --surface and --surface-sunken. */
 :root[data-theme="dark"] {
     color-scheme: dark;          /* form controls and scrollbars follow */
 
