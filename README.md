@@ -79,7 +79,9 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   | Public | read, post, delete | change settings / delete board |
 
   Sessions: the last `MAX_SESSIONS` (default 7) logins per board stay valid; a
-  newer login silently evicts the oldest device.
+  newer login silently evicts the oldest device. A login lasts 31 days from the
+  last page load, so a tab left open that long without a reload must log in again
+  (see `docs/limitations.md`).
 
 ### curl / headless
 
