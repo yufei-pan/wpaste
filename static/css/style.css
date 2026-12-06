@@ -841,6 +841,9 @@ textarea#message::placeholder { color: var(--muted); }
     background: var(--surface);
     color: var(--ink);
 }
+/* As the page's other fields: the browser's own grey is 3.6:1 on the dark card. */
+.code-form input::placeholder,
+.field input::placeholder { color: var(--muted); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* --- Mobile ---------------------------------------------------------------- */
