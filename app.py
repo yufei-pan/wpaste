@@ -249,6 +249,11 @@ app.config['SECRET_KEY'] = resolve_secret_key(_config)
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = PREFER_SECURE_COOKIES
+# Only a request that changes the session sends its cookie (a login, a logout; index() marks a logged-in page load, so
+# the expiry still counts from the last visit). A browser's tabs share one cookie: with Flask's default, every answer
+# re-sent the cookie its request carried, and a poll sent before another tab's login and answered after it wrote the
+# old cookie back over the login's.
+app.config['SESSION_REFRESH_EACH_REQUEST'] = False
 
 # Behind N trusted reverse proxies, let Werkzeug rewrite request.remote_addr from
 # the proxy-appended end of X-Forwarded-For. This is the ONLY safe way to read
@@ -574,6 +579,11 @@ def index(slug):
     cslug = canonical_slug(slug) if slug else None
     if slug and cslug is None:
         abort(404)
+    if session.get('b'):
+        # A logged-in page load sends the cookie again, so its expiry counts from the last visit. Polls never send it
+        # (SESSION_REFRESH_EACH_REQUEST): a page load is not in flight across a login as a poll is, and a login's own
+        # navigation goes out after its answer.
+        session.modified = True
     if wants_plaintext(request):
         return Response(render_plaintext(cslug), mimetype='text/plain; charset=utf-8')
     m = boards.meta(cslug) if cslug else None

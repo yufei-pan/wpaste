@@ -163,3 +163,22 @@
   (`authed`) and the page draws from.
 - Lesson: a poll's clock moves whenever anything in the answer it guards changes, the caller's own login too; else an
   open page keeps that part stale until something unrelated moves the clock.
+
+## 2026-12-05 Only a change sends the session cookie
+- Changed: `SESSION_REFRESH_EACH_REQUEST` is off. The session cookie is sent by a setup, a login, a logout of a board the
+  cookie holds, a board's deletion, and a page load (`/`, `/b/<slug>`) while the cookie holds a login (`index()` marks
+  the session modified), so its expiry (Flask's default `PERMANENT_SESSION_LIFETIME`, 31 days) still counts from the
+  last visit. A poll (`/last-update`), `/messages`, a 401, a post's file and a static file no longer send it. A page left
+  open for longer than that without a reload now loses its login, where each of its polls used to push the expiry on.
+- Why we had to change: Flask re-sends a permanent session's cookie on every answer by default, holding what that
+  request carried. A browser's tabs share one cookie, and each open page polls every 5 s. A poll sent before a login in
+  another tab and answered after it wrote the old cookie back over the login's: the login showed, then the page locked
+  again. A review reproduced it: with 1.5 s of latency on a polling tab, a login in another tab was lost 7 s later; with
+  a tight loop of polls, 19 of 30 logins were lost. Each lost login had also taken one of the board's 7 session slots.
+  The race is older than the page-state change of the same day.
+- Original design was wrong because: to keep the expiry counted from the last request, every answer wrote the cookie,
+  so a request that only read the session could overwrite a newer one. The browser's cookie is shared state, and it
+  was written by every reader.
+- Lesson: a cookie that a browser's tabs share is sent only by an answer that changes it, or that means to push its
+  expiry on (here a page load, which is not in flight across a login the way a poll is), never by every answer: an
+  answer that sends back what its request carried writes it over whatever changed while the request was in flight.

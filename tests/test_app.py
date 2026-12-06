@@ -110,6 +110,30 @@ def test_login_and_logout_move_the_boards_clock(client):
     assert other.post(f'/b/{slug}/logout').status_code == 200
     assert clock() == after_logout
 
+def test_only_page_loads_logins_and_logouts_send_the_session_cookie(client):
+    '''A browser's tabs share one cookie. A poll sent before a login in another tab and answered after it wrote back the
+    cookie it carried, over the login's: the login was lost, and had used up one of the board's session slots. So a
+    poll, /messages, a 401 or a static file sends no cookie; a login and a logout do, and so does a logged-in page load,
+    which keeps the cookie's expiry counted from the last visit.'''
+    slug, secret = new_board(client)
+    shut, _ = new_board(wpaste.app.test_client())                 # a private board `client` is not logged in to
+    sent = lambda r: [h for h in r.headers.getlist('Set-Cookie') if h.startswith('session=')]
+    for path, status in ((f'/b/{slug}/last-update', 200), (f'/b/{slug}/messages', 200), ('/last-update', 200),
+                         ('/messages', 200), (f'/b/{shut}/last-update', 401), (f'/b/{shut}/messages', 401),
+                         ('/static/css/style.css', 200)):
+        r = client.get(path)
+        assert r.status_code == status, path
+        assert sent(r) == [], path
+    for page in (f'/b/{slug}', '/'):
+        cookie = sent(client.get(page))
+        assert len(cookie) == 1 and 'Expires=' in cookie[0], page
+    assert client.get(f'/b/{slug}/messages').status_code == 200   # the refreshed cookie still holds the login
+    assert sent(wpaste.app.test_client().get(f'/b/{slug}')) == []  # no session, nothing to refresh
+    other = wpaste.app.test_client()
+    assert len(sent(other.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}))) == 1
+    assert len(sent(other.post(f'/b/{slug}/logout'))) == 1
+    assert other.get(f'/b/{slug}/messages').status_code == 401
+
 def test_oldest_session_is_evicted(client):
     slug, secret = new_board(client)            # session 1
     for _ in range(wpaste.MAX_SESSIONS):        # sessions 2..MAX+1
