@@ -849,7 +849,7 @@ textarea#message::placeholder { color: var(--muted); }
 /* --- Mobile ---------------------------------------------------------------- */
 /* The top bar on one row (title, status, board field, Delete all, theme
    switch, gaps and the page padding), with the status at its fixed width,
-   needs 704px in Chromium's own test font (WenQuanYi Zen Hei), 750px with
+   needs 704px in the test browser's default font (WenQuanYi Zen Hei), 750px with
    Arial's metrics (Liberation Sans) and 807px with DejaVu Sans, the widest
    common UI font (each with DejaVu Sans Mono for the status), measured
    2026-12-05; narrower, the title wraps. Up to 810px (DejaVu Sans with 4px to
