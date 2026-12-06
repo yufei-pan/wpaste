@@ -158,7 +158,8 @@ body {
 /* As wide as its longest state, "connecting" (CONN_LABELS in scripts.js): 10
    monospace characters, each 1ch plus the 0.1em letter-spacing. The top bar
    then keeps its width as the state changes, and nothing wraps or jumps when
-   the first poll answers. */
+   the first poll answers. The narrow layout (Mobile, below) shows the dot
+   alone. */
 .live-label { min-width: calc(10 * (1ch + 0.1em)); }
 
 .live-dot {
@@ -849,20 +850,38 @@ textarea#message::placeholder { color: var(--muted); }
 /* --- Mobile ---------------------------------------------------------------- */
 /* The top bar on one row (title, status, board field, Delete all, theme
    switch, gaps and the page padding), with the status at its fixed width,
-   needs 704px in the test browser's default font (WenQuanYi Zen Hei), 750px with
-   Arial's metrics (Liberation Sans) and 807px with DejaVu Sans, the widest
-   common UI font (each with DejaVu Sans Mono for the status), measured
-   2026-12-05; narrower, the title wraps. Up to 810px (DejaVu Sans with 4px to
-   spare for differences in rendering between systems) it takes two rows: the
-   title and Delete all, then the board field with the switch beside it. The
-   empty ::after is the line break between the rows; it makes a line of its
-   own, so the row-gap comes twice: 2 x 0.25rem between the rows. */
-@media (max-width: 810px) {
+   needs 704px in the test browser's default font (WenQuanYi Zen Hei), 750px
+   with Arial's metrics (Liberation Sans) and 807px with DejaVu Sans, the
+   widest common UI font (each with DejaVu Sans Mono for the status); a
+   classic scrollbar takes up to 17px more (Windows'), so 828px with DejaVu
+   Sans. Measured 2026-12-05; narrower, the title wraps. Up to 831px (828 with
+   4px to spare for differences in rendering between systems) it takes two
+   rows: the title, the status dot and Delete all, then the board field with
+   the switch beside it. The empty ::after is the line break between the
+   rows; it makes a line of its own, so the row-gap comes twice: 2 x 0.25rem
+   between the rows.
+   Here the status shows as its dot alone: the dot's colour and its title
+   tell the state, and the label stays for screen readers (role="status"),
+   clipped rather than display: none. The first row then needs 339px in the
+   test font, 351px with Roboto Flex (for Android's Roboto), 363px with
+   Arial's metrics and 410px with DejaVu Sans; narrower, Delete all takes a
+   row of its own. Either way the bar keeps its height as the state changes. */
+@media (max-width: 831px) {
     .topbar { flex-wrap: wrap; row-gap: 0.25rem; }
     .topbar::after { content: ""; order: 2; flex-basis: 100%; }
+    .topbar .btn-danger { margin-left: 0; }   /* it follows the title here, not the board field */
     .board-switch { order: 3; flex: 1; margin-left: 0; }
     .theme-toggle { order: 4; }
     .board-input { width: 100%; }
+    .live-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        min-width: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
 }
 
 @media (max-width: 600px) {
