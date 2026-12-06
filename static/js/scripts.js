@@ -35,8 +35,11 @@ function esc(s) {
 // ===========================================================================
 // Light or dark: the choice stored here, else the device's own scheme. The
 // head script in index.html applies that rule before the first paint;
-// applyTheme() applies it again at load, when the device changes, and when
-// another tab stores or clears a choice (the storage event).
+// applyTheme() applies it again at load, when the device changes, when
+// another tab stores or clears a choice (the storage event), and when the page
+// comes back from the back/forward cache (pageshow): such a page runs no script
+// again, and may have missed the storage event of a choice made while it was
+// away.
 // ===========================================================================
 const THEME_KEY = 'wpaste-theme';
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
@@ -62,7 +65,7 @@ function applyTheme() {
 // A click flips what is showing. Landing on the device's own scheme forgets
 // the stored choice, so the page follows the device again. With storage
 // blocked nothing is stored: the click lasts until the device changes or the
-// page reloads.
+// page reloads or comes back from the back/forward cache.
 function toggleTheme() {
 	const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
 	showTheme(theme);
@@ -74,6 +77,7 @@ function toggleTheme() {
 
 deviceDark.addEventListener('change', applyTheme);
 window.addEventListener('storage', applyTheme);
+window.addEventListener('pageshow', applyTheme);
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
 applyTheme();
 
