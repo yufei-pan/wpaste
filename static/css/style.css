@@ -492,6 +492,7 @@ textarea#message::placeholder { color: var(--muted); }
     color: var(--ink);
     padding: 0.9em 1em;          /* as .message pre */
     border-radius: var(--radius-sm);
+    overflow-x: auto;            /* a wide table or long word scrolls on the card, not past it onto the dark */
 }
 
 /* The file-download link is appended directly to the content container;
