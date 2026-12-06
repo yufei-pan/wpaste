@@ -671,8 +671,8 @@ textarea#message::placeholder { color: var(--muted); }
 .theme-toggle:hover { color: var(--ink); }
 .theme-toggle svg { width: 1.2em; height: 1.2em; display: block; }
 
-/* The element a file is dragged over (scripts.js); it wins over the element's
-   own background, as the inline style it replaces did. */
+/* The element a file is dragged over (scripts.js). !important: it shows over
+   the element's own background. */
 .drag-over { background: var(--drag-over) !important; }
 
 /* --- Board context strip --------------------------------------------------- */
