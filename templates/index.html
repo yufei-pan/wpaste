@@ -32,8 +32,11 @@
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-{# data-board-state: the board's state as /messages answers it (board, perm, authed, display, retention), so the
-   first paint is already right; none for a board that doesn't exist. tojson is safe in a single-quoted attribute. #}
+{# The page is drawn in the board's real state: the strip, the compose box, Delete all and the locked panel below
+   (index() in app.py decides them by the server's own permission matrix), so its first frame is already right.
+   data-board-state: a named board's state as /messages answers it (board, perm, authed, display, retention), which
+   scripts.js takes to draw the same again and keep it current; none for the default board or a board that doesn't
+   exist. tojson is safe in a single-quoted attribute. #}
 <body data-board="{{ board }}"{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
   <div class="container">
     <header class="topbar">
@@ -50,7 +53,8 @@
         <button type="submit" class="board-go" title="Open board" aria-label="Open board">→</button>
       </form>
 
-      <button type="button" id="deleteAllBtn" onclick="deleteAllMessages()" class="btn btn-danger">Delete all</button>
+      {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
+      <button type="button" id="deleteAllBtn" onclick="deleteAllMessages()" class="btn btn-danger"{% if not can_delete %} style="display: none"{% endif %}>Delete all</button>
       <button type="button" id="themeToggle" class="btn theme-toggle" aria-label="Dark theme" aria-pressed="false"
               title="Switch between light and dark">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 0 0 12.5z" fill="currentColor"/></svg>
@@ -58,8 +62,15 @@
     </header>
 
     {% if board %}
-    <!-- Shows which board you are on plus per-board actions (login/settings/logout). -->
-    <div class="board-context" id="boardContext"></div>
+    {# Which board you are on, plus its actions. renderBoardContext() in scripts.js makes the same markup from the
+       same state and binds the buttons; keep the two the same, so its first redraw moves nothing. #}
+    <div class="board-context" id="boardContext">
+      <span class="board-name">{{ display }}</span>
+      <span class="perm-badge perm-{{ perm }}">{{ {'private': 'private', 'read': 'read-only', 'append': 'append', 'public': 'public'}.get(perm, perm) }}</span>
+      <span class="board-actions"><a class="board-home" href="/">← Public board</a>
+        {%- if authed %}<button type="button" class="board-action" id="ctxSettings">Settings</button><button type="button" class="board-action" id="ctxLogout">Log out</button>
+        {%- else %}<button type="button" class="board-action" id="ctxLogin">Log in</button>{% endif %}</span>
+    </div>
     {% endif %}
 
     <div class="layout">
@@ -75,7 +86,8 @@
       </ul>
     </details>
 
-    <form id="messageForm" class="compose" enctype="multipart/form-data">
+    {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
+    <form id="messageForm" class="compose" enctype="multipart/form-data"{% if not can_post %} style="display: none"{% endif %}>
       <textarea id="message" name="message" placeholder="Type or paste a message…  Markdown and HTML render automatically." rows="4"></textarea>
 
       <div class="uploads">
@@ -112,7 +124,16 @@
 
     <main class="main">
       <h2 class="messages-heading">Messages</h2>
-      <div id="lockedPanel" class="locked-panel" hidden></div>
+      {# A private board seen logged out. renderLocked() in scripts.js makes the same markup and binds the button;
+         keep the two the same. #}
+      <div id="lockedPanel" class="locked-panel"{% if not locked %} hidden{% endif %}>
+      {%- if locked %}
+        <div class="locked-inner">
+          <div class="locked-icon">🔒</div>
+          <p>This board is private.</p>
+          <button type="button" class="btn btn-primary" id="lockedLogin">Enter code</button>
+        </div>
+      {%- endif %}</div>
       <div id="messages"></div>
     </main>
     </div>

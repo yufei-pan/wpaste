@@ -10,16 +10,18 @@ let BOARD_LOCKED = false;       // private board we cannot currently read
 let BOARD_DISPLAY = BOARD;
 let BOARD_RETENTION = '';
 
-// A named board's state, from the page (data-board-state, rendered with it so
-// the first paint is already right) or from a /messages answer: the same
-// fields in both. A board that doesn't exist comes with none, and the page
-// treats it as private, as it always has.
+// A named board's state, from the page (data-board-state, the state the
+// server drew the page in) or from a /messages answer: the same fields in
+// both. A board we can't read is locked; one that answered /messages never is.
+// A board that doesn't exist comes with none, and the page treats it as
+// private, as it always has (and as index.html draws it).
 function takeBoardState(state) {
 	if (!BOARD || !state) return;
 	BOARD_PERM = state.perm || BOARD_PERM;
 	BOARD_AUTHED = !!state.authed;
 	BOARD_DISPLAY = state.display || BOARD;
 	BOARD_RETENTION = state.retention || '';
+	BOARD_LOCKED = !canRead();
 }
 takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
 
@@ -36,6 +38,8 @@ function canonicalizeSlug(raw) {
 	return s;
 }
 
+// Mirror of can() in boards.py.
+function canRead()   { return BOARD_AUTHED || ['read', 'append', 'public'].includes(BOARD_PERM); }
 function canPost()   { return BOARD_AUTHED || ['append', 'public'].includes(BOARD_PERM); }
 function canDelete() { return BOARD_AUTHED || BOARD_PERM === 'public'; }
 
@@ -420,7 +424,6 @@ async function fetchMessages() {
     }
 
     // Refresh board state from the response and re-skin the UI accordingly.
-    BOARD_LOCKED = false;
     takeBoardState(result);
     applyPermUI();
     renderMessages(result.messages);
@@ -1066,7 +1069,10 @@ async function doLogout() {
 }
 
 // ===========================================================================
-// Board context strip + permission-driven visibility
+// Board context strip + permission-driven visibility. index.html draws the
+// page in the same state first (the strip, the locked panel, and compose and
+// Delete all hidden by an inline display: none), so each first redraw here
+// makes the markup already there and moves nothing; keep the two the same.
 // ===========================================================================
 function renderLocked() {
 	applyPermUI();
@@ -1122,9 +1128,10 @@ function renderBoardContext() {
 	if (li) li.onclick = function() { openLoginModal(BOARD, BOARD_DISPLAY); };
 }
 
-// The board's state came with the page: draw it as soon as this script runs,
-// not at load, which a frame can come before.
-applyPermUI();
+// The page came drawn in the board's state (index.html), taken above: draw it
+// again now, which binds the strip's and the locked panel's buttons; the polls
+// then keep it current.
+if (BOARD_LOCKED) renderLocked(); else applyPermUI();
 window.onload = function() {
 	checkForUpdates();
 };

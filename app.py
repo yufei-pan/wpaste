@@ -557,11 +557,12 @@ def render_plaintext(slug):
 
 def board_fields(slug, perm, authed):
     '''A board's state as the page draws it (the strip, the compose box, Delete all, Settings): what /messages
-    answers beside the messages, and what the page is rendered with, so its first paint is already right.'''
+    answers beside the messages, and what a named board's page carries for scripts.js. The retention goes only to a
+    visitor who can read the board, as /messages would answer it; anyone else learns no more than /access tells.'''
     meta = boards.meta(slug) if slug else None
     return {"board": slug, "perm": perm, "authed": authed,
             "display": (meta['display'] if meta else None),
-            "retention": (meta['retention'] if meta else None)}
+            "retention": (meta['retention'] if meta and can(perm, 'read', authed) else None)}
 
 
 # ---------------------------------------------------------------------------
@@ -575,16 +576,26 @@ def index(slug):
         abort(404)
     if wants_plaintext(request):
         return Response(render_plaintext(cslug), mimetype='text/plain; charset=utf-8')
+    m = boards.meta(cslug) if cslug else None
     if cslug is None:
-        fields = board_fields(None, PUBLIC_PERM, False)
-    else:
-        m = boards.meta(cslug)
+        perm, authed = PUBLIC_PERM, False
+    elif m:
         # Logged in by the session alone: the page's polls carry only its cookie, so that is what they will answer.
         # (board_authed also takes a code in the URL, which the polls never send, and counts a wrong one against the
-        # board.) A board that doesn't exist has no state: the page starts as it always has, as private.
-        fields = board_fields(cslug, m['perm'], session_authed(cslug)) if m else None
-    return render_template('index.html', board=(cslug or ''), board_state=fields, version=version,
-                           secure_cookies=PREFER_SECURE_COOKIES)
+        # board.)
+        perm, authed = m['perm'], session_authed(cslug)
+    else:
+        # A board that doesn't exist is drawn as private and logged out, as scripts.js starts without a state, and
+        # with no locked panel: its poll answers 404, not 401.
+        perm, authed = 'private', False
+    # The template draws the board's strip, compose box, Delete all and locked panel from these, by the server's own
+    # matrix, so the first frame is already right; scripts.js then draws the same from data-board-state, a named
+    # board's fields as /messages answers them.
+    return render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
+                           board_state=(board_fields(cslug, perm, authed) if m else None),
+                           display=((m and m['display']) or cslug), perm=perm, authed=authed,
+                           can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
+                           locked=bool(m) and not can(perm, 'read', authed))
 
 @app.route('/favicon.ico')
 def favicon():

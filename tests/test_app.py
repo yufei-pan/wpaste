@@ -1,6 +1,7 @@
 import base64
 import glob
 import html
+import html.parser
 import json
 import os
 import re
@@ -265,10 +266,8 @@ def board_fields_of(client, path):
     del answer['messages']
     return answer
 
-def test_page_carries_the_default_boards_state(client):
-    assert page_body(client, '/') == ('', {'board': None, 'perm': 'public', 'authed': False,
-                                           'display': None, 'retention': None})
-    assert page_body(client, '/')[1] == board_fields_of(client, '')
+def test_page_of_the_default_board_carries_no_state(client):
+    assert page_body(client, '/') == ('', None)
 
 @pytest.mark.parametrize('perm', ['public', 'append', 'read'])
 def test_page_carries_a_readable_boards_state_as_messages_answers_it(client, perm):
@@ -283,14 +282,18 @@ def test_page_carries_a_readable_boards_state_as_messages_answers_it(client, per
 
 def test_page_carries_a_private_boards_state_logged_out_and_in(client):
     slug, secret = new_board(client)
+    client.post(f'/b/{slug}/settings', data={'retention': '7d'})
     assert page_body(client, f'/b/{slug}')[1] == {'board': slug, 'perm': 'private', 'authed': True,
-                                                   'display': slug, 'retention': ''}
+                                                   'display': slug, 'retention': '7d'}
     assert page_body(client, f'/b/{slug}')[1] == board_fields_of(client, f'/b/{slug}')
+    # Logged out it tells no more than /access does (perm and display): not the retention, which /messages would
+    # answer only to a visitor who can read the board.
     anon = wpaste.app.test_client()
+    assert anon.get(f'/b/{slug}/messages').status_code == 401
     assert page_body(anon, f'/b/{slug}')[1] == {'board': slug, 'perm': 'private', 'authed': False,
-                                                 'display': slug, 'retention': ''}
+                                                 'display': slug, 'retention': None}
     client.post(f'/b/{slug}/logout')
-    assert page_body(client, f'/b/{slug}')[1]['authed'] is False
+    assert page_body(client, f'/b/{slug}')[1] == page_body(anon, f'/b/{slug}')[1]
 
 def test_page_of_a_board_that_does_not_exist_carries_no_state(client):
     assert page_body(client, '/b/Never-Made') == ('never-made', None)
@@ -314,6 +317,86 @@ def test_page_state_keeps_a_display_name_with_quotes_and_markup(client):
     assert client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
                                                  'display': display}).status_code == 200
     assert page_body(client, f'/b/{slug}')[1]['display'] == display
+    assert drawn(client, f'/b/{slug}')['strip'] == display + ' private ← Public board Settings Log out'
+
+
+class PageParts(html.parser.HTMLParser):
+    '''Each element with an id: its attributes, its text (a space between elements), and the attributes of every
+    element inside it.'''
+    VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'}
+
+    def __init__(self):
+        super().__init__()
+        self.open, self.by_id = [], {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        for _, part in self.open:
+            if part:
+                part['inner'].append(attrs)
+                part['text'] += ' '
+        part = None
+        if 'id' in attrs:
+            part = self.by_id[attrs['id']] = {'attrs': attrs, 'text': '', 'inner': []}
+        if tag not in self.VOID:
+            self.open.append((tag, part))
+
+    def handle_endtag(self, tag):
+        while self.open and self.open.pop()[0] != tag:
+            pass
+
+    def handle_data(self, data):
+        for _, part in self.open:
+            if part:
+                part['text'] += data
+
+def drawn(client, path):
+    '''What the page draws before any script runs: the board strip's text, badge and buttons (None with no strip),
+    whether the compose box and Delete all show, and the locked panel's text (None when it is hidden).'''
+    parts = PageParts()
+    parts.feed(client.get(path).get_data(as_text=True))
+    by_id = parts.by_id
+    shows = lambda part: 'hidden' not in part['attrs'] and 'display: none' not in part['attrs'].get('style', '')
+    strip, panel = by_id.get('boardContext'), by_id['lockedPanel']
+    return {
+        'strip': ' '.join(strip['text'].split()) if strip else None,
+        'badge': [a['class'] for a in strip['inner'] if 'perm-badge' in a.get('class', '')] if strip else None,
+        'buttons': [a['id'] for a in strip['inner'] if a.get('id')] if strip else None,
+        'compose': shows(by_id['messageForm']),
+        'delete_all': shows(by_id['deleteAllBtn']),
+        'locked': ' '.join(panel['text'].split()) if shows(panel) else None,
+    }
+
+LOCKED = '🔒 This board is private. Enter code'
+
+def test_default_page_draws_compose_and_delete_all_and_no_strip(client):
+    assert drawn(client, '/') == {'strip': None, 'badge': None, 'buttons': None,
+                                  'compose': True, 'delete_all': True, 'locked': None}
+
+@pytest.mark.parametrize('perm, label, logged_in, compose, delete_all, locked', [
+    ('public',  'public',    False, True,  True,  None),
+    ('append',  'append',    False, True,  False, None),
+    ('append',  'append',    True,  True,  True,  None),
+    ('read',    'read-only', False, False, False, None),
+    ('private', 'private',   False, False, False, LOCKED),
+    ('private', 'private',   True,  True,  True,  None),
+])
+def test_page_draws_a_boards_state_before_any_script_runs(client, perm, label, logged_in, compose, delete_all,
+                                                          locked):
+    '''The strip, the compose box, Delete all and the locked panel are in the HTML as the visitor will see them, so
+    the first frame is right (scripts.js draws the same again: renderBoardContext, renderLocked, applyPermUI).'''
+    slug, _ = new_board(client, perm)
+    who = client if logged_in else wpaste.app.test_client()
+    buttons, actions = (['ctxSettings', 'ctxLogout'], 'Settings Log out') if logged_in else (['ctxLogin'], 'Log in')
+    assert drawn(who, f'/b/{slug}') == {
+        'strip': f'{slug} {label} ← Public board {actions}', 'badge': [f'perm-badge perm-{perm}'],
+        'buttons': buttons, 'compose': compose, 'delete_all': delete_all, 'locked': locked}
+
+def test_page_of_a_board_that_does_not_exist_draws_it_private_and_unlocked(client):
+    '''As scripts.js starts without a state: private and logged out, with no locked panel (its poll answers 404).'''
+    assert drawn(client, '/b/Never-Made') == {
+        'strip': 'never-made private ← Public board Log in', 'badge': ['perm-badge perm-private'],
+        'buttons': ['ctxLogin'], 'compose': False, 'delete_all': False, 'locked': None}
 
 
 # --- curl view -----------------------------------------------------------------

@@ -113,22 +113,37 @@
   point. A reviewer's check for a new print site is then "does it call the function", not a re-derivation of the rule.
 
 ## 2026-12-05 The page carries the board's state
-- Changed: the page (`/` and `/b/<slug>`) carries the board's state in `data-board-state` on `body`: the fields
-  `/messages` answers beside the messages (`board`, `perm`, `authed`, `display`, `retention`), made by the one function
-  both use (`board_fields`). A board that doesn't exist gets none, and its page starts as private, as before. The page's
-  script takes the state through the same function it takes each `/messages` answer through (`takeBoardState`), and draws
-  the board's strip, the compose box and Delete all from it as soon as it runs, not at load. The page counts as logged in
-  by its session cookie alone (`session_authed`), never by a code in its URL. `retention` comes too because Settings now
-  shows from the first paint: opened before the first answer, it would have shown an empty retention, and Save would have
-  put the board back on the site's default.
+- Changed: the page (`/` and `/b/<slug>`) is drawn in the board's state. The template draws the board strip, the locked
+  panel for a private board seen logged out, and hides the compose box and Delete all, decided by the server's own
+  permission matrix (`can()`), so the first frame is already right. A named board's page also carries the board's state
+  in `data-board-state` on `body`: the fields `/messages` answers beside the messages (`board`, `perm`, `authed`,
+  `display`, `retention`), made by the one function both use (`board_fields`). The page's script takes them through the
+  same function it takes each `/messages` answer through (`takeBoardState`), works out from them whether the board is
+  locked, and draws the same markup again as soon as it runs, which binds the buttons; the polls only update it. The
+  template and the script each make the strip's and the locked panel's markup, and each names the other. The default
+  board and a board that doesn't exist carry no state; the latter is drawn private and logged out, as before. The page
+  counts as logged in by its session cookie alone (`session_authed`), never by a code in its URL. `retention` comes too
+  because Settings now shows from the first frame: opened before the first answer, it would have shown an empty
+  retention, and Save would have put the board back on the site's default. It comes only to a visitor who can read the
+  board, as `/messages` would answer it; anyone else learns no more than `/access` tells.
 - Why we had to change: a named board's page started as private and logged out until its first `/messages` answer. On a
   public, append or read-only board, or a private one the visitor was logged in to, the strip read PRIVATE and then
   changed, and the compose box and Delete all appeared a moment after the page drew, moving everything below them; at
-  320px Delete all's arrival added a row to the top bar.
+  320px Delete all's arrival added a row to the top bar. The first version of this change (the same day) carried the
+  state only for the script, which drew it when it ran. A review that logged every frame found Chrome drew one first in
+  5 of 6 warm loads: an empty board strip, and on read-only, private and append boards seen logged out the compose box
+  and Delete all, for 9 to 29 ms, about 50 ms with a mobile round trip and over a second on a slow first visit; the
+  strip's arrival then pushed the page down about 69px at 390px. That version also told an anonymous visitor a private
+  board's retention, which no endpoint tells them.
 - Original design was wrong because: the server knew the board's permission and the visitor's login when it rendered the
   page, but the page learned them only from its first poll and guessed until then; the guess was wrong for every board
-  but the kind it guessed.
-- Lesson: a page the server renders carries the state its first paint needs, in the shape its poll answers and made by
-  the same function, so the page draws once and the poll only updates it; a client that starts from a guess redraws
-  whatever the guess got wrong. It is drawn with what its own polls will answer: here the session cookie, not a code in
-  the URL that the polls never send (and counting a wrong one there would let an old bookmarked code lock the board).
+  but the kind it guessed. The first fix still left the drawing to the script, on the belief that a script at the end of
+  `body` runs before the first frame; it does not, even with every file cached.
+- Lesson: whatever decides a page's layout is in its HTML as the server draws it: a script at the end of `body` runs
+  after the browser's first frame, even with a warm cache, so a page that waits for it shows its defaults first. The
+  script then draws the same from the same state, in the shape its poll answers and made by the same function, so its
+  first redraw moves nothing and the poll only updates it; where the template and the script each make the same markup,
+  each names the other. A client that starts from a guess redraws whatever the guess got wrong. The state is what its
+  own polls will answer: here the session cookie, not a code in the URL that the polls never send (and counting a wrong
+  one there would let an old bookmarked code lock the board). And the page tells no more than the endpoints it stands
+  for: the retention only to a visitor who can read the board.
