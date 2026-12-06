@@ -330,6 +330,12 @@ function renderHTML(content, mode) {
 	return sanitize(mode === 'markdown' ? marked.parse(content, { breaks: true }) : content);
 }
 
+// A post that sets its own colours (an inline style, a color or bgcolor
+// attribute) or holds an inline SVG (black unless it says otherwise) was made
+// for a light page. It keeps the light palette in the dark theme too
+// (.own-colours in style.css).
+const OWN_COLOURS = '[style*="color" i], [style*="background" i], [color], [bgcolor], svg';
+
 function buildTextElement(content, mode) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
@@ -341,6 +347,7 @@ function buildTextElement(content, mode) {
 		div.classList.add('markdown-body');
 	}
 	div.innerHTML = renderHTML(content, mode);
+	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	return div;
 }
 

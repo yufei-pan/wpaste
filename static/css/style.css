@@ -3,7 +3,10 @@
    monospace "data" treatment for metadata to match the tool's terminal world.
    =========================================================================== */
 
-:root {
+/* Light, the default. A rendered post that sets its own colours (.own-colours,
+   scripts.js) takes this palette in the dark theme too: see below. */
+:root,
+.own-colours {
     --bg: #eceef2;
     --surface: #ffffff;
     --surface-sunken: #f5f6f8;
@@ -472,6 +475,17 @@ textarea#message::placeholder { color: var(--muted); }
 :root[data-theme="dark"] .message img { background: #fff; }
 /* The browser's grey inset rule has a bright lower edge on a dark page. */
 :root[data-theme="dark"] .message hr { border-style: solid; color: var(--border-strong); }
+/* A post that sets its own colours was made for a light page: dark text with
+   no background vanishes on the dark card, and a white background under the
+   dark theme's light text can't be read. In dark it shows on a light card,
+   in the light palette (the :root block applies to it too), as in light. */
+:root[data-theme="dark"] .own-colours {
+    color-scheme: light;         /* the browser's own colours too: links, controls */
+    background: var(--surface);
+    color: var(--ink);
+    padding: 0.9em 1em;          /* as .message pre */
+    border-radius: var(--radius-sm);
+}
 
 /* The file-download link is appended directly to the content container;
    Markdown links live inside .markdown-body and are styled separately. */
