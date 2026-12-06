@@ -28,10 +28,11 @@ takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
 // A poll answered 401: this board is closed to us, and we are not logged in
 // (a login may do everything, so a session that ended or a board made private
 // elsewhere both land here). The answer carries the board's perm (_deny in
-// app.py): take it, so the strip shows what the locked panel says.
+// app.py): take it, so the strip shows what the locked panel says. A 401 here
+// always means private, so one without a perm (not wpaste's) says that.
 async function takeDenial(response) {
-	const denial = await response.json().catch(() => ({}));
-	takeBoardState({ perm: denial.perm, authed: false, display: BOARD_DISPLAY });
+	const denial = (await response.json().catch(() => null)) || {};
+	takeBoardState({ perm: denial.perm || 'private', authed: false, display: BOARD_DISPLAY });
 	BOARD_LOCKED = true;
 }
 
