@@ -848,25 +848,21 @@ textarea#message::placeholder { color: var(--muted); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* --- Mobile ---------------------------------------------------------------- */
-/* The top bar on one row (title, status, board field, Delete all, theme
-   switch, gaps and the page padding), with the status at its fixed width,
-   needs 704px in the test browser's default font (WenQuanYi Zen Hei), 750px
-   with Arial's metrics (Liberation Sans) and 807px with DejaVu Sans, the
-   widest common UI font (each with DejaVu Sans Mono for the status); a
-   classic scrollbar takes up to 17px more (Windows'), so 828px with DejaVu
-   Sans. Measured 2026-12-05; narrower, the title wraps. Up to 831px (828 with
-   4px to spare for differences in rendering between systems) it takes two
+/* Below 900px the page is one column (see .layout) and the top bar takes two
    rows: the title, the status dot and Delete all, then the board field with
-   the switch beside it. The empty ::after is the line break between the
-   rows; it makes a line of its own, so the row-gap comes twice: 2 x 0.25rem
-   between the rows.
-   Here the status shows as its dot alone: the dot's colour and its title
-   tell the state, and the label stays for screen readers (role="status"),
-   clipped rather than display: none. The first row then needs 339px in the
-   test font, 351px with Roboto Flex (for Android's Roboto), 363px with
-   Arial's metrics and 410px with DejaVu Sans; narrower, Delete all takes a
-   row of its own. Either way the bar keeps its height as the state changes. */
-@media (max-width: 831px) {
+   the switch beside it. On one row it needs at most 828px: measured
+   2026-12-05 with DejaVu Sans, the widest common UI font, and a 17px classic
+   scrollbar (807px without one; the scrollbar costs 828 - 807 = 21px, not
+   17, because the board field's 22vw counts it too). So 900 leaves 72px to
+   spare. The empty ::after is the line break between the rows; it makes a
+   line of its own, so the row-gap comes twice: 2 x 0.25rem between the rows.
+   Here the status shows as its dot alone. On a touch screen only the dot's
+   colour tells the state (its title needs a mouse); screen readers still
+   read the label (role="status"), which is clipped rather than display: none.
+   The first row then needs 339px in the test browser's font and up to 410px
+   with DejaVu Sans; narrower, Delete all takes a row of its own. Either way
+   the bar keeps its height as the state changes. */
+@media (max-width: 899px) {
     .topbar { flex-wrap: wrap; row-gap: 0.25rem; }
     .topbar::after { content: ""; order: 2; flex-basis: 100%; }
     .topbar .btn-danger { margin-left: 0; }   /* it follows the title here, not the board field */

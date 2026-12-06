@@ -241,7 +241,8 @@ def test_delete_board(client):
 @pytest.mark.parametrize('path', ['/', '/b/any-board'])
 def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_switch(client, path):
     '''A markup check only: the head script that sets data-theme comes before the stylesheet link, and the top bar
-    carries the theme switch. How the page paints and follows a change is checked in a browser.'''
+    carries the theme switch. How the page paints and follows a change is checked by hand in a browser; no automated
+    test runs it.'''
     page = client.get(path).get_data(as_text=True)
     assert page.index('document.documentElement.dataset.theme') < page.index('css/style.css')
     assert 'id="themeToggle"' in page
