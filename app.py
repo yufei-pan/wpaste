@@ -833,6 +833,14 @@ def board_setup(slug):
                     "authed": True, "display": boards.meta(cslug)['display']})
 
 
+def bump_sessions(cslug):
+    '''A login or a logout moves the board's clock, so every open page of it fetches /messages again on its next poll
+    and draws who is logged in now: a browser's tabs share one cookie, and a login may evict another session.'''
+    state = boards.state(cslug)
+    if state:                       # None when the board was deleted meanwhile
+        state.bump()
+
+
 @app.route('/b/<slug>/login', methods=['POST'])
 def board_login(slug):
     cslug = canonical_slug(slug)
@@ -847,6 +855,7 @@ def board_login(slug):
     _totp_clear_failures(cslug)
     token = boards.issue_token(cslug)
     _set_session(cslug, token)
+    bump_sessions(cslug)
     m = boards.meta(cslug)
     return jsonify({"success": True, "slug": cslug, "perm": m['perm'],
                     "authed": True, "display": m['display']})
@@ -857,8 +866,9 @@ def board_logout(slug):
     cslug = canonical_slug(slug)
     if cslug:
         token = (session.get('b') or {}).get(cslug)
-        if token:
+        if boards.valid_token(cslug, token):     # a live session: logging out of nothing moves no clock
             boards.revoke_token(cslug, token)
+            bump_sessions(cslug)
         _clear_session(cslug)
     return jsonify({"success": True})
 

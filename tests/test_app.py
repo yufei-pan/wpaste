@@ -88,6 +88,28 @@ def test_login_and_logout(client):
     assert other.post(f'/b/{slug}/logout').status_code == 200
     assert other.get(f'/b/{slug}/messages').status_code == 401
 
+def test_login_and_logout_move_the_boards_clock(client):
+    '''So every open page of the board fetches /messages again on its next poll and draws who is logged in now (a
+    browser's tabs share one cookie). A logout of no live session moves nothing.'''
+    slug, secret = new_board(client, 'read')
+    anon = wpaste.app.test_client()
+    clock = lambda: anon.get(f'/b/{slug}/last-update').get_json()['last_update']
+    before = clock()
+    assert anon.post(f'/b/{slug}/logout').status_code == 200
+    assert clock() == before
+    other = wpaste.app.test_client()
+    assert other.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
+    after_login = clock()
+    assert after_login > before
+    replay = other.get_cookie('session').value
+    assert other.post(f'/b/{slug}/logout').status_code == 200
+    after_logout = clock()
+    assert after_logout > after_login
+    assert other.post(f'/b/{slug}/logout').status_code == 200     # logged out already
+    other.set_cookie('session', replay)                           # the cookie of the session it ended
+    assert other.post(f'/b/{slug}/logout').status_code == 200
+    assert clock() == after_logout
+
 def test_oldest_session_is_evicted(client):
     slug, secret = new_board(client)            # session 1
     for _ in range(wpaste.MAX_SESSIONS):        # sessions 2..MAX+1
