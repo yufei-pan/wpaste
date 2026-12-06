@@ -54,12 +54,13 @@ don't raise these again without new evidence.
 
 ### Wide content in a post is cut off, or widens the page
 - Kind: deferred.
-- What the operator sees: an HTML post holding a wide table or a long unbroken word (Markdown posts already wrap) is
-  cut off at the message's edge in the one-column layout below 900px (`.message` has `overflow: hidden`), and the cut
-  part can't be scrolled to. From 900px such a post, or a plain-text post with one long unbroken token (a long URL, a
-  base64 line), widens the page's message column instead, so the whole page scrolls sideways (measured 2026-12-05:
-  about 2,070px wide in a 1,280px window with a wide HTML table, about 3,700px with a 400-character token). Below 900px in the dark theme, a post that
-  sets its own colours sits on a light card that scrolls sideways, so there the content can be reached.
+- What the operator sees: an HTML post holding a wide table or a long unbroken word (Markdown posts already wrap) is cut
+  off at the message's edge in the one-column layout below 900px (`.message` has `overflow: hidden`), and the cut part
+  can't be scrolled to. From 900px such a post, or a plain-text post with one long unbroken token (a long URL, a base64
+  line), widens the page's message column instead, so the whole page scrolls sideways (measured 2026-12-05: about
+  2,070px wide in a 1,280px window with a wide HTML table, about 3,700px with a 400-character token). Below 900px in the
+  dark theme, a post that sets its own colours sits on a light card that scrolls sideways, so there the content can be
+  reached.
 - Why: found while building the dark theme (2026-12-05); it is older than that change and needs its own: the grid
   column needs `min-width: 0`, and the rendered content its own sideways scroll, in both themes.
 - Revisit when: the next change to wpaste after the dark theme.
