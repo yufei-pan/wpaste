@@ -402,7 +402,7 @@ textarea#message::placeholder { color: var(--muted); }
     font-weight: 600;
 }
 .uploading      { color: var(--accent-ink); }
-.upload-complete { color: var(--live); }
+.upload-complete { color: var(--on-fill); }   /* on the full bar, an --accent fill */
 .upload-failed   { color: var(--danger); }
 
 /* --- Messages -------------------------------------------------------------- */
