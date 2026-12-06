@@ -458,7 +458,7 @@ textarea#message::placeholder { color: var(--muted); }
    overflow: hidden would cut it off. The scroll sits on this padded box, not
    on the post itself, so the post's margins still collapse as before and the
    focus rings inside it show whole. A box that scrolls is itself a Tab stop
-   when nothing inside it can take focus (Chrome 132 and later); its own ring
+   when nothing inside it can take focus (recent Chrome); its own ring
    is drawn inside its edge, which .message would otherwise cut at the sides. */
 .content-container {
     padding: 1.1rem;

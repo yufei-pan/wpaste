@@ -844,8 +844,9 @@ def board_setup(slug):
 
 
 def bump_sessions(cslug):
-    '''A login or a logout moves the board's clock, so every open page of it fetches /messages again on its next poll
-    and draws who is logged in now: a browser's tabs share one cookie, and a login may evict another session.'''
+    '''A login, or the logout of a live session, moves the board's clock, so every page of it that still polls fetches
+    /messages again on its next poll and draws who is logged in now: a browser's tabs share one cookie, and a login
+    may evict another session.'''
     state = boards.state(cslug)
     if state:                       # None when the board was deleted meanwhile
         state.bump()

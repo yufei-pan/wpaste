@@ -148,14 +148,15 @@
   one there would let an old bookmarked code lock the board). And the page tells no more than the endpoints it stands
   for: the retention only to a visitor who can read the board.
 
-## 2026-12-05 A login or logout moves the board's clock
+## 2026-12-05 A login, or the logout of a live session, moves the board's clock
 - Changed: a login, and the logout of a live session, move the board's clock (`/last-update`), as a post or a settings
-  save does, so every open page of the board fetches `/messages` again on its next poll and draws who is logged in now.
+  save does, so every page of the board that still polls fetches `/messages` again on its next poll and draws who is
+  logged in now (a page locked on a private board stopped polling at its 401).
   A logout that ends no live session (no cookie, or one whose session already ended) moves nothing, so no one can make
-  every open page fetch the board again by logging out of nothing.
+  every polling page fetch the board again by logging out of nothing.
 - Why we had to change: `/messages` answers `authed` beside the messages, and the page draws the compose box, Delete all
   and the strip's Settings and Log out from it, but the page fetches `/messages` only when the clock moves. A browser's
-  tabs share one cookie: after a logout in one tab, another tab on a readable board kept the compose box and Delete
+  tabs share one cookie: after a logout in one tab, another tab on a read-only board kept the compose box and Delete
   all, and a post there failed with "Login required"; after a login, the other tab stayed logged out until something
   else moved the clock (a post, a delete, a settings save).
 - Original design was wrong because: the clock moved on what changes the messages and the board's settings, the parts

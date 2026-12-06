@@ -89,8 +89,8 @@ def test_login_and_logout(client):
     assert other.get(f'/b/{slug}/messages').status_code == 401
 
 def test_login_and_logout_move_the_boards_clock(client):
-    '''So every open page of the board fetches /messages again on its next poll and draws who is logged in now (a
-    browser's tabs share one cookie). A logout of no live session moves nothing.'''
+    '''So every page of the board that still polls fetches /messages again on its next poll and draws who is logged in
+    now (a browser's tabs share one cookie). A logout of no live session moves nothing.'''
     slug, secret = new_board(client, 'read')
     anon = wpaste.app.test_client()
     clock = lambda: anon.get(f'/b/{slug}/last-update').get_json()['last_update']
