@@ -25,6 +25,16 @@ function takeBoardState(state) {
 }
 takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
 
+// A poll answered 401: this board is closed to us, and we are not logged in
+// (a login may do everything, so a session that ended or a board made private
+// elsewhere both land here). The answer carries the board's perm (_deny in
+// app.py): take it, so the strip shows what the locked panel says.
+async function takeDenial(response) {
+	const denial = await response.json().catch(() => ({}));
+	takeBoardState({ perm: denial.perm, authed: false, display: BOARD_DISPLAY });
+	BOARD_LOCKED = true;
+}
+
 function api(suffix) {
 	return BOARD ? ('/b/' + BOARD + suffix) : suffix;
 }
@@ -184,8 +194,8 @@ async function pollOnce() {
 		return;
 	}
 	if (response.status === 401) {   // private board, not authed
-		BOARD_LOCKED = true;
 		stopPolling();               // don't keep hammering a board we can't read
+		await takeDenial(response);
 		setConnState('locked');
 		renderLocked();
 		return;
@@ -408,8 +418,8 @@ async function fetchMessages() {
         return false;
     }
     if (response.status === 401) {
-        BOARD_LOCKED = true;
         stopPolling();
+        await takeDenial(response);
         setConnState('locked');
         renderLocked();
         return false;
