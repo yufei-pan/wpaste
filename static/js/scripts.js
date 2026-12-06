@@ -10,6 +10,19 @@ let BOARD_LOCKED = false;       // private board we cannot currently read
 let BOARD_DISPLAY = BOARD;
 let BOARD_RETENTION = '';
 
+// A named board's state, from the page (data-board-state, rendered with it so
+// the first paint is already right) or from a /messages answer: the same
+// fields in both. A board that doesn't exist comes with none, and the page
+// treats it as private, as it always has.
+function takeBoardState(state) {
+	if (!BOARD || !state) return;
+	BOARD_PERM = state.perm || BOARD_PERM;
+	BOARD_AUTHED = !!state.authed;
+	BOARD_DISPLAY = state.display || BOARD;
+	BOARD_RETENTION = state.retention || '';
+}
+takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
+
 function api(suffix) {
 	return BOARD ? ('/b/' + BOARD + suffix) : suffix;
 }
@@ -408,12 +421,7 @@ async function fetchMessages() {
 
     // Refresh board state from the response and re-skin the UI accordingly.
     BOARD_LOCKED = false;
-    if (BOARD) {
-        BOARD_PERM = result.perm || BOARD_PERM;
-        BOARD_AUTHED = !!result.authed;
-        BOARD_DISPLAY = result.display || BOARD;
-        BOARD_RETENTION = result.retention || '';
-    }
+    takeBoardState(result);
     applyPermUI();
     renderMessages(result.messages);
     return true;
@@ -1114,7 +1122,9 @@ function renderBoardContext() {
 	if (li) li.onclick = function() { openLoginModal(BOARD, BOARD_DISPLAY); };
 }
 
+// The board's state came with the page: draw it as soon as this script runs,
+// not at load, which a frame can come before.
+applyPermUI();
 window.onload = function() {
-	applyPermUI();
 	checkForUpdates();
 };

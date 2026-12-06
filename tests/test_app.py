@@ -1,5 +1,7 @@
 import base64
 import glob
+import html
+import json
 import os
 import re
 import shutil
@@ -247,6 +249,71 @@ def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_swi
     assert page.index('document.documentElement.dataset.theme') < page.index('css/style.css')
     topbar = page[page.index('class="topbar"'):]
     assert 'id="themeToggle"' in topbar[:topbar.index('</header>')]
+
+
+def page_body(client, path, **kw):
+    '''The page's <body> attributes as a browser reads them: (data-board, the parsed data-board-state or None).'''
+    page = client.get(path, **kw).get_data(as_text=True)
+    attrs = re.search(r'<body ([^>]*)>', page).group(1)
+    board = html.unescape(re.search(r'data-board="([^"]*)"', attrs).group(1))
+    state = re.search(r"data-board-state='([^']*)'", attrs)
+    return board, (json.loads(html.unescape(state.group(1))) if state else None)
+
+def board_fields_of(client, path):
+    '''What /messages answers beside the messages, which the page is drawn with until it answers.'''
+    answer = client.get(path + '/messages').get_json()
+    del answer['messages']
+    return answer
+
+def test_page_carries_the_default_boards_state(client):
+    assert page_body(client, '/') == ('', {'board': None, 'perm': 'public', 'authed': False,
+                                           'display': None, 'retention': None})
+    assert page_body(client, '/')[1] == board_fields_of(client, '')
+
+@pytest.mark.parametrize('perm', ['public', 'append', 'read'])
+def test_page_carries_a_readable_boards_state_as_messages_answers_it(client, perm):
+    slug, _ = new_board(client, perm)
+    client.post(f'/b/{slug}/settings', data={'retention': '7d'})
+    anon = wpaste.app.test_client()
+    for who, authed in ((anon, False), (client, True)):
+        board, state = page_body(who, f'/b/{slug}')
+        assert board == slug
+        assert state == {'board': slug, 'perm': perm, 'authed': authed, 'display': slug, 'retention': '7d'}
+        assert state == board_fields_of(who, f'/b/{slug}')
+
+def test_page_carries_a_private_boards_state_logged_out_and_in(client):
+    slug, secret = new_board(client)
+    assert page_body(client, f'/b/{slug}')[1] == {'board': slug, 'perm': 'private', 'authed': True,
+                                                   'display': slug, 'retention': ''}
+    assert page_body(client, f'/b/{slug}')[1] == board_fields_of(client, f'/b/{slug}')
+    anon = wpaste.app.test_client()
+    assert page_body(anon, f'/b/{slug}')[1] == {'board': slug, 'perm': 'private', 'authed': False,
+                                                 'display': slug, 'retention': ''}
+    client.post(f'/b/{slug}/logout')
+    assert page_body(client, f'/b/{slug}')[1]['authed'] is False
+
+def test_page_of_a_board_that_does_not_exist_carries_no_state(client):
+    assert page_body(client, '/b/Never-Made') == ('never-made', None)
+    assert not wpaste.boards.exists('never-made')
+
+def test_page_is_drawn_logged_in_by_its_session_alone(client):
+    '''The page's polls carry only its cookie: a code in the page's URL logs nothing in, and a wrong one is not
+    counted against the board (a bookmarked URL with an old code would otherwise lock its owner out).'''
+    slug, secret = new_board(client, 'read')
+    anon = wpaste.app.test_client()
+    assert page_body(anon, f'/b/{slug}', query_string={'totp': pyotp.TOTP(secret).now()})[1]['authed'] is False
+    for _ in range(wpaste.TOTP_MAX_FAILURES + 1):
+        assert page_body(anon, f'/b/{slug}', query_string={'totp': '000000'})[1]['authed'] is False
+    assert anon.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
+    assert page_body(anon, f'/b/{slug}')[1]['authed'] is True
+
+def test_page_state_keeps_a_display_name_with_quotes_and_markup(client):
+    slug = 'b-' + uuid.uuid4().hex[:12]
+    secret = pyotp.random_base32()
+    display = '''it's "mine" <b>&amp;</b>'''
+    assert client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
+                                                 'display': display}).status_code == 200
+    assert page_body(client, f'/b/{slug}')[1]['display'] == display
 
 
 # --- curl view -----------------------------------------------------------------

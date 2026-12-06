@@ -32,7 +32,9 @@
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-<body data-board="{{ board }}">
+{# data-board-state: the board's state as /messages answers it (board, perm, authed, display, retention), so the
+   first paint is already right; none for a board that doesn't exist. tojson is safe in a single-quoted attribute. #}
+<body data-board="{{ board }}"{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
   <div class="container">
     <header class="topbar">
       <div class="brand">

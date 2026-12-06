@@ -366,6 +366,11 @@ def _clear_session(slug):
         del b[slug]
         session['b'] = b
 
+def session_authed(slug):
+    '''Does this request carry a valid session token for `slug` (a login made on the page)?'''
+    token = (session.get('b') or {}).get(slug)
+    return bool(token and boards.valid_token(slug, token))
+
 def board_authed(slug):
     '''Cached per-request: is this request authenticated for `slug`?
     True if it carries a valid session token OR a valid live TOTP code
@@ -373,11 +378,8 @@ def board_authed(slug):
     cache = g.setdefault('_authed', {})
     if slug in cache:
         return cache[slug]
-    authed = False
-    token = (session.get('b') or {}).get(slug)
-    if token and boards.valid_token(slug, token):
-        authed = True
-    else:
+    authed = session_authed(slug)
+    if not authed:
         # Header or query only — NOT request.values/form, which would parse the
         # whole request body (up to MAX_CONTENT_LENGTH) just to auth, letting an
         # unauthenticated POST to a non-postable board be buffered before the 401.
@@ -553,6 +555,15 @@ def render_plaintext(slug):
     return '\n'.join(lines) + '\n'
 
 
+def board_fields(slug, perm, authed):
+    '''A board's state as the page draws it (the strip, the compose box, Delete all, Settings): what /messages
+    answers beside the messages, and what the page is rendered with, so its first paint is already right.'''
+    meta = boards.meta(slug) if slug else None
+    return {"board": slug, "perm": perm, "authed": authed,
+            "display": (meta['display'] if meta else None),
+            "retention": (meta['retention'] if meta else None)}
+
+
 # ---------------------------------------------------------------------------
 # Routes — front page + favicon
 # ---------------------------------------------------------------------------
@@ -564,7 +575,15 @@ def index(slug):
         abort(404)
     if wants_plaintext(request):
         return Response(render_plaintext(cslug), mimetype='text/plain; charset=utf-8')
-    return render_template('index.html', board=(cslug or ''), version=version,
+    if cslug is None:
+        fields = board_fields(None, PUBLIC_PERM, False)
+    else:
+        m = boards.meta(cslug)
+        # Logged in by the session alone: the page's polls carry only its cookie, so that is what they will answer.
+        # (board_authed also takes a code in the URL, which the polls never send, and counts a wrong one against the
+        # board.) A board that doesn't exist has no state: the page starts as it always has, as private.
+        fields = board_fields(cslug, m['perm'], session_authed(cslug)) if m else None
+    return render_template('index.html', board=(cslug or ''), board_state=fields, version=version,
                            secure_cookies=PREFER_SECURE_COOKIES)
 
 @app.route('/favicon.ico')
@@ -670,10 +689,7 @@ def get_messages(slug):
         else:
             content = "Content type not supported."
         messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4]})
-    meta = boards.meta(state.slug) if state.slug else None
-    return jsonify({"messages": messages, "board": state.slug, "perm": perm,
-                    "authed": authed, "display": (meta['display'] if meta else None),
-                    "retention": (meta['retention'] if meta else None)})
+    return jsonify({"messages": messages, **board_fields(state.slug, perm, authed)})
 
 
 @app.route('/image/<message_id>', methods=['GET'], defaults={'slug': None})

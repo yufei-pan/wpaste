@@ -111,3 +111,24 @@
 - Lesson: decide what is safe to show on a terminal once, by Unicode category, in one function, and make every place that
   prints outside text call it; a client of the server keeps a copy that its tests compare with this one over every code
   point. A reviewer's check for a new print site is then "does it call the function", not a re-derivation of the rule.
+
+## 2026-12-05 The page carries the board's state
+- Changed: the page (`/` and `/b/<slug>`) carries the board's state in `data-board-state` on `body`: the fields
+  `/messages` answers beside the messages (`board`, `perm`, `authed`, `display`, `retention`), made by the one function
+  both use (`board_fields`). A board that doesn't exist gets none, and its page starts as private, as before. The page's
+  script takes the state through the same function it takes each `/messages` answer through (`takeBoardState`), and draws
+  the board's strip, the compose box and Delete all from it as soon as it runs, not at load. The page counts as logged in
+  by its session cookie alone (`session_authed`), never by a code in its URL. `retention` comes too because Settings now
+  shows from the first paint: opened before the first answer, it would have shown an empty retention, and Save would have
+  put the board back on the site's default.
+- Why we had to change: a named board's page started as private and logged out until its first `/messages` answer. On a
+  public, append or read-only board, or a private one the visitor was logged in to, the strip read PRIVATE and then
+  changed, and the compose box and Delete all appeared a moment after the page drew, moving everything below them; at
+  320px Delete all's arrival added a row to the top bar.
+- Original design was wrong because: the server knew the board's permission and the visitor's login when it rendered the
+  page, but the page learned them only from its first poll and guessed until then; the guess was wrong for every board
+  but the kind it guessed.
+- Lesson: a page the server renders carries the state its first paint needs, in the shape its poll answers and made by
+  the same function, so the page draws once and the poll only updates it; a client that starts from a guess redraws
+  whatever the guess got wrong. It is drawn with what its own polls will answer: here the session cookie, not a code in
+  the URL that the polls never send (and counting a wrong one there would let an old bookmarked code lock the board).
