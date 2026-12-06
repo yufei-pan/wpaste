@@ -763,26 +763,27 @@ document.body.addEventListener('paste', function(e) {
 	postTransfer(e.clipboardData);
 });
 
+// The element under a dragged file is marked (.drag-over, a colour per scheme).
 document.body.addEventListener('dragover', function(e) {
 	e.preventDefault();
 	e.stopPropagation();
-	e.target.style.background = '#f0f0f0';
+	e.target.classList.add('drag-over');
 });
 
 document.body.addEventListener('dragenter', function(e) {
 	e.preventDefault();
 	e.stopPropagation();
-	e.target.style.background = '#e0e0e0';
+	e.target.classList.add('drag-over');
 });
 
 document.body.addEventListener('dragleave', function(e) {
 	e.preventDefault();
 	e.stopPropagation();
-	e.target.style.background = '';
+	e.target.classList.remove('drag-over');
 });
 
 document.body.addEventListener('drop', function(e) {
-	e.target.style.background = '';
+	e.target.classList.remove('drag-over');
 	if (isEditable(e.target) && !e.dataTransfer.files.length) {
 		return;   // text dropped into a field (the compose box…) lands in the field
 	}
