@@ -245,7 +245,8 @@ def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_swi
     test runs it.'''
     page = client.get(path).get_data(as_text=True)
     assert page.index('document.documentElement.dataset.theme') < page.index('css/style.css')
-    assert 'id="themeToggle"' in page
+    topbar = page[page.index('class="topbar"'):]
+    assert 'id="themeToggle"' in topbar[:topbar.index('</header>')]
 
 
 # --- curl view -----------------------------------------------------------------
