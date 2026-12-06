@@ -1101,13 +1101,7 @@ function applyPermUI() {
 
 function renderBoardContext() {
 	const ctx = document.getElementById('boardContext');
-	if (!ctx) return;
-	if (!BOARD) {            // default public board: keep the bar out of the way
-		ctx.hidden = true;
-		ctx.innerHTML = '';
-		return;
-	}
-	ctx.hidden = false;
+	if (!ctx) return;        // the default board: index.html draws no strip
 	const permLabel = { private: 'private', read: 'read-only', append: 'append', public: 'public' }[BOARD_PERM] || BOARD_PERM;
 	let actions = `<a class="board-home" href="/">← Public board</a>`;
 	if (BOARD_AUTHED) {
