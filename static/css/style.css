@@ -26,7 +26,7 @@
     --warn-ink: #7a5b09;
     --warn-tint: #fbf2dc;
     --warn-line: #efe0b6;
-    --live: #25c065;
+    --live: #25c065;             /* the same in both schemes: the pulse below repeats it */
 
     --drag-over: #f0f0f0;
     --backdrop: rgba(20, 28, 45, 0.45);
@@ -39,6 +39,43 @@
 
     --shadow: 0 1px 2px rgba(20, 28, 45, 0.04), 0 4px 16px rgba(20, 28, 45, 0.06);
     --shadow-modal: 0 12px 48px rgba(20, 28, 45, 0.25);
+}
+
+/* Dark. The head script in index.html sets data-theme on <html> before the
+   first paint: the choice the theme switch stored, else the device's own
+   scheme (and scripts.js follows the device while no choice is stored). Text
+   colours meet WCAG AA (4.5:1) on --bg, --surface and --surface-sunken. */
+:root[data-theme="dark"] {
+    color-scheme: dark;          /* form controls and scrollbars follow */
+
+    --bg: #111419;
+    --surface: #1a1e25;
+    --surface-sunken: #15181e;
+    --border: #2a303a;
+    --border-strong: #3a424f;
+
+    --ink: #e3e7ee;
+    --muted: #949eaf;
+
+    --accent: #7b96f5;
+    --accent-ink: #a3b5fa;
+    --accent-tint: #202a45;
+    --accent-line: #33416b;
+    --on-fill: #111419;
+
+    --danger: #f0767b;
+    --danger-ink: #ffa3a6;
+    --danger-tint: #3b2023;
+    --danger-line: #5e3034;
+    --warn-ink: #e5c46e;
+    --warn-tint: #332a12;
+    --warn-line: #5a4a1f;
+
+    --drag-over: #262c36;
+    --backdrop: rgba(0, 0, 0, 0.6);
+
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.3);
+    --shadow-modal: 0 12px 48px rgba(0, 0, 0, 0.6);
 }
 
 * { box-sizing: border-box; }
@@ -126,7 +163,7 @@ body {
     animation: livepulse 0.9s ease-out;
 }
 
-/* The pulse is --live (37, 192, 101) fading out. */
+/* The pulse is --live (37, 192, 101) fading out; --live is the same in both schemes. */
 @keyframes livepulse {
     0%   { box-shadow: 0 0 0 0 rgba(37, 192, 101, 0.5); }
     100% { box-shadow: 0 0 0 8px rgba(37, 192, 101, 0); }
@@ -430,6 +467,11 @@ textarea#message::placeholder { color: var(--muted); }
     margin: 0 auto;
     border-radius: var(--radius-sm);
 }
+/* A transparent image shows on white, as on the light card, so a dark line
+   drawing stays readable on the dark page. */
+:root[data-theme="dark"] .message img { background: #fff; }
+/* The browser's grey inset rule has a bright lower edge on a dark page. */
+:root[data-theme="dark"] .message hr { border-style: solid; color: var(--border-strong); }
 
 /* The file-download link is appended directly to the content container;
    Markdown links live inside .markdown-body and are styled separately. */
@@ -595,6 +637,17 @@ textarea#message::placeholder { color: var(--muted); }
 .board-go:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
 .topbar .btn-danger { margin-left: 0.25rem; }
 
+/* Light/dark switch: one icon (a half-filled circle) for both schemes. */
+.theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.6em;              /* with the 1.2em icon, as tall as .btn (1em + 2 x 0.7em) */
+    color: var(--muted);
+}
+.theme-toggle:hover { color: var(--ink); }
+.theme-toggle svg { width: 1.2em; height: 1.2em; display: block; }
+
 /* The element a file is dragged over (scripts.js); it wins over the element's
    own background, as the inline style it replaces did. */
 .drag-over { background: var(--drag-over) !important; }
@@ -703,7 +756,7 @@ textarea#message::placeholder { color: var(--muted); }
     justify-content: center;
     margin: 1rem auto;
     padding: 0.75rem;
-    background: #fff;            /* always white: scanners want dark on light */
+    background: #fff;            /* white in both schemes: scanners want dark on light */
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     width: fit-content;
@@ -771,11 +824,21 @@ textarea#message::placeholder { color: var(--muted); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* --- Mobile ---------------------------------------------------------------- */
+/* The top bar on one row (title, board field, Delete all, theme switch, gaps
+   and the page padding) took 655px in Chromium, measured 2026-12-05; narrower,
+   the title wrapped. Below 680px (some room for wider system fonts) it takes
+   two rows: the title and Delete all, then the board field with the switch
+   beside it. The empty ::after is the line break between the rows. */
+@media (max-width: 680px) {
+    .topbar { flex-wrap: wrap; row-gap: 0.5rem; }
+    .topbar::after { content: ""; order: 2; flex-basis: 100%; }
+    .board-switch { order: 3; flex: 1; margin-left: 0; }
+    .theme-toggle { order: 4; }
+    .board-input { width: 100%; }
+}
+
 @media (max-width: 600px) {
     .container { padding: 1.25rem 0.9rem 3rem; }
     .uploads { grid-template-columns: 1fr; }
-    .topbar { flex-wrap: wrap; }
-    .board-switch { order: 3; width: 100%; margin-left: 0; }
-    .board-input { width: 100%; }
     .board-actions { margin-left: 0; width: 100%; }
 }

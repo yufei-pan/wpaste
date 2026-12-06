@@ -237,6 +237,16 @@ def test_delete_board(client):
     assert wpaste.boards.state(slug) is None
 
 
+# --- page ----------------------------------------------------------------------
+@pytest.mark.parametrize('path', ['/', '/b/any-board'])
+def test_page_sets_its_theme_before_the_stylesheet_and_has_the_switch(client, path):
+    '''The head script picks light or dark (stored choice, else the device) before the stylesheet loads, so the page
+    never paints in the wrong scheme first; the top bar carries the switch scripts.js drives.'''
+    page = client.get(path).get_data(as_text=True)
+    assert page.index('document.documentElement.dataset.theme') < page.index('css/style.css')
+    assert 'id="themeToggle"' in page
+
+
 # --- curl view -----------------------------------------------------------------
 def test_curl_gets_plain_text(client):
     client.post('/message', data={'message': 'hello terminal'})

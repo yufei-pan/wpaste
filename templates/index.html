@@ -13,6 +13,18 @@
         }
     </script>
 {% endif %}
+    <script>
+        // Light or dark before the first paint: the choice the theme switch
+        // stored, else the device's own scheme (scripts.js keeps it current).
+        (function () {
+            var theme = null;
+            try { theme = localStorage.getItem('wpaste-theme'); } catch (e) {}
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+        })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Copy Paste Board</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
@@ -37,6 +49,10 @@
       </form>
 
       <button type="button" id="deleteAllBtn" onclick="deleteAllMessages()" class="btn btn-danger">Delete all</button>
+      <button type="button" id="themeToggle" class="btn theme-toggle" aria-label="Dark theme" aria-pressed="false"
+              title="Switch between light and dark">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 0 0 12.5z" fill="currentColor"/></svg>
+      </button>
     </header>
 
     {% if board %}

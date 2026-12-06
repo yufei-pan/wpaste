@@ -33,6 +33,45 @@ function esc(s) {
 }
 
 // ===========================================================================
+// Light or dark. The head script in index.html sets <html data-theme> before
+// the first paint: the choice stored here, else the device's own scheme.
+// With no stored choice the page follows the device as it changes.
+// ===========================================================================
+const THEME_KEY = 'wpaste-theme';
+const deviceDark = matchMedia('(prefers-color-scheme: dark)');
+
+function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }
+
+function storedTheme() {
+	try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; }
+}
+
+function showTheme(theme) {
+	document.documentElement.dataset.theme = theme;
+	const btn = document.getElementById('themeToggle');
+	btn.setAttribute('aria-pressed', String(theme === 'dark'));
+	btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
+}
+
+// A click flips what is showing. Landing on the device's own scheme forgets
+// the stored choice, so the page follows the device again.
+function toggleTheme() {
+	const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+	showTheme(theme);
+	try {
+		if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);
+		else localStorage.setItem(THEME_KEY, theme);
+	} catch (e) { /* no storage: the choice lasts while the page is open */ }
+}
+
+deviceDark.addEventListener('change', function() {
+	const stored = storedTheme();
+	if (stored !== 'light' && stored !== 'dark') showTheme(deviceTheme());
+});
+document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+showTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+
+// ===========================================================================
 // Live updates (poll the board's own update clock).
 // ===========================================================================
 const POLL_INTERVAL = 5000;
