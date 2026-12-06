@@ -478,8 +478,9 @@ textarea#message::placeholder { color: var(--muted); }
     border-radius: var(--radius-sm);
 }
 /* A transparent image shows on white, as on the light card, so a dark line
-   drawing stays readable on the dark page. */
-:root[data-theme="dark"] .message img { background: #fff; }
+   drawing stays readable on the dark page. A broken image shows its alt text
+   on that white, so it takes the light palette's --ink. */
+:root[data-theme="dark"] .message img { background: #fff; color: #1d232e; }
 /* The browser's grey inset rule has a bright lower edge on a dark page. */
 :root[data-theme="dark"] .message hr { border-style: solid; color: var(--border-strong); }
 /* A post that sets its own colours was made for a light page: dark text with
