@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    {# Light or dark before the first paint, and kept current (wpaste's static/js/theme.js): a blocking script, before
+       the stylesheets. No inline script or style anywhere here: the reader's policy (EPUB_CSP) refuses both. #}
+    <script src="/static/js/theme.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ name }}</title>
+    <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="{{ css }}">
+    <script type="module" src="{{ script }}"></script>
+</head>
+{# reader.js reads the book's URL and the key of its place from data-book and data-key. #}
+<body class="reader" data-book="{{ book }}" data-key="{{ key }}">
+    <header class="reader-bar">
+        <a class="btn reader-back" href="{{ board }}" title="Back to the board">Board</a>
+        <span class="reader-name" title="{{ name }}">{{ name }}</span>
+        <span class="reader-place" id="place"></span>
+        <button type="button" class="btn reader-turn" id="prev" aria-label="Previous page" title="Previous page" disabled>&lsaquo;</button>
+        <button type="button" class="btn reader-turn" id="next" aria-label="Next page" title="Next page" disabled>&rsaquo;</button>
+        <a class="btn reader-download" href="{{ book }}" download="{{ name }}">Download</a>
+    </header>
+    <p class="reader-error" id="error" hidden>This book can't be shown here. Download it to read it in another app.</p>
+    <main class="reader-book" id="book"></main>
+</body>
+</html>

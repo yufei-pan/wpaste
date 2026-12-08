@@ -161,8 +161,21 @@ plain text, so no upload can run as a script on wpaste's pages.
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
-a restart. Two ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens it
-in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer.
+a restart. Three ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
+it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
+book in a reader page of its own.
+
+The EPUB reader gives Open to a file post that is an EPUB by its first bytes, whatever its name: a zip whose first
+entry is `mimetype`, stored and holding `application/epub+zip`, as the EPUB standard requires (a book made otherwise
+has only Download). It pages by a tap on the left or right third of the page, a swipe, the arrow keys, Page Up and
+Page Down, and Space (Shift+Space back); its bar has the book's name, a link back to the board, previous and next, how
+far in you are, and Download. It keeps your place in that browser only, in its local storage under
+`wpaste-epub:<board>:<post id>` (the board's name, empty for the public board); nothing goes to the server, and with
+storage blocked (a private window, say) a book opens at its start. It follows the board's theme as it changes. The
+book is drawn by foliate-js (vendored, see `docs/deps.md`). A book's own scripts never run: the page's policy
+(`EPUB_CSP` in `plugins/epub/plugin.py`, each part's reason beside it) allows scripts from wpaste's own files only (and
+no upload is ever sent as JavaScript), the book's pictures, fonts and styles only from the book itself and wpaste,
+no form posts, and nothing from another site.
 
 ### Installing, removing, turning off
 
@@ -363,7 +376,7 @@ def preview(post, ctx):
 - Live updates across every open browser
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
-- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)
