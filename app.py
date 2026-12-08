@@ -657,9 +657,10 @@ def _drop_load(prefix, plugins):
     namespace hold each other, so only the cycle collector can free a module, and left to its own thresholds it ran no
     full collection in ten reloads of a plugin holding 8 MiB, with an open tab's 12 polls and one list between each:
     the process grew by 8 MiB a reload. With this collect it stayed flat over 30 such reloads, at 2.7 ms a reload
-    (median, Python 3.13, 2026-12-07), on a small heap: 2.6 to 2.9 ms in three runs of 60 reloads of the shipped
-    plugins in a freshly started app (34,218 objects tracked by the collector, 38 MiB resident; 2026-12-08). A full
-    collection's time grows with the objects the process holds.
+    (median, Python 3.13, 2026-12-07), on a small heap: medians of 2.4 to 2.5 ms in three runs of 60 reloads of the
+    shipped plugins, each with 12 polls and one list, in a freshly started app (Python 3.13.18 in a Debian 13
+    container: about 35,500 objects tracked by the collector, 40 MiB resident; 2026-12-08). A full collection's time
+    grows with the objects the process holds.
     The names are copied by list(), one C call, before they are read: an import on another thread may add a module
     while they are, and a scan of the dict itself then raises RuntimeError, which ended this finalizer before it popped
     anything, so that load stayed for good.'''

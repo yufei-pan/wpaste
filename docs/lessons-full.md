@@ -237,15 +237,16 @@
 - Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
   safe while the server runs, and each reply names the file it read or wrote (a refusal of a name with no plugin folder
   names that folder); what the command cannot see (whether a plugin loaded) it leaves to the server's own log, since a
-  trial import of its own would be a second answer that can disagree, and what both can see they decide by one shared
-  function, so the listing and the log say the same.
+  trial import of its own (another process, maybe another user and Python) would be a second answer that can
+  disagree, and what both can see they decide by one shared function, so the listing and the log say the same.
 
 ## 2026-12-07 Plugins are code dropped in a folder and reloaded live
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
   live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin folders (the
   name of every plugin folder, a bad one too; the stat of every file in each validly named one, but those in its own
   top-level `static/` and `templates/`, in `__pycache__`, any whose name, or a folder's, starts with a dot, and any
-  named `#...#`, Emacs' autosave; and the stat of `plugins.disabled`) with the registry's; when it changed, one thread
+  named `#...#`, Emacs' autosave, and none under a link to a folder, which the walk doesn't follow; and the stat of
+  `plugins.disabled`) with the registry's; when it changed, one thread
   (the request that found the change) loads every enabled plugin into a new registry and swaps it in. The server logs
   one line per reload, naming what loaded and what was skipped and why. After a swap every loaded board's clock moves,
   so open pages fetch the list again. `/messages` and `/last-update` gained no field from this part alone.
@@ -282,8 +283,9 @@
   bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
   request may hold it across any number of swaps); each request takes that object once, no other request waits for an
   import, a failed load is not retried until its files change, the change signal covers every file the load may read
-  (but those read fresh on each use, and an editor's swap and autosave files) and every folder name its log may name,
-  and the poll clock moves, after the swap, because the answers it guards changed.
+  (but those read fresh on each use, an editor's swap and autosave files, and any under a dot-name; and it follows no
+  link to a folder, so what the load reads lives in real folders) and every folder name its log may name, and the poll
+  clock moves, after the swap, because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
 - Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`, the
@@ -413,10 +415,11 @@
 - Original design was wrong because: it read an optional security field by its presence, not its meaning, ignored a
   field that has no effect in the answer's kind, took an answer whose template only the page would look for, and read
   what the viewer returned with methods the viewer's own class could replace, inside preview's calls.
-- Lesson: an optional safety field that is empty counts as absent, so the safe default applies; a field that means
-  nothing in the kind of answer it comes with makes the answer malformed, not ignored, since its writer thought it
-  did something; whatever an answer names is checked when the answer is read, not when it is used; and a malformed
-  answer is logged once, or its writer never learns why nothing happens.
+- Lesson (superseded the same day by "A viewer answers Open itself": the reader is gone): an optional safety field
+  that is empty counts as absent, so the safe default applies; a field that means nothing in the kind of answer it
+  comes with makes the answer malformed, not ignored, since its writer thought it did something; whatever an answer
+  names is checked when the answer is read, not when it is used; and a malformed answer is logged once, or its writer
+  never learns why nothing happens.
 
 ## 2026-12-07 REQUIRES is read from the source and checked after the import
 - Changed: `read_requires` (the server's and `admin plugins`' one reader of a plugin's `REQUIRES`, from the source,
@@ -440,7 +443,8 @@
 ## 2026-12-07 A type guessed from a file's name must be ASCII
 - Changed: when a post's bytes match no type `filetype` knows, `send_post_file` takes the type `mimetypes` guesses from
   the name only when it is ASCII; otherwise it sends `application/octet-stream`. A post named like `data:文/x,a` now
-  downloads; it was a 500.
+  downloads; it was a 500. Since 2026-12-08 the door also checks every plugin answer's status and headers against
+  gunicorn's rules ("A plugin answer is checked against what the server can send", below).
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
   header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to U+00FF
@@ -448,8 +452,6 @@
   the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.
-  Since 2026-12-08 the door also checks every plugin answer's status and headers against gunicorn's rules ("A plugin
-  answer is checked against what the server can send", below).
 - Lesson: anything outside text can steer (a guess from a name) is checked before it is sent against what the header
   it goes into may hold (here ASCII, a real media type's alphabet, inside gunicorn's), with a plain fallback; a
   library's guess is outside text too.
@@ -462,14 +464,15 @@
   (`_wpaste_plugin_<load>_...`) from `sys.modules` and runs `gc.collect()`. Before, a replaced load stayed in
   `sys.modules` until the process ended. Measured on Python 3.13 (2026-12-07), each reload followed by an open tab's 12
   polls and one list: a plugin holding 8 MiB at module level grew the process by 8 MiB a reload before, and now stays
-  flat over 30 reloads; the finalizer costs 2.7 ms a reload (median of 39), on a small heap (2.6 to 2.9 ms in three runs
-  of 60 reloads in a freshly started app, 34,218 objects tracked by the collector and 38 MiB resident, 2026-12-08; a
-  full collection takes longer as the process holds more). The two shipped plugins together kept 13.7 KiB a reload over
-  200 reloads, and 13.6 KiB over 800, before (tracemalloc, after a `gc.collect()`), 0.1 to 0.3 KiB now. `_drop_load`
-  reads the names in `sys.modules` through a copy (`list()`, one C call) since the re-review of fix round 3: an import
-  on another thread may add a module while they are read, a read of the dict itself then raised `RuntimeError`, and the
-  load stayed for good (reproduced 49 times in 300 at a 1 us thread switch interval). The README tells a plugin's writer
-  never to keep `ctx` past the call: a kept `ctx` holds its whole load.
+  flat over 30 reloads; the finalizer costs 2.7 ms a reload (median of 39), on a small heap (medians of 2.4 to 2.5 ms in
+  three runs of 60 reloads of the shipped plugins, each with 12 polls and one list, in a freshly started app under
+  Python 3.13.18 in a Debian 13 container, about 35,500 objects tracked by the collector and 40 MiB resident,
+  2026-12-08; a full collection takes longer as the process holds more). The two shipped plugins together kept 13.7 KiB
+  a reload over 200 reloads, and 13.6 KiB over 800, before (tracemalloc, after a `gc.collect()`), 0.1 to 0.3 KiB now.
+  `_drop_load` reads the names in `sys.modules` through a copy (`list()`, one C call) since the re-review of fix round
+  3: an import on another thread may add a module while they are read, a read of the dict itself then raised
+  `RuntimeError`, and the load stayed for good (reproduced 49 times in 300 at a 1 us thread switch interval). The README
+  tells a plugin's writer never to keep `ctx` past the call: a kept `ctx` holds its whole load.
 - Why we had to change: the re-review of fix round 2 found the cost of "until the process ends" sized from the shipped
   plugins only: a plugin holding real data at import (a word list, a table, a model) kept a full copy per reload until
   a restart, and one writing into its own folder reloads on every poll, so memory grew without bound (8, 16, 24, 32,
@@ -491,15 +494,15 @@
 
 ## 2026-12-07 One function makes every plugin answer
 - Changed: `Ctx.answer(hook)` makes a plugin's answer to a request, all of it inside the guard; the door's page and
-  action routes end with it, and preview answers Open with a viewer's `preview` through it (`ctx.answer` is part of
-  the plugin contract). It runs the hook and makes a response of what it returns (`make_response`); an action that
-  returns `None` answers 204 (it was a 500); a body the hook generates is read and joined before it leaves, as the
-  body and its `Content-Length` (`set_data(get_data())`), unless it is marked `direct_passthrough` (a file from
-  `send_post` or any `send_file`), which still streams; an HTTP error the hook raises, or its body raises while it is
-  read, is its answer; an answer under a JavaScript type goes out as `text/plain` (a plugin's `static/` files, served
-  by the core outside the guard, keep theirs); then `finish_plugin_answer` adds `nosniff` and the default CSP. Anything
-  else it raises, an item in its body that is neither text nor bytes, or a page's `None`, is a 500, logged once per
-  plugin and hook per load.
+  action routes end with it, and preview answers Open with a viewer's `preview` through it (`ctx.answer` is part of the
+  plugin contract). It runs the hook and makes a response of what it returns (`make_response`); an action that returns
+  `None` answers 204 (it was a 500); a body the hook generates is read and joined before it leaves, as the body and its
+  `Content-Length` (`set_data(get_data())`), unless it is marked `direct_passthrough` (a file from `send_post` or any
+  `send_file`), which still streams; an HTTP error that the hook raises, or that a body it generates raises while the
+  door reads it, is its answer; an answer under a JavaScript type goes out as `text/plain` (a plugin's `static/` files,
+  served by the core outside the guard, keep theirs); then `finish_plugin_answer` adds `nosniff` and the default CSP.
+  Anything else it raises, an item in its body that is neither text nor bytes, or a page's `None`, is a 500, each kind
+  of failure logged once per load.
 - Why we had to change: the re-review of fix round 2 found that a page answering a generator whose body raised before
   its first chunk let the error out of the request (a traceback in the log on every request), and after one chunk sent
   a cut-off 200, since the body ran after the guard, as the server wrote it out; that an action which stored a reply

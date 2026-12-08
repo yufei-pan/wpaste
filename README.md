@@ -190,16 +190,18 @@ without an import, in the words of the server's log: a bad name, no `plugin.py`,
 `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or on a cycle; for a plugin that is
 off, what turning it on would give (`if turned on: requires preview: off`). An error a plugin raises when it is
 imported shows only in the server's log. Whether a plugin loaded is in that log, one line per reload, the first at the
-first board poll, list or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A folder
-dropped in or renamed reloads too, so a bad name shows there at once:
+first board poll, list or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A plugin
+folder dropped in or renamed reloads too, so a bad name shows there at once (not a folder whose name starts with `.`
+or `_`, which is no plugin folder: one copied in as `.<name>` reloads when it is renamed to `<name>`):
 
 ```
 plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
 ```
 
 A plugin left out because a library it imports is missing is not tried again when the library is installed, only at
-the next reload, which any change in a plugin folder or in `plugins.disabled` starts: touch its `plugin.py`, or turn
-it off and on again.
+the next reload, which a change in `plugins.disabled` starts, or one in a plugin folder (to any file but those the
+server reads fresh or leaves alone: its top-level `static/` and `templates/`, `__pycache__`, names starting with a dot,
+and `#...#` files; see "Writing one"): touch its `plugin.py`, or turn it off and on again.
 
 A plugin of your own lives in the deploy checkout, untracked. Name it distinctively: a later release that ships a
 plugin of the same name stops the fast-forward pull.
@@ -229,7 +231,9 @@ guard stops one that means harm.
 
 ### Writing one
 
-`plugins/<name>/plugin.py` may define any of these (a plugin with none of them just loads):
+`plugins/<name>/plugin.py` may define any of these (a plugin with none of them just loads). The examples name Flask's
+objects as `flask.<name>` (`import flask` at the top of `plugin.py`), or import them by name (`from flask import
+abort`):
 
 - `REQUIRES = ['preview']`: plugins that must load first. One literal list (or tuple) of names, set at the top level
   of `plugin.py` and read from the source without running it, so the server knows what to load first. The plugin may
@@ -243,7 +247,9 @@ guard stops one that means harm.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
-  with read permission, so a page only reads.
+  with read permission, so a page must only read: the server checks read permission only, and refuses `ctx.post_text`
+  in a page, but can't stop code of yours from writing (a plugin is trusted code). Anything that writes is an
+  action.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
   `value`, read as `flask.request.form.get('value')` (a button without a value sends none). It needs post permission:
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
