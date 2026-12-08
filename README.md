@@ -170,7 +170,9 @@ A plugin is a folder `plugins/<name>/` beside `app.py`, holding `plugin.py`. Its
 `-` and `_`, starting with a letter or digit, and is its address (`/p/<name>/...`). Folders starting with `.` or `_`
 are skipped, so install a plugin whole: copy it to `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by
 deleting its folder (or renaming it back to `.<name>`). Nothing needs a restart: the server notices at its next
-request, and an open board shows the change within one poll (5 s).
+request, and an open board shows the change within one poll (5 s). Only plugin folders reload live: a pull or any
+other change to wpaste itself (`app.py`, its pages and scripts) needs a restart of the server, since a running server
+keeps its own code and its cached page and would serve them beside newer files.
 
 ```bash
 python app.py admin plugins                  # every plugin folder, on or off, and what is wrong (see below)
@@ -178,16 +180,22 @@ python app.py admin plugins disable <name>   # turn one off (it is listed in plu
 python app.py admin plugins enable <name>    # and on again (also clears a listed name whose folder is gone)
 ```
 
-Unlike the other admin commands, these are safe while the server runs: they only edit `plugins.disabled` in wpaste's
-folder, which the server watches (`python` is the server's own, as under Admin above). The listing reads each plugin
-without running it, so it shows a bad name, a missing `plugin.py`, a `REQUIRES` it can't read or a requirement that
-is missing or off; an error a plugin raises when it is imported shows only in the server's log. Whether a plugin
-loaded is in that log, one line per reload, the first with the first request after the server starts (under systemd,
-`journalctl -u wpaste`):
+Unlike the other admin commands, these are safe while the server runs: they only edit `plugins.disabled`, which the
+server watches (`python` is the server's own, as under Admin above). They act on the `plugins.disabled` beside the
+`app.py` they run as, so run the `app.py` in the server's working folder (its `WorkingDirectory` under systemd); every
+reply names the file it read or wrote. The listing reads each plugin without running it, and says why the server will
+leave one out wherever that shows without an import, in the words of the server's log: a bad name, no `plugin.py`, a
+`plugin.py` that doesn't parse or a `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or
+on a cycle. An error a plugin raises when it is imported shows only in the server's log. Whether a plugin loaded is in
+that log, one line per reload, the first with the first request after the server starts (under systemd, `journalctl
+-u wpaste`):
 
 ```
 plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
 ```
+
+A plugin left out because a library it imports is missing is not tried again when the library is installed, only when
+its files change: touch its `plugin.py`, or turn it off and on again.
 
 A plugin of your own lives in the deploy checkout, untracked. Name it distinctively: a later release that ships a
 plugin of the same name stops the fast-forward pull.
@@ -195,21 +203,23 @@ plugin of the same name stops the fast-forward pull.
 ### Security model
 
 A plugin is trusted code with the server's own rights, not a sandbox: install only code you would put into wpaste
-itself. The core checks the board's permission before any plugin code runs (read for a page, post for an action),
-looks the post up on that board only before any page or action runs, and hides action buttons from a visitor who may
-not post. Every answer a plugin gives gets `X-Content-Type-Options: nosniff`, and, unless it sets a policy of its own
-or is a PDF, a strict default CSP (scripts only from wpaste's own files, no `<object>` or `<embed>`, no form posts, no
-framing by other sites); a PDF goes out with none, as `/file/<id>` sends it, because browsers refuse to show a PDF
-under a restrictive policy. Uploads are never sent as JavaScript, so `script-src 'self'` never lets a post run as
-wpaste.
+itself. The core checks the board's permission before any plugin page or action runs (read for a page, post for an
+action), looks the post up on that board only, and hides action buttons from a visitor who may not post. Every answer a
+plugin gives gets `X-Content-Type-Options: nosniff`, and, unless it sets a policy of its own or is a PDF, a strict
+default CSP (scripts only from wpaste's own files, no `<object>` or `<embed>`, no form posts, no framing by other
+sites); a PDF goes out with none, as `/file/<id>` sends it: a PDF can't script wpaste, and browsers have refused to show
+one under such a policy (Chrome, in a 2018 report; Chromium 159 shows it, Safari is unchecked). Uploads are never sent
+as JavaScript, so `script-src 'self'` never lets a post run as wpaste.
 
 ### Writing one
 
 `plugins/<name>/plugin.py` may define any of these (a plugin with none of them just loads):
 
-- `REQUIRES = ['preview']`: plugins that must load first. A literal list of names, set once at the top level and
-  read from the source without running it; any other binding of the name (`REQUIRES += [...]`, one inside an `if`)
-  leaves the plugin out with that error. When a requirement is missing, off or failed, this plugin is left out.
+- `REQUIRES = ['preview']`: plugins that must load first. One literal list (or tuple) of names, set at the top level
+  of `plugin.py` and read from the source without running it, so the server knows what to load first. The plugin may
+  not change it as it runs (`+=`, `.append`, an assignment inside an `if`, a star import, `globals()`): the server
+  compares the module's `REQUIRES` after the import and leaves the plugin out (`REQUIRES changed at import`) when it
+  differs. When a requirement is missing, off, failed or left out, this plugin is left out.
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
   post's fields, its text, or a few bytes of a file, never by reading a big file. A malformed button is dropped; an
@@ -222,30 +232,41 @@ wpaste.
   anything that writes is an action.
 - `preview(post, ctx)`, for a viewer (`REQUIRES = ['preview']`): `None` when the post isn't yours,
   `{'serve': '<media type>'}` (`type/subtype`, parameters allowed) to have the post's bytes sent inline as that type
-  under wpaste's own headers, or `{'template': '<name>'}` (with an optional `'csp': '<policy>'` and any keys of your
-  own) to have your template drawn inside preview's frame page (the file's name and size, Download, a link back to the
-  board), with `post` and your keys, under your policy, or the strict default when you give none (an empty one is
-  none). Any other answer, a `'csp'` beside `'serve'` too, is taken as "not mine". Viewers are asked in name order, and
-  the first that accepts a post opens it.
+  under wpaste's own headers, or `{'template': '<name>'}` (a template your `templates/` has, with an optional `'csp':
+  '<policy>'` and any keys of your own) to have your template drawn inside preview's frame page (the file's name and
+  size, Download, a link back to the board), with your keys and `post` (always the post: a key of yours named `post`
+  is replaced), under your policy, or the strict default when you give none (its whitespace is folded to single
+  spaces, so one written over several lines works and an empty one is none). Your policy must allow wpaste's own
+  scripts and styles (`'self'`): the frame page loads `theme.js` and two stylesheets, and without them it loses the
+  board's theme and look. Any other answer (not a plain dict, a template you don't have, a `'csp'` beside `'serve'`)
+  is taken as "not mine" and printed once per reload in the server's log. Viewers are asked in name order, and the
+  first that accepts a post opens it.
 
 `post` is the post, read-only: `id`, `board` (the board's slug, `None` on the public board), `type` (`text`, `image`,
 `video` or `file`), `filename`, `timestamp`, `size`, `url` (its file's URL), `text()` (a text post's content, else
 `None`) and `open()` (its bytes, read-only).
 
 `ctx` is your plugin for this post: `name` and `requires` (your plugin's name and `REQUIRES`), `render(template,
-**vars)` (your `templates/`, always escaped whatever the file's name), `static_url(path)` (your `static/`, served at
+**vars)` (your `templates/`, always escaped whatever the file's name; a variable may have any name),
+`has_template(template)` (whether `render` finds it), `static_url(path)` (your `static/`, served at
 `/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (every loaded plugin's ctx for
-this post, in name order), `defines(hook)` (whether that plugin has a function of that name) and `call(hook)` (runs
-it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per reload), `send_post(mime=None)`
-(wpaste's own sending of the post's bytes, inline, as `mime` when given, else as `/file/<id>` sends it; never as
-JavaScript), and, in an action only, `post_text(text)` (posts a text to the post's board, and returns the new post's
-id, or `None` for a blank text).
+this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` held a function of that name once
+imported) and `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
+reload), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as `mime` when given, else as
+`/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts a text to the post's
+board, and returns the new post's id, or `None` for a blank text).
 
-`flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; any other exception is a
-500, logged once per reload, and the server goes on. Import your own helper files relatively (`from . import
-helper`), never with a plain `import helper`, which looks on Python's own path, not in your folder: it fails, or finds
-another module of that name. No state survives a reload: each one imports your plugin afresh, run by the request that
-found the change, so keep the import itself cheap. The server reloads when a `.py` file under your folder changes,
+`flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
+(`sys.exit()` too) is a 500, logged once per reload, and the server goes on. Your hooks are the functions `plugin.py`
+holds once it is imported, read then and never asked for again: one you add later, or a module-level `__getattr__`,
+is not seen. Import your own helper files relatively (`from . import helper`), at the top of `plugin.py`, never inside
+a function: a helper imported later is read from disk when it is first imported, so it can be newer than the
+`plugin.py` that asks for it. Never use a plain `import helper`, which looks on Python's own path, not in your folder:
+it fails, or finds another module of that name. A helper folder is a package, with an `__init__.py`. Each reload
+imports your plugin afresh, run by the request that found the change, so keep the import itself cheap; your module's
+own variables start over, but what the import did to objects outside it (a handler added to a shared logger, say) is
+done again on top. The server reloads when any file in your folder changes, but those in your top-level `static/`
+and `templates/` (read fresh on every use), in `__pycache__`, and any whose name, or a folder's, starts with a dot;
 so a plugin never writes into its own folder (one that did would reload on every request), and helper folders are
 real folders, not links (the server doesn't follow links when it looks for changes). Your functions run on the
 server's request threads and must not block: a hook that hangs holds a thread, and once every thread is held (4 by

@@ -185,8 +185,9 @@ def test_a_javascript_post_is_served_as_plain_text(client, name):
 @pytest.mark.parametrize('name', ['data:\u6587/x,a', 'data:\u00e9/x,a'])
 def test_a_type_guessed_from_a_name_that_is_not_ascii_is_sent_as_octet_stream(client, name):
     '''Python's mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it holds;
-    gunicorn refuses a header that isn't ASCII, so every download of such a post was a 500. (The test client sends any
-    header, so the type itself is what is checked.)'''
+    gunicorn refuses a header holding a character past U+00FF, so every download of such a post was a 500 (U+00E9 it
+    would send; a real type is ASCII, so the rule is ASCII). The test client sends any header, so the type itself is
+    what is checked.'''
     assert wpaste.mimetypes.guess_type(name)[0] == name[5:-2]       # what the guess gives, so the case is real
     upload(client, 'file', b'plain bytes', name)
     r = client.get(messages(client)[0]['content'])

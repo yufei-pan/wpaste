@@ -178,7 +178,7 @@ def _persist_secret(path, sk):
         with os.fdopen(fd, 'w') as f:
             f.write(sk)
             f.flush()
-            os.fsync(f.fileno())    # on disk before the rename: a crash then leaves the old file or the new, never an empty one
+            os.fsync(f.fileno())    # on disk before the rename: a crash leaves the old key or the new, never none
         os.replace(tmp, path)
     except OSError:
         try:
@@ -371,7 +371,7 @@ def plan_plugins(plugins_dir, names, disabled):
     folder that will not be imported, why, as the server's log line and the listing both say it; `requires` holds each
     other one's REQUIRES (read_requires), and `order` names those, each after its requirements. A requirement's fate
     shows in its requirer's as one word: missing (no such plugin folder), off, a cycle (both on one), failed (its
-    plugin.py can't be read) or left out (for a reason of its own); the server adds failed for one whose import fails.'''
+    plugin.py can't be read) or left out (for a reason of its own); the server adds failed for a failed import.'''
     fates, words, requires = {}, {}, {}
     for name in names:
         folder = os.path.join(plugins_dir, name)
@@ -1241,7 +1241,8 @@ def send_post_file(state, row, mime=None):
         else:
             kind = filetype.guess(file_path)
             # By name: mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it
-            # holds, and gunicorn refuses a header that isn't ASCII (a 500 on every download of that post).
+            # holds, and gunicorn refuses a header holding a character past U+00FF (a 500 on every download of that
+            # post). A real type is ASCII, so anything else goes out as octet-stream.
             guessed = mimetypes.guess_type(download_name)[0]
             mime = kind.mime if kind else (guessed if guessed and guessed.isascii() else 'application/octet-stream')
     essence = mime.split(';', 1)[0].strip().lower()
@@ -1251,8 +1252,9 @@ def send_post_file(state, row, mime=None):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     # An uploaded HTML/SVG page opened directly runs in a sandbox with no
     # script and its own origin, so it can never act as wpaste (read or change
-    # boards with the viewer's session). PDF is exempt: browsers refuse to show
-    # a sandboxed PDF, and it can't script this origin anyway.
+    # boards with the viewer's session). PDF is exempt: browsers have refused
+    # to show a sandboxed PDF (Chromium 159 shows one, checked 2026-12-07;
+    # Safari unchecked), and a PDF can't script this origin anyway.
     if essence != 'application/pdf':
         response.headers['Content-Security-Policy'] = 'sandbox'
     return response
@@ -1471,9 +1473,10 @@ def finish_plugin_answer(response):
     '''nosniff on every answer a plugin gives, and the strict default CSP on each one that sets no CSP of its own (an
     empty one counts as none), whatever its type: HTML, XHTML and SVG are not the only types that run script (an XML
     answer can hold XHTML), and on a style sheet, an image or a script that a page loads the policy does nothing. The
-    one exception is a PDF,
-    compared by its type's lowercased essence: browsers refuse to show a PDF under a restrictive policy, and a PDF
-    can't script this origin (send_post_file sends one with no CSP, as /file does).'''
+    one exception is a PDF, compared by its type's lowercased essence: a PDF can't script this origin, and browsers
+    have refused to show one under a restrictive policy (a 2018 report had Chrome blank one whose policy forbids
+    objects; Chromium 159 showed one under this default, checked 2026-12-07; Safari unchecked).
+    send_post_file sends one with no CSP, as /file does.'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
     essence = (response.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
     if essence != 'application/pdf' and not (response.headers.get('Content-Security-Policy') or '').strip():

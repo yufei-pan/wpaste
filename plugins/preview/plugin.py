@@ -88,8 +88,8 @@ def page(post, ctx):
     if other is None:
         abort(404)
     if 'serve' in answer:
-        # Inline, as from /file/<id>: a PDF goes out with no CSP (browsers refuse to show a sandboxed PDF), anything
-        # else with the core's sandbox.
+        # Inline, as from /file/<id>: a PDF goes out with no CSP (browsers have refused to show a sandboxed PDF),
+        # anything else with the core's sandbox.
         return ctx.send_post(answer['serve'])
     extra = {key: value for key, value in answer.items() if key not in ('template', 'csp')}
     body = markupsafe.Markup(other.render(answer['template'], **{**extra, 'post': post}))

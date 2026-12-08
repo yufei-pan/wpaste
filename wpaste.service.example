@@ -20,7 +20,7 @@ WorkingDirectory=/opt/wpaste
 ExecStart=/opt/wpaste/venv/bin/python3 -m gunicorn app:app --workers 1 -t 0 --threads 8 -b 127.0.0.1:18000
 Restart=always
 # No ExecReload: on HUP gunicorn starts a new worker before the old one stops, two writers of the same indexes. Use
-# restart; plugins reload by themselves.
+# restart, after every pull of wpaste too: only the folders under plugins/ reload by themselves.
 KillMode=mixed
 TimeoutStopSec=5
 PrivateTmp=true

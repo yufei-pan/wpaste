@@ -259,7 +259,9 @@
   once, so a helper imported inside a function failed in a request still running (review round 0); keeping them one
   swap longer only moved the failure to a request that outlived two reloads (final review). Nothing of a replaced load
   is taken apart now; its modules stay until the process ends, about 12 KB per load of the two shipped plugins
-  (tracemalloc over 200 reloads, Python 3.13), so even a thousand plugin edits between restarts keep about 12 MB. The
+  (tracemalloc over 200 reloads, Python 3.13), so even a thousand plugin edits between restarts keep about 12 MB. A
+  helper imported inside a function is read from disk when that import first runs, so a request on an old load can
+  get a newer helper than its `plugin.py`; the README asks for helpers imported at the top of `plugin.py`. The
   signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
   (final review); it watches every file now but those read fresh on use and dot-files (an editor's swap file, written
   every few seconds of typing, would otherwise reload the plugins and move every open board's clock).
@@ -270,32 +272,32 @@
   every file the load reads, and the poll clock moves, after the swap, because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
-- Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`,
-  the button's value in the form field `value`) and `/p/<name>/static/<path>` (a loaded plugin's `static/` folder, no
-  board, no permission). Before a page or action route takes the plugins (so before a reload's imports too) the core
-  resolves the board (read for GET, post for POST, so a locked board answers 401 as everywhere); before any page or
-  action runs it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an
-  unknown, off or failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its
-  answer; anything else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500, logged once per
-  plugin and hook per load, and the server goes on. The static route has no board and no permission: plugin code
-  there is static files only. Every
-  answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF (see
-  "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's `send_from_directory`. A paste is now stored by one function,
-  `store_paste`, which `/message` and a plugin action's `ctx.post_text` share; `/message` answers as before.
+- Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`, the
+  button's value in the form field `value`) and `/p/<name>/static/<path>` (a loaded plugin's `static/` folder, no board,
+  no permission). Before a page or action route takes the plugins (so before a reload's imports too) the core resolves
+  the board (read for GET, post for POST, so a locked board answers 401 as everywhere); before any page or action runs
+  it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or
+  failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; anything
+  else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500, logged once per plugin and hook
+  per load, and the server goes on. The static route has no board and no permission: plugin code there is static files
+  only. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF
+  (see "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's
+  `send_from_directory`. A paste is now stored by one function, `store_paste`, which `/message` and a plugin action's
+  `ctx.post_text` share; `/message` answers as before.
 - Why we had to change: plugins put buttons on posts that open a page for the post or act on it (2026-12-07), and the
   user's words set the bar: a plugin must never reach a post its visitor may not read, or act on a board they may not
   post to; a broken plugin must never break the board; and a post's own script must never run as wpaste.
-- Original design was wrong because: there was no plugin interface. The decisions: Flask 3.1 refuses `add_url_rule`
-  once the app has answered, so the core owns fixed routes and dispatches; the one permission door (`resolve`) stays
-  the only one, and the post is looked up in the board it returned, never across boards; a GET passes with read
-  permission, so a `page` only reads and anything that writes is an `action`; static files are served by Werkzeug's
-  `safe_join`, never a path joined by hand, because three `..` from a plugin's `static/` reach the folder `app.py` is
-  in, which under the example unit is also the working folder, where `.wpaste_secret` and, at its default path,
-  `boards.nsv` (every board's TOTP secret) live.
-- Lesson: a plugin never owns a route or a permission check: the core's fixed routes for a post resolve the board
-  before they take the plugins (a refused request runs no plugin code), find the post on that board and check it is live before any plugin page or action runs, answer a
-  plugin's own HTTP error as given and anything else as a 500, and add `nosniff`, and a strict default CSP unless the
-  answer sets its own or is a PDF, to what comes back.
+- Original design was wrong because: there was no plugin interface. The decisions: Flask 3.1 refuses `add_url_rule` once
+  the app has answered, so the core owns fixed routes and dispatches; the one permission door (`resolve`) stays the only
+  one, and the post is looked up in the board it returned, never across boards; a GET passes with read permission, so a
+  `page` only reads and anything that writes is an `action`; static files are served by Werkzeug's `safe_join`, never a
+  path joined by hand, because three `..` from a plugin's `static/` reach the folder `app.py` is in, which under the
+  example unit is also the working folder, where `.wpaste_secret` and, at its default path, `boards.nsv` (every board's
+  TOTP secret) live.
+- Lesson: a plugin never owns a route or a permission check: the core's fixed routes for a post resolve the board before
+  they take the plugins (a refused request runs no plugin code), find the post on that board and check it is live before
+  any plugin page or action runs, answer a plugin's own HTTP error as given and anything else as a 500, and add
+  `nosniff`, and a strict default CSP unless the answer sets its own or is a PDF, to what comes back.
 
 ## 2026-12-07 A plugin is read once, at load, and every call into it passes one guard
 - Changed: a load reads each plugin's functions once, from the module's own namespace (`vars(module)`, the callables),
@@ -364,8 +366,10 @@
   plugin builds such an answer.
 - Original design was wrong because: it listed the types believed to run script and protected only those. That list
   is a guess at what every browser does with every type, and the first review already found two misses. The type that
-  must go without the policy is known and single (a PDF, which browsers refuse to show under a restrictive policy),
-  and on a style sheet, an image or a script that a page loads, the policy does nothing.
+  must go without the policy is known and single (a PDF: it can't script the origin, and browsers have refused to
+  show one under a restrictive policy; a 2018 report had Chrome blank one whose policy forbids objects, while
+  Chromium 159 showed one under this default when checked on 2026-12-07, and Safari was not checked), and on a style
+  sheet, an image or a script that a page loads, the policy does nothing.
 - Lesson: a default safety header goes on every answer, with the few named exceptions that must go without it, never
   only on a list of the types believed dangerous; and a type is compared by its lowercased essence.
 
@@ -419,7 +423,8 @@
   downloads; it was a 500.
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
-  header that isn't ASCII, so every download of such a post failed. It was there before the plugin work.
+  header holding a character past U+00FF (or a control), so every download of such a post failed. It was there before
+  the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.
 - Lesson: anything outside text can steer (a guess from a name) is checked against the alphabet of the header it goes
