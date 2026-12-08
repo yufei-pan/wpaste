@@ -326,15 +326,36 @@ def test_delete_board(client):
 
 
 # --- page ----------------------------------------------------------------------
+THEME_SCRIPT = '<script src="/static/js/theme.js"></script>'
+
+
+def assert_theme_script_comes_first(page):
+    '''The head loads the theme rule (static/js/theme.js) as a blocking script, before any stylesheet, and holds no
+    inline script of its own for it (a page under a strict CSP refuses inline script).'''
+    head = page[:page.index('</head>')]
+    assert head.count(THEME_SCRIPT) == 1
+    assert head.index(THEME_SCRIPT) < head.index('rel="stylesheet"')
+    assert 'dataset.theme' not in head
+
+
 @pytest.mark.parametrize('path', ['/', '/b/any-board'])
 def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_switch(client, path):
     '''A markup check only: the head script that sets data-theme comes before the stylesheet link, and the top bar
     carries the theme switch. How the page paints and follows a change is checked by hand in a browser; no automated
     test runs it.'''
     page = client.get(path).get_data(as_text=True)
-    assert page.index('document.documentElement.dataset.theme') < page.index('css/style.css')
+    assert_theme_script_comes_first(page)
     topbar = page[page.index('class="topbar"'):]
     assert 'id="themeToggle"' in topbar[:topbar.index('</header>')]
+
+
+def test_the_theme_script_holds_the_one_theme_rule(client):
+    r = client.get('/static/js/theme.js')
+    assert r.status_code == 200
+    script = r.get_data(as_text=True)
+    for part in ("localStorage.getItem('wpaste-theme')", "theme !== 'light' && theme !== 'dark'",
+                 "matchMedia('(prefers-color-scheme: dark)')", 'document.documentElement.dataset.theme = theme'):
+        assert part in script
 
 
 def page_body(client, path, **kw):

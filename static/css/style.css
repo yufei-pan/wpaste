@@ -45,7 +45,7 @@
 }
 
 /* Dark. data-theme on <html> is the choice the theme switch stored, else the
-   device's own scheme: set by the head script in index.html before the first
+   device's own scheme: set by the head script static/js/theme.js before the first
    paint, and kept current by scripts.js (applyTheme). Text colours meet WCAG
    AA (4.5:1) on --bg, --surface and --surface-sunken. */
 :root[data-theme="dark"] {

@@ -62,7 +62,7 @@ function esc(s) {
 
 // ===========================================================================
 // Light or dark: the choice stored here, else the device's own scheme. The
-// head script in index.html applies that rule before the first paint;
+// head script static/js/theme.js applies that rule before the first paint;
 // applyTheme() applies it again at load, when the device changes, when
 // another tab stores or clears a choice (the storage event), and when the page
 // comes back from the back/forward cache (pageshow): such a page runs no script
