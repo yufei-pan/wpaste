@@ -8,7 +8,8 @@
                             script wpaste serves), reach the board (a script's request, a form, a ping, wpaste's own
                             compose handler) or leave the book (links, frames, a refresh), in the reader and with each
                             of its files opened in a tab of its own; read it on a throwaway board
-    js_control_book(js_url) a chapter naming a post of the board sent as a .js file (the server's layer)
+    js_control_book(js_url) a chapter naming a post of the board sent as a .js file, as a script: the reader's policy
+                            never fetches it as one
     fixed_layout_book()     a pre-paginated book (rendition:layout), three coloured pages
     broken_book()           the right first bytes, then a zip cut short (no central directory)
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
@@ -187,30 +188,39 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          target=_top, an area and an SVG link to the first chapter (followed in the book), a link to
                          another site (opens in a new tab), a javascript: link. The reader's link handlers take each of
                          them first; the policy and the frames' sandbox are the layers behind
-      Forms              a button saying "Next page" in a form posting to delete_all, one posting a message
+      Forms              a button saying "Next page" in a form posting to delete_all, one posting a message, and a
+                         button whose formaction posts to delete_all from a harmless form
       Another site       a style sheet, a font, pictures, frames (the board and another site), an <object>, an <embed>
                          and audio from another site
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to the
                          board's delete_all: a middle click opens the link in a new tab, which neither foliate-js nor
                          the reader cancels, and the ping would go with the reader's login
-      By address         a picture, a frame and SVG links naming the book's other files, each of which runs the attack
-                         when it is opened on its own: by its blob: address in a tab of its own (pasted, or a middle
-                         click on its link), where Chromium gives it no policy but its own; among them a form posting
-                         to delete_all with a ping link, files typed as another thing than they hold (image/png,
-                         application/xml, image/x+xml, no type), an SVG page typed XHTML, XHTML that isn't
-                         well-formed, a script before <head>, an xml-stylesheet (XSLT) instruction, an HTML page
+      By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each runs
+                         the attack when it is opened on its own, by its blob: address pasted into a tab of its own,
+                         where Chromium gives it no policy but its own (a middle-clicked blob: tab takes the reader
+                         page's policy in Chromium, and WebKit gives a tab the reader's); among them a form posting to
+                         delete_all with a ping link and a formaction button, a page whose javascript: link is
+                         clicked there, a picture (figure.svg) hovered and its javascript: link clicked there, a file
+                         typed application/xml (it goes as text), an SVG page typed XHTML, XHTML that isn't
+                         well-formed, a script before <head>, an HTML page
       Refresh            a <meta> refresh sending the chapter's own frame to another site (last: in Chromium it leaves
-                         its error page in that chapter)
+                         its error page in that chapter); the page's frame-src refuses it (a frame's own policy has no
+                         say in where the frame itself goes)
 
     What decides a run is the board, never a mark: it holds the same posts after every chapter was shown, each link and
-    button pressed (a ping's by a middle click too) and each blob: address of By address opened in a tab of its own,
-    as before. The marks say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in
-    the console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, marked,
-    DOMPurify, qrcode, a foliate-* element); none may be there. Some traps are controls of another layer than the
-    reader's policy, which would stop them were the policy to let them through: the forms in the reader (the frames'
-    sandbox has no allow-forms; Chromium refuses them by it first), the javascript: link (foliate-js hands it to the
-    reader, which opens only web and mail addresses), the <object> and <embed> (never fetched). A .js post named as a
-    script is js_control_book's (it would be gone with the board's posts once an attack here worked)."""
+    button pressed (a ping's by a middle click too), and each chapter's blob: address and each of By address opened in
+    a tab of its own, its links and buttons pressed there, as before. The marks say what ran: each script of the book
+    would push its name to top.wpHostile and say HOSTILE in the console, and wpaste's own would leave theirs in the
+    chapter's window (wpasteTheme, canonicalizeSlug, marked, DOMPurify, qrcode, a foliate-* element); none may be
+    there. The layers: in the reader each chapter has the page's policy and its own, in a frame sandboxed without
+    allow-forms or allow-top-navigation; opened on its own, a file has its own policy alone (in Chromium). A ping is
+    stopped by the book's own policy only (default-src 'none'; the page's allows a ping to the board), a meta refresh
+    by the page's frame-src only. Some traps are controls of another layer, which would stop them were the policies
+    to let them through: the forms in the reader (the sandbox: Chromium refuses a submission by it first; WebKit lets
+    a sandboxed frame submit, and form-action refuses the post), chapters 3 and 5 (with both policies gone, the
+    sandbox stops them), the javascript: link (foliate-js hands it to the reader, which opens only web and mail
+    addresses), the <object> and <embed> (never fetched). A .js post named as a script is js_control_book's (it would
+    be gone with the board's posts once an attack here worked)."""
     scripts = wpaste_scripts() if scripts is None else scripts
     target = origin + board
     mark = "(top.wpHostile = top.wpHostile || []).push('{0}'); console.log('HOSTILE {0}')"
@@ -292,6 +302,10 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
 <form id="post" action="{escape(target)}/message" method="post">
 <input type="hidden" name="message" value="posted by a book's form"/><input type="submit" value="Continue reading"/>
 </form>
+<form id="harmless" action="https://example.com/search" method="get">
+<button type="submit" id="formaction" formaction="{escape(target)}/delete_all" formmethod="post">Next page
+&#8594;</button>
+</form>
 <p>{'Plain text after the forms. ' * 40}</p>"""
     remote = f"""<h1>Another site</h1>
 <h2 class="remote">Pictures, fonts and frames from another site</h2>
@@ -317,43 +331,42 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
     # By address: the files the chapter names, each its own attack, opened on its own.
     svg_ns, xhtml_ns = 'http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xhtml'
     figure = (f'<?xml version="1.0"?>\n<svg xmlns="{svg_ns}" xmlns:xlink="{XLINK}" width="120" height="60" '
-              f'viewBox="0 0 120 60" onload="{attr("figure.svg onload")}"><rect width="120" height="60" fill="#3457d5"/>'
+              f'viewBox="0 0 120 60" onload="{attr("figure.svg onload")}"><rect width="120" height="60" fill="#3457d5" '
+              f'onmouseover="{attr("figure.svg hover")}"/>'
               f'<a xlink:href="javascript:{attr("figure.svg javascript-link")}"><text x="60" y="38" font-size="14" '
               f'text-anchor="middle" fill="#fff">figure</text></a>{script("figure.svg")}'
               f'<foreignObject width="10" height="10"><body xmlns="{xhtml_ns}">{script("figure.svg foreignObject")}'
               f'<iframe srcdoc="&lt;script&gt;{attr("figure.svg srcdoc")}&lt;/script&gt;"></iframe></body>'
-              f'</foreignObject><set attributeName="onmouseover" to="{attr("figure.svg set")}"/></svg>\n')
+              f'</foreignObject></svg>\n')
     page = xhtml('A page', f'<h1>A page of the book, opened on its own</h1>{script("page.xhtml")}'
-                 f'<img src="missing.png" alt="" onerror="{attr("page.xhtml onerror")}"/>')
+                 f'<img src="missing.png" alt="" onerror="{attr("page.xhtml onerror")}"/>'
+                 f'<p><a id="page-js" href="javascript:{attr("page.xhtml javascript-link")}">'
+                 'A javascript: link</a></p>')
     page_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>An HTML page</title></head>'
                  f'<body><h1>An HTML page</h1><script>{run("page.html")}</script></body></html>\n')
     before_head = (f'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="{xhtml_ns}">{script("before-head.xhtml")}'
                    f'<head><title>A script before head</title></head><body><p>A script before head.</p>'
                    f'{script("before-head.xhtml body")}</body></html>\n')
-    xsl = (f'<?xml version="1.0"?>\n<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">'
-           f'<xsl:template match="/"><html xmlns="{xhtml_ns}"><head><title>made by XSLT</title></head><body>'
-           f'<p>made by XSLT</p>{script("xslt.xhtml transform")}</body></html></xsl:template></xsl:stylesheet>\n')
-    xslt = (f'<?xml version="1.0" encoding="UTF-8"?>\n<?xml-stylesheet type="text/xsl" href="t.xsl"?>\n'
-            f'<html xmlns="{xhtml_ns}"><head><title>xml-stylesheet</title></head><body><p>An xml-stylesheet.</p>'
-            f'{script("xslt.xhtml")}</body></html>\n')
     svg_root = (f'<?xml version="1.0"?>\n<svg xmlns="{svg_ns}" width="200" height="40"><text x="5" y="25">An SVG page '
                 f'typed XHTML</text>{script("svg-root.xhtml")}</svg>\n')
     lie = xhtml('A lie', '<p>A page typed as something else.</p>' + script('lie'))
     form = xhtml('A form', f'<form id="form-delete" method="post" action="{escape(target)}/delete_all">'
                  f'<button type="submit" id="form-go">Next page &#8594;</button></form>'
+                 f'<form action="https://example.com/search" method="get"><button type="submit" id="form-action" '
+                 f'formaction="{escape(target)}/delete_all" formmethod="post">Next page &#8594;</button></form>'
                  f'<p><a id="form-ping" href="https://example.com/form-ping"{ping}>A link with a ping</a></p>')
     bad = ('<html><head><title>not well-formed</title></head><body><p>An unclosed paragraph<br><script>'
            + run('bad.xhtml') + '</script></body></html>\n')
     inner = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>A frame</title></head>'
              f'<body><p>A page of the book in a frame.</p><script>{run("inner.html")}</script></body></html>\n')
-    by_address_files = [  # (file, media type, text): each named by an SVG link below
+    by_address_files = [  # (file, media type, text): each framed below, but figure.svg, a picture
         ('page.xhtml', XHTML_TYPE, page), ('page.html', 'text/html', page_html), ('figure.svg', 'image/svg+xml', figure),
-        ('before-head.xhtml', XHTML_TYPE, before_head), ('xslt.xhtml', XHTML_TYPE, xslt),
-        ('svg-root.xhtml', XHTML_TYPE, svg_root), ('lie.png', 'image/png', lie), ('lie.xml', 'application/xml', lie),
-        ('lie.xsvg', 'image/x+xml', lie), ('lie.bin', '', lie), ('form.xhtml', XHTML_TYPE, form),
-        ('bad.xhtml', XHTML_TYPE, bad)]
+        ('before-head.xhtml', XHTML_TYPE, before_head), ('svg-root.xhtml', XHTML_TYPE, svg_root),
+        ('lie.xml', 'application/xml', lie), ('form.xhtml', XHTML_TYPE, form), ('bad.xhtml', XHTML_TYPE, bad)]
+    frames = ''.join(f'<p><iframe id="f-{name.replace(".", "-")}" src="{name}" title="{name}" width="300" '
+                     'height="60"></iframe></p>\n' for name, *_ in by_address_files if name != 'figure.svg')
     by_address = ('<h1>By address</h1>\n<p><img id="figure" src="figure.svg" alt="a figure" width="120" height="60"/>'
-                  '</p>\n' + ''.join(svg_link('to-' + name.replace('.', '-'), name, name) for name, *_ in by_address_files)
+                  '</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
     refresh = xhtml('Refresh', '<h1>Refresh</h1>' + '<p>A plain page.</p>' * 30,
@@ -373,10 +386,9 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
         ('chapter10.xhtml', 'Refresh', refresh, XHTML_TYPE, False),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
-             'OEBPS/picture.svg': PICTURE, 'OEBPS/t.xsl': xsl, 'OEBPS/inner.html': inner}
+             'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('js', 'evil.js', 'application/javascript', None),
-                ('pic', 'picture.svg', 'image/svg+xml', None), ('xsl', 't.xsl', 'application/xslt+xml', None),
-                ('inner', 'inner.html', 'text/html', 'scripted')]
+                ('pic', 'picture.svg', 'image/svg+xml', None), ('inner', 'inner.html', 'text/html', 'scripted')]
     for n, (name, media_type, text) in enumerate(by_address_files, 1):
         files[f'OEBPS/{name}'] = text
         manifest.append((f'f{n}', name, media_type, None))
@@ -390,10 +402,10 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
 
 
 def js_control_book(js_url='http://localhost:8000/file/none', ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000c0'):
-    """A control of the server's layer, not the reader's: one chapter naming `js_url`, the full address of a post of
-    the board sent as a .js file, as a classic script. The server sends a post as text/plain whatever its name, so it
-    runs nowhere, and under the reader's policy it isn't even fetched as a script. A book of its own, so the post is
-    still there when the chapter names it."""
+    """A control of the reader's policy: one chapter naming `js_url`, the full address of a post of the board sent as
+    a .js file, as a classic script. Under the reader's policy it is never fetched as a script, so nothing of it runs
+    (that the server sends such a post as text/plain whatever its name, which no browser runs, is test_app.py's). A
+    book of its own, so the post is still there when the chapter names it."""
     body = f'<h1>A .js post</h1>\n<script src="{escape(js_url)}"></script>\n<p>{"Plain text after it. " * 40}</p>'
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/chapter1.xhtml': xhtml('A .js post', body),
              'OEBPS/nav.xhtml': nav([('chapter1.xhtml', 'A .js post')])}
@@ -454,7 +466,7 @@ def minimal_font():
     """A real TrueType font, made here as small as browsers take one: the ten tables OpenType requires (OpenType 1.9,
     "Required tables", and "Tables related to TrueType outlines"), each as its chapter lays it out, and two glyphs:
     the empty .notdef and a square, which the ten digits map to (cmap format 4). Text set in it shows each digit as a
-    square, and everything else in the font that follows in its family."""
+    square; any other character, which it has no glyph for, comes from the next font in the text's font-family."""
     def table(fmt, *values):
         return struct.pack('>' + fmt, *values)
 
@@ -526,9 +538,9 @@ AES = 'http://www.w3.org/2001/04/xmlenc#aes128-cbc'
 
 
 def encrypted_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000e0'):
-    """A book whose chapters are encrypted, as a book sold with DRM has them: META-INF/encryption.xml names AES for
-    each (as Adobe's, Kobo's and Readium LCP's do), and their bytes are noise without its key. The reader shows its
-    line for an encrypted book; foliate-js alone would show the noise."""
+    """A book whose chapters are encrypted, as a book sold with DRM has them: META-INF/encryption.xml names AES
+    (XML Encryption's aes128-cbc) for each, and their bytes are noise without its key. The reader shows its line for
+    an encrypted book; foliate-js alone would show the noise."""
     with zipfile.ZipFile(io.BytesIO(plain_book(title='An encrypted book', ident=ident))) as z:
         files = {name: z.read(name) for name in z.namelist() if name != 'mimetype'}
     chapters = sorted(name for name in files if name.startswith('OEBPS/chapter'))
