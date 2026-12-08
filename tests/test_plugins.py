@@ -739,6 +739,16 @@ def test_render_escapes_every_template_whatever_its_name(plugin_dir, client):
     assert client.get(f'/p/t/{mid}?t=missing.html').status_code == 500
 
 
+def test_render_takes_a_variable_of_any_name_and_has_template_tells_what_it_finds(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def page(post, ctx):
+            return {'text': ctx.render('t.html', self='s', template='t', vars='v'),
+                    'has': [ctx.has_template(name) for name in ('t.html', 'missing.html', 'bad.html', '../plugin.py')]}
+    ''', **{'templates/t.html': '{{ template }} {{ vars }}', 'templates/bad.html': '{% if %}'})
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').get_json() == {'text': 't v', 'has': [True, False, False, False]}
+
+
 def test_ctx_addresses(plugin_dir, client):
     plugin_dir.write('t', '''
         def page(post, ctx):

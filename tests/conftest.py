@@ -92,7 +92,9 @@ class PluginDir:
         self._mtime = time.time_ns()
 
     def touch(self, file):
-        self._mtime = max(self._mtime + 10_000_000, time.time_ns())   # 10 ms on: past any coarse clock tick
+        # utime sets the time exactly, so any step keeps two writes apart whatever the kernel's clock tick; 10 ms
+        # also keeps them apart on a filesystem that stores times to 10 ms (exFAT).
+        self._mtime = max(self._mtime + 10_000_000, time.time_ns())
         os.utime(file, ns=(self._mtime, self._mtime))
 
     def write(self, name, plugin_py='', **files):

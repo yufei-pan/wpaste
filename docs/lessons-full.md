@@ -370,18 +370,29 @@
   only on a list of the types believed dangerous; and a type is compared by its lowercased essence.
 
 ## 2026-12-07 A viewer's answer is read strictly
-- Changed: preview passes over a viewer's answer (as "not mine") when its `serve` is not a media type (`type/subtype`
-  of token characters, parameters allowed) or comes with a `csp`, and an empty `csp` on a template answer counts as
-  none, so the core's strict default applies. Before, any str was taken as `serve`, a `csp` beside it was ignored, and
-  `csp: ''` was sent as an empty policy header.
+- Changed: preview passes over a viewer's answer (as "not mine") when it is not a plain `dict`, when its `serve` is
+  not a media type (`type/subtype` of token characters, parameters allowed) or comes with a `csp`, or when its
+  `template` names a template the viewer doesn't have (the new `ctx.has_template(name)`); and it prints one line per
+  viewer per load saying what was wrong (`preview: viewer <name> answered ...; passed over`). A `csp` on a template
+  answer has its whitespace folded to single spaces, so one written over several lines goes out on one and one that
+  is empty or only whitespace counts as none: the core's strict default applies. `ctx.render(template, /, **vars)`
+  takes its template name positionally only and hands Jinja the variables as one dict, so a viewer's extra key may
+  have any name (`self`, `template`). Before, any `str` was taken as `serve`, a `csp` beside it was ignored, `csp: ''`
+  was sent as an empty policy header, a template that didn't exist was taken (and hid a later viewer that could show
+  the post), and none of it was logged.
 - Why we had to change: review round 0 of build 1 found that `csp: ''` sent `Content-Security-Policy:` with nothing in
   it, which skips the core's default (an empty policy allows everything), and that a `csp` beside `serve` silently
-  meant nothing. Latent: no shipped viewer draws a template yet; the EPUB reader will.
-- Original design was wrong because: it read an optional security field by its presence, not its meaning, and
-  ignored a field that has no effect in the answer's kind, so a viewer's writer could believe a policy was set.
+  meant nothing. The final review found a policy holding a line break (a 500 on Open: a header can't hold one), a key
+  named `self` (a 500 on Open: it met the `self` of `render`, then of Jinja's own `render`), a missing template taken
+  as an answer, and that a malformed answer left the operator no hint. Latent: no shipped viewer draws a template yet;
+  the EPUB reader will.
+- Original design was wrong because: it read an optional security field by its presence, not its meaning, ignored a
+  field that has no effect in the answer's kind, took an answer whose template only the page would look for, and read
+  what the viewer returned with methods the viewer's own class could replace, inside preview's calls.
 - Lesson: an optional safety field that is empty counts as absent, so the safe default applies; a field that means
   nothing in the kind of answer it comes with makes the answer malformed, not ignored, since its writer thought it
-  did something.
+  did something; whatever an answer names is checked when the answer is read, not when it is used; and a malformed
+  answer is logged once, or its writer never learns why nothing happens.
 
 ## 2026-12-07 REQUIRES is read from the source and checked after the import
 - Changed: `read_requires` (the server's and `admin plugins`' one reader of a plugin's `REQUIRES`, from the source,
