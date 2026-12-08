@@ -12,6 +12,8 @@ const { book, key } = document.body.dataset;
 const view = document.createElement('foliate-view');
 const placeText = document.getElementById('place');
 const turnButtons = [document.getElementById('prev'), document.getElementById('next')];
+const errorLine = document.getElementById('error');
+const encryptedLine = document.getElementById('encrypted');
 
 // --- The policy each file of the book carries. foliate-js makes every file of
 // the book it shows (a chapter, a picture, a style sheet, a font) a blob: URL
@@ -298,13 +300,27 @@ function onRelocate({ detail }) {
 }
 
 // A book that can't be read (a zip that isn't a book, a broken one, a chapter
-// foliate can't load): one line, and the bar's Download stays.
-function fail(error) {
+// foliate can't load): one line, below the bar, whose Download stays.
+function fail(error, line = errorLine) {
 	console.warn('wpaste epub: this book could not be shown', error);
 	document.getElementById('book').hidden = true;
-	document.getElementById('error').hidden = false;
+	line.hidden = false;
 	placeText.textContent = '';
 	for (const button of turnButtons) button.disabled = true;
+}
+
+// The two ways a book may hide a font, which foliate-js undoes: the IDPF's (EPUB
+// 3.3, Open Container Format, "Resource obfuscation") and Adobe's. Any other
+// method that META-INF/encryption.xml names is a book's content encrypted
+// (DRM), which foliate-js would show as the noise it is.
+const ENC = 'http://www.w3.org/2001/04/xmlenc#';
+const FONT_OBFUSCATIONS = ['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC'];
+
+async function encrypted(epub) {
+	const xml = await epub.loadText('META-INF/encryption.xml');
+	if (!xml) return false;
+	const methods = new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(ENC, 'EncryptionMethod');
+	return [...methods].some(method => !FONT_OBFUSCATIONS.includes(method.getAttribute('Algorithm')));
 }
 
 async function start() {
@@ -315,6 +331,10 @@ async function start() {
 		// without the hook would make files that carry none, so no book opens.
 		if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');
 		view.book.transformTarget.addEventListener('data', onBookFile);
+		if (await encrypted(view.book)) {
+			fail(new Error('its content is encrypted'), encryptedLine);
+			return;
+		}
 		view.addEventListener('load', onLoad);
 		view.addEventListener('relocate', onRelocate);
 		view.addEventListener('link', onLink);
