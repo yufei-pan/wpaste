@@ -2,6 +2,7 @@
 it answers with. The tests load copies of the shipped preview, pdf and epub plugins into a plugin folder of their own
 (plugin_dir). What the reader does in a browser (paging, the place, the theme, a hostile book) is checked by hand in
 Chromium and WebKit; no test here runs its script.'''
+import hashlib
 import io
 import os
 import re
@@ -211,6 +212,39 @@ def test_the_vendored_library_is_whole():
             assert target in shipped_files, (name, target)
         left_out |= set(re.findall(r"import\('\./([^']+)'\)", source)) - shipped_files
     assert left_out == {'comic-book.js', 'fb2.js', 'mobi.js', 'pdf.js', 'vendor/fflate.js', 'search.js', 'tts.js'}
+
+
+def test_the_frames_sandbox_is_pinned():
+    """foliate-js makes each chapter's frame with sandbox="allow-same-origin allow-scripts", in both renderers, and
+    nothing more. The reader rests on it (plugin.py, epub_csp): no CSP directive restricts top-level navigation, so a
+    book's link or form with target=_top is refused by the sandbox alone (no allow-top-navigation), as a form is (no
+    allow-forms). An update of foliate-js that changes either string, or adds another, fails here."""
+    root = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
+    found = {}
+    for folder, _, names in os.walk(root):
+        for name in names:
+            if name.endswith('.js'):
+                with open(os.path.join(folder, name), encoding='utf-8') as f:
+                    source = f.read()
+                if 'sandbox' in source:
+                    found[os.path.relpath(os.path.join(folder, name), root)] = (
+                        source.count('sandbox'), re.findall(r"setAttribute\('sandbox', '([^']*)'\)", source))
+    assert found == {'paginator.js': (1, ['allow-same-origin allow-scripts']),
+                     'fixed-layout.js': (1, ['allow-same-origin allow-scripts'])}
+
+
+def test_the_font_book_obfuscates_its_font():
+    """obfuscated_font_book's font is stored as the IDPF algorithm leaves it (EPUB 3.3, Open Container Format,
+    "Resource obfuscation"), so the book opens only where foliate-js can restore it, which takes a SHA-1 from Web
+    Crypto: the SHA-1 of the book's unique identifier, XORed over its first 1040 bytes, restores it."""
+    with zipfile.ZipFile(io.BytesIO(epub_books.obfuscated_font_book())) as z:
+        stored = z.read('OEBPS/font.otf')
+        opf = z.read('OEBPS/content.opf').decode()
+        assert 'http://www.idpf.org/2008/embedding' in z.read('META-INF/encryption.xml').decode()
+    ident = re.search(r'<dc:identifier id="uid">([^<]*)</dc:identifier>', opf).group(1)
+    key = hashlib.sha1(ident.encode()).digest()
+    restored = bytes(b ^ key[i % len(key)] for i, b in enumerate(stored[:1040])) + stored[1040:]
+    assert restored == bytes(range(256)) * 8 and stored[:1040] != restored[:1040] and stored[1040:] == restored[1040:]
 
 
 def directives(policy):
