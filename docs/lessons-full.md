@@ -270,7 +270,9 @@
   signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
   (final review); it watches every file now but those read fresh on use, dot-files and `#...#` files (an editor's swap
   or autosave file, written every few seconds of typing, would otherwise reload the plugins and move every open
-  board's clock; the `#...#` rule came with the re-review of fix round 2).
+  board's clock; the `#...#` rule came with the re-review of fix round 2). The top-level `static/` and `templates/`
+  are not walked at all, so a helper package must live outside them, or an edit to it is not seen (the README says
+  so since that re-review).
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
   bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
   request may hold it across any number of swaps); each request takes that object once, no other request waits for an
