@@ -109,6 +109,12 @@ applyTheme();
 // ===========================================================================
 const POLL_INTERVAL = 5000;
 const POLL_TIMEOUT = 4000;      // < POLL_INTERVAL so a hung server reads as offline
+// The list's idle deadline: 30 s with nothing from the server is a stall. The
+// server builds a list before it sends its headers, in a few ms for a list of
+// ~1 MB, and a slow link still brings its body chunk by chunk: that list
+// loaded whole in 39 s over a link throttled to 25 KB/s (both measured
+// 2026-12-08, the second in Chromium).
+const LIST_TIMEOUT = 30000;
 let lastKnownUpdate = 0;
 let lastContact = 0;            // Date.now() of the last response from the server
 let pollTimer = null;
@@ -119,16 +125,35 @@ function stopPolling() {
 	if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 }
 
-// fetch() with a deadline and no caching, so the indicator reflects a real
-// round trip to the server. The deadline covers the whole answer, its body
-// too: a body that stalls after its headers would otherwise hold the poll
-// (pollBusy) until the network gives up, and nothing would poll or redraw.
-// So the timer is never cleared: an abort once the body has been read
-// changes nothing. `init` adds fetch's own options (a POST's method and body).
-async function fetchFresh(url, ms, init) {
+// A GET of the board's clock or its list: no caching, so the indicator
+// reflects a real round trip to the server, and an idle deadline: it is
+// aborted once `ms` pass with nothing from the server, before the headers or
+// between two chunks of the body. The body is read here, whole, so one that
+// stalls after its headers is caught (it would otherwise hold the poll,
+// pollBusy, until the network gave up, and nothing would poll or redraw),
+// while a slow link of any speed still brings a long list. So every failure
+// to reach the server or to read its answer, a deadline's AbortError too,
+// rejects here (markFetchError), and the answer it gives holds its body in
+// memory: its json() fails only on a body that isn't JSON ("bad response").
+async function fetchFresh(url, ms) {
 	const ctrl = new AbortController();
-	setTimeout(() => ctrl.abort(), ms);
-	return fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });
+	let timer;
+	const idle = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };
+	idle();
+	try {
+		const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+		const reader = response.body.getReader();
+		const chunks = [];
+		for (;;) {
+			idle();
+			const { done, value } = await reader.read();
+			if (done) break;
+			chunks.push(value);
+		}
+		return new Response(new Blob(chunks), { status: response.status, headers: response.headers });
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 // Connection indicator. live = the last request reached the server;
@@ -413,7 +438,7 @@ function detectTextMode(content, message) {
 async function fetchMessages() {
     let response;
     try {
-        response = await fetchFresh(api('/messages'), 30000);
+        response = await fetchFresh(api('/messages'), LIST_TIMEOUT);
     } catch (e) {
         markFetchError(e);
         return false;
@@ -674,10 +699,20 @@ function drawPluginButtons(container, message) {
 // with a button that takes taps). The one exception is a board that answers
 // 401, cleared at once for its locked panel. When the hold ends the board
 // refreshes, whatever the answer was: every answer of an action moves the
-// board's clock, since it may have stored before it failed. 500 ms is Windows' default double-click time; Android's
-// double-tap timeout is 300 ms. An action not answered in ACTION_TIMEOUT, the
-// deadline the list's own fetch has, failed: a hung one ends its hold, and the
-// board redraws again (one that succeeds later still showed "Action failed").
+// board's clock, since it may have stored before it failed. But not once a 401
+// has stopped polling: the page then waits for a login, which reloads it, and
+// a refresh would draw a list and say "live" while nothing polls again.
+// 500 ms is Windows' default double-click time; Android's double-tap timeout
+// is 300 ms.
+//
+// ACTION_TIMEOUT bounds the wait for the answer's headers (its body is never
+// read). An action is plugin code the visitor waits on: one that stores a
+// paste answers in a few ms, and the README asks writers to answer well within
+// 30 s. A tap still unanswered by then is a hung action or a POST lost with the
+// device's connection, which fetch sets no deadline for: the button would stay
+// disabled and the board undrawn. So it counts as failed: its hold ends and
+// the board redraws again (one that succeeds later still showed "Action
+// failed").
 const ACTION_HOLD_MS = 500;
 const ACTION_TIMEOUT = 30000;
 const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends
@@ -692,7 +727,10 @@ function runPluginAction(el, button, id) {
 	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
-	const hold = fetchFresh(pluginUrl(button, id), ACTION_TIMEOUT, { method: 'POST', body: body })
+	const ctrl = new AbortController();
+	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
+	const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })
+		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
 			else if (!response.ok) showToast('Action failed');
@@ -703,7 +741,7 @@ function runPluginAction(el, button, id) {
 	hold.finally(() => {
 		actionHolds.delete(hold);
 		el.disabled = false;
-		checkForUpdates();
+		if (pollTimer) checkForUpdates();
 	});
 }
 

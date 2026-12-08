@@ -414,8 +414,11 @@ def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_swi
 
 
 def code_lines(script):
-    """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped."""
-    return [line.strip() for line in script.splitlines() if line.strip() and not line.strip().startswith('//')]
+    """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped, a
+    comment after a statement too (one after a space: no string in the page's scripts holds ' // '), so a pin holds
+    the statement, not what its comment says."""
+    lines = (re.sub(r'\s+//\s.*$', '', line).strip() for line in script.splitlines())
+    return [line for line in lines if line and not line.startswith('//')]
 
 
 def test_the_theme_script_holds_the_one_theme_rule(client):
@@ -443,8 +446,7 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
         assert scripts.count(statement) == 1, statement
     assert not [line for line in scripts if 'localStorage.getItem' in line]
     # The switch stores under the key wpasteTheme() reads, and the device's scheme is the one theme.js asks for.
-    assert [line for line in scripts if line.startswith('const THEME_KEY')] == [
-        "const THEME_KEY = 'wpaste-theme';          // the key wpasteTheme() reads"]
+    assert [line for line in scripts if line.startswith('const THEME_KEY')] == ["const THEME_KEY = 'wpaste-theme';"]
     assert "const deviceDark = matchMedia('(prefers-color-scheme: dark)');" in scripts
     assert "function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }" in scripts
     # Showing a theme sets it on the page and tells the switch, pressed in dark.
@@ -475,20 +477,21 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
 
 def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_half_a_second_has_passed(client):
     """A plugin's action button is disabled at the tap. Its hold ends once its POST has answered (or failed, or passed
-    ACTION_TIMEOUT, the deadline the list's own fetch has) and at least ACTION_HOLD_MS (500: Windows' default
-    double-click time) has passed since the tap, however the hold's promise settles; then the button takes taps again
-    and the board refreshes, whatever the answer was (every answer of an action moves the board's clock). While any
-    hold is open a poll fetches no list (the refresh at its end does), and a list already on its way at the tap waits
-    at the one place it is drawn, after its answer has come and before anything of it is drawn, so no redraw puts
-    another button under a second tap (a new reply card pushing the tapped card down, or the card's row drawn anew);
-    only a 401's locked panel is drawn at once. A check of whole statements: no test runs the page's scripts."""
+    ACTION_TIMEOUT waiting for the answer's headers, whose body is never read) and at least ACTION_HOLD_MS (500:
+    Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
+    takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
+    clock), unless a 401 has stopped polling (a login reloads the page). While any hold is open a poll fetches no list
+    (the refresh at its end does), and a list already on its way at the tap waits at the one place it is drawn, after
+    its answer has come and before anything of it is drawn, so no redraw puts another button under a second tap (a new
+    reply card pushing the tapped card down, or the card's row drawn anew); only a 401's locked panel is drawn at once.
+    A check of whole statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
     start = scripts.index('const ACTION_HOLD_MS = 500;')
-    assert scripts[start:start + 25] == [
+    assert scripts[start:start + 28] == [
         'const ACTION_HOLD_MS = 500;',
         'const ACTION_TIMEOUT = 30000;',
-        'const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends',
+        'const actionHolds = new Set();',
         'async function actionHoldsEnded() {',
         'while (actionHolds.size) await Promise.allSettled(actionHolds);',
         '}',
@@ -497,7 +500,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));',
         'const body = new FormData();',
         "if (button.value != null) body.append('value', button.value);",
-        "const hold = fetchFresh(pluginUrl(button, id), ACTION_TIMEOUT, { method: 'POST', body: body })",
+        'const ctrl = new AbortController();',
+        'const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);',
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
+        '.finally(() => clearTimeout(deadline))',
         '.then(response => {',
         'if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
         "else if (!response.ok) showToast('Action failed');",
@@ -508,7 +514,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'hold.finally(() => {',
         'actionHolds.delete(hold);',
         'el.disabled = false;',
-        'checkForUpdates();',
+        'if (pollTimer) checkForUpdates();',
         '});',
         '}',
     ]
@@ -516,17 +522,45 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert [line for line in scripts if 'actionHolds' in line] == [
         'if (actionHolds.size) return;', 'await actionHoldsEnded();', scripts[start + 2], scripts[start + 3],
         scripts[start + 4], 'actionHolds.add(hold);', 'actionHolds.delete(hold);']
-    # The deadline: fetchFresh passes a POST's own options to fetch, and aborts it at the deadline, its body too: the
-    # timer is never cleared, so a body that stalls after its headers can't hold the poll.
-    start = scripts.index('async function fetchFresh(url, ms, init) {')
-    assert scripts[start:start + 5] == [
-        'async function fetchFresh(url, ms, init) {',
+    # The board's clock and its list come through fetchFresh, these two calls its only ones: an idle deadline that
+    # starts again when the headers come and on each chunk of the body, which it reads whole, so a body that stalls is
+    # caught (it would hold the poll) and a long list over a slow link still loads (a deadline on the whole answer
+    # aborted it every time). What it raises, a deadline's AbortError too, is markFetchError's (offline, timed out);
+    # the answer it gives holds its body in memory, so "bad response" is left to a body that isn't JSON.
+    start = scripts.index('async function fetchFresh(url, ms) {')
+    assert scripts[start:start + 20] == [
+        'async function fetchFresh(url, ms) {',
         'const ctrl = new AbortController();',
-        'setTimeout(() => ctrl.abort(), ms);',
-        "return fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });",
+        'let timer;',
+        'const idle = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };',
+        'idle();',
+        'try {',
+        "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
+        'const reader = response.body.getReader();',
+        'const chunks = [];',
+        'for (;;) {',
+        'idle();',
+        'const { done, value } = await reader.read();',
+        'if (done) break;',
+        'chunks.push(value);',
+        '}',
+        'return new Response(new Blob(chunks), { status: response.status, headers: response.headers });',
+        '} finally {',
+        'clearTimeout(timer);',
+        '}',
         '}',
     ]
-    assert not [line for line in scripts if 'clearTimeout' in line]
+    assert [line for line in scripts if 'fetchFresh(' in line] == [
+        'async function fetchFresh(url, ms) {',
+        "response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
+        "response = await fetchFresh(api('/messages'), LIST_TIMEOUT);"]
+    for call, failed in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);", 'return;'),
+                         ("response = await fetchFresh(api('/messages'), LIST_TIMEOUT);", 'return false;')):
+        start = scripts.index(call)
+        assert scripts[start - 2:start + 5] == [
+            'let response;', 'try {', call, '} catch (e) {', 'markFetchError(e);', failed, '}'], call
+    assert "setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');" in scripts
+    assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
     # strip, the cards.
     start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages() {'))
