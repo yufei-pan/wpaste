@@ -204,25 +204,34 @@
 
 ## 2026-12-07 Plugins are turned off in a file the server watches
 - Changed: a new admin command, `python app.py admin plugins [list | enable NAME | disable NAME]`, and a new file,
-  `plugins.disabled`, in the server's working folder (one plugin name per line, gitignored, written by a new file and a
-  rename, mode 0644). `list` (the default) prints one line per folder under `plugins/` (but those starting with `.` or
-  `_`, which the server skips too), on or off, with what is wrong that it can see without importing anything: a folder name that isn't a plugin name, a folder with no `plugin.py`, a
-  `REQUIRES` that isn't a literal list of names or a `plugin.py` that doesn't parse, a requirement naming no plugin
-  folder or one that is off; then one line per name the file lists with no folder. `enable` and `disable` edit the
-  file. Unlike the other admin commands, it is safe while the server runs.
+  `plugins.disabled`, in the server's working folder (one plugin name per line, gitignored, written by a new file,
+  flushed to disk, and a rename, mode 0644). `list` (the default) prints one line per folder under `plugins/` (but
+  those starting with `.` or `_`, which the server skips too), on or off, with why the server will leave it out when
+  that shows without importing anything, in the very words of the server's log line: a folder name that isn't a
+  plugin name, no `plugin.py`, a `plugin.py` that doesn't parse or a top-level `REQUIRES` that isn't a literal list of
+  names, a requirement that is missing, off, failed, left out or on a cycle; then one line per name the file lists
+  with no folder, and a last line naming the plugin folder and the file it read. `enable` and `disable` edit the file
+  and name it in their reply. Unlike the other admin commands, it is safe while the server runs.
 - Why we had to change: plugins (2026-12-07) are swapped without a restart, so an admin needs a way to turn one off
   that a running server sees, and that cannot corrupt what the server holds. The other admin commands open the indexes
   and the board registry and close them at the end; a close can rewrite a file the running server also writes, which
-  is why they run with the service stopped.
+  is why they run with the service stopped. The final review of build 1 found the first listing calling a plugin on a
+  requirement cycle, or one whose requirement was itself left out, "on" with no note, while the server skipped it
+  (two answers to one question); the reply naming no file, so an operator who ran another copy of `app.py` (the
+  command acts on the folder of the `app.py` it runs) could not tell which file changed; and no flush to disk before
+  the rename, so a crash in the writeback window could leave an empty file, turning every plugin back on.
 - Original design was wrong because: there was no plugin interface before; the point is how the new command avoids
   the old commands' rule. It is dispatched before `app.py` opens any store, writes only `plugins.disabled`, and the
   server compares that file's stat on its polls and reloads when it changes. Whether a plugin loaded is not in the
   listing: the command would have to import the plugin to know, in another process, maybe as another user and with
   another Python, so its answer could differ from the server's. The server logs one line per reload instead, naming
-  what loaded and what was skipped and why.
+  what loaded and what was skipped and why. The first listing worked out what it could see by itself, apart from the
+  server's load, so the two disagreed wherever one rule was missing from the other; now one function
+  (`plan_plugins`) decides every reason that shows without an import, for both.
 - Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
-  safe while the server runs; what the command cannot see (whether a plugin loaded) it leaves to the server's own log,
-  since a trial import of its own would be a second answer that can disagree.
+  safe while the server runs, and names that file in every reply; what the command cannot see (whether a plugin
+  loaded) it leaves to the server's own log, since a trial import of its own would be a second answer that can
+  disagree, and what both can see they decide by one shared function, so the listing and the log say the same.
 
 ## 2026-12-07 Plugins are code dropped in a folder and reloaded live
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins

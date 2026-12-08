@@ -1,6 +1,8 @@
 '''`python app.py admin plugins`: lists the plugin folders and what is wrong with them that it can see without importing
 anything, and turns plugins on and off by editing plugins.disabled. Each test runs the command in a copy of the app
 folder, as the deploy would, with `-B` so the folder listings compare clean.'''
+import io
+import contextlib
 import os
 import shutil
 import stat
@@ -8,11 +10,16 @@ import subprocess
 import sys
 import textwrap
 
+import app as wpaste
 from conftest import ROOT
 
 NAME_NOTE = 'not a plugin name (a-z, 0-9, - and _, starting with a letter or digit)'
-REQUIRES_NOTE = 'REQUIRES is not a list of plugin names set at the top level'
-LAST_LINE = "Whether each plugin loaded is in the server's log: one line per reload."
+REQUIRES_NOTE = 'ValueError: REQUIRES is not a list of plugin names set at the top level'
+
+
+def last_line(appdir):
+    return (f"Plugin folders in {appdir / 'plugins'}, turned off in {appdir / 'plugins.disabled'}. Whether each "
+            f"plugin loaded is in the server's log: one line per reload.")
 
 
 def make_app(tmp_path, plugins, disabled=None):
@@ -36,7 +43,7 @@ def make_app(tmp_path, plugins, disabled=None):
 def admin_plugins(appdir, *args, cwd=None):
     return subprocess.run([sys.executable, '-B', str(appdir / 'app.py'), 'admin', 'plugins', *args],
                           cwd=cwd or appdir, capture_output=True, text=True,
-                          preexec_fn=lambda: os.umask(0o077))     # the unit's UMask: the file must still be 0644
+                          umask=0o077)       # the unit's UMask: the file must still be 0644
 
 
 def test_admin_plugins_lists_every_folder_on_or_off_with_what_is_wrong(tmp_path):
@@ -53,30 +60,63 @@ def test_admin_plugins_lists_every_folder_on_or_off_with_what_is_wrong(tmp_path)
         'needs-off': "REQUIRES = ('off-one',)\n",
         'computed': 'def make():\n    return []\nREQUIRES = make()\n',
         'added-to': "REQUIRES = []\nREQUIRES += ['preview']\n",
+        'cycle-a': "REQUIRES = ['cycle-b']\n",
+        'cycle-b': "REQUIRES = ['cycle-a']\n",
+        'on-cycle': "REQUIRES = ['cycle-a']\n",
+        'chain': "REQUIRES = ['needs-ghost']\n",
+        'needs-computed': "REQUIRES = ['computed']\n",
     }, disabled='off-one\ngone\n')
     r = admin_plugins(appdir)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
         f'Bad.Name\t-\t{NAME_NOTE}',
         'added-to\ton',            # changed as it runs: only the import shows it, in the server's log
+        'chain\ton\trequires needs-ghost: left out',
         f'computed\ton\t{REQUIRES_NOTE}',
+        'cycle-a\ton\trequires cycle-b: a cycle',
+        'cycle-b\ton\trequires cycle-a: a cycle',
         'empty\t-\tno plugin.py',
-        'needs-ghost\ton\trequires ghost, which is no plugin folder',
-        'needs-off\ton\trequires off-one, which is off',
+        'needs-computed\ton\trequires computed: failed',
+        'needs-ghost\ton\trequires ghost: missing',
+        'needs-off\ton\trequires off-one: off',
         'off-one\toff',
+        'on-cycle\ton\trequires cycle-a: left out',
         'pdf\ton',
         'preview\ton',
         'gone\t-\tlisted in plugins.disabled, but no such plugin folder',
-        LAST_LINE,
+        last_line(appdir),
     ]
     assert admin_plugins(appdir, 'list').stdout == r.stdout
+
+
+def test_admin_plugins_and_the_server_say_the_same_of_each_plugin(tmp_path, capsys):
+    """One answer to "will this plugin load, and if not why": the listing's note for each plugin is the reason the
+    server's log line gives, word for word, for every reason that shows without an import."""
+    appdir = make_app(tmp_path, {
+        'base': 'X = 1\n', 'viewer': "REQUIRES = ['base']\n", 'off-one': '', 'needs-off': "REQUIRES = ['off-one']\n",
+        'ghosted': "REQUIRES = ['ghost']\n", 'chain': "REQUIRES = ['ghosted']\n", 'empty': None,
+        'needs-empty': "REQUIRES = ['empty']\n", 'p': "REQUIRES = ['q']\n", 'q': "REQUIRES = ['p']\n",
+        'r': "REQUIRES = ['p']\n", 'unread': 'def (\n', 'needs-unread': "REQUIRES = ['unread']\n",
+        'computed': 'REQUIRES = list()\n',
+    }, disabled='off-one\n')
+    listed = {}
+    for line in admin_plugins(appdir).stdout.splitlines()[:-1]:
+        name, state, *note = line.split('\t')
+        listed[name] = (state, note[0] if note else None)
+    host = wpaste.PluginHost(str(appdir / 'plugins'), str(appdir / 'plugins.disabled'), on_swap=lambda: None)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        loaded = host.take().plugins
+    assert set(loaded) == {name for name, (state, note) in listed.items() if state == 'on' and note is None}
+    skipped = out.getvalue().strip().split('; skipped ', 1)[1]
+    for name, (state, note) in listed.items():
+        if note is not None or state == 'off':
+            assert f'{name} ({note or "off"})' in skipped, name
 
 
 def test_admin_plugins_reports_a_plugin_py_that_does_not_parse(tmp_path):
     appdir = make_app(tmp_path, {'broken': 'def (\n'})
     lines = admin_plugins(appdir).stdout.splitlines()
-    assert lines[0].startswith('broken\ton\tplugin.py does not parse: ')
-    assert 'line 1' in lines[0]
+    assert lines[0].startswith('broken\ton\tSyntaxError: ') and lines[0].endswith(' (plugin.py line 1)')
 
 
 def test_admin_plugins_opens_no_store_and_imports_no_plugin(tmp_path):
@@ -93,30 +133,29 @@ def test_admin_plugins_opens_no_store_and_imports_no_plugin(tmp_path):
 def test_admin_plugins_disable_and_enable_edit_the_file(tmp_path):
     appdir = make_app(tmp_path, {'preview': '', 'pdf': "REQUIRES = ['preview']\n"})
     before = set(os.listdir(appdir))
+    disabled = appdir / 'plugins.disabled'
     r = admin_plugins(appdir, 'disable', 'pdf')
     assert (r.returncode, r.stdout) == (
-        0, 'pdf is now off in plugins.disabled; a running server picks it up at its next request.\n')
-    disabled = appdir / 'plugins.disabled'
+        0, f'pdf is now off in {disabled}; a running server picks it up at its next request.\n')
     assert disabled.read_text() == 'pdf\n'
     assert stat.S_IMODE(disabled.stat().st_mode) == 0o644
     assert set(os.listdir(appdir)) == before | {'plugins.disabled'}
 
     r = admin_plugins(appdir, 'disable', 'pdf')
-    assert (r.returncode, r.stdout) == (0, 'pdf is already off\n')
+    assert (r.returncode, r.stdout) == (0, f'pdf is already off in {disabled}\n')
 
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     with open(disabled) as old:         # the server never reads half a file: a new file replaces the old by a rename
         r = admin_plugins(appdir, 'enable', 'pdf', cwd=elsewhere)
         assert old.read() == 'pdf\n'
-        assert os.stat(disabled).st_ino != os.fstat(old.fileno()).st_ino
     assert (r.returncode, r.stdout) == (
-        0, 'pdf is now on in plugins.disabled; a running server picks it up at its next request.\n')
+        0, f'pdf is now on in {disabled}; a running server picks it up at its next request.\n')
     assert disabled.read_text() == ''
     assert list(elsewhere.iterdir()) == []
     assert set(os.listdir(appdir)) == before | {'plugins.disabled'}
     r = admin_plugins(appdir, 'enable', 'pdf')
-    assert (r.returncode, r.stdout) == (0, 'pdf is already on\n')
+    assert (r.returncode, r.stdout) == (0, f'pdf is already on in {disabled}\n')
 
 
 def test_admin_plugins_refuses_a_name_that_is_no_plugin_folder_but_enable_clears_a_listed_one(tmp_path):
@@ -141,7 +180,7 @@ def test_admin_plugins_reads_a_hand_edited_file(tmp_path):
     assert admin_plugins(appdir).stdout.splitlines() == [
         'pdf\toff',
         'ghost\t-\tlisted in plugins.disabled, but no such plugin folder',
-        LAST_LINE,
+        last_line(appdir),
     ]
 
 
@@ -151,7 +190,35 @@ def test_admin_plugins_reports_an_unreadable_file(tmp_path):
     for args in ((), ('disable', 'pdf')):
         r = admin_plugins(appdir, *args)
         assert r.returncode == 1
-        assert 'plugins.disabled' in r.stderr and r.stdout == ''
+        assert r.stderr.startswith(f'{appdir / "plugins.disabled"} is unreadable: ') and r.stdout == ''
+
+
+def test_admin_plugins_acts_on_the_file_beside_the_app_py_it_runs_and_names_it(tmp_path):
+    """The command works on the plugins.disabled in the folder of the app.py it is run as (a link's folder, not the
+    real file's), and names that file, so an operator who ran the wrong copy sees which file changed."""
+    appdir = make_app(tmp_path, {'pdf': ''})
+    linked = tmp_path / 'linked'
+    linked.mkdir()
+    (linked / 'app.py').symlink_to(appdir / 'app.py')
+    (linked / 'boards.py').symlink_to(appdir / 'boards.py')
+    r = admin_plugins(linked, 'disable', 'pdf', cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith(f'pdf is now off in {linked / "plugins.disabled"};')
+    assert (linked / 'plugins.disabled').read_text() == 'pdf\n' and not (appdir / 'plugins.disabled').exists()
+
+
+def test_write_disabled_puts_the_new_list_on_disk_before_the_rename(tmp_path, monkeypatch):
+    """A crash right after the rename must find the new list, not an empty file (which would turn every plugin on);
+    the same for the cookie key's file."""
+    calls = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, 'fsync', lambda fd: calls.append('fsync') or real_fsync(fd))
+    monkeypatch.setattr(os, 'replace', lambda a, b: calls.append('replace') or real_replace(a, b))
+    wpaste.write_disabled(str(tmp_path / 'plugins.disabled'), {'pdf'})
+    assert calls == ['fsync', 'replace']
+    calls.clear()
+    wpaste._persist_secret(str(tmp_path / '.wpaste_secret'), 'key')
+    assert calls == ['fsync', 'replace']
 
 
 def test_admin_plugins_names_go_through_the_terminal_rule(tmp_path):

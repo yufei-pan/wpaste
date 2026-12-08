@@ -68,18 +68,23 @@ def test_an_error_in_a_helper_is_reported_at_the_helpers_line(plugin_dir, capsys
 
 
 def test_a_missing_off_or_failed_requirement_leaves_the_plugin_out_unimported(plugin_dir, tmp_path, capsys):
+    """A requirement's own fate shows in one word: missing, off, failed (its import, or its plugin.py can't be read),
+    or left out (for a reason of its own, down a chain)."""
     counts = {}
-    for name, req in (('on-ghost', 'ghost'), ('on-base', 'base'), ('on-bad', 'bad')):
+    for name, req in (('on-ghost', 'ghost'), ('on-base', 'base'), ('on-bad', 'bad'), ('on-unread', 'unread'),
+                      ('on-on-ghost', 'on-ghost'), ('on-on-bad', 'on-bad')):
         counts[name], count_line = counter(tmp_path, name)
         plugin_dir.write(name, f'REQUIRES = [{req!r}]\n' + count_line)
     plugin_dir.write('base', 'X = 1\n')
     plugin_dir.write('bad', 'raise RuntimeError("no")\n')
+    plugin_dir.write('unread', 'def (\n')
     plugin_dir.disable('base')
     assert list(wpaste.plugins.take().plugins) == []
-    assert [count(path) for path in counts.values()] == [0, 0, 0]
+    assert [count(path) for path in counts.values()] == [0] * 6
     [line] = reload_lines(capsys)
     for part in ('on-ghost (requires ghost: missing)', 'on-base (requires base: off)',
-                 'on-bad (requires bad: failed)', 'base (off)'):
+                 'on-bad (requires bad: failed)', 'on-unread (requires unread: failed)', 'base (off)',
+                 'on-on-ghost (requires on-ghost: left out)', 'on-on-bad (requires on-bad: left out)'):
         assert part in line
 
 
@@ -103,7 +108,7 @@ def test_requirements_load_first_and_a_cycle_fails(plugin_dir, tmp_path, capsys)
         assert f.read() == 'core\nviewer\n'
     [line] = reload_lines(capsys)
     for part in ('p (requires q: a cycle)', 'q (requires p: a cycle)', 's (requires s: a cycle)',
-                 'r (requires p: failed)'):
+                 'r (requires p: left out)'):
         assert part in line
 
 

@@ -177,6 +177,8 @@ def _persist_secret(path, sk):
     try:
         with os.fdopen(fd, 'w') as f:
             f.write(sk)
+            f.flush()
+            os.fsync(f.fileno())    # on disk before the rename: a crash then leaves the old file or the new, never an empty one
         os.replace(tmp, path)
     except OSError:
         try:
@@ -291,13 +293,16 @@ def read_disabled(path):
 
 def write_disabled(path, names):
     '''Write plugins.disabled, sorted, one name per line, by a new file and a rename, so the server never reads half of
-    it. 0644 whatever the umask: it names plugins, no secret, and the service's account must read a file root wrote
-    (mkstemp makes 0600).'''
+    it; the new file is on disk before the rename, so a crash leaves the old list or the new, never an empty one (which
+    would turn every plugin on). 0644 whatever the umask: it names plugins, no secret, and the service's account must
+    read a file root wrote (mkstemp makes 0600).'''
     fd, tmp = tempfile.mkstemp(prefix='.plugins.disabled.', dir=os.path.dirname(os.path.abspath(path)))
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape') as f:
             os.fchmod(f.fileno(), 0o644)
             f.write(''.join(name + '\n' for name in sorted(names)))
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -339,6 +344,74 @@ def read_requires(plugin_dir):
     return requires
 
 
+def describe_failure(e, folder):
+    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised. Never raises:
+    the exception is the plugin's own object, and any part of it may fail to say what it is.'''
+    try:
+        if isinstance(e, SyntaxError):
+            name = e.filename if isinstance(e.filename, str) and e.filename else '?'
+            name = os.path.relpath(name, folder) if os.path.isabs(name) else name
+            return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
+        where = ''
+        for frame in traceback.extract_tb(e.__traceback__):
+            if frame.filename.startswith(folder + os.sep):
+                where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
+        try:
+            message = str(e)
+        except BaseException:
+            message = '(its message could not be read)'
+        return f'{type(e).__name__}: {message}{where}'
+    except BaseException:
+        return 'an exception that could not be described'
+
+
+def plan_plugins(plugins_dir, names, disabled):
+    '''What can be known of each folder in `names` without importing anything, decided here alone for the server's
+    loads and for `admin plugins`, so the two never give two answers: (fates, requires, order). `fates` holds, for each
+    folder that will not be imported, why, as the server's log line and the listing both say it; `requires` holds each
+    other one's REQUIRES (read_requires), and `order` names those, each after its requirements. A requirement's fate
+    shows in its requirer's as one word: missing (no such plugin folder), off, a cycle (both on one), failed (its
+    plugin.py can't be read) or left out (for a reason of its own); the server adds failed for one whose import fails.'''
+    fates, words, requires = {}, {}, {}
+    for name in names:
+        folder = os.path.join(plugins_dir, name)
+        if not PLUGIN_NAME.fullmatch(name):
+            fates[name], words[name] = f'not a plugin name ({PLUGIN_NAME_RULE})', 'missing'
+        elif not os.path.isfile(os.path.join(folder, 'plugin.py')):
+            fates[name], words[name] = 'no plugin.py', 'missing'
+        elif name in disabled:
+            fates[name], words[name] = 'off', 'off'
+        else:
+            try:
+                requires[name] = tuple(read_requires(folder))
+            except Exception as e:      # a SyntaxError, REQUIRES_RULE, an unreadable file
+                fates[name], words[name] = describe_failure(e, folder), 'failed'
+    order, ready, cycle = [], set(), set()
+
+    def settle(name, path):
+        '''Whether `name` will be imported; when not, its fate is set (by the caller, when it is on a cycle).'''
+        if name in ready:
+            return True
+        if name in fates:
+            return False
+        if name in path:
+            cycle.update(path[path.index(name):])       # each plugin on the cycle says so
+            return False
+        for req in requires[name]:
+            if not (req in requires and settle(req, path + (name,))):
+                word = 'a cycle' if name in cycle else words.get(req, 'missing')
+                fates[name], words[name] = f'requires {req}: {word}', 'left out'
+                return False
+        ready.add(name)
+        order.append(name)
+        return True
+
+    for name in names:
+        if name in requires:
+            settle(name, ())
+    return fates, requires, order
+
+
 def is_plugin_folder(plugins_dir, name):
     '''A folder the server would try to load: a valid name, holding plugin.py.'''
     return bool(PLUGIN_NAME.fullmatch(name)) and os.path.isfile(os.path.join(plugins_dir, name, 'plugin.py'))
@@ -363,38 +436,25 @@ def run_admin_plugins(argv):
     def say(line, file=sys.stdout):
         print(terminal_text(line, keep='\t'), file=file)
 
+    path = os.path.abspath(PLUGINS_DISABLED)        # every reply names the file it read or wrote
     try:
-        disabled = read_disabled(PLUGINS_DISABLED)
+        disabled = read_disabled(path)
     except OSError as e:
-        say(f'{PLUGINS_DISABLED} is unreadable: {e}', file=sys.stderr)
+        say(f'{path} is unreadable: {e}', file=sys.stderr)
         return 1
     folders = plugin_folders(PLUGINS_DIR)
     plugins = {name for name in folders if is_plugin_folder(PLUGINS_DIR, name)}
 
     if args.cmd in (None, 'list'):
+        fates, _, _ = plan_plugins(PLUGINS_DIR, folders, disabled)     # what the server's log says, word for word
         for name in folders:
-            notes = []
-            if not PLUGIN_NAME.fullmatch(name):
-                state, notes = '-', [f'not a plugin name ({PLUGIN_NAME_RULE})']
-            elif name not in plugins:
-                state, notes = '-', ['no plugin.py']
-            else:
-                state = 'off' if name in disabled else 'on'
-                try:
-                    requires = read_requires(os.path.join(PLUGINS_DIR, name))
-                except SyntaxError as e:
-                    requires, notes = [], [f'plugin.py does not parse: {e}']
-                except (ValueError, OSError) as e:
-                    requires, notes = [], [str(e)]
-                for req in requires:
-                    if req not in plugins:
-                        notes.append(f'requires {req}, which is no plugin folder')
-                    elif req in disabled:
-                        notes.append(f'requires {req}, which is off')
-            say('\t'.join([name, state] + (['; '.join(notes)] if notes else [])))
+            state = '-' if name not in plugins else 'off' if name in disabled else 'on'
+            fate = fates.get(name)
+            say('\t'.join([name, state] + ([fate] if fate not in (None, 'off') else [])))
         for name in sorted(disabled - set(folders)):
             say(f'{name}\t-\tlisted in plugins.disabled, but no such plugin folder')
-        say("Whether each plugin loaded is in the server's log: one line per reload.")
+        say(f"Plugin folders in {PLUGINS_DIR}, turned off in {path}. Whether each plugin loaded is in the server's "
+            f"log: one line per reload.")
         return 0
 
     name, off = args.name, args.cmd == 'disable'
@@ -402,14 +462,14 @@ def run_admin_plugins(argv):
         say(f'No plugin folder named {name} in {PLUGINS_DIR}; admin plugins lists them.', file=sys.stderr)
         return 1
     if (name in disabled) == off:
-        say(f"{name} is already {'off' if off else 'on'}")
+        say(f"{name} is already {'off' if off else 'on'} in {path}")
         return 0
     try:
-        write_disabled(PLUGINS_DISABLED, disabled | {name} if off else disabled - {name})
+        write_disabled(path, disabled | {name} if off else disabled - {name})
     except OSError as e:
-        say(f'{PLUGINS_DISABLED} could not be written: {e}', file=sys.stderr)
+        say(f'{path} could not be written: {e}', file=sys.stderr)
         return 1
-    say(f"{name} is now {'off' if off else 'on'} in plugins.disabled; a running server picks it up at its next request.")
+    say(f"{name} is now {'off' if off else 'on'} in {path}; a running server picks it up at its next request.")
     return 0
 
 
@@ -594,27 +654,6 @@ def guarded(work, failed):
         return None
 
 
-def describe_failure(e, folder):
-    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised. Never raises:
-    the exception is the plugin's own object, and any part of it may fail to say what it is.'''
-    try:
-        if isinstance(e, SyntaxError):
-            name = e.filename if isinstance(e.filename, str) and e.filename else '?'
-            name = os.path.relpath(name, folder) if os.path.isabs(name) else name
-            return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
-        where = ''
-        for frame in traceback.extract_tb(e.__traceback__):
-            if frame.filename.startswith(folder + os.sep):
-                where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
-        try:
-            message = str(e)
-        except BaseException:
-            message = '(its message could not be read)'
-        return f'{type(e).__name__}: {message}{where}'
-    except BaseException:
-        return 'an exception that could not be described'
-
-
 class PluginHost:
     def __init__(self, plugins_dir, disabled_path, on_swap):
         self.plugins_dir = plugins_dir
@@ -697,43 +736,21 @@ class PluginHost:
             print(terminal_text(f'plugins: loaded (none); {self.plugins_dir} unreadable ({type(e).__name__}: {e})'))
             return Registry(load_id, signature, {})
         position = {name: i for i, name in enumerate(names)}   # keeps package names unique whatever a name holds
-        fates, requires, loaded, cycle = {}, {}, {}, set()
-        for name in names:
-            folder = os.path.join(self.plugins_dir, name)
-            if name in disabled:
-                fates[name] = 'off'
-            elif not os.path.isfile(os.path.join(folder, 'plugin.py')):
-                fates[name] = 'no plugin.py'
-            else:
-                try:
-                    requires[name] = tuple(read_requires(folder))
-                except Exception as e:
-                    fates[name] = describe_failure(e, folder)
+        fates, requires, order = plan_plugins(self.plugins_dir, names, disabled)
+        loaded, failed = {}, set()
+        for name in order:          # each after its requirements
+            req = next((req for req in requires[name] if req not in loaded), None)
+            if req is not None:     # its import failed, or it was left out for one that failed
+                fates[name] = f"requires {req}: {'failed' if req in failed else 'left out'}"
+                continue
 
-        def settle(name, path):
-            if name in fates:
-                return fates[name]
-            if name in path:
-                cycle.update(path[path.index(name):])      # each plugin on the cycle says so, not "failed"
-                return 'a cycle'
-            for req in requires[name]:
-                fate = settle(req, path + (name,)) if req in requires else fates.get(req, 'missing')
-                if fate != 'loaded':
-                    word = ('a cycle' if name in cycle else
-                            {'off': 'off', 'missing': 'missing', 'no plugin.py': 'missing'}.get(fate, 'failed'))
-                    fates[name] = f'requires {req}: {word}'
-                    return fates[name]
-            def failed(e):     # sys.exit() at import, or any other BaseException, leaves the plugin out
+            def import_failed(e):   # sys.exit() at import, or any other BaseException, leaves the plugin out
                 fates[name] = describe_failure(e, os.path.join(self.plugins_dir, name))
+                failed.add(name)
             plugin = guarded(lambda: self._import(name, f'{PLUGIN_PACKAGE}{load_id}_{position[name]}', requires[name]),
-                             failed)
+                             import_failed)
             if plugin is not None:
                 loaded[name] = plugin
-                fates[name] = 'loaded'
-            return fates[name]
-
-        for name in names:
-            settle(name, ())
         plugins = {name: loaded[name] for name in names if name in loaded}
         line = 'plugins: loaded ' + (', '.join(plugins) or '(none)')
         skipped = [f'{name} ({fates[name]})' for name in names if name not in plugins]
