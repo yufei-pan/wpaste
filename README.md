@@ -197,10 +197,11 @@ a bare connection. That site learns your address and when you opened that page, 
 of wpaste's.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
-off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages and
-loses the place saved there; a link to a file of the book that isn't a page (a picture, a PDF), or to `tel:` or
-`sms:`, does nothing; an SVG picture (or an SVG page of a fixed-layout book) whose own style uses `:first-child` may
-show a part in the wrong colour; and the contacts and Safari's deletion above.
+off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
+stops there, when the last is missing) and loses the place saved there; a link to a file the book's spine doesn't list
+(a picture, a PDF), or to `tel:` or `sms:`, does nothing; an SVG picture (or an SVG page of a fixed-layout book) whose
+own style picks elements by their place (`:first-child`) may show a part in the wrong colour; and, above, a book
+having the browser contact a site it names, and Safari's deletion of saved places.
 
 ### Installing, removing, turning off
 

@@ -26,8 +26,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 - **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), the
   industry norm for Markdown in a browser (one of its two common parsers), with no dependencies.
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
-  board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm (in
-  the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million, qrcode-generator 10.8 million), with
+  board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm
+  that aren't a React component (in the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million,
+  qrcode-generator 10.8 million; `qrcode.react` had 17.0 million), with
   no dependencies (`qrcode` has three). The file is the package's `qrcode.js`, not minified whatever its name (the
   same bytes in 1.4.4 to 1.5.2, checked 2026-12-08); 2.x (2.0.4, 2025-08-07) exists and is not taken.
 
@@ -208,7 +209,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    the event's detail, would carry no policy: stop there and change the reader first.
 3. Copy the 10 shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`) over
    `plugins/epub/static/foliate/`. Print upstream's line (`grep -n -F '[*|href]' epub.js` in the clone) beside
-   `LINK_LINE` (`tests/test_epub.py`): when they differ by `:not(a)` alone, change the line again; when upstream
+   `LINK_LINE` (`tests/test_epub.py`): when they differ by `:not(a)` alone, change the line again
+   (`'[*|href]:not([href])'` becomes `'[*|href]:not([href]):not(a)'`); when upstream
    changed it otherwise, read its Loader again first. If `vendor/zip.js` changed, take its version from foliate-js's
    `package-lock.json` and copy that version's licence from its npm package over `vendor/zip.js.LICENSE`. Update this
    entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 and the dynamic imports left out

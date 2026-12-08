@@ -93,8 +93,9 @@ don't raise these again without new evidence.
 ### A broken EPUB book with a chapter file missing repeats a chapter
 - Kind: known limitation.
 - What the operator sees: in a book whose reading order names a chapter file the zip doesn't hold (not the first),
-  the reader shows the chapter shown before it again for some pages, then goes on; the place saved there is lost on the
-  next opening, which starts at the beginning.
+  the reader shows the chapter shown before it again for some pages, then goes on (when the missing one is the last,
+  it stops at the end of the one before); the place saved there is lost on the next opening, which starts at the
+  beginning.
 - Why: foliate-js carries on past a chapter it can't load and keeps the previous one on screen; skipping it with a
   notice would reach into the library's internals for broken books only.
 - Revisit when: a real book shows it.
@@ -111,11 +112,11 @@ don't raise these again without new evidence.
 - Revisit when: the owner loses a place to it.
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
 
-### A link in an EPUB book to a file outside its reading order does nothing
+### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.
-- What the operator sees: a link in a book to one of its files that isn't a page of the book (a picture, a PDF), or
-  to a `tel:` or `sms:` address, does nothing, with no message; links to its pages, to a place in a page, and to web
-  and mail addresses work.
+- What the operator sees: a link in a book to one of its files that the book's spine doesn't list (a picture, a PDF,
+  a page left out of the spine), or to a `tel:` or `sms:` address, does nothing, with no message; links to its pages
+  (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses work.
 - Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
   the book's policy too; such links are rare in books.
 - Revisit when: a real book needs it.
@@ -123,8 +124,8 @@ don't raise these again without new evidence.
 
 ### An SVG picture's own :first-child style may change in the EPUB reader
 - Kind: known limitation.
-- What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style uses
-  `:first-child`, a part may show in the wrong colour.
+- What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style picks
+  elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in the wrong colour.
 - Why: each file of a book carries its policy as the first element inside its root, ahead of anything that could
   run; the picture's first child is then that element. No other place keeps the policy ahead of the picture.
 - Revisit when: a real book shows it.

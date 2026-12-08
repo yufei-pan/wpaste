@@ -2,7 +2,7 @@
 that browser, the board's theme followed. A viewer for the preview plugin.
 
 What a reader sees, which posts get Open, and what a book can and can't do in the reader: README, Plugins (the EPUB
-reader's three paragraphs). The page's policy is epub_csp's below; the policy each file of a book carries, and the rest
+reader's four paragraphs). The page's policy is epub_csp's below; the policy each file of a book carries, and the rest
 of what the page's script does, are static/reader.js's; foliate-js, which draws the book: docs/deps.md.'''
 import secrets
 
