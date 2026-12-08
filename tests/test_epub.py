@@ -1,7 +1,7 @@
-'''The epub plugin: Open for a file post that is an EPUB by its bytes, and the reader page it answers with. The tests
-load copies of the shipped preview, pdf and epub plugins into a plugin folder of their own (plugin_dir). What the
-reader does in a browser (paging, the place, the theme, a hostile book) is checked by hand in Chromium and WebKit; no
-test here runs its script.'''
+'''The epub plugin: Open for a file post that is an EPUB by its first entry, or a zip named .epub, and the reader page
+it answers with. The tests load copies of the shipped preview, pdf and epub plugins into a plugin folder of their own
+(plugin_dir). What the reader does in a browser (paging, the place, the theme, a hostile book) is checked by hand in
+Chromium and WebKit; no test here runs its script.'''
 import io
 import os
 import re
@@ -12,7 +12,7 @@ import pytest
 import app as wpaste
 import epub_books
 from conftest import code_lines, messages, new_board, upload
-from epub_books import make_epub, plain_book
+from epub_books import INFO_ZIP_EXTRA, make_epub, plain_book
 
 OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
 PDF = b'%PDF-1.4\n%%EOF\n'
@@ -44,36 +44,54 @@ def test_epub_gets_open(shipped, client):
         assert file_post(client, plain_book(), 'book.epub', prefix)['buttons'] == OPEN
 
 
-def test_epub_by_bytes_not_name(shipped, client):
-    """The OCF rule decides: the zip's first entry is `mimetype`, stored, holding application/epub+zip. An EPUB under
-    another name gets Open; a zip named .epub that breaks the rule, a PDF named .epub (the PDF viewer's Open) and a
-    text post don't get the reader."""
+def test_which_posts_get_the_reader(shipped, client):
+    """A zip whose first entry is `mimetype`, stored, holding application/epub+zip (read by its header's own lengths:
+    Info-ZIP's extra field too), whatever its name; or a zip named .epub, in any case (`mimetype` last, deflated, or no
+    book at all: the reader then shows its error line). Nothing else gets the reader: not a zip (the right bytes
+    after a wrong signature), another first entry (one whose name runs on into the type, an OpenDocument file's), a
+    PDF named .epub (the PDF viewer's Open), a text post."""
     book = plain_book()
-    assert file_post(client, book, 'book.zip')['buttons'] == OPEN
-    assert file_post(client, book, 'no-extension')['buttons'] == OPEN
     files = {'META-INF/container.xml': 'x'}
-    assert file_post(client, make_epub(files, mimetype_stored=False), 'x.epub')['buttons'] == []
-    assert file_post(client, make_epub(files, mimetype_first=False), 'x.epub')['buttons'] == []
-    assert file_post(client, book[:57], 'cut.epub')['buttons'] == []
-    assert file_post(client, b'PK\x03\x04' + book[4:30] + b'MIMETYPE' + book[38:], 'case.epub')['buttons'] == []
+    last = make_epub(files, mimetype_first=False)
+    deflated = make_epub(files, mimetype_stored=False)
+    gets_open = [(book, 'book.zip'), (book, 'no-extension'), (make_epub(files, mimetype_extra=INFO_ZIP_EXTRA), 'b.zip'),
+                 (last, 'x.epub'), (last, 'X.EPUB'), (deflated, 'x.Epub'), (b'PK\x03\x04 no book', 'x.epub')]
+    for data, name in gets_open:
+        assert file_post(client, data, name)['buttons'] == OPEN, name
+    odt = io.BytesIO()
+    with zipfile.ZipFile(odt, 'w') as z:
+        z.writestr('mimetype', 'application/vnd.oasis.opendocument.text')
+    spoof = io.BytesIO()
+    with zipfile.ZipFile(spoof, 'w') as z:
+        z.writestr('mimetypeapplication/epub+zip', 'x' * 20)
+    no_open = [(last, 'x.zip'), (deflated, 'x.zip'), (odt.getvalue(), 'x.odt'), (spoof.getvalue(), 'x.zip'),
+               (b'PK\x05\x06' + book[4:], 'x.epub'), (b'PK\x03\x05' + book[4:], 'book.zip'),
+               (book[:30] + b'MIMETYPE' + book[38:], 'case.zip'), (book[:57], 'cut.zip'), (b'PK\x03', 'x.epub')]
+    for data, name in no_open:
+        assert file_post(client, data, name)['buttons'] == [], name
     pdf = file_post(client, PDF, 'x.epub')
     assert pdf['buttons'] == OPEN and client.get(f'/p/preview/{pdf["id"]}').mimetype == 'application/pdf'
-    client.post('/message', data={'message': 'PK a text post'})
+    client.post('/message', data={'message': 'PK\x03\x04 a text post'})
     assert messages(client)[0]['type'] == 'text' and messages(client)[0]['buttons'] == []
 
 
-def test_is_epub_reads_the_first_58_bytes(shipped, epub):
+def test_is_epub_reads_the_header_by_its_own_lengths(shipped, epub):
     book = plain_book()
-    assert epub.EPUB_HEAD == 58 and book[38:58] == b'application/epub+zip'
-    assert epub.is_epub(book[:58]) and not epub.is_epub(book[:57])
-    with_extra = book[:28] + b'\x04\x00' + book[30:]           # an extra field: the content isn't at 38
-    assert not epub.is_epub(with_extra[:58])
-    deflated = book[:8] + b'\x08\x00' + book[10:]
-    assert not epub.is_epub(deflated[:58])
+    assert book[30:38] == b'mimetype' and book[38:58] == b'application/epub+zip'
+    assert epub.is_epub(io.BytesIO(book), 'b.bin')
+    for extra in (INFO_ZIP_EXTRA, b'\x00' * 9, b'\xff' * 65535):
+        data = make_epub({'META-INF/container.xml': 'x'}, mimetype_extra=extra)
+        assert int.from_bytes(data[28:30], 'little') == len(extra) and epub.is_epub(io.BytesIO(data), 'b.bin')
+        # The extra field's bytes are skipped, never read as the type: the type must follow them.
+        assert not epub.is_epub(io.BytesIO(data[:28] + b'\x00\x00' + data[30:]), 'b.bin')
+    assert not epub.is_epub(io.BytesIO(book[:8] + b'\x08\x00' + book[10:]), 'b.bin')       # deflated
+    assert not epub.is_epub(io.BytesIO(book[:26] + b'\x09\x00' + book[28:]), 'b.bin')      # a name of 9 bytes
+    assert not epub.is_epub(io.BytesIO(book[:38] + b'application/epub+zi'), 'b.bin')        # the type cut short
 
 
-def test_the_epub_viewer_reads_58_bytes_of_a_post(shipped, client, monkeypatch):
-    """can_preview() runs for every post on every list build, so it never reads a file whole."""
+def test_the_epub_viewer_reads_a_few_bytes_of_a_post(shipped, client, monkeypatch):
+    """can_preview() runs for every post on every list build, so it never reads a file whole: the header's fixed part,
+    then, for a stored `mimetype` first, its name, extra field and type."""
     reads = []
     real_open = wpaste.Post.open
 
@@ -93,9 +111,20 @@ def test_the_epub_viewer_reads_58_bytes_of_a_post(shipped, client, monkeypatch):
             return data
 
     monkeypatch.setattr(wpaste.Post, 'open', lambda post: Counted(real_open(post)))
-    file_post(client, plain_book(paragraphs=2000), 'big.epub')
-    assert messages(client)[0]['buttons'] == OPEN
-    assert 58 in reads and set(reads) <= {5, 58}       # the PDF viewer reads 5
+
+    def list_reads(data, name):
+        """What one list build reads of a board holding only this post (the epub viewer is asked first, by name)."""
+        client.post('/delete_all')
+        upload(client, 'file', data, name)
+        reads.clear()
+        buttons = messages(client)[0]['buttons']
+        return buttons, reads[:]
+
+    assert list_reads(plain_book(paragraphs=2000), 'big.bin') == (OPEN, [30, 28])
+    infozip = make_epub({'META-INF/container.xml': 'x'}, mimetype_extra=INFO_ZIP_EXTRA)
+    assert list_reads(infozip, 'b.bin') == (OPEN, [30, 56])
+    assert list_reads(plain_book(paragraphs=2000), 'big.epub') == (OPEN, [30])
+    assert list_reads(PDF, 'x.pdf') == (OPEN, [30, 5])            # not a zip: the PDF viewer reads its 5
 
 
 def reader(client, url):

@@ -50,26 +50,39 @@ def epub_csp(nonce):
 # Reuse), from the system's secure random source; 22 characters of base64url, which a nonce-source takes as they are.
 NONCE_BYTES = 16
 
-# The OCF rule (EPUB 3.3, Open Container Format): an EPUB is a zip whose first entry is `mimetype`, stored (not
-# compressed) and with no extra field, holding `application/epub+zip`. That entry's local file header has the signature
-# PK\3\4 at 0, the method at 8 (0: stored), the name's length at 26 (8) and the extra field's at 28 (0), the name at 30
-# and the content right after it, at 38: the first 58 bytes of the file decide, never its name.
-EPUB_HEAD = 58
+# Which file posts get Open. The EPUB standard (EPUB 3.3, Open Container Format) makes an EPUB a zip whose first entry
+# is `mimetype`, stored (not compressed) and with no extra field, holding `application/epub+zip`; books made otherwise
+# open all the same (foliate-js finds a book's files by the zip's directory, in any order), and some are: Info-ZIP's
+# `zip` without -X puts extra fields on that entry, and some books put `mimetype` last. So a file post gets Open when it
+# is a zip (it starts with a local file header, PK\3\4) and either its first entry is `mimetype`, stored, holding that
+# type, read by the header's own name and extra-field lengths, or its name ends in .epub, in any case. A zip named
+# .epub that holds no book opens to the reader's error line, and Download.
+ZIP_HEADER = 30                      # a local file header's fixed part: the method at 8, the lengths at 26 and 28
+MIMETYPE, EPUB_TYPE = b'mimetype', b'application/epub+zip'
 
 
-def is_epub(head):
-    '''Whether `head`, a file's first EPUB_HEAD bytes, starts an EPUB by the OCF rule.'''
-    return (len(head) >= EPUB_HEAD and head[0:4] == b'PK\x03\x04' and head[8:10] == b'\x00\x00' and
-            head[26:28] == b'\x08\x00' and head[28:30] == b'\x00\x00' and head[30:38] == b'mimetype' and
-            head[38:58] == b'application/epub+zip')
+def is_epub(f, name):
+    '''Whether the file `f` (binary, at its start), a post named `name`, gets the reader. It reads the local header's
+    fixed part, and only when that names an entry of 8 bytes, stored, the name, the extra field (its length is 16
+    bits: 64 KiB at most) and 20 bytes of content.'''
+    head = f.read(ZIP_HEADER)
+    if head[:4] != b'PK\x03\x04':
+        return False
+    if name.lower().endswith('.epub'):
+        return True
+    if head[8:10] != b'\x00\x00' or head[26:28] != len(MIMETYPE).to_bytes(2, 'little'):
+        return False
+    extra = int.from_bytes(head[28:30], 'little')
+    rest = f.read(len(MIMETYPE) + extra + len(EPUB_TYPE))
+    return rest[:len(MIMETYPE)] == MIMETYPE and rest[len(MIMETYPE) + extra:] == EPUB_TYPE
 
 
 def can_preview(post, ctx):
-    # Asked for every post on every list build: a file post's first 58 bytes decide, never the whole file.
+    # Asked for every post on every list build: a few bytes of a file post decide (is_epub), never the whole file.
     if post.type != 'file':
         return False
     with post.open() as f:
-        return is_epub(f.read(EPUB_HEAD))
+        return is_epub(f, post.filename)
 
 
 def preview(post, ctx):

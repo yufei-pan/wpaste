@@ -24,6 +24,11 @@ import zipfile
 from xml.sax.saxutils import escape
 
 MIMETYPE = b'application/epub+zip'
+# The extra fields Info-ZIP's `zip` (3.0) writes on an entry without -X, 28 bytes: a timestamp (UT: 0x5455, 9 bytes of
+# data) and the owner (ux: 0x7875, version 1, a 4-byte uid and gid).
+INFO_ZIP_EXTRA = (b'UT\x09\x00\x03' + b'\x00\x00\x5a\x69' * 2 + b'ux\x0b\x00\x01\x04' + b'\x00\x00\x00\x00' +
+                  b'\x04' + b'\x00\x00\x00\x00')
+
 
 CONTAINER = '''<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -32,14 +37,16 @@ CONTAINER = '''<?xml version="1.0" encoding="UTF-8"?>
 '''
 
 
-def make_epub(files, mimetype_first=True, mimetype_stored=True):
+def make_epub(files, mimetype_first=True, mimetype_stored=True, mimetype_extra=b''):
     '''A zip with the entry `mimetype` (application/epub+zip), then `files` ({name: text or bytes}, deflated). By the
-    OCF rule `mimetype` comes first and stored: either option set False makes a zip that only looks like an EPUB.'''
+    OCF rule `mimetype` comes first, stored, with no extra field; the options make a book that breaks the rule (as
+    some do: Info-ZIP's `zip` without -X gives the entry an extra field, INFO_ZIP_EXTRA).'''
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
         def mimetype():
-            z.writestr(zipfile.ZipInfo('mimetype'), MIMETYPE,
-                       compress_type=zipfile.ZIP_STORED if mimetype_stored else zipfile.ZIP_DEFLATED)
+            info = zipfile.ZipInfo('mimetype')
+            info.extra = mimetype_extra
+            z.writestr(info, MIMETYPE, compress_type=zipfile.ZIP_STORED if mimetype_stored else zipfile.ZIP_DEFLATED)
         if mimetype_first:
             mimetype()
         for name, data in files.items():
