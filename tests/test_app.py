@@ -361,13 +361,35 @@ def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_swi
     assert 'id="themeToggle"' in topbar[:topbar.index('</header>')]
 
 
+def code_lines(script):
+    """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped."""
+    return [line.strip() for line in script.splitlines() if line.strip() and not line.strip().startswith('//')]
+
+
 def test_the_theme_script_holds_the_one_theme_rule(client):
+    """theme.js defines the theme rule once, as wpasteTheme() (the stored choice when it is light or dark, else the
+    device's own scheme), and applies it at load; the board page's scripts.js calls that function wherever it applies
+    the theme and reads no stored choice of its own. A check of whole statements: no test runs the page's scripts."""
     r = client.get('/static/js/theme.js')
     assert r.status_code == 200
-    script = r.get_data(as_text=True)
-    for part in ("localStorage.getItem('wpaste-theme')", "theme !== 'light' && theme !== 'dark'",
-                 "matchMedia('(prefers-color-scheme: dark)')", 'document.documentElement.dataset.theme = theme'):
-        assert part in script
+    assert code_lines(r.get_data(as_text=True)) == [
+        'window.wpasteTheme = function () {',
+        'var stored = null;',
+        "try { stored = localStorage.getItem('wpaste-theme'); } catch (e) { /* storage blocked */ }",
+        "if (stored === 'light' || stored === 'dark') return stored;",
+        "return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';",
+        '};',
+        'document.documentElement.dataset.theme = wpasteTheme();',
+    ]
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function applyTheme() {')
+    assert scripts[start:start + 3] == ['function applyTheme() {', 'showTheme(wpasteTheme());', '}']
+    for statement in ("deviceDark.addEventListener('change', applyTheme);",
+                      "window.addEventListener('storage', applyTheme);",
+                      "window.addEventListener('pageshow', applyTheme);",
+                      'applyTheme();'):
+        assert scripts.count(statement) == 1, statement
+    assert not [line for line in scripts if 'localStorage.getItem' in line]
 
 
 def page_body(client, path, **kw):

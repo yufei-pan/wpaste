@@ -61,22 +61,18 @@ function esc(s) {
 }
 
 // ===========================================================================
-// Light or dark: the choice stored here, else the device's own scheme. The
-// head script static/js/theme.js applies that rule before the first paint;
-// applyTheme() applies it again at load, when the device changes, when
-// another tab stores or clears a choice (the storage event), and when the page
-// comes back from the back/forward cache (pageshow): such a page runs no script
-// again, and may have missed the storage event of a choice made while it was
-// away.
+// Light or dark: the choice stored here, else the device's own scheme. That
+// rule is wpasteTheme() in the head script static/js/theme.js, which applies
+// it before the first paint; applyTheme() applies it again at load, when the
+// device changes, when another tab stores or clears a choice (the storage
+// event), and when the page comes back from the back/forward cache (pageshow):
+// such a page runs no script again, and may have missed the storage event of a
+// choice made while it was away.
 // ===========================================================================
-const THEME_KEY = 'wpaste-theme';
+const THEME_KEY = 'wpaste-theme';          // the key wpasteTheme() reads
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
 
 function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }
-
-function storedTheme() {
-	try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; }
-}
 
 function showTheme(theme) {
 	document.documentElement.dataset.theme = theme;
@@ -86,8 +82,7 @@ function showTheme(theme) {
 }
 
 function applyTheme() {
-	const stored = storedTheme();
-	showTheme(stored === 'light' || stored === 'dark' ? stored : deviceTheme());
+	showTheme(wpasteTheme());
 }
 
 // A click flips what is showing. Landing on the device's own scheme forgets
@@ -442,9 +437,9 @@ async function fetchMessages() {
 }
 
 // Rendered messages by id: an update only adds and removes what changed, so a
-// playing video or a Show Raw toggle survives someone else posting.
+// playing video or a Show Raw toggle survives someone else posting, a login, a
+// logout and a permission change.
 const renderedMessages = new Map();
-let renderedWithDelete = null;
 
 function clearMessages() {
 	renderedMessages.clear();
@@ -452,11 +447,9 @@ function clearMessages() {
 }
 
 function renderMessages(list) {
-	if (renderedWithDelete !== canDelete()) {   // Delete buttons follow permissions
-		clearMessages();
-		renderedWithDelete = canDelete();
-	}
 	const messagesDiv = document.getElementById('messages');
+	// Every card has its Delete button; it shows where this visitor may delete, as of this answer.
+	const deleteDisplay = canDelete() ? '' : 'none';
 	const live = new Set(list.map((m) => m.id));
 	for (const [id, entry] of renderedMessages) {
 		if (!live.has(id)) {
@@ -479,6 +472,7 @@ function renderMessages(list) {
 				entry.buttonsKey = key;
 			}
 		}
+		entry.deleteButton.style.display = deleteDisplay;
 		if (entry.el === next) {
 			next = next.nextSibling;
 		} else {
@@ -594,14 +588,13 @@ function buildMessage(message) {
 	drawPluginButtons(pluginButtons, message);
 	buttonsContainer.appendChild(pluginButtons);
 
-	// Only offer delete where the viewer is actually allowed to delete.
-	if (canDelete()) {
-		const deleteButton = document.createElement('button');
-		deleteButton.textContent = 'Delete';
-		deleteButton.classList.add('delete-button');
-		deleteButton.onclick = function() { deleteMessage(message.id); };
-		buttonsContainer.appendChild(deleteButton);
-	}
+	// Shown only where the viewer may delete: renderMessages sets that on every
+	// list it draws, so a login or a permission change never redraws the card.
+	const deleteButton = document.createElement('button');
+	deleteButton.textContent = 'Delete';
+	deleteButton.classList.add('delete-button');
+	deleteButton.onclick = function() { deleteMessage(message.id); };
+	buttonsContainer.appendChild(deleteButton);
 
 	if (textMode !== 'plain') {
 		const showRawButton = document.createElement('button');
@@ -624,7 +617,7 @@ function buildMessage(message) {
 	}
 
 	messageElement.appendChild(buttonsContainer);
-	return { el: messageElement, message: message, view: view,
+	return { el: messageElement, message: message, view: view, deleteButton: deleteButton,
 		pluginButtons: pluginButtons, buttonsKey: JSON.stringify(message.buttons || []) };
 }
 
