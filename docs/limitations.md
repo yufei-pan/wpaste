@@ -62,3 +62,16 @@ don't raise these again without new evidence.
   README tells plugin writers that their functions run on the request threads and must not block.
 - Revisit when: a plugin needs slow or network work.
 - Approved: 2026-12-07, the user: "Accept it (Recommended)".
+
+### A double tap across a redraw of a card's buttons can run a plugin's action twice
+- Kind: deferred.
+- What the operator sees: a plugin's action button ignores taps from the tap until its POST has answered and half a
+  second has passed, so a double tap runs the action once. When the list gives that card different buttons within
+  that time (a plugin changed, or a login, logout or permission change elsewhere shows or hides action buttons), the
+  card's buttons are drawn anew, and the new button takes a tap at once: a second tap on it runs the action again (an
+  options reply would be posted twice).
+- Why: it needs a change to that card's buttons to land inside the half second after a tap. No plugin shipped so far
+  gives an action button (preview's Open is a page button), so no operator can meet it yet. Keeping the hold across a
+  redraw means remembering the taps in flight per card and button, which the options-reply plugin, the first with
+  action buttons, settles with its own needs.
+- Revisit when: the options-reply plugin is built.

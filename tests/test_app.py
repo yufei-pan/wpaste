@@ -408,10 +408,25 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
                       'applyTheme();'):
         assert scripts.count(statement) == 1, statement
     assert not [line for line in scripts if 'localStorage.getItem' in line]
+    # The switch stores under the key wpasteTheme() reads, and the device's scheme is the one theme.js asks for.
+    assert [line for line in scripts if line.startswith('const THEME_KEY')] == [
+        "const THEME_KEY = 'wpaste-theme';          // the key wpasteTheme() reads"]
+    assert "const deviceDark = matchMedia('(prefers-color-scheme: dark)');" in scripts
+    assert "function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }" in scripts
+    # Showing a theme sets it on the page and tells the switch, pressed in dark.
+    start = scripts.index('function showTheme(theme) {')
+    assert scripts[start:start + 6] == [
+        'function showTheme(theme) {',
+        'document.documentElement.dataset.theme = theme;',
+        "const btn = document.getElementById('themeToggle');",
+        "btn.setAttribute('aria-pressed', String(theme === 'dark'));",
+        "btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';",
+        '}',
+    ]
     # A click flips what shows; landing on the device's own scheme forgets the stored choice (automatic again), any
     # other click stores it.
     start = scripts.index('function toggleTheme() {')
-    assert scripts[start:start + 9] == [
+    assert scripts[start:start + 8] == [
         'function toggleTheme() {',
         "const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';",
         'showTheme(theme);',
@@ -420,9 +435,23 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
         'else localStorage.setItem(THEME_KEY, theme);',
         '} catch (e) { /* storage blocked */ }',
         '}',
-        "deviceDark.addEventListener('change', applyTheme);",
     ]
-    assert "function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }" in scripts
+    assert scripts.count("document.getElementById('themeToggle').addEventListener('click', toggleTheme);") == 1
+
+
+def test_an_action_button_ignores_taps_until_its_post_answers_and_half_a_second_has_passed(client):
+    """A plugin's action button is disabled at the tap and enabled again only once its POST has answered and at least
+    ACTION_HOLD_MS (500: Windows' default double-click time) has passed since the tap, so a double tap posts once even
+    when the answer takes a few ms. A check of whole statements: no test runs the page's scripts."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert 'const ACTION_HOLD_MS = 500;' in scripts
+    assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
+    start = scripts.index('function runPluginAction(el, button, id) {')
+    assert scripts[start + 1:start + 3] == [
+        'el.disabled = true;', 'const held = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));']
+    last = scripts.index('.finally(() => held.then(() => { el.disabled = false; }));', start)
+    assert scripts[last + 1] == '}'                 # the function's last statement: after the answer, whatever it was
+    assert [line for line in scripts if 'el.disabled = false' in line] == [scripts[last]]
 
 
 def page_body(client, path, **kw):

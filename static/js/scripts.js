@@ -652,10 +652,16 @@ function drawPluginButtons(container, message) {
 	}
 }
 
-// The button ignores taps while its POST is in flight (a disabled button gets
-// no click), so a quick double tap runs the action once.
+// The button ignores taps (a disabled button gets no click) while its POST is
+// in flight and for at least ACTION_HOLD_MS after the tap, so a double tap
+// runs the action once even when the answer comes back at once (a few ms on a
+// LAN). 500 ms is Windows' default double-click time; Android's double-tap
+// timeout is 300 ms.
+const ACTION_HOLD_MS = 500;
+
 function runPluginAction(el, button, id) {
 	el.disabled = true;
+	const held = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
 	fetch(pluginUrl(button, id), { method: 'POST', body: body })
@@ -671,7 +677,7 @@ function runPluginAction(el, button, id) {
 			checkForUpdates();
 		})
 		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
-		.finally(() => { el.disabled = false; });
+		.finally(() => held.then(() => { el.disabled = false; }));
 }
 
 // ===========================================================================
