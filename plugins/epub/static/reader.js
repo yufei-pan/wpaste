@@ -224,16 +224,42 @@ function onExternalLink(e) {
 	openOutside(e.detail.href_);
 }
 
+// A link to a place in the book is followed a frame later. foliate-js would go
+// at once, while the paginator may still have a move of its own queued for the
+// next frame: the snap at the end of a touch (after a tap on a link to another
+// chapter, which had begun to load, it carried the book one chapter on) or the
+// scroll back to the link the click focused (a link within its chapter then did
+// nothing). Following after them, the link wins.
+function goSoon(target) {
+	requestAnimationFrame(() => view.goTo(target));
+}
+
+function onLink(e) {
+	e.preventDefault();
+	goSoon(e.detail.href);
+}
+
 // The links foliate-js leaves to the browser (it takes a[href] only): an SVG
 // link by xlink:href and an image map's area. The browser would send the
 // chapter's frame to the link's target, which the policy refuses for another
 // site (Chromium then shows its error page in the chapter, and paging stops
 // there). An address outside the book opens as foliate's links do; a place in
-// the book is followed when foliate-js finds it there (an SVG link to one is a
-// blob: URL by now, which it can't); anything else does nothing.
+// the book is followed when foliate-js finds it there; anything else does
+// nothing.
 const XLINK = 'http://www.w3.org/1999/xlink';
+const REWRITTEN = '[*|href]:not([href])';
 
-function onChapterLink(e, index) {
+// An SVG link's own address. When foliate-js loaded the chapter it read each
+// element of REWRITTEN as naming a file of the book, and put in its place the
+// blob: URL it made of that file (a chapter too); the chapter's source has the
+// address, on the element at the same place among them.
+async function sourceHref(link, index) {
+	const at = [...link.ownerDocument.querySelectorAll(REWRITTEN)].indexOf(link);
+	const source = await view.book.sections[index].createDocument();
+	return source.querySelectorAll(REWRITTEN)[at]?.getAttributeNS(XLINK, 'href') ?? '';
+}
+
+async function onChapterLink(e, index) {
 	if (e.defaultPrevented) return;              // foliate-js's link
 	const link = e.target.closest?.('a[*|href], area[href]');
 	if (!link) return;
@@ -243,8 +269,9 @@ function onChapterLink(e, index) {
 		openOutside(href);
 		return;
 	}
-	const target = view.book.sections[index]?.resolveHref?.(href);
-	if (target && view.book.resolveHref(target)?.index >= 0) view.goTo(target);
+	const own = href.startsWith('blob:') ? await sourceHref(link, index) : href;
+	const target = own && view.book.sections[index]?.resolveHref?.(own);
+	if (target && view.book.resolveHref(target)?.index >= 0) goSoon(target);
 }
 
 // A chapter loaded: its document gets the keys, its links, the taps and (for a
@@ -290,6 +317,7 @@ async function start() {
 		view.book.transformTarget.addEventListener('data', onBookFile);
 		view.addEventListener('load', onLoad);
 		view.addEventListener('relocate', onRelocate);
+		view.addEventListener('link', onLink);
 		view.addEventListener('external-link', onExternalLink);
 		showTheme();
 		// The saved place; else the start (the first chapter in the reading
