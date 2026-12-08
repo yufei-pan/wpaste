@@ -16,41 +16,45 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion").
 - **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238. It is handed
   a timezone-aware time by wpaste's own doing: `verify_code` makes one when given no time, and its callers give none (a
-  naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12 refuses a secret under 112 bits once
-  decoded; wpaste's are 160 (32 characters of base32).
+  naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12.0, which the suite runs, refuses a secret
+  under 112 bits once decoded; 2.12.4 (2026-12-03, the latest) refuses under 80 and warns under 128; wpaste's are 160
+  (32 characters of base32), which both take. `requirements.txt` pins no version.
 - **pytest** (`requirements-dev.txt`): the test runner, dev only, never shipped.
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
   or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']` (its npm
   package's one dependency is types only, `@types/trusted-types`).
 - **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), the
   industry norm for Markdown in a browser (one of its two common parsers), with no dependencies.
-- **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT; the package's `qrcode.js`, the
-  same bytes in 1.4.4 to 1.5.2, checked 2026-12-08): draws the QR code of a private board's TOTP secret at setup,
-  the common small QR library for a browser, with no dependencies.
+- **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
+  board's TOTP secret at setup. The industry norm for that: one of the two most used QR libraries on npm (10.8 million
+  downloads in the week to 2026-12-07), and the one with no dependencies (`qrcode`, the other, has some). The file is
+  the package's `qrcode.js`, not minified whatever its name (the same bytes in 1.4.4 to 1.5.2, checked 2026-12-08);
+  2.x (2.0.4, 2025-08-07) exists and is not taken.
 
-## filetype 1.2.0
+## filetype 1.2.0 (2022-11-02)
 
 - **Where and what we use:** `requirements.txt`; `app.py` calls `filetype.guess()` twice: on an upload's first 512
   bytes, to take an image only when they are one (`validate_image`), and on a file post's path, for the type it is
   sent with when no other is given (`send_post_file`).
 - **Why:** a small table of magic numbers in pure Python with no dependencies of its own (h2non/filetype.py, MIT),
   where the standard library's `imghdr` is gone (Python 3.13) and `mimetypes` reads only names.
-- **Quirks and pitfalls:** it reads at most the first 8192 bytes, and returns the first matcher that fits, or `None`;
-  a text post is never sniffed (its row's type decides, CLAUDE.md "Request flow"), since text starting `%PDF-`, `BM`
-  or `PK` would match. It knows no JPEG XL (1.2.0): `validate_image` sniffs its two signatures itself. It calls a zip an
-  EPUB (`application/epub+zip`) only when `mimetype` and its type sit at fixed offsets (30 and 38: the entry first,
-  with no extra field); the epub plugin doesn't ask it, and reads the zip's header by its own lengths.
+- **Quirks and pitfalls:** it reads at most the first 8192 bytes, and returns the first matcher that fits, or `None`; a
+  text post is never sniffed (its row's type decides, CLAUDE.md "Request flow"), since text starting `%PDF-`, `BM` or
+  `PK\x03\x04` (a zip's signature) would match. It knows no JPEG XL (1.2.0): `validate_image` sniffs its two signatures
+  itself. It calls a zip an EPUB (`application/epub+zip`) only when `mimetype` and its type sit at fixed offsets (30 and
+  38: the entry first, with no extra field); the epub plugin doesn't ask it, and reads the zip's header by its own
+  lengths.
 
 ## foliate-js (commit 78914ae, 2026-05-01)
 
 - **Where:** only in the `epub` plugin, `plugins/epub/static/foliate/`, copied from github.com/johnfactotum/foliate-js
   at commit `78914aef4466eb960965702401634c2cb348e9b1`, unchanged but for one line of `epub.js` (line 846, the links:
-  below, "Links foliate-js leaves to the browser"). Only the reader page
-  (`/p/preview/<id>` of an EPUB post) loads it, from wpaste itself: no CDN.
-- **Why:** an EPUB is a zip of XHTML chapters, style sheets, pictures and fonts, laid out by its own rules (the
-  package document, the spine, CFIs for a place in it, fixed-layout books); paging it needs a renderer far beyond a
-  few hundred lines of our own. foliate-js is native ES modules with no build step and no dependencies of its own (it
-  carries its own bundle of zip.js), 187,925 bytes for what an EPUB needs, MIT, and maintained (27 commits from
+  below, "Links foliate-js leaves to the browser"); `vendor/zip.js.LICENSE` is the one file not from that commit (below,
+  "Licences"). Only the reader page (`/p/preview/<id>` of an EPUB post) loads it, from wpaste itself: no CDN.
+- **Why:** an EPUB is a zip of XHTML chapters, style sheets, pictures and fonts, laid out by its own rules (the package
+  document, the spine, CFIs for a place in it, fixed-layout books); paging it needs a renderer far beyond a few hundred
+  lines of our own. foliate-js is native ES modules with no build step and no dependencies of its own (it carries its
+  own bundle of zip.js), 187,925 bytes for what an EPUB needs, MIT, and maintained (27 commits by author date from
   2025-06-10 to the pinned one, 2026-05-01; none since, checked 2026-12-08; the Foliate e-book reader ships it). The
   other candidate, epub.js, last released a stable version, 0.3.93, in 2022-02 (alphas of 0.5.0 until 2023-09), and
   needs a webpack build with jszip, core-js, lodash, localforage and more.
@@ -63,14 +67,15 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `progress.js`, `overlayer.js`, `text-walker.js`, `vendor/zip.js`; `LICENSE` and `vendor/zip.js.LICENSE`. **Not
   shipped:** the demo reader (`reader.html`, `reader.js`, `ui/`), `tests/`, the build files, the other formats
   (`comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `vendor/fflate.js`, `vendor/pdfjs/`: `can_preview` says yes to an
-  EPUB, or a zip named `.epub`, only, and `view.js` imports each of those only for its own format), `search.js` and `tts.js` (imported only by
-  `view.search()` and `view.initTTS()`, which the reader never calls), `dict.js`, `opds.js`, `footnotes.js`,
+  EPUB, or a zip named `.epub`, only, and `view.js` imports each of those only for its own format), `search.js` and
+  `tts.js` (imported only by `view.search()` and `view.initTTS()`, which the reader never calls), `dict.js`,
+  `opds.js`, `footnotes.js`,
   `quote-image.js` and `uri-template.js` (nothing imports them). `tests/test_epub.py` pins each shipped file's
   sha256, checks that every module a shipped one names (import, export-from, `import()`) is shipped, and lists the
-  dynamic ones left out.
+  dynamic ones left out (and that every shipped module is named by another, but `view.js`).
 - **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'`, then the `foliate-view`
-  element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`), `init({
-  lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
+  element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`),
+  `init({ lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
   `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
   its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises),
@@ -150,17 +155,16 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   renderer may have a move of its own queued for the next frame: the snap at the end of every touch (after a tap on a
   link to another chapter it carried the book one chapter further, Chromium and WebKit), or the scroll back to the
   focused element (a link within its chapter did nothing, by tap or click). The reader cancels `link` and goes a frame
-  later (checked by tap and click, both browsers, 390 and 1280, 32 of 32 each).
+  later (checked by tap and click, both browsers, 390 and 1280).
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
-  always with a line in the console. The reader checks that a place was shown and opens the book at its start otherwise (checked with four kinds
-  of bad place in both browsers).
+  always with a line in the console. The reader checks that a place was shown and opens the book at its start
+  otherwise (checked with four kinds of bad place in both browsers).
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
-  out again, and the book shows its page. Counts on 2026-12-08: 7 of 40 Chromium openings at 390 px and 0 of 20 in
-  WebKit in one review, 4 of 28 Chromium openings and none in WebKit in the fix round's reading checks; every book
-  showed and turned. The reader does nothing about it.
+  out again, and the book shows its page. On 2026-12-08 it came in some Chromium openings and in no WebKit one; every
+  book showed and turned. The reader does nothing about it.
 - **No keys, no taps:** the renderers page only by a swipe (the reflowable one; the fixed-layout one has none) and
   by `prev()`/`next()`. Keys, taps and the fixed-layout swipe are the reader's, on the page and in each chapter's
   document (`load`).
@@ -171,7 +175,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `'wasm-unsafe-eval'`. So in an older browser, or for an entry compressed with Deflate64, the book shows the reader's
   error line.
 - **Not a stable API** (its README: "This library itself is, however, *not* stable. Expect it to break and the API to
-  change at any time."): pinned to a commit, and an update reads the diff of every shipped file.
+  change at any time."): it is pinned to a commit, and an update reads the diff of every shipped file.
 
 ### Updating it
 
@@ -197,7 +201,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    board. Make the books with `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD` (in Docker as nobody;
    ORIGIN wpaste's address as the browser reaches it, JS_URL the path of a post of that board sent as a .js file,
    BOARD the board's path, empty for the public board) and post them, with a real book: Pride and Prejudice
-   (Project Gutenberg #1342, the EPUB with images, fetched from gutenberg.org; 24.8 MB) and a big one. Passing: the
+   (Project Gutenberg #1342, the EPUB with images, fetched from gutenberg.org; 24.8 MB). Passing: the
    plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the plain
    book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a tap and
    by a click; the broken book shows the error line and Download, the encrypted one its own line; the obfuscated-font
@@ -205,6 +209,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    over plain HTTP at another address; the js-control book runs nothing; the hostile book's every chapter shown and
    each link and button pressed (each ping link by a middle click too) leave the board with the same posts, no mark of
    a script in any frame, no page of another site in a chapter, and the reader on the book; and in Chromium each
-   `blob:` address of the By address chapter (its own, its picture's, its frame's, each SVG link's) opened in a new
-   tab, and each SVG link middle-clicked and its address entered again in that tab, runs nothing (no `wpHostile` in
-   the tab), and its form and ping link post nothing.
+   chapter's `blob:` address, opened in a new tab while the chapter is shown (foliate-js revokes it when it leaves
+   it), and each of the By address chapter's (its picture's and its frames') runs nothing there (no `wpHostile` in
+   the tab), and its forms, formaction button and ping links post nothing there, its javascript: links and the
+   figure's hover run nothing. A copy of the reader without the hook (its `transformTarget` line removed) shows each
+   of those live in Chromium (checked 2026-12-08).

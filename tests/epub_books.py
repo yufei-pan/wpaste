@@ -197,8 +197,8 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          the reader cancels, and the ping would go with the reader's login
       By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each runs
                          the attack when it is opened on its own, by its blob: address pasted into a tab of its own,
-                         where Chromium gives it no policy but its own (a middle-clicked blob: tab takes the reader
-                         page's policy in Chromium, and WebKit gives a tab the reader's); among them a form posting to
+                         where Chromium gives it no policy but its own (WebKit gives such a tab the reader page's;
+                         no link of a book points at a blob: URL, so no click opens one); among them a form posting to
                          delete_all with a ping link and a formaction button, a page whose javascript: link is
                          clicked there, a picture (figure.svg) hovered and its javascript: link clicked there, a file
                          typed application/xml (it goes as text), an SVG page typed XHTML, XHTML that isn't

@@ -1,18 +1,9 @@
 '''epub: Open shows an EPUB in a reader page of its own, in a new tab: paging by tap, swipe and keys, the place kept in
 that browser, the board's theme followed. A viewer for the preview plugin.
 
-The book is read in the browser by foliate-js (static/foliate/, vendored, one line changed; docs/deps.md), which fetches
-it from the post's own file URL (same origin: the session cookie carries the login) and makes each file of the book it
-shows (a chapter, a picture, a style sheet) a blob: URL of the page's own origin, a chapter shown in a frame.
-foliate-js can't stop a book's scripts by itself (its frames have `allow-same-origin allow-scripts`). Two policies
-do: the page's, epub_csp, which runs only the page's own scripts (a chapter's frame takes it from the page), and the
-one the reader writes into each file of the book as foliate-js makes it (static/reader.js, BOOK_POLICY), which holds
-wherever the file is opened, on its own in a tab too, where Chromium gives a blob: document no policy of the page's.
-No script of a book runs, and none of its files sends a request to the board.
-
-What a book can still do is have the browser open a connection to a site it names: in Safari a preconnect hint opens
-a bare connection; in Chromium a prerender hint sends a GET, and a frame the policy refuses or a meta refresh opens a
-bare connection. That site learns the reader's address and when, but nothing of the board, and no cookie of wpaste's.'''
+What a reader sees, which posts get Open, and what a book can and can't do in the reader: README, Plugins (the EPUB
+reader's three paragraphs). The page's policy is epub_csp's below; the policy each file of a book carries, and the rest
+of what the page's script does, are static/reader.js's; foliate-js, which draws the book: docs/deps.md.'''
 import secrets
 
 import flask
@@ -25,11 +16,14 @@ def epub_csp(nonce):
     `nonce`, made fresh for that answer. A chapter's frame is a blob: document the page loads in it, so it runs under
     this same policy too (besides its own, which the reader writes into it), and no script runs in it: a book can't
     know the nonce, so neither its own scripts nor any script wpaste serves (a book could name those by their URLs) run
-    there. Opened on its own by its blob: address, a book's file has only the policy it carries (in Chromium; Safari
-    gives it this one as well). Top-level navigation is the frames' sandbox's to refuse (foliate-js gives them
+    there. Opened on its own by its blob: address, a book's file has only the policy it carries in Chromium; WebKit, as
+    the HTML standard has it, gives it this one too (unchecked in Safari itself: Playwright's WebKit opens no blob:
+    address in a tab). Top-level navigation is the frames' sandbox's to refuse (foliate-js gives them
     `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.'''
     return '; '.join([
-        "default-src 'self'",          # anything not named below (the book's fetch): wpaste only
+        "default-src 'self'",          # anything not named below (the book's fetch): wpaste only. A ping from a book's
+                                       # link to the board would pass this: the book's own policy (default-src 'none',
+                                       # reader.js) is what stops it
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
