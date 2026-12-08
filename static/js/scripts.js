@@ -62,27 +62,23 @@ function esc(s) {
 
 // ===========================================================================
 // Light or dark: the choice stored here, else the device's own scheme. That
-// rule is wpasteTheme() in the head script static/js/theme.js, which applies
-// it before the first paint; applyTheme() applies it again at load, when the
-// device changes, when another tab stores or clears a choice (the storage
-// event), and when the page comes back from the back/forward cache (pageshow):
-// such a page runs no script again, and may have missed the storage event of a
-// choice made while it was away.
+// rule, and following it (the device's change, another tab storing or clearing
+// a choice, a page back from the back/forward cache), is the head script
+// static/js/theme.js, which sets data-theme on <html> and fires `wpaste-theme`
+// on window each time what shows changes. Here the switch shows it, and a
+// click flips it.
 // ===========================================================================
 const THEME_KEY = 'wpaste-theme';          // the key wpasteTheme() reads
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
 
 function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }
 
-function showTheme(theme) {
-	document.documentElement.dataset.theme = theme;
+// The switch says what shows: pressed in dark.
+function showSwitch() {
+	const theme = document.documentElement.dataset.theme;
 	const btn = document.getElementById('themeToggle');
 	btn.setAttribute('aria-pressed', String(theme === 'dark'));
 	btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
-}
-
-function applyTheme() {
-	showTheme(wpasteTheme());
 }
 
 // A click flips what is showing. Landing on the device's own scheme forgets
@@ -91,18 +87,17 @@ function applyTheme() {
 // page reloads or comes back from the back/forward cache.
 function toggleTheme() {
 	const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-	showTheme(theme);
+	document.documentElement.dataset.theme = theme;
+	showSwitch();
 	try {
 		if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
 	} catch (e) { /* storage blocked */ }
 }
 
-deviceDark.addEventListener('change', applyTheme);
-window.addEventListener('storage', applyTheme);
-window.addEventListener('pageshow', applyTheme);
+window.addEventListener('wpaste-theme', showSwitch);
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-applyTheme();
+showSwitch();
 
 // ===========================================================================
 // Live updates (poll the board's own update clock).

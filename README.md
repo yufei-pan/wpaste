@@ -289,6 +289,14 @@ answers Open with a viewer's `preview`), `send_post(mime=None)` (wpaste's own se
 `mime` when given, else as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
 a text to the post's board, and returns the new post's id, or `None` for a blank text).
 
+A page of your own can take the board's theme: load `/static/js/theme.js` as a blocking script in its `<head>`, before
+any stylesheet, and `/static/css/style.css` for the palette (`--bg`, `--surface`, `--ink`, `--muted`, `--accent`,
+`--border` and the rest, as variables on `:root`). theme.js sets `data-theme` (`light` or `dark`) on `<html>` before the
+first paint and keeps it current while the page is open: a flip of the switch on a board in another tab, the device
+turning light or dark, the page coming back from the back/forward cache. Each time that changes what shows it fires
+`wpaste-theme` on `window`: redraw then whatever you draw in the theme's colours that CSS doesn't follow by itself (a
+frame's own document, a canvas). Both are wpaste's own files, so `script-src 'self'`, the default CSP's, loads them.
+
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
 streamed `Response`) is read whole before it goes out, so what it raises while it runs is your answer or a 500 the

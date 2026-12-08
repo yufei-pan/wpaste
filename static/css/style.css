@@ -46,7 +46,7 @@
 
 /* Dark. data-theme on <html> is the choice the theme switch stored, else the
    device's own scheme: set by the head script static/js/theme.js before the first
-   paint, and kept current by scripts.js (applyTheme). Text colours meet WCAG
+   paint, and kept current by it. Text colours meet WCAG
    AA (4.5:1) on --bg, --surface and --surface-sunken. */
 :root[data-theme="dark"] {
     color-scheme: dark;          /* form controls and scrollbars follow */

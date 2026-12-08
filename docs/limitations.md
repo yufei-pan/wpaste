@@ -67,15 +67,3 @@ don't raise these again without new evidence.
   of their own with a time limit, a stuck load abandoned).
 - Approved: 2026-12-07, the user: "Accept it (Recommended)" (a hook). Widened to an import 2026-12-08 by chief's
   decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit").
-
-### A plugin's own page takes the board's theme only when it loads
-- Kind: deferred.
-- What the operator sees: a page a plugin draws of its own (`ctx.render`, the EPUB reader first) can take the board's
-  theme by loading wpaste's `theme.js`, which applies the theme (the stored choice, else the device's scheme) when the
-  page loads. A flip of the theme switch on the board in another tab, or the device turning light or dark, shows there
-  only after a reload.
-- Why: no plugin shipped so far draws a page of its own (the PDF viewer has the browser show the file itself). The
-  listeners that follow a change (the storage event, the device's change, `pageshow`) live in `scripts.js`, which only
-  the board page loads; the EPUB reader is the first shipped plugin page, and a book is read for long sessions, where a
-  theme change while reading matters, so they move into a file a plugin page can load with it.
-- Revisit when: the EPUB viewer is built, which adds them.

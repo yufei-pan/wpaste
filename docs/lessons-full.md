@@ -647,3 +647,20 @@
   each line its traceback runs through, once), never only on who failed or the line that raised, or a second,
   different failure goes unseen; and never on what a visitor can vary without bound (its message, what a check
   refused, how often a line ran), which may differ on every request.
+
+## 2026-12-08 theme.js keeps the theme current on every page that loads it
+- Changed: what follows a change of the theme (the device's `prefers-color-scheme` turning, another tab storing or
+  clearing a choice, a page back from the back/forward cache) moved from the board page's `scripts.js` into the head
+  script `static/js/theme.js`, which already held the rule (`wpasteTheme()`) and applied it before the first paint.
+  theme.js now applies the rule again on each of those and fires `wpaste-theme` on `window` when what shows changes;
+  `scripts.js` keeps only the switch (a click flips and stores; the switch's pressed state and title follow the event).
+- Why we had to change: the EPUB reader is a plugin's page of its own, which loads theme.js but not the board's
+  scripts. With the listeners in `scripts.js` it took the theme only when it loaded, so a flip on the board in another
+  tab or the device turning dark showed only after a reload, during a book read for an hour (the deferral "A plugin's
+  own page takes the board's theme only when it loads", closed by this change).
+- Original design was wrong because: theme.js was made a file so other pages could load the rule, but only the rule's
+  first application went with it; keeping it current stayed in one page's script, so every other page would have
+  needed its own copy of the listeners, one more place to keep in step with the rule.
+- Lesson: a shared script that owns a rule also owns keeping its result current, and tells each page when that result
+  changes by one event, fired only on a change (an event like the storage event comes for anything any tab writes);
+  a page redraws from that event and keeps no listeners of its own on what decides the rule.

@@ -13,8 +13,8 @@
         }
     </script>
 {% endif %}
-    {# Light or dark before the first paint (static/js/theme.js; scripts.js keeps it current): a blocking script,
-       before the stylesheet. #}
+    {# Light or dark before the first paint, and kept current (static/js/theme.js): a blocking script, before the
+       stylesheet. #}
     <script src="{{ url_for('static', filename='js/theme.js') }}"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Copy Paste Board</title>
