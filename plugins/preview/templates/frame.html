@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+{# preview's frame page: the file's name and size, Download, a link back to the board, then the viewer's own body.
+   No inline script or style: the page is drawn under a CSP that refuses them. The theme comes from the board's own
+   head script (theme.js, the stored choice, else the device's), loaded before the stylesheets, and the board's palette
+   from its stylesheet. #}
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <script src="{{ theme_js }}"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ post.filename }}</title>
+    <link rel="stylesheet" href="{{ board_css }}">
+    <link rel="stylesheet" href="{{ css }}">
+</head>
+<body class="preview-frame">
+    <header class="frame-bar">
+        <div class="frame-file">
+            <span class="frame-name">{{ post.filename }}</span>
+            <span class="frame-size">{{ size }}</span>
+        </div>
+        <nav class="frame-links">
+            <a class="frame-link" href="{{ download }}" download>Download</a>
+            <a class="frame-link" href="{{ back }}">Back to the board</a>
+        </nav>
+    </header>
+    <main class="frame-body">{{ body }}</main>
+</body>
+</html>

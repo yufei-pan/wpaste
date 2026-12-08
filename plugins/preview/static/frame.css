@@ -1,0 +1,61 @@
+/* preview's frame page. The palette and the theme come from the board's own stylesheet (style.css, loaded first):
+   every colour here is one of its variables, so the frame follows light and dark as the board does. */
+body.preview-frame {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+.frame-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.75rem 1.25rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+
+.frame-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    min-width: 0;
+}
+
+.frame-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;     /* a long file name wraps; the page never scrolls sideways */
+}
+
+.frame-size {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.frame-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.frame-link {
+    font-weight: 600;
+    font-size: 0.82rem;
+    padding: 0.5em 0.9em;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--ink);
+    text-decoration: none;
+}
+.frame-link:hover { background: var(--surface-sunken); }
+
+.frame-body {
+    flex: 1;
+    min-width: 0;
+    padding: 1.25rem;
+}
