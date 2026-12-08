@@ -137,3 +137,38 @@ def test_open_needs_read_permission(previews, client):
     m = file_post(client, b'x', 'h.xyz', f'/b/{slug}')
     assert client.get(f'/b/{slug}/p/preview/{m["id"]}').status_code == 200
     assert wpaste.app.test_client().get(f'/b/{slug}/p/preview/{m["id"]}').status_code == 401
+
+
+# --- the shipped pdf viewer, through the app's own host ---------------------------------
+PDF = b'%PDF-1.4\n%%EOF\n'
+
+
+def test_the_shipped_plugins_load():
+    assert list(wpaste.plugins.take().plugins) == ['pdf', 'preview']
+
+
+def test_a_pdf_file_post_has_an_open_button(client):
+    assert file_post(client, PDF, 'doc.pdf')['buttons'] == OPEN
+    assert file_post(client, PDF, 'no-extension')['buttons'] == OPEN
+
+
+def test_open_shows_the_pdf_inline_with_no_csp(client):
+    slug, _ = new_board(client)
+    for prefix in ('', f'/b/{slug}'):
+        m = file_post(client, PDF, 'doc.pdf', prefix)
+        url = f'{prefix}/p/preview/{m["id"]}'
+        r = client.get(url)
+        assert r.status_code == 200 and r.data == PDF
+        assert r.mimetype == 'application/pdf' and r.headers['Content-Disposition'].startswith('inline')
+        assert 'Content-Security-Policy' not in r.headers
+        assert r.headers['X-Content-Type-Options'] == 'nosniff'
+        r = client.get(url, headers={'Range': 'bytes=0-4'})
+        assert r.status_code == 206 and r.data == b'%PDF-'
+
+
+def test_no_open_for_what_only_looks_like_a_pdf(client):
+    client.post('/message', data={'text': (io.BytesIO(b'%PDF-1.4 is how a PDF starts'), 'x.txt')})
+    assert messages(client)[0]['type'] == 'text'
+    file_post(client, b'hello', 'fake.pdf')
+    file_post(client, b'', 'empty.pdf')
+    assert [m['buttons'] for m in messages(client)] == [[], [], []]
