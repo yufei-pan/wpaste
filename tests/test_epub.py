@@ -9,6 +9,7 @@ import re
 import secrets
 import struct
 import zipfile
+from urllib.parse import unquote
 
 import pytest
 
@@ -500,6 +501,21 @@ def test_the_encrypted_book_says_so():
     assert re.findall(r'URI="([^"]+)"', enc) == chapters
 
 
+def test_the_aes_font_book_encrypts_a_font_alone():
+    """aes_font_book's encryption.xml names AES (no font obfuscation) for one file, by its URI percent-encoded and with
+    no font extension; decoded, it is a file of the book, and the manifest types it as a font. The reader finds the
+    type by the decoded path and opens the book (the browser check); by the URI as written it found no type, and
+    showed the line for an encrypted book."""
+    with zipfile.ZipFile(io.BytesIO(epub_books.aes_font_book())) as z:
+        enc = z.read('META-INF/encryption.xml').decode()
+        opf = z.read('OEBPS/content.opf').decode()
+        names = z.namelist()
+    assert re.findall(r'Algorithm="([^"]+)"', enc) == [epub_books.AES]
+    [uri] = re.findall(r'URI="([^"]+)"', enc)
+    assert uri == 'OEBPS/Book%20Font' and uri not in names and unquote(uri) in names
+    assert '<item id="font" href="Book%20Font" media-type="font/ttf"/>' in opf
+
+
 def directives(policy):
     return {d.split()[0]: d.split()[1:] for d in (part.strip() for part in policy.split(';')) if d}
 
@@ -589,7 +605,8 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
 
 
 @pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'js_control_book', 'fixed_layout_book', 'broken_book',
-                                  'obfuscated_font_book', 'encrypted_book'])
+                                  'obfuscated_font_book', 'encrypted_book', 'aes_font_book', 'svg_pages_book',
+                                  'xml_stylesheet_book'])
 def test_every_test_book_gets_open(shipped, client, book):
     """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
     bytes are right; the reader then shows its error line)."""
