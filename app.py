@@ -1102,7 +1102,9 @@ def get_last_update(slug):
 @app.route('/b/<slug>/messages', methods=['GET'])
 def get_messages(slug):
     state, perm, authed = resolve(slug, 'read')
-    registry = plugins.take()
+    registry = plugins.take()       # once: the whole list is built with one version of the plugins
+    can_post = can(perm, 'post', authed)
+    with_buttons = any(callable(getattr(p.module, 'buttons', None)) for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
     messages = []
     for unix_time, id, row in live_rows(state):
@@ -1116,7 +1118,10 @@ def get_messages(slug):
             content = f'{prefix}/{msg_type}/{id}'
         else:
             content = "Content type not supported."
-        messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4]})
+        # A text post's Post carries the text already read, so a plugin's post.text() reads nothing again.
+        post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
+        messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
+                         "buttons": message_buttons(registry, state, row, post, can_post)})
     return jsonify({"messages": messages, **board_fields(state.slug, perm, authed)})
 
 
@@ -1275,13 +1280,53 @@ def make_post(state, message_id, row, text=None):
                 url=f'{board_prefix(state.slug)}/{row[3]}/{message_id}', _path=path, _text=text)
 
 
-def log_plugin_failure(registry, name, hook):
-    '''Print the traceback of a plugin hook that raised, once per plugin and hook in a load: a hook that fails on
-    every post must not print once per post.'''
+def log_plugin_failure(registry, name, hook, why=None):
+    '''Print why a plugin hook failed (the traceback of what it raised, or `why`), once per plugin and hook in a
+    load: a hook that fails on every post must not print once per post.'''
     if (name, hook) in registry.logged:
         return
     registry.logged.add((name, hook))
-    print(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n{traceback.format_exc().rstrip()}')
+    print(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n'
+          f'{why or traceback.format_exc().rstrip()}')
+
+
+BUTTON_KINDS = ('page', 'action')
+
+
+def message_buttons(registry, state, row, post, can_post):
+    '''A post's buttons for /messages, from every loaded plugin with `buttons`, in name order, each
+    {plugin, label, kind, value}. What a plugin returns is shape-checked here, where it enters, so nothing it returns
+    can fail the list: a button is kept only as a dict with a non-empty str label, a kind of page or action, and a
+    value that is a str or missing (None). A raising plugin gives no buttons for the post (printed once per load).
+    Action buttons go only to a visitor who may post on the board.'''
+    if post is None:
+        return []
+    out = []
+    for plugin in registry.plugins.values():
+        hook = getattr(plugin.module, 'buttons', None)
+        if not callable(hook):
+            continue
+        try:
+            given = hook(post, Ctx(registry, plugin, post, state, row))
+        except (Exception, SystemExit):
+            log_plugin_failure(registry, plugin.name, 'buttons')
+            continue
+        if given is None:
+            continue
+        if not isinstance(given, (list, tuple)):
+            log_plugin_failure(registry, plugin.name, 'buttons', f'it returned a {type(given).__name__}, not a list')
+            continue
+        for button in given:
+            if not isinstance(button, dict):
+                continue
+            label, kind, value = button.get('label'), button.get('kind'), button.get('value')
+            if not (isinstance(label, str) and label and isinstance(kind, str) and kind in BUTTON_KINDS and
+                    (value is None or isinstance(value, str))):
+                continue
+            if kind == 'action' and not can_post:
+                continue
+            out.append({'plugin': plugin.name, 'label': label, 'kind': kind, 'value': value})
+    return out
 
 
 class Ctx:

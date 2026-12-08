@@ -268,3 +268,21 @@
 - Lesson: a plugin never owns a route or a permission check: the core's fixed routes resolve the board, find the post
   on that board and check it is live before any plugin code runs, answer a plugin's own HTTP error as given and
   anything else as a 500, and add `nosniff` and a strict default CSP to what comes back.
+
+## 2026-12-07 /messages carries each post's buttons
+- Changed: every message in `/messages` gains `buttons`, a list (empty when none) of `{"plugin", "label", "kind",
+  "value"}`: `kind` is `page` (a link that opens `<prefix>/p/<plugin>/<id>`, with `?value=` when the value isn't
+  `null`) or `action` (a POST to the same address with the value in the form field `value`). The server asks each
+  loaded plugin's `buttons(post, ctx)` in name order and keeps only well-formed buttons; action buttons go only to a
+  visitor who may post on the board. Clients that read the messages with `.get` (the `wpaste` command) see no change.
+- Why we had to change: the user wants plugins to put buttons on posts, with labels taken from the post's content
+  (2026-12-07: an agent posts options, the user taps one to reply).
+- Original design was wrong because: there were no buttons. The decisions: they are computed by the server (one answer
+  at the source, so the page and any later client can't disagree), from the text the list already read (no second
+  read per post), with the visitor's permission applied there (a page never shows an action its visitor can't take);
+  what a plugin returns is checked where it enters, because one bad value (a number, a generator, a dict) would
+  otherwise fail the whole list for every visitor, and a plugin that raises costs only its own buttons, printed once
+  per load rather than once per post.
+- Lesson: buttons are computed once, at the source, from the post with the visitor's permission applied, and every
+  client reads the same field; what a plugin returns is shape-checked where it enters, so nothing it returns can fail
+  the whole answer; the field is on every message, empty when there are none.

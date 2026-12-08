@@ -494,3 +494,91 @@ def test_send_post_is_the_core_sending(plugin_dir, client):
     assert 'Content-Security-Policy' not in r.headers and r.headers['X-Content-Type-Options'] == 'nosniff'
     r = client.get(f'/p/t/{mid}?mime=text/javascript')
     assert r.mimetype == 'text/plain' and r.headers['Content-Security-Policy'] == 'sandbox'
+
+
+# --- buttons in /messages -----------------------------------------------------------
+PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
+
+
+def test_every_message_has_buttons_empty_without_plugins(plugin_dir, client):
+    text_post(client)
+    upload(client, 'image', PNG, 'p.png')
+    upload(client, 'file', b'data', 'f.bin')
+    listed = messages(client)
+    assert len(listed) == 3 and all(m['buttons'] == [] for m in listed)
+
+
+def test_buttons_come_in_plugin_name_order_with_their_shape_checked(plugin_dir, client):
+    plugin_dir.write('b', '''
+        def buttons(post, ctx):
+            return ({'label': 'B', 'kind': 'page', 'value': post.id},)
+    ''')
+    plugin_dir.write('a', '''
+        def buttons(post, ctx):
+            return [{'label': 'One', 'kind': 'page'}, {'label': '', 'kind': 'page'}, {'label': 5, 'kind': 'page'},
+                    {'label': 'X', 'kind': 'link'}, {'label': 'V', 'kind': 'action', 'value': 3}, 'junk',
+                    {'label': 'Two', 'kind': 'action', 'value': 'v', 'extra': 1}, {'kind': 'page'},
+                    {'label': 'L', 'kind': ['page']}]
+    ''')
+    mid = text_post(client)
+    assert messages(client)[0]['buttons'] == [
+        {'plugin': 'a', 'label': 'One', 'kind': 'page', 'value': None},
+        {'plugin': 'a', 'label': 'Two', 'kind': 'action', 'value': 'v'},
+        {'plugin': 'b', 'label': 'B', 'kind': 'page', 'value': mid},
+    ]
+
+
+@pytest.mark.parametrize('returned', ['None', "{'label': 'x', 'kind': 'page'}",
+                                      "(b for b in [{'label': 'x', 'kind': 'page'}])",
+                                      "[{'label': '\\ud800', 'kind': 'page'}]", "'a string'", '42'])
+def test_the_list_answers_whatever_a_plugin_returns(plugin_dir, client, returned):
+    plugin_dir.write('t', f'def buttons(post, ctx):\n    return {returned}\n')
+    text_post(client)
+    r = client.get('/messages')
+    assert r.status_code == 200
+    [message] = json.loads(r.data)['messages']
+    assert all(isinstance(b['label'], str) and b['label'] for b in message['buttons'])
+
+
+def test_a_plugin_whose_buttons_raise_gives_none_and_is_logged_once_per_load(plugin_dir, client, capsys):
+    plugin_dir.write('bad', 'def buttons(post, ctx):\n    raise RuntimeError("x")\n')
+    plugin_dir.write('good', "def buttons(post, ctx):\n    return [{'label': 'G', 'kind': 'page'}]\n")
+    text_post(client)
+    text_post(client)
+    for _ in range(2):
+        assert [[b['plugin'] for b in m['buttons']] for m in messages(client)] == [['good'], ['good']]
+    assert capsys.readouterr().out.count('Traceback') == 1
+    plugin_dir.write('bad', 'def buttons(post, ctx):\n    raise RuntimeError("y")\n')
+    messages(client)
+    messages(client)
+    assert capsys.readouterr().out.count('Traceback') == 1
+
+
+def test_action_buttons_are_hidden_from_a_visitor_who_may_not_post(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def buttons(post, ctx):
+            return [{'label': 'Look', 'kind': 'page'}, {'label': 'Reply', 'kind': 'action', 'value': 'yes'}]
+    ''')
+    kinds = lambda listed: [b['kind'] for b in listed[0]['buttons']]
+    for perm, anon_kinds in (('read', ['page']), ('append', ['page', 'action'])):
+        slug, _ = new_board(client, perm)
+        text_post(client, f'/b/{slug}')
+        assert kinds(messages(wpaste.app.test_client(), f'/b/{slug}')) == anon_kinds
+        assert kinds(messages(client, f'/b/{slug}')) == ['page', 'action']
+    text_post(client)
+    assert kinds(messages(wpaste.app.test_client())) == ['page', 'action']
+
+
+def test_buttons_read_a_text_posts_text_without_reading_it_again(plugin_dir, client, monkeypatch):
+    plugin_dir.write('t', '''
+        def buttons(post, ctx):
+            return [{'label': post.text() or post.filename, 'kind': 'page'}]
+    ''')
+    text_post(client, text='first')
+    text_post(client, text='second')
+    upload(client, 'file', b'data', 'f.bin')
+    reads = []
+    real = wpaste.read_text
+    monkeypatch.setattr(wpaste, 'read_text', lambda path: reads.append(path) or real(path))
+    assert [m['buttons'][0]['label'] for m in messages(client)] == ['f.bin', 'second', 'first']
+    assert len(reads) == 2
