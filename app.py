@@ -1364,8 +1364,8 @@ def delete_message(slug, message_id):
 # What the host contains (README "Security model"): an honest plugin's mistakes, anything it raises at import or in a
 # hook and a return of the wrong type or shape made of ordinary objects, each costing that plugin's buttons or answer.
 # An object whose special methods misreport or raise when inspected, code that changes the process, work a hook
-# leaves to run after it returns, and a hung hook (a known limitation) are not contained: a plugin has the server's
-# own rights.
+# leaves to run after it returns, and a hung hook or import (a known limitation) are not contained: a plugin has the
+# server's own rights.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class Post:

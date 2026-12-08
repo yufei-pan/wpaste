@@ -53,15 +53,20 @@ don't raise these again without new evidence.
 - Revisit when: the owner meets it, or a board is kept open as a long-running display.
 - Approved: 2026-12-05, chief's decision (C478), option "Accept it as a known limitation (Recommended)".
 
-### A plugin hook that hangs holds a server thread
+### A plugin that hangs (a hook or its import) holds a server thread
 - Kind: known limitation.
 - What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`,
   say) holds one of the server's threads (4 by `gunicorn.conf.py`, 8 under the example unit) per request that reaches
-  it; with all of them stuck, the whole site stops answering until a restart.
+  it; with all of them stuck, the whole site stops answering until a restart. A plugin whose import never returns
+  holds the one request thread that started the load, and the reload with it: the site goes on with the plugins
+  already loaded (none, at the first load after a start), no later plugin change loads, and nothing is logged. Take the
+  plugin out (`admin plugins disable NAME`, or remove its folder), then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
-  README tells plugin writers that their functions run on the request threads and must not block.
-- Revisit when: a plugin needs slow or network work.
-- Approved: 2026-12-07, the user: "Accept it (Recommended)".
+  README tells plugin writers that their functions and their import run on the request threads and must not block.
+- Revisit when: a plugin needs slow or network work, or a plugin's import has hung (the fix: load plugins in a thread
+  of their own with a time limit, a stuck load abandoned).
+- Approved: 2026-12-07, the user: "Accept it (Recommended)" (a hook). Widened to an import 2026-12-08 by chief's
+  decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit").
 
 ### A plugin's own page takes the board's theme only when it loads
 - Kind: deferred.

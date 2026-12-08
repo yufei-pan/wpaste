@@ -228,7 +228,7 @@ traceback runs through, each line once, whatever its message; of two headers the
 reason, a name or a value, from the same lines of yours, only the first is logged), and the board goes on. Not
 contained, and not a bug to report: an object made to misreport or raise when the server inspects it (its class,
 hash, equality, truth, iteration or text), code that changes the server's process (patching wpaste or a library,
-exiting it), work a hook leaves to run after it returns (a thread, a callback), and a hook that hangs (see
+exiting it), work a hook leaves to run after it returns (a thread, a callback), and a hook or an import that hangs (see
 `docs/limitations.md`). A plugin has the server's own rights, so no guard stops one that means harm.
 
 ### Writing one
@@ -320,7 +320,8 @@ memory, as anything of yours left in an object outside your module (that logger'
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once
 every thread is held (4 by `gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see
-`docs/limitations.md`).
+`docs/limitations.md`). Your import runs there too: one that never returns holds the reload, so no later plugin
+change loads until you take the plugin out and restart.
 
 The whole `pdf` plugin, as an example:
 
