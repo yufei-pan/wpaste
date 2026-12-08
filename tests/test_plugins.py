@@ -78,11 +78,59 @@ def test_requirements_load_first_and_a_cycle_fails(plugin_dir, tmp_path, capsys)
     plugin_dir.write('z-core', f"open({order!r}, 'a').write('core\\n')\n")
     plugin_dir.write('p', "REQUIRES = ['q']\n")
     plugin_dir.write('q', "REQUIRES = ['p']\n")
+    plugin_dir.write('r', "REQUIRES = ['p']\n")
+    plugin_dir.write('s', "REQUIRES = ['s']\n")
     assert list(wpaste.plugins.take().plugins) == ['a-viewer', 'z-core']
     with open(order) as f:
         assert f.read() == 'core\nviewer\n'
     [line] = reload_lines(capsys)
-    assert 'p (requires q: failed)' in line and 'q (requires p: failed)' in line
+    for part in ('p (requires q: a cycle)', 'q (requires p: a cycle)', 's (requires s: a cycle)',
+                 'r (requires p: failed)'):
+        assert part in line
+
+
+def test_an_off_plugin_is_never_imported(plugin_dir, tmp_path, capsys):
+    path, count_line = counter(tmp_path, 'off')
+    plugin_dir.write('t', count_line)
+    plugin_dir.disable('t')
+    assert wpaste.plugins.take().plugins == {}
+    plugin_dir.write('t', count_line + 'X = 2\n')       # an edit to an off plugin reloads, and still imports nothing
+    assert wpaste.plugins.take().plugins == {}
+    assert count(path) == 0
+    assert reload_lines(capsys) == ['plugins: loaded (none); skipped t (off)'] * 2
+
+
+@pytest.mark.parametrize('requires', [
+    'def make():\n    return ["base"]\nREQUIRES = make()\n',
+    'REQUIRES = []\nREQUIRES += ["base"]\n',
+    'if True:\n    REQUIRES = ["base"]\n',
+    'try:\n    REQUIRES = ["base"]\nexcept Exception:\n    pass\n',
+    'REQUIRES = ["base"]\nfrom os import sep as REQUIRES\n',
+    'REQUIRES, OTHER = ["base"], 1\n',
+])
+def test_a_requires_this_server_cannot_read_leaves_the_plugin_out_unimported(plugin_dir, tmp_path, capsys, requires):
+    """REQUIRES is read from the source, never run: anything but a top-level literal list is refused, since what the
+    plugin holds when it runs could differ from what the server read."""
+    path, count_line = counter(tmp_path, 'imports')
+    plugin_dir.write('base', 'X = 1\n')
+    plugin_dir.write('t', requires + count_line)
+    assert list(wpaste.plugins.take().plugins) == ['base']
+    assert count(path) == 0
+    [line] = reload_lines(capsys)
+    assert line == f'plugins: loaded base; skipped t (ValueError: {wpaste.REQUIRES_RULE})'
+
+
+def test_an_import_error_whose_message_fails_is_still_reported(plugin_dir, capsys):
+    plugin_dir.write('good', 'X = 1\n')
+    plugin_dir.write('broken', '''
+        class Odd(Exception):
+            def __str__(self):
+                raise RuntimeError('no message')
+        raise Odd()
+    ''')
+    assert list(wpaste.plugins.take().plugins) == ['good']
+    [line] = reload_lines(capsys)
+    assert line == 'plugins: loaded good; skipped broken (Odd: (its message could not be read) (plugin.py line 5))'
 
 
 def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_path):
@@ -95,6 +143,35 @@ def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_pa
     second = wpaste.plugins.take()
     assert count(path) == 2
     assert second.load_id > first.load_id and second.plugins['t'].module.X == 2
+
+
+def test_the_signature_holds_each_files_inode_size_mtime_and_ctime(plugin_dir):
+    folder = plugin_dir.write('t', 'X = 1\n', **{'helper.py': 'Y = 1\n'})
+    disabled, files = wpaste.plugins.signature()
+    assert disabled is None
+    assert files == tuple((os.path.join('t', name),) + (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                          for name in ('helper.py', 'plugin.py') for st in [os.stat(os.path.join(folder, name))])
+
+
+def test_an_edit_that_keeps_size_and_mtime_still_reloads(plugin_dir, tmp_path):
+    """An editor or a copy that keeps a file's size and puts its mtime back (cp -p, rsync -t, an unpacked archive) still
+    changes its ctime, or its inode when it replaces the file."""
+    folder = plugin_dir.write('t', 'X = 1\n')
+    path = os.path.join(folder, 'plugin.py')
+    assert wpaste.plugins.take().plugins['t'].module.X == 1
+    before = os.stat(path)
+    time.sleep(0.05)            # past the kernel's coarse clock tick, so the ctime moves
+    with open(path, 'w') as f:  # in place: same inode
+        f.write('X = 2\n')
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert (os.stat(path).st_size, os.stat(path).st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert wpaste.plugins.take().plugins['t'].module.X == 2
+    other = tmp_path / 'new.py'  # replaced by a rename: a new inode
+    other.write_text('X = 3\n')
+    os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+    os.replace(other, path)
+    assert os.stat(path).st_ino != before.st_ino
+    assert wpaste.plugins.take().plugins['t'].module.X == 3
 
 
 def test_a_broken_plugin_is_not_retried_until_its_files_change(plugin_dir, tmp_path):
@@ -114,9 +191,11 @@ def test_a_helper_imported_relatively_comes_fresh_with_each_load(plugin_dir):
     assert wpaste.plugins.take().plugins['t'].module.helper.VALUE == 2
 
 
-def test_a_helper_package_imports_relatively_too(plugin_dir):
+def test_a_helper_package_imports_relatively_too_and_its_edits_reload(plugin_dir):
     plugin_dir.write('t', 'from .lib import inner\n', **{'lib/__init__.py': '', 'lib/inner.py': 'VALUE = 3\n'})
     assert wpaste.plugins.take().plugins['t'].module.inner.VALUE == 3
+    plugin_dir.write('t', None, **{'lib/inner.py': 'VALUE = 4\n'})
+    assert wpaste.plugins.take().plugins['t'].module.inner.VALUE == 4
 
 
 def test_no_bytecode_is_written_or_read_in_a_plugin_folder(plugin_dir, monkeypatch):
@@ -135,6 +214,22 @@ def test_disabling_and_enabling_through_the_file_takes_effect_without_a_restart(
     plugin_dir.enable('t')
     assert 't' in wpaste.plugins.take().plugins
     assert reload_lines(capsys) == ['plugins: loaded t', 'plugins: loaded (none); skipped t (off)', 'plugins: loaded t']
+
+
+def test_removing_a_plugins_folder_unloads_it(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def buttons(post, ctx):
+            return [{'label': 'T', 'kind': 'page'}]
+        def page(post, ctx):
+            return 'ok'
+    ''')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').data == b'ok'
+    assert messages(client)[0]['buttons'] == [{'plugin': 't', 'label': 'T', 'kind': 'page', 'value': None}]
+    plugin_dir.remove('t')
+    assert client.get(f'/p/t/{mid}').status_code == 404
+    assert messages(client)[0]['buttons'] == []
+    assert wpaste.plugins.take().plugins == {}
 
 
 def test_an_unreadable_disabled_file_loads_no_plugin(plugin_dir, capsys):
@@ -159,20 +254,35 @@ def test_last_update_and_messages_check_for_changes(plugin_dir, client):
     first = client.get('/last-update').get_json()['last_update']
     plugin_dir.write('t', 'X = 1\n')
     assert client.get('/last-update').get_json()['last_update'] > first
-    load_id = wpaste.plugins.take().load_id
+    load_id = wpaste.plugins._registry.load_id
     plugin_dir.write('t', 'X = 2\n')
     assert client.get('/messages').status_code == 200
-    assert wpaste.plugins.take().load_id > load_id
+    assert wpaste.plugins._registry.load_id > load_id      # read without a check of its own: /messages reloaded
 
 
-def test_a_refused_request_does_no_plugin_work(plugin_dir, client):
+def test_a_refused_request_does_no_plugin_work(plugin_dir, tmp_path, client):
     slug, _ = new_board(client)                 # private
-    load_id = wpaste.plugins.take().load_id
-    plugin_dir.write('t', 'X = 1\n')
+    path, count_line = counter(tmp_path, 'imports')
+    plugin_dir.write('t', count_line + 'def page(post, ctx):\n    return "ok"\ndef action(post, ctx):\n    return "ok"\n')
+    mid = text_post(client, f'/b/{slug}')
+    load_id = wpaste.plugins._registry.load_id
+    assert count(path) == 1
+    plugin_dir.write('t', count_line + 'X = 2\n')
     stranger = wpaste.app.test_client()
-    assert stranger.get(f'/b/{slug}/last-update').status_code == 401
-    assert stranger.get(f'/b/{slug}/messages').status_code == 401
-    assert wpaste.plugins._registry.load_id == load_id
+    for r in (stranger.get(f'/b/{slug}/last-update'), stranger.get(f'/b/{slug}/messages'),
+              stranger.get(f'/b/{slug}/p/t/{mid}'), stranger.post(f'/b/{slug}/p/t/{mid}')):
+        assert r.status_code == 401
+    assert wpaste.plugins._registry.load_id == load_id and count(path) == 1
+
+
+def test_a_plugin_page_checks_for_changes(plugin_dir, client):
+    plugin_dir.write('t', 'def page(post, ctx):\n    return "one"\n')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').data == b'one'
+    plugin_dir.write('t', 'def page(post, ctx):\n    return "two"\n')
+    assert client.get(f'/p/t/{mid}').data == b'two'
+    plugin_dir.write('t', 'def action(post, ctx):\n    return "three"\n')
+    assert client.post(f'/p/t/{mid}').data == b'three'
 
 
 def test_a_request_during_a_reload_goes_on_with_the_registry_in_place(plugin_dir, tmp_path):
@@ -208,14 +318,32 @@ def test_a_request_during_a_reload_goes_on_with_the_registry_in_place(plugin_dir
     assert wpaste.plugins.take() is got['registry']
 
 
-def test_old_loads_leave_sys_modules(plugin_dir):
+def test_old_loads_leave_sys_modules_one_swap_after_they_are_replaced(plugin_dir):
+    def held(load_id):
+        return any(m.startswith(f'_wpaste_plugin_{load_id}_') for m in sys.modules)
     plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'VALUE = 1\n'})
     first = wpaste.plugins.take().load_id
-    assert any(m.startswith(f'_wpaste_plugin_{first}_') for m in sys.modules)
     plugin_dir.write('t', None, **{'helper.py': 'VALUE = 2\n'})
     second = wpaste.plugins.take().load_id
-    assert not [m for m in sys.modules if m.startswith(f'_wpaste_plugin_{first}_')]
-    assert any(m.startswith(f'_wpaste_plugin_{second}_') for m in sys.modules)
+    assert held(first) and held(second)          # requests that took the first may still be running
+    plugin_dir.write('t', None, **{'helper.py': 'VALUE = 3\n'})
+    third = wpaste.plugins.take().load_id
+    assert not held(first) and held(second) and held(third)
+
+
+def test_a_request_holding_the_replaced_load_can_still_import_its_helpers(plugin_dir):
+    """A plugin may import a helper inside a function; a request that took the registry before a swap runs that
+    import after it, through sys.modules."""
+    plugin_dir.write('t', '''
+        def page(post, ctx):
+            from . import helper
+            return helper.VALUE
+    ''', **{'helper.py': 'VALUE = 1\n'})
+    held = wpaste.plugins.take()
+    plugin_dir.write('t', None, **{'helper.py': 'VALUE = 2\n'})
+    assert wpaste.plugins.take() is not held
+    # Its package is still in sys.modules, so the import works; it reads the helper as the disk holds it now.
+    assert held.plugins['t'].module.page(None, None) == 2
 
 
 def test_each_load_gets_its_own_jinja_environment_and_a_template_folder_may_come_later(plugin_dir):

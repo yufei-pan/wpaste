@@ -306,14 +306,32 @@ def write_disabled(path, names):
         raise
 
 
+REQUIRES_RULE = 'REQUIRES is not a list of plugin names set at the top level'
+
+
+def _binds_requires(node):
+    '''Whether an AST node binds the name REQUIRES (assigns, deletes, imports, defines or declares it).'''
+    if isinstance(node, ast.Name):
+        return node.id == 'REQUIRES' and isinstance(node.ctx, (ast.Store, ast.Del))
+    if isinstance(node, ast.alias):
+        return (node.asname or node.name.partition('.')[0]) == 'REQUIRES'
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return 'REQUIRES' in node.names
+    if isinstance(node, ast.arg):
+        return node.arg == 'REQUIRES'
+    # def and class, `except ... as`, and a match statement's captures name what they bind in `name` (`rest`).
+    return getattr(node, 'name', None) == 'REQUIRES' or getattr(node, 'rest', None) == 'REQUIRES'
+
+
 def read_requires(plugin_dir):
     '''A plugin's REQUIRES, read from its source, never run: a top-level `REQUIRES = [...]` or `(...)` of plugin names
-    as string literals; none means []. Anything else raises ValueError; a SyntaxError passes up. The server and
-    `admin plugins` both read it here, so they can't disagree, and the server imports a plugin only after its
-    requirements loaded.'''
+    as string literals; none means []. Any other binding of the name (`REQUIRES += [...]`, one inside an `if` or a
+    `try`, an import as REQUIRES) raises ValueError, since what the plugin then holds when it runs can differ from what
+    this reads; a SyntaxError passes up. The server and `admin plugins` both read it here, so they can't disagree, and
+    the server imports a plugin only after its requirements loaded.'''
     with open(os.path.join(plugin_dir, 'plugin.py'), 'rb') as f:
         tree = ast.parse(f.read(), filename='plugin.py')
-    requires = []
+    requires, read = [], set()
     for node in tree.body:
         if isinstance(node, ast.Assign):
             targets = node.targets
@@ -321,14 +339,18 @@ def read_requires(plugin_dir):
             targets = [node.target]
         else:
             continue
-        if not any(isinstance(t, ast.Name) and t.id == 'REQUIRES' for t in targets):
+        names = [t for t in targets if isinstance(t, ast.Name) and t.id == 'REQUIRES']
+        if not names:
             continue
         value = node.value
         if not (isinstance(value, (ast.List, ast.Tuple)) and
                 all(isinstance(e, ast.Constant) and isinstance(e.value, str) and PLUGIN_NAME.fullmatch(e.value)
                     for e in value.elts)):
-            raise ValueError('REQUIRES is not a list of plugin names')
+            raise ValueError(REQUIRES_RULE)
         requires = [e.value for e in value.elts]
+        read.update(map(id, names))
+    if any(_binds_requires(node) and id(node) not in read for node in ast.walk(tree)):
+        raise ValueError(REQUIRES_RULE)
     return requires
 
 
@@ -347,7 +369,8 @@ def run_admin_plugins(argv):
         description='List plugins, or turn one on or off in plugins.disabled. Safe while the server runs: it picks '
                     'the change up at its next request.')
     sub = parser.add_subparsers(dest='cmd')
-    sub.add_parser('list', help='list every plugin folder, on or off, and what is wrong with it (the default)')
+    sub.add_parser('list', help='list every plugin folder, on or off, and what is wrong with it that shows without '
+                                'running it (the default); an error on import shows only in the server log')
     sub.add_parser('enable', help='turn a plugin on').add_argument('name')
     sub.add_parser('disable', help='turn a plugin off').add_argument('name')
     args = parser.parse_args(argv)
@@ -503,9 +526,10 @@ boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
 # The loaded plugins live in one Registry. A request that uses plugins or polls for them takes it once, through
 # plugins.take(), and uses that one throughout. take() first compares a signature of the plugin files (and of
 # plugins.disabled) with the one the registry was loaded from; when they differ, one thread loads every enabled plugin
-# afresh into a new Registry and swaps it in with one assignment. A thread that finds a reload under way goes on with
-# the registry in place and never waits for an import. Each load imports each plugin as a new package (a name unique
-# to that load), through a loader that neither reads nor writes bytecode, so nothing from an old version survives.
+# afresh into a new Registry and swaps it in with one assignment; the request that won the reload runs the imports
+# itself. A thread that finds a reload under way goes on with the registry in place and never waits for an import.
+# Each load imports each plugin as a new package (a name unique to that load), through a loader that neither reads nor
+# writes bytecode, so nothing from an old version survives.
 # ---------------------------------------------------------------------------
 PLUGIN_PACKAGE = '_wpaste_plugin_'
 # One counter for the process, whichever host loads (the tests make several): a package name is never used twice, so
@@ -532,8 +556,6 @@ class _PluginFinder(importlib.abc.MetaPathFinder):
     '''Finds the modules under a plugin's package (`from . import helper`, `from .lib import x`): <folder>/<name>.py
     or <folder>/<name>/__init__.py, through _SourceOnlyLoader. It claims every name under the plugin packages, so no
     other finder can hand a plugin a compiled or cached module instead.'''
-    wpaste_plugin_finder = True
-
     def find_spec(self, fullname, path, target=None):
         if not fullname.startswith(PLUGIN_PACKAGE) or '.' not in fullname or not path:
             return None
@@ -548,8 +570,7 @@ class _PluginFinder(importlib.abc.MetaPathFinder):
         raise ModuleNotFoundError(f'No module named {fullname!r}', name=fullname)
 
 
-if not any(getattr(finder, 'wpaste_plugin_finder', False) for finder in sys.meta_path):
-    sys.meta_path.insert(0, _PluginFinder())
+sys.meta_path.insert(0, _PluginFinder())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -581,7 +602,11 @@ def describe_failure(e, folder):
     for frame in traceback.extract_tb(e.__traceback__):
         if frame.filename.startswith(folder + os.sep):
             where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
-    return f'{type(e).__name__}: {e}{where}'
+    try:
+        message = str(e)
+    except (Exception, SystemExit):     # the plugin's own exception class may fail to say what it is
+        message = '(its message could not be read)'
+    return f'{type(e).__name__}: {message}{where}'
 
 
 class PluginHost:
@@ -590,6 +615,7 @@ class PluginHost:
         self.disabled_path = disabled_path
         self.on_swap = on_swap
         self._registry = Registry(0, None, {})        # the first check loads
+        self._replaced = None                          # the registry the last swap replaced
         self._lock = threading.Lock()                  # one reload at a time; only ever tried, never waited for
 
     def take(self):
@@ -638,10 +664,15 @@ class PluginHost:
             if signature == self._registry.signature:
                 return
             new = self.load(signature)
-            self._registry = new
-            current = f'{PLUGIN_PACKAGE}{new.load_id}_'
-            for name in [m for m in list(sys.modules) if m.startswith(PLUGIN_PACKAGE) and not m.startswith(current)]:
-                sys.modules.pop(name, None)
+            replaced, self._registry = self._registry, new
+            # Requests that took the registry just replaced may still be running, and a helper a plugin imports lazily
+            # (inside a function) is looked up through sys.modules: that load's modules stay until the next swap. The
+            # load it replaced (two swaps back) goes now.
+            if self._replaced is not None:
+                gone = f'{PLUGIN_PACKAGE}{self._replaced.load_id}_'
+                for name in [m for m in list(sys.modules) if m.startswith(gone)]:
+                    sys.modules.pop(name, None)
+            self._replaced = replaced
             self.on_swap()
         finally:
             self._lock.release()
@@ -662,7 +693,7 @@ class PluginHost:
             print(terminal_text(f'plugins: loaded (none); {self.plugins_dir} unreadable ({type(e).__name__}: {e})'))
             return Registry(load_id, signature, {})
         position = {name: i for i, name in enumerate(names)}   # keeps package names unique whatever a name holds
-        fates, requires, loaded = {}, {}, {}
+        fates, requires, loaded, cycle = {}, {}, {}, set()
         for name in names:
             folder = os.path.join(self.plugins_dir, name)
             if name in disabled:
@@ -679,11 +710,13 @@ class PluginHost:
             if name in fates:
                 return fates[name]
             if name in path:
+                cycle.update(path[path.index(name):])      # each plugin on the cycle says so, not "failed"
                 return 'a cycle'
             for req in requires[name]:
                 fate = settle(req, path + (name,)) if req in requires else fates.get(req, 'missing')
                 if fate != 'loaded':
-                    word = {'off': 'off', 'missing': 'missing', 'no plugin.py': 'missing'}.get(fate, 'failed')
+                    word = ('a cycle' if name in cycle else
+                            {'off': 'off', 'missing': 'missing', 'no plugin.py': 'missing'}.get(fate, 'failed'))
                     fates[name] = f'requires {req}: {word}'
                     return fates[name]
             try:

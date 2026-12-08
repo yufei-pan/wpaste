@@ -11,6 +11,7 @@ import textwrap
 from conftest import ROOT
 
 NAME_NOTE = 'not a plugin name (a-z, 0-9, - and _, starting with a letter or digit)'
+REQUIRES_NOTE = 'REQUIRES is not a list of plugin names set at the top level'
 LAST_LINE = "Whether each plugin loaded is in the server's log: one line per reload."
 
 
@@ -51,12 +52,14 @@ def test_admin_plugins_lists_every_folder_on_or_off_with_what_is_wrong(tmp_path)
         'needs-ghost': "REQUIRES = ['ghost']\n",
         'needs-off': "REQUIRES = ('off-one',)\n",
         'computed': 'def make():\n    return []\nREQUIRES = make()\n',
+        'added-to': "REQUIRES = []\nREQUIRES += ['preview']\n",
     }, disabled='off-one\ngone\n')
     r = admin_plugins(appdir)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
         f'Bad.Name\t-\t{NAME_NOTE}',
-        'computed\ton\tREQUIRES is not a list of plugin names',
+        f'added-to\ton\t{REQUIRES_NOTE}',
+        f'computed\ton\t{REQUIRES_NOTE}',
         'empty\t-\tno plugin.py',
         'needs-ghost\ton\trequires ghost, which is no plugin folder',
         'needs-off\ton\trequires off-one, which is off',
@@ -103,16 +106,22 @@ def test_admin_plugins_disable_and_enable_edit_the_file(tmp_path):
 
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
-    r = admin_plugins(appdir, 'enable', 'pdf', cwd=elsewhere)
+    with open(disabled) as old:         # the server never reads half a file: a new file replaces the old by a rename
+        r = admin_plugins(appdir, 'enable', 'pdf', cwd=elsewhere)
+        assert old.read() == 'pdf\n'
+        assert os.stat(disabled).st_ino != os.fstat(old.fileno()).st_ino
     assert (r.returncode, r.stdout) == (
         0, 'pdf is now on in plugins.disabled; a running server picks it up at its next request.\n')
     assert disabled.read_text() == ''
     assert list(elsewhere.iterdir()) == []
+    assert set(os.listdir(appdir)) == before | {'plugins.disabled'}
     r = admin_plugins(appdir, 'enable', 'pdf')
     assert (r.returncode, r.stdout) == (0, 'pdf is already on\n')
 
 
-def test_admin_plugins_refuses_a_name_that_is_no_plugin_folder(tmp_path):
+def test_admin_plugins_refuses_a_name_that_is_no_plugin_folder_but_enable_clears_a_listed_one(tmp_path):
+    '''A name that isn't a plugin folder is an error, except that `enable` also clears a name plugins.disabled lists
+    with no folder (what `list` reports as listed with no folder).'''
     appdir = make_app(tmp_path, {'pdf': '', 'Bad.Name': '', 'empty': None}, disabled='gone\n')
     disabled = appdir / 'plugins.disabled'
     for name in ('ghost', 'Bad.Name', 'empty'):
