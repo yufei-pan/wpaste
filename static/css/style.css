@@ -554,7 +554,10 @@ textarea#message::placeholder { color: var(--muted); }
     gap: 0.5rem;
     padding: 0 1.1rem 1.1rem;
 }
-.buttons-container button {
+/* A plugin's buttons sit in the row's own flex layout and wrap with it. */
+.plugin-buttons { display: contents; }
+.buttons-container button,
+.buttons-container a.plugin-button {
     font: inherit;
     font-weight: 600;
     font-size: 0.82rem;
@@ -566,7 +569,12 @@ textarea#message::placeholder { color: var(--muted); }
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.buttons-container button:hover { background: var(--surface-sunken); }
+.buttons-container a.plugin-button {
+    display: inline-block;
+    text-decoration: none;
+}
+.buttons-container button:hover,
+.buttons-container a.plugin-button:hover { background: var(--surface-sunken); }
 .buttons-container .copy-button {
     border-color: var(--accent);
     color: var(--accent);

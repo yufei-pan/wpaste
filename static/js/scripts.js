@@ -470,6 +470,14 @@ function renderMessages(list) {
 		if (!entry) {
 			entry = buildMessage(message);
 			renderedMessages.set(message.id, entry);
+		} else {
+			// A plugin reload, a login or a permission change can change a card's buttons: redraw only its
+			// button span, so Show Raw, a playing video and the card itself stay.
+			const key = JSON.stringify(message.buttons || []);
+			if (key !== entry.buttonsKey) {
+				drawPluginButtons(entry.pluginButtons, message);
+				entry.buttonsKey = key;
+			}
 		}
 		if (entry.el === next) {
 			next = next.nextSibling;
@@ -580,6 +588,12 @@ function buildMessage(message) {
 	};
 	buttonsContainer.appendChild(copyLinkButton);
 
+	// The buttons plugins give this post (the server computed them, with this visitor's permission applied).
+	const pluginButtons = document.createElement('span');
+	pluginButtons.classList.add('plugin-buttons');
+	drawPluginButtons(pluginButtons, message);
+	buttonsContainer.appendChild(pluginButtons);
+
 	// Only offer delete where the viewer is actually allowed to delete.
 	if (canDelete()) {
 		const deleteButton = document.createElement('button');
@@ -610,7 +624,57 @@ function buildMessage(message) {
 	}
 
 	messageElement.appendChild(buttonsContainer);
-	return { el: messageElement, message: message, view: view };
+	return { el: messageElement, message: message, view: view,
+		pluginButtons: pluginButtons, buttonsKey: JSON.stringify(message.buttons || []) };
+}
+
+// ===========================================================================
+// Plugin buttons: a page button opens the plugin's page for the post in a new
+// tab; an action button posts to it and the board refreshes. Labels are set as
+// text, never as HTML.
+// ===========================================================================
+function pluginUrl(button, id) {
+	return api('/p/' + encodeURIComponent(button.plugin) + '/' + encodeURIComponent(id));
+}
+
+function drawPluginButtons(container, message) {
+	container.replaceChildren();
+	for (const b of message.buttons || []) {
+		let el;
+		if (b.kind === 'page') {
+			el = document.createElement('a');
+			el.href = pluginUrl(b, message.id) + (b.value != null ? '?value=' + encodeURIComponent(b.value) : '');
+			el.target = '_blank';
+			el.rel = 'noopener';
+		} else if (b.kind === 'action') {
+			el = document.createElement('button');
+			el.type = 'button';
+			el.onclick = function() { runPluginAction(b, message.id); };
+		} else {
+			continue;
+		}
+		el.classList.add('plugin-button');
+		el.textContent = b.label;
+		container.appendChild(el);
+	}
+}
+
+function runPluginAction(button, id) {
+	const body = new FormData();
+	if (button.value != null) body.append('value', button.value);
+	fetch(pluginUrl(button, id), { method: 'POST', body: body })
+		.then(response => {
+			if (response.status === 401) {
+				openLoginModal(BOARD, BOARD_DISPLAY);
+				return;
+			}
+			if (!response.ok) {
+				showToast('Action failed');
+				return;
+			}
+			checkForUpdates();
+		})
+		.catch(error => { console.error('Error:', error); showToast('Action failed'); });
 }
 
 // ===========================================================================
