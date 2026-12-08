@@ -29,7 +29,7 @@ def shipped(plugin_dir, capsys):
 
 @pytest.fixture
 def epub():
-    '''The loaded epub plugin's module (its EPUB_CSP and is_epub).'''
+    '''The loaded epub plugin's module (its epub_csp and is_epub).'''
     return wpaste.plugins.take().plugins['epub'].module
 
 
@@ -109,19 +109,28 @@ def body_attrs(page):
     return dict(re.findall(r'(data-[a-z]+)="([^"]*)"', body))
 
 
+def nonce_of(response):
+    '''The nonce of a reader answer's policy (its only script source).'''
+    return re.fullmatch(r"'nonce-([A-Za-z0-9_-]+)'", ' '.join(directives(response.headers['Content-Security-Policy'])
+                                                              ['script-src'])).group(1)
+
+
 def test_reader_answer(shipped, client, epub):
     m = file_post(client, plain_book(), "a<b>&'c.epub")     # a quote: the test client's multipart ends a name there
     assert m['filename'] == "a<b>&'c.epub"
     r, page = reader(client, f'/p/preview/{m["id"]}')
-    assert r.mimetype == 'text/html' and r.headers['Content-Security-Policy'] == epub.EPUB_CSP
+    nonce = nonce_of(r)
+    assert r.mimetype == 'text/html' and r.headers['Content-Security-Policy'] == epub.epub_csp(nonce)
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
     assert body_attrs(page) == {'data-book': f'/file/{m["id"]}', 'data-key': f'wpaste-epub::{m["id"]}'}
     assert '<a class="btn reader-back" href="/"' in page
     assert f'<a class="btn reader-download" href="/file/{m["id"]}" download="a&lt;b&gt;&amp;&#39;c.epub">' in page
     assert '<title>a&lt;b&gt;&amp;&#39;c.epub</title>' in page and "a<b>&'c" not in page
     head = page[:page.index('</head>')]
-    assert head.index('<script src="/static/js/theme.js"></script>') < head.index('rel="stylesheet"')
-    assert '<script type="module" src="/p/epub/static/reader.js"></script>' in head
+    # The page's two scripts, each with this answer's nonce: no other script runs on the page or in a book's frames.
+    assert head.index(f'<script src="/static/js/theme.js" nonce="{nonce}"></script>') < head.index('rel="stylesheet"')
+    assert f'<script type="module" src="/p/epub/static/reader.js" nonce="{nonce}"></script>' in head
+    assert re.findall(r'nonce="([^"]*)"', page) == [nonce, nonce]
     assert '<link rel="stylesheet" href="/p/epub/static/reader.css">' in head
     # No inline script, handler or style: the policy refuses them all.
     assert len(re.findall(r'<script\b', page)) == len(re.findall(r'<script [^>]*src=', page)) == 2
@@ -133,7 +142,7 @@ def test_reader_on_named_board(shipped, client, epub):
     m = file_post(client, plain_book(), 'book.epub', f'/b/{slug}')
     url = f'/b/{slug}/p/preview/{m["id"]}'
     r, page = reader(client, url)
-    assert r.headers['Content-Security-Policy'] == epub.EPUB_CSP
+    assert r.headers['Content-Security-Policy'] == epub.epub_csp(nonce_of(r))
     assert body_attrs(page) == {'data-book': f'/b/{slug}/file/{m["id"]}', 'data-key': f'wpaste-epub:{slug}:{m["id"]}'}
     assert f'<a class="btn reader-back" href="/b/{slug}"' in page
     # Logged out, a private board's reader answers as the board's door does, and the plugin's own files carry nothing
@@ -180,22 +189,39 @@ def directives(policy):
 
 
 def test_csp_parts(shipped, epub, client):
-    """Scripts only from wpaste's own files; the book's pictures, fonts, styles and media only from blob:, data: and
-    wpaste; its frames only blob:; no form posts, no <object>, no <base>, no framing by other sites; no source names
-    another host. And a value the door can send (not a 500)."""
-    d = directives(epub.EPUB_CSP)
-    assert d['script-src'] == ["'self'"] and d['default-src'] == ["'self'"]
+    """Scripts only by the answer's nonce (no 'self': a book could name any script wpaste serves; no blob:, no inline,
+    no eval); the book's pictures, fonts, styles and media only from blob:, data: and wpaste; its frames only blob:; no
+    form posts, no <object>, no <base>, no framing by other sites; no source names another host. And a value the door
+    can send (not a 500)."""
+    m = file_post(client, plain_book(), 'book.epub')
+    nonce = nonce_of(client.get(f'/p/preview/{m["id"]}'))
+    assert len(nonce) == 22                                  # 128 bits in base64url, as CSP Level 3 asks
+    policy = epub.epub_csp(nonce)
+    d = directives(policy)
+    assert d['script-src'] == [f"'nonce-{nonce}'"] and d['default-src'] == ["'self'"]
+    assert 'script-src-elem' not in d and 'script-src-attr' not in d and 'worker-src' not in d
     assert d['form-action'] == ["'none'"] and d['object-src'] == ["'none'"] and d['base-uri'] == ["'none'"]
     assert d['frame-ancestors'] == ["'self'"] and d['frame-src'] == ['blob:']
     for name in ('img-src', 'font-src', 'media-src'):
         assert d[name] == ["'self'", 'blob:', 'data:'], name
     assert d['style-src'] == ["'self'", 'blob:', 'data:', "'unsafe-inline'"]
-    allowed = {"'self'", "'none'", 'blob:', 'data:', "'unsafe-inline'"}
+    allowed = {"'self'", "'none'", 'blob:', 'data:', "'unsafe-inline'", f"'nonce-{nonce}'"}
     assert {source for sources in d.values() for source in sources} <= allowed
-    assert 'unsafe-eval' not in epub.EPUB_CSP and 'wasm' not in epub.EPUB_CSP
-    assert wpaste.SENDABLE_HEADER_VALUE.fullmatch(epub.EPUB_CSP)
+    assert 'unsafe-eval' not in policy and 'wasm' not in policy and 'strict-dynamic' not in policy
+    assert wpaste.SENDABLE_HEADER_VALUE.fullmatch(policy)
+
+
+def test_a_fresh_nonce_for_each_answer(shipped, client):
+    '''The nonce is what lets a script run, so no answer reuses one (CSP Level 3, "Nonce Reuse"): each makes its own,
+    the same in its header and on both its scripts.'''
     m = file_post(client, plain_book(), 'book.epub')
-    assert client.get(f'/p/preview/{m["id"]}').headers['Content-Security-Policy'] == epub.EPUB_CSP
+    nonces = set()
+    for _ in range(20):
+        r, page = reader(client, f'/p/preview/{m["id"]}')
+        nonce = nonce_of(r)
+        assert re.findall(r'nonce="([^"]*)"', page) == [nonce, nonce]
+        nonces.add(nonce)
+    assert len(nonces) == 20
 
 
 def test_the_book_is_served_as_the_board_serves_it(shipped, client):

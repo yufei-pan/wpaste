@@ -3,32 +3,52 @@ that browser, the board's theme followed. A viewer for the preview plugin.
 
 The book is read in the browser by foliate-js (static/foliate/, vendored unchanged; docs/deps.md), which fetches it
 from the post's own file URL (same origin: the session cookie carries the login) and shows each chapter in a frame of
-the page's own origin (a blob: URL). foliate-js can't stop a book's scripts by itself (its frames need
-`allow-same-origin allow-scripts`): the page's policy, EPUB_CSP, does, and the frames take it from the page.'''
+the page's own origin (a blob: URL). foliate-js can't stop a book's scripts by itself (its frames have
+`allow-same-origin allow-scripts`): the page's policy, epub_csp, does, and the frames take it from the page. No script
+runs in a book's frame.
+
+What a book can still do is have the browser open a connection to a site it names (a resource hint such as
+preconnect or prerender, a frame the policy then refuses): that site learns the reader's address and when, but
+nothing of the board, and no cookie.'''
+import secrets
+
 import flask
 
 REQUIRES = ['preview']
 
-# What the reader page may load and do (each line's reason beside it). A chapter's frame is a blob: document made by
-# the page, so it runs under this same policy: whatever applies to the book applies to the reader's own code too.
-EPUB_CSP = '; '.join([
-    "default-src 'self'",          # anything not named below (the book's fetch, a worker): wpaste only
-    "script-src 'self'",           # wpaste's own files only: no inline script, no blob: (a book's own script, which
-                                   # foliate-js makes a blob: URL), no eval; no post is ever sent as JavaScript, so
-                                   # 'self' runs no upload ("Uploads are never JavaScript")
-    "style-src 'self' blob: data: 'unsafe-inline'",  # the book's style sheets (blob:), its <style> and style="",
-                                   # and foliate-js's own <style> (in its shadow DOM, and the reader's colours in each
-                                   # chapter); CSS runs no script, and fetches only what the lines below allow
-    "img-src 'self' blob: data:",  # the book's pictures (blob: once foliate-js has read them from the zip); nothing
-    "font-src 'self' blob: data:", # remote, so a book can't tell another site that it was opened
-    "media-src 'self' blob: data:",  # a book's audio or video, the same way
-    "frame-src blob:",             # the chapters' frames; a book can't frame a board page or another site
-    "object-src 'none'",           # no <object> or <embed> in a book
-    "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with the
-                                   # reader's login)
-    "base-uri 'none'",             # no <base> to point a book's relative URLs at the board
-    "frame-ancestors 'self'",      # no other site frames the reader
-])
+
+def epub_csp(nonce):
+    '''What the reader page may load and do (each line's reason beside it), for one answer: its own two scripts carry
+    `nonce`, made fresh for that answer. A chapter's frame is a blob: document made by the page, so it runs under this
+    same policy, and no script runs in it: a book can't know the nonce, so neither its own scripts nor any script wpaste
+    serves (a book could name those by their URLs) run there. Top-level navigation is the frames' sandbox's to refuse
+    (foliate-js gives them `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP
+    directive restricts it.'''
+    return '; '.join([
+        "default-src 'self'",          # anything not named below (the book's fetch): wpaste only
+        f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
+                                       # and dynamic imports carry the nonce of the script they start from), nothing
+                                       # else: no inline script, no blob: (a book's own script, which foliate-js makes
+                                       # a blob: URL), no eval, no file of wpaste's that the page didn't name itself,
+                                       # and no worker (worker-src falls back to script-src; zip.js runs without one)
+        "style-src 'self' blob: data: 'unsafe-inline'",  # the book's style sheets (blob:), its <style> and style="",
+                                       # and foliate-js's own <style> (in its shadow DOM, and the reader's colours in
+                                       # each chapter); CSS runs no script, and fetches only what the lines below allow
+        "img-src 'self' blob: data:",  # the book's pictures (blob: once foliate-js has read them from the zip)
+        "font-src 'self' blob: data:", # the book's fonts, the same way
+        "media-src 'self' blob: data:",  # a book's audio or video, the same way
+        "frame-src blob:",             # the chapters' frames; a book can't frame a board page or another site
+        "object-src 'none'",           # no <object> or <embed> in a book
+        "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with
+                                       # the reader's login)
+        "base-uri 'none'",             # no <base> to point a book's relative URLs at the board
+        "frame-ancestors 'self'",      # no other site frames the reader
+    ])
+
+
+# A nonce of 128 bits, as CSP Level 3 asks of one ("at least 128 bits long (before encoding)", section 7.1, Nonce
+# Reuse), from the system's secure random source; 22 characters of base64url, which a nonce-source takes as they are.
+NONCE_BYTES = 16
 
 # The OCF rule (EPUB 3.3, Open Container Format): an EPUB is a zip whose first entry is `mimetype`, stored (not
 # compressed) and with no extra field, holding `application/epub+zip`. That entry's local file header has the signature
@@ -55,7 +75,8 @@ def can_preview(post, ctx):
 def preview(post, ctx):
     '''The reader page. Its script (static/reader.js) reads the book's URL and the key of its place (in the browser's
     own storage: wpaste-epub:<board's slug, empty for the public board>:<post id>) from the body's data- attributes.'''
+    nonce = secrets.token_urlsafe(NONCE_BYTES)
     page = ctx.render('reader.html', name=post.filename, book=post.url, board=f'/b/{post.board}' if post.board else '/',
                       key=f'wpaste-epub:{post.board or ""}:{post.id}', script=ctx.static_url('reader.js'),
-                      css=ctx.static_url('reader.css'))
-    return flask.Response(page, headers={'Content-Security-Policy': EPUB_CSP})
+                      css=ctx.static_url('reader.css'), nonce=nonce)
+    return flask.Response(page, headers={'Content-Security-Policy': epub_csp(nonce)})

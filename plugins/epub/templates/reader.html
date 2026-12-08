@@ -3,14 +3,15 @@
 <head>
     <meta charset="UTF-8">
     {# Light or dark before the first paint, and kept current (wpaste's static/js/theme.js): a blocking script, before
-       the stylesheets. No inline script or style anywhere here: the reader's policy (EPUB_CSP) refuses both. #}
-    <script src="/static/js/theme.js"></script>
+       the stylesheets. The reader's policy (epub_csp) runs only the two scripts here, which carry this answer's nonce:
+       no inline script, and no other script, here or in a book's frames. #}
+    <script src="/static/js/theme.js" nonce="{{ nonce }}"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ name }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="stylesheet" href="{{ css }}">
-    <script type="module" src="{{ script }}"></script>
+    <script type="module" src="{{ script }}" nonce="{{ nonce }}"></script>
 </head>
 {# reader.js reads the book's URL and the key of its place from data-book and data-key. #}
 <body class="reader" data-book="{{ book }}" data-key="{{ key }}">
