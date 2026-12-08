@@ -31,7 +31,8 @@ entry yet.
   of a shipped module is shipped and lists the dynamic ones left out.
 - **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'`, then the `foliate-view`
   element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`), `init({
-  lastLocation })`, `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `book.dir`; its events `relocate`
+  lastLocation })`, `goTo(index)` and `book.sections[].linear` (the start: the first chapter in the reading order),
+  `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `renderer`; its events `relocate`
   (`detail.cfi`, `detail.fraction`), `load` (`detail.doc`, a chapter's document) and `external-link` (cancelable,
   `detail.href_`); and `renderer.setStyles([before, after])` (the reflowable renderer only).
 
@@ -41,20 +42,32 @@ entry yet.
   page's own origin in an `<iframe sandbox="allow-same-origin allow-scripts">` (scripts allowed because of WebKit bug
   218086: without them the frame's events don't reach the page's listeners), so a book's script would run as wpaste.
   The page's CSP (`EPUB_CSP` in `plugin.py`) allows scripts from wpaste's own files only, and a `blob:` document takes
-  the policy of the page that made it. foliate-js's README says the same ("use CSP to block all scripts except
-  'self'").
+  the policy of the page that made it: checked 2026-12-08 in Chromium and in WebKit (Playwright's, 27.2) with a book
+  that tries inline and `blob:` and `data:` scripts, handlers, a script from the board's own URLs and a looser policy
+  of its own (`tests/epub_books.py`, `hostile_book`): none ran. foliate-js's README says the same ("use CSP to block
+  all scripts except 'self'"). A book can still name wpaste's own scripts (`'self'`), which then run in its chapter's
+  frame; they reach the board by relative URLs, which a `blob:` document can't resolve (`fetch('/messages')` and
+  `XMLHttpRequest.open('POST', '/delete_all')` both throw there, checked in both browsers), and `<base>` is refused.
 - **foliate-js needs `style-src 'unsafe-inline'`:** its renderers draw their shadow DOM with a `<style>` element, and
   `setStyles` writes `<style>` elements into each chapter; the book's own `<style>` and `style=""` need it too.
 - **Fonts obfuscated by the IDPF algorithm** (`META-INF/encryption.xml`, `http://www.idpf.org/2008/embedding`): the
   key is a SHA-1 that `epub.js` takes from Web Crypto (`crypto.subtle`), which browsers give only to secure contexts
-  (HTTPS, or localhost). `view.js` gives the book no SHA-1 of its own, so the reader can't pass one without changing
-  the library.
+  (HTTPS, or localhost). Over plain HTTP at any other address `crypto.subtle` is missing, the book's `init()` throws,
+  and the whole book fails to open: the reader shows its error line and Download (checked 2026-12-08 in Chromium and
+  WebKit; the same book opens on `http://localhost`). `view.js` gives the book no SHA-1 of its own, so the reader
+  can't pass one without building the book itself (`makeZipLoader` isn't exported).
 - **External links:** `view.js` opens a link to another site with `globalThis.open(href, '_blank')` (no `noopener`)
   unless a listener cancels `external-link`, and counts any scheme but `blob:` as external, `javascript:` too. The
   reader cancels it and opens only `http:`, `https:` and `mailto:` links, with `noopener,noreferrer`.
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
-  doesn't have returns without loading a chapter. The reader checks that a place was shown and opens the book at its
-  start otherwise.
+  doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is logged and
+  ignored. The reader checks that a place was shown and opens the book at its start otherwise (checked with four kinds
+  of bad place in both browsers).
+- **The reflowable renderer measures itself while a chapter loads:** its `ResizeObserver` lays out the chapter it
+  holds, and a chapter still loading has no `<body>` yet, so `paginator.js` throws an uncaught `TypeError` (5 of 10
+  openings at 1280 px in Chromium, when its first measure came after the first chapter started loading). The reader
+  waits two frames after `open()` so the first measure passes first (0 of 10 after). A window resized while a chapter
+  loads can still meet it: the chapter's own load lays it out again, so only the console sees it.
 - **No keys, no taps:** the renderers page only by a swipe (the reflowable one; the fixed-layout one has none) and
   by `prev()`/`next()`. Keys, taps and the fixed-layout swipe are the reader's, on the page and in each chapter's
   document (`load`).

@@ -1,1 +1,85 @@
-/* Task 3 fills this in. */
+/* The EPUB reader's layout. Its colours are the board's palette (wpaste's
+   style.css, loaded first): every colour here is one of its variables, so the
+   reader follows the theme as the board does. The bar sits over the book, and
+   the book fills the rest of the window: on a phone of 320 px and on a desktop. */
+body.reader {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;              /* a phone's browser bars come and go: the window as it is now */
+    overflow: hidden;
+    background: var(--surface);  /* the book's own background (reader.js), so its margins match */
+}
+
+.reader-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+}
+
+.reader-bar .btn {
+    padding: 0.5em 0.75em;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.reader-bar .reader-turn {
+    font-size: 1.1rem;
+    line-height: 0.8;
+    padding: 0.35em 0.7em;
+}
+
+.reader-bar .btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.reader-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+
+.reader-place {
+    flex: none;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    min-width: 3.2em;            /* "100%" in the bar's monospace: the buttons don't move as it counts */
+    text-align: right;
+}
+
+.reader-book {
+    flex: 1 1 auto;
+    min-height: 0;
+    position: relative;
+}
+
+.reader-book foliate-view {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.reader-error {
+    margin: 2rem auto;
+    padding: 0 1rem;
+    max-width: 36rem;
+    text-align: center;
+    color: var(--danger-ink);
+}
+
+/* A phone: tighter, and the name gives way first (it shows whole in the tab's title). */
+@media (max-width: 420px) {
+    .reader-bar { gap: 0.3rem; padding: 0.35rem 0.4rem; }
+    .reader-bar .btn { padding: 0.5em 0.6em; }
+    .reader-name { font-size: 0.82rem; }
+}

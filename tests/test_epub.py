@@ -10,7 +10,8 @@ import zipfile
 import pytest
 
 import app as wpaste
-from conftest import messages, new_board, upload
+import epub_books
+from conftest import code_lines, messages, new_board, upload
 from epub_books import make_epub, plain_book
 
 OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
@@ -205,3 +206,27 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
     r = client.get(f'/file/{m["id"]}')
     assert r.status_code == 200 and r.data == book and r.headers['Content-Security-Policy'] == 'sandbox'
     assert zipfile.ZipFile(io.BytesIO(r.data)).namelist()[0] == 'mimetype'
+
+
+@pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'fixed_layout_book', 'broken_book',
+                                  'obfuscated_font_book'])
+def test_every_test_book_gets_open(shipped, client, book):
+    """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
+    bytes are right; the reader then shows its error line)."""
+    assert file_post(client, getattr(epub_books, book)(), 'book.bin')['buttons'] == OPEN
+
+
+def test_reader_script_keeps_its_rules(client):
+    """What the reader's script must never stop doing, pinned as whole statements (no test runs it; the browser checks
+    are by hand): every storage call sits in a try (storage blocked: the book opens at its start), a link out of the
+    book opens only to a web or mail address, with no opener and no referrer, and nothing is written as HTML."""
+    lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
+    storage = [line for line in lines if 'localStorage' in line]
+    assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
+    opened = [line for line in lines if 'window.open(' in line or '.open(' in line and 'view.open' not in line]
+    assert opened == ["if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
+                      "window.open(url.href, '_blank', 'noopener,noreferrer');"]
+    assert "view.addEventListener('external-link', onExternalLink);" in lines
+    assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
+    assert not [line for line in lines if re.search(r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|'
+                                                     r'new Function', line)]
