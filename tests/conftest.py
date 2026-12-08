@@ -97,8 +97,20 @@ def code_lines(script):
     """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped, a
     comment after a statement too (one after a space: no string in the page's scripts holds ' // '), so a pin holds
     the statement, not what its comment says."""
-    lines = (re.sub(r'\s+//\s.*$', '', line).strip() for line in script.splitlines())
-    return [line for line in lines if line and not line.startswith('//')]
+    out, in_block = [], False
+    for line in script.splitlines():
+        code = re.sub(r'\s+//\s.*$', '', line).strip()
+        if in_block:
+            in_block = '*/' not in code
+            continue
+        if code.startswith('//'):
+            continue
+        if '/*' in code and '*/' not in code[code.index('/*'):]:
+            code = code[:code.index('/*')].strip()
+            in_block = True
+        if code:
+            out.append(code)
+    return out
 
 
 class PluginDir:

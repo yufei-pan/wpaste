@@ -93,7 +93,7 @@ don't raise these again without new evidence.
 ### A broken EPUB book with a chapter file missing repeats a chapter
 - Kind: known limitation.
 - What the operator sees: in a book whose reading order names a chapter file the zip doesn't hold (not the first),
-  the reader shows the chapter before it again for some pages, then goes on; the place saved there is lost on the
+  the reader shows the chapter shown before it again for some pages, then goes on; the place saved there is lost on the
   next opening, which starts at the beginning.
 - Why: foliate-js carries on past a chapter it can't load and keeps the previous one on screen; skipping it with a
   notice would reach into the library's internals for broken books only.
@@ -123,8 +123,8 @@ don't raise these again without new evidence.
 
 ### An SVG picture's own :first-child style may change in the EPUB reader
 - Kind: known limitation.
-- What the operator sees: in an SVG picture of a book whose own style uses `:first-child`, a part may show in the
-  wrong colour.
+- What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style uses
+  `:first-child`, a part may show in the wrong colour.
 - Why: each file of a book carries its policy as the first element inside its root, ahead of anything that could
   run; the picture's first child is then that element. No other place keeps the policy ahead of the picture.
 - Revisit when: a real book shows it.

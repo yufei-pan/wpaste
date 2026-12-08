@@ -206,8 +206,8 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to every write
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
                          cancels, and the pings would go with the reader's login
-      By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each runs
-                         the attack when it is opened on its own, by its blob: address in a tab of its own, where
+      By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
+                         run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
                          Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
                          window.open the reader page's; a pasted address is unchecked there: Playwright's WebKit opens
                          none; no link of a book points at a blob: URL, so no click opens one); among them a form
@@ -682,6 +682,7 @@ def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', boa
              'aes-font.epub': aes_font_book(), 'svg-pages.epub': svg_pages_book(),
              'svg-pages-fixed.epub': svg_pages_book(fixed=True), 'xml-stylesheet.epub': xml_stylesheet_book(origin),
              'second.epub': plain_book(title='A second book', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000002')}
+    os.makedirs(outdir, exist_ok=True)
     for name, data in books.items():
         with open(os.path.join(outdir, name), 'wb') as f:
             f.write(data)

@@ -126,7 +126,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   - an SVG document that is a page of a reflowable book (a section of its reading order: `sections[].id`, the data
     event's `detail.name`) goes inside an XHTML page (`<html><body>`), as XHTML: the reflowable renderer lays a page
     out by its `body`, which an SVG document has none of. A fixed-layout book's SVG page is left as it is: its
-    renderer shows it so (checked 2026-12-08, Chromium and WebKit);
+    renderer shows it so (checked 2026-12-08, Chromium and WebKit). The cost: foliate-js keeps one address per file,
+    so the same file used elsewhere as a picture shows as a broken picture (rare: a page that is also a picture);
   - a file of a type a browser could show as a document but not XHTML, SVG or HTML goes as plain text, which both
     browsers show as text, in a frame and in a tab (as a download, a chapter of such a type, text/plain too, left the
     reader waiting for it forever; checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG);

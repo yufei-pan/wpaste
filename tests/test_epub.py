@@ -426,6 +426,7 @@ def test_the_book_policy_is_pinned(shipped, client):
         'form-action': ["'none'"], 'base-uri': ["'none'"]}
     for line in BOUNDARY_LINES:
         assert lines.count(line) == 1, line
+    assert lines.count(HOOK_ATTACHED[0]) == 1
     at = lines.index(HOOK_ATTACHED[0])
     assert lines[at:at + len(HOOK_ATTACHED)] == HOOK_ATTACHED
     assert code_lines(top_level_function(script, 'onBookFile')) == ON_BOOK_FILE
