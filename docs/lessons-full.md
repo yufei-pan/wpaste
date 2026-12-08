@@ -657,7 +657,7 @@
   title follow the event, whoever fired it).
 - Why we had to change: the EPUB reader is a plugin's page of its own, which loads theme.js but not the board's
   scripts. With the listeners in `scripts.js` it took the theme only when it loaded, so a flip on the board in another
-  tab or the device turning dark showed only after a reload, during a book read for an hour (the deferral "A plugin's
+  tab or the device turning dark showed only after a reload, however long a book was read (the deferral "A plugin's
   own page takes the board's theme only when it loads", closed by this change).
 - Original design was wrong because: theme.js was made a file so other pages could load the rule, but only the rule's
   first application went with it; keeping it current stayed in one page's script, so every other page would have

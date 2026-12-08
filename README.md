@@ -165,24 +165,33 @@ a restart. Three ship with wpaste: `preview` puts an **Open** button on every po
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
 book in a reader page of its own.
 
-The EPUB reader gives Open to a file post that is a zip and either starts as the EPUB standard has a book start (its
-first entry `mimetype`, stored, holding `application/epub+zip`), whatever its name, or is named `.epub`, in any case:
-a book whose maker broke that rule (Info-ZIP's `zip` without `-X`, `mimetype` put last) opens too, and a zip named
-`.epub` that holds no book opens to a line saying it can't be shown, beside Download. Any other file keeps only its
-file link. The reader pages by a tap on the left or right third of the page, a swipe, the arrow keys, Page Up and
-Page Down, and Space (Shift+Space back); its bar has the file's name, a link back to the board, previous and next, how
-far in you are ("Opening…" until the first page shows), and Download. It keeps your place in that browser only, in
-its local storage under `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes
-to the server, and in a browser set to block site data a book opens at its start. Safari deletes what a site's
-scripts stored (a place, a theme choice) after seven days of Safari use without your interacting with that site
-(WebKit's tracking prevention; a web app on the Home Screen counts its own days). It follows the board's theme as it
-changes. The book is drawn by foliate-js (vendored, see `docs/deps.md`). No script runs in a book's frame: the page's
-policy (`epub_csp` in `plugins/epub/plugin.py`, each part's reason beside it) runs only the page's own two scripts,
-which carry a nonce made fresh for each answer, so neither a book's scripts nor any of wpaste's that a book names run
-there. It takes the book's pictures, fonts and styles only from the book itself and wpaste, and refuses form posts. A
-book can still have the browser open a connection to a site it names (a resource hint such as preconnect, or a frame
-the policy then refuses): that site learns your address and when you opened that page, but nothing of the board, and
-no cookie.
+The EPUB reader gives Open to a file post that is an EPUB book: a zip that starts the way the EPUB standard has a book
+start, whatever its name, or any zip named `.epub` (in any case). A book whose maker put its `mimetype` entry later in
+the zip, or compressed it, gets Open only under a `.epub` name: rename it if it has another. A zip named `.epub` that
+holds no book opens to a line, below the reader's bar, saying it can't be shown, and the bar keeps Download; so does a
+book whose content is encrypted (DRM), with a line saying so. Any other file keeps only its file link.
+
+The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
+Page Down, and Space (Shift+Space back). A link in the book goes where it points, by a tap, a click or Enter; a link
+to a web or mail address opens in a new tab, with no opener and no referrer (that page can't reach the reader's tab,
+nor learn its address). The bar has the file's name, a link back to the board, previous and next, how far in you are
+("Opening…" until the first page shows), and Download. It keeps your place in that browser only, in its local storage
+under `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes to the server, and
+in a browser set to block site data a book opens at its start. Safari deletes what a site's scripts stored (a place, a
+theme choice) after seven days of Safari use without your interacting with that site (WebKit's tracking prevention);
+a web app added to the Home Screen is exempt for its own site. The reader follows the board's theme as it changes; the
+pages of a fixed-layout book keep their own colours (its bar follows).
+
+The book is drawn by foliate-js (vendored, see `docs/deps.md`). No script of a book runs, nor any of wpaste's that a
+book names: the page runs only its own two scripts and the modules they import, which carry a nonce made fresh for
+each answer (`epub_csp` in `plugins/epub/plugin.py`), and every file of the book (a chapter, a picture, a frame of it)
+carries a policy of its own in its bytes, which lets it run no script and send no request (a fetch, a form, a ping)
+to the board or anywhere else, wherever it is opened: in the reader, or on its own by its `blob:` address (pasted
+into a tab, or a middle click on one of its SVG links), where Chromium would give it no policy of the page's. A book
+can still have the browser open a connection to a site it names: in Safari a preconnect hint opens a bare connection;
+in Chromium a prerender hint sends a request (a GET), and a frame the policy refuses or a meta refresh opens a bare
+connection. That site learns your address and when you opened that page, but nothing of the board, and no cookie of
+wpaste's.
 
 ### Installing, removing, turning off
 
@@ -315,7 +324,8 @@ any stylesheet, and `/static/css/style.css` for the palette (`--bg`, `--surface`
 first paint and keeps it current while the page is open: a flip of the switch on a board in another tab, the device
 turning light or dark, the page coming back from the back/forward cache. Each time that changes what shows it fires
 `wpaste-theme` on `window`: redraw then whatever you draw in the theme's colours that CSS doesn't follow by itself (a
-frame's own document, a canvas). The default CSP loads both, theme.js by its `script-src 'self'` and style.css by its
+frame's own document, a canvas). It fires it at its first apply too, before your page's own script has run, so draw
+once at load as well. The default CSP loads both, theme.js by its `script-src 'self'` and style.css by its
 `default-src 'self'`; a page under a policy of its own allows them in it (the EPUB reader gives theme.js its nonce).
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise

@@ -2,7 +2,8 @@
 
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
-entry of its own for anything else (foliate-js).
+entry of its own for anything else (filetype, foliate-js). The versions the test suite runs on 2026-12-08: Flask 3.1.3,
+Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0.
 
 ## One line each
 
@@ -11,18 +12,34 @@ entry of its own for anything else (foliate-js).
 - **gunicorn** (`requirements.txt`): the WSGI server of the example unit, the industry norm; wpaste runs one worker
   (`gunicorn.conf.py`: its state is per process).
 - **TSVZ** (`requirements.txt`, 3.39 or later): our own tool (same author): the TSV-backed indexes and the board
-  registry; 3.39 is the first whose single-key delete survives a reload (CLAUDE.md, "TSVZ deletion").
-- **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238; always handed
-  a timezone-aware time (CLAUDE.md, "TOTP time").
-- **filetype** (`requirements.txt`): sniffs an upload's type from its first bytes (images; a file post's type when
-  sent), a small table of magic numbers with no dependencies of its own.
+  registry. The pitfall: before 3.39 a single-key delete came back after a reload, and the tombstones those versions
+  wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion").
+- **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238. It is handed
+  a timezone-aware time by wpaste's own doing: `verify_code` makes one when given no time, and its callers give none (a
+  naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12 refuses a secret under 112 bits once
+  decoded; wpaste's are 160 (32 characters of base32).
 - **pytest** (`requirements-dev.txt`): the test runner, dev only, never shipped.
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
-  or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']`.
-- **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), one of
-  the two common browser Markdown parsers, with no dependencies.
-- **qrcode-generator** (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
-  board's TOTP secret at setup, one small file with no dependencies.
+  or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']` (its npm
+  package's one dependency is types only, `@types/trusted-types`).
+- **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), the
+  industry norm for Markdown in a browser (one of its two common parsers), with no dependencies.
+- **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT; the package's `qrcode.js`, the
+  same bytes in 1.4.4 to 1.5.2, checked 2026-12-08): draws the QR code of a private board's TOTP secret at setup,
+  the common small QR library for a browser, with no dependencies.
+
+## filetype 1.2.0
+
+- **Where and what we use:** `requirements.txt`; `app.py` calls `filetype.guess()` twice: on an upload's first 512
+  bytes, to take an image only when they are one (`validate_image`), and on a file post's path, for the type it is
+  sent with when no other is given (`send_post_file`).
+- **Why:** a small table of magic numbers in pure Python with no dependencies of its own (h2non/filetype.py, MIT),
+  where the standard library's `imghdr` is gone (Python 3.13) and `mimetypes` reads only names.
+- **Quirks and pitfalls:** it reads at most the first 8192 bytes, and returns the first matcher that fits, or `None`;
+  a text post is never sniffed (its row's type decides, CLAUDE.md "Request flow"), since text starting `%PDF-`, `BM`
+  or `PK` would match. It knows no JPEG XL (1.2.0): `validate_image` sniffs its two signatures itself. It calls a zip an
+  EPUB (`application/epub+zip`) only when `mimetype` and its type sit at fixed offsets (30 and 38: the entry first,
+  with no extra field); the epub plugin doesn't ask it, and reads the zip's header by its own lengths.
 
 ## foliate-js (commit 78914ae, 2026-05-01)
 
@@ -45,38 +62,56 @@ entry of its own for anything else (foliate-js).
   `progress.js`, `overlayer.js`, `text-walker.js`, `vendor/zip.js`; `LICENSE` and `vendor/zip.js.LICENSE`. **Not
   shipped:** the demo reader (`reader.html`, `reader.js`, `ui/`), `tests/`, the build files, the other formats
   (`comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `vendor/fflate.js`, `vendor/pdfjs/`: `can_preview` says yes to an
-  EPUB only, and `view.js` imports each of those only for its own format), `search.js` and `tts.js` (imported only by
+  EPUB, or a zip named `.epub`, only, and `view.js` imports each of those only for its own format), `search.js` and `tts.js` (imported only by
   `view.search()` and `view.initTTS()`, which the reader never calls), `dict.js`, `opds.js`, `footnotes.js`,
-  `quote-image.js` and `uri-template.js` (nothing imports them). `tests/test_epub.py` checks that every static import
-  of a shipped module is shipped and lists the dynamic ones left out.
+  `quote-image.js` and `uri-template.js` (nothing imports them). `tests/test_epub.py` pins each shipped file's
+  sha256, checks that every module a shipped one names (import, export-from, `import()`) is shipped, and lists the
+  dynamic ones left out.
 - **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'`, then the `foliate-view`
   element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`), `init({
   lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
-  `next()`, `isFixedLayout`, `renderer`, `book.sections[].resolveHref()`, `book.resolveHref()` and
-  `book.isExternal()` (the links foliate-js leaves to the browser); its events `relocate` (`detail.cfi`,
-  `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section) and
-  `external-link` (cancelable, `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
+  `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
+  its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises),
+  `loadText(path)` (META-INF/encryption.xml), `sections[].createDocument()` (a chapter's source, parsed: an SVG link's
+  own address), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
+  (`detail.cfi`, `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
+  `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
+  `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
   `renderer.setStyles([before, after])` (the reflowable renderer only).
 
 ### Quirks and pitfalls
 
-- **No script runs in a book's frame, by the page's policy, not by foliate-js.** Each chapter is a `blob:` document
-  of the page's own origin in an `<iframe sandbox="allow-same-origin allow-scripts">` (`paginator.js` line 244 and
+- **No script of a book runs, by two policies, not by foliate-js.** Each chapter is a `blob:` document of the
+  page's own origin in an `<iframe sandbox="allow-same-origin allow-scripts">` (`paginator.js` line 244 and
   `fixed-layout.js` line 86; a test pins both strings), so a script in it would run as wpaste. foliate-js says why it
   allows scripts: "`allow-scripts` is needed for events because of WebKit bug
   https://bugs.webkit.org/show_bug.cgi?id=218086" (`paginator.js` line 242); a review could not reproduce that bug in
-  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. A `blob:` document takes the policy
-  of the page that made it, so the page's CSP (`epub_csp` in `plugin.py`) is the wall: its `script-src` is a nonce
-  made fresh for each answer, carried by the page's two scripts (`theme.js`, `reader.js`); the modules reader.js
-  imports carry it on, static imports and view.js's `import()` alike (the WPT test `propagate-nonce-external-module`
-  has passed in WebKit since its import in 2018-01). foliate-js's README asks for less: "It is therefore imperative
-  that you use Content Security Policy (CSP) to block all scripts except 'self'". With `'self'` a book could name any
-  script wpaste serves by its URL, and it ran in its chapter's frame (wpaste's board script, theme.js, the reader and
-  foliate-js themselves: checked 2026-12-08 in Chromium and WebKit, `hostile_book`, against the branch before the
-  nonce); with the nonce none of them runs, nor any of the book's own (inline, its files as `blob:`, `data:`,
-  handlers, a looser `<meta>` policy), in both browsers. A worker can't start either (`worker-src` falls back to
-  `script-src`): zip.js runs without one.
+  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. In Chromium, Chromium's console
+  says so on each opening ("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute
+  can escape its sandboxing"): the policies are the wall. The page's (`epub_csp` in `plugin.py`) has a `script-src`
+  of a nonce made fresh for each answer, carried by the page's two scripts (`theme.js`, `reader.js`), and the
+  modules reader.js imports carry it on, static imports and view.js's `import()` alike (checked in Chromium and
+  WebKit, 2026-12-08). foliate-js's README asks for less: "It is therefore imperative that you use Content Security
+  Policy (CSP) to block all scripts except 'self'". With `'self'` a book could name any script wpaste serves by its
+  URL, and it ran in its chapter's frame (wpaste's board script, theme.js, the reader and foliate-js themselves:
+  checked 2026-12-08 in Chromium and WebKit, `hostile_book`, against the branch before the nonce); with the nonce none
+  of them runs. A worker can't start either (`worker-src` falls back to `script-src`): zip.js runs without one.
+- **A `blob:` document takes the policy of whoever opens it, in Chromium:** a frame the page loads gets the page's
+  (and WebKit gives a `blob:` document the policy of the page that made it, as the HTML standard has it), but a file of
+  the book opened on its own by its `blob:` address (pasted into a tab, or a middle click on an SVG link in the book,
+  which foliate-js has pointed at a `blob:` URL) gets no policy in Chromium (crbug.com/40053796), and ran the book's
+  script there as wpaste, with the reader's login (checked 2026-12-08, Chromium 159). So the reader writes a policy
+  into each file's own bytes on foliate-js's `data` event (`BOOK_POLICY` in `reader.js`, the rules beside it):
+  `createURL` in `epub.js`, the one place foliate-js makes a `blob:` URL of a book's file, dispatches it and builds
+  the blob from what the event's detail holds after it (a test pins that, and that the only other `blob:` URL
+  foliate-js makes is a media overlay's audio, which the reader never plays). With it no file of the hostile book ran
+  a script or posted anything in a tab of its own (Chromium at 390 and 1280; WebKit with the same bytes served on
+  their own), and in the reader every book read as before (2 browsers, 2 widths, 8 books). Its cost is one more parse
+  and serialize of each document: about 0.15 s for a chapter of 23.5 MB, 1 to 4 ms for one of 168 KB (Chromium and
+  WebKit). What it changes: an `xml-stylesheet` instruction in a book's XML no longer applies, a file whose type a
+  browser could show as a document but isn't XHTML, SVG or HTML opens as a download by its address, and an HTML page
+  of a book renders in standards mode.
 - **foliate-js needs `style-src 'unsafe-inline'`:** the reflowable renderer draws its shadow DOM with a `<style>`
   element and `setStyles` writes `<style>` elements into each chapter (the fixed-layout renderer uses
   `adoptedStyleSheets`); the book's own `<style>` and `style=""` need it too: without it a book loses its colours and
@@ -87,24 +122,32 @@ entry of its own for anything else (foliate-js).
   and the whole book fails to open: the reader shows its error line and Download (checked 2026-12-08 in Chromium and
   WebKit; the same book opens on `http://localhost`). `view.js` gives the book no SHA-1 of its own, so the reader
   can't pass one without building the book itself (`makeZipLoader` isn't exported).
-- **External links:** `view.js` opens a link to another site with `globalThis.open(href, '_blank')` (no `noopener`)
+- **External links:** `view.js` opens a link to another site with `globalThis.open(href_, '_blank')` (no `noopener`)
   unless a listener cancels `external-link`, and counts any scheme but `blob:` as external, `javascript:` too. The
   reader cancels it and opens only `http:`, `https:` and `mailto:` links, with `noopener,noreferrer`.
 - **Links foliate-js leaves to the browser:** it handles a click on `a[href]` only, so an SVG link by `xlink:href`
   and an image map's `<area>` would send the chapter's frame to their target: to another site, which the policy's
   `frame-src` refuses (Chromium then shows its error page in the chapter, and paging stops there), or, for an SVG link
-  inside the book, to a `blob:` URL that foliate-js put in its place. The reader takes them: an address outside the
-  book opens as above, a place in the book is followed when `book.resolveHref` finds it (an SVG link's `blob:` URL it
-  can't), anything else does nothing.
+  inside the book, to the `blob:` URL that foliate-js put in its place when it loaded the chapter (it reads every
+  `[*|href]` without an `href` as naming a file to load). The reader takes them: an address outside the book opens
+  as above; an SVG link's own address is read back from the chapter's source (`createDocument`, the element at the
+  same place among those foliate-js rewrote) and followed when `book.resolveHref` finds it in the book; anything else
+  does nothing.
+- **A link followed at once can be undone:** foliate-js goes to a link's target in the click, while the reflowable
+  renderer may have a move of its own queued for the next frame: the snap at the end of every touch (after a tap on a
+  link to another chapter it carried the book one chapter further, Chromium and WebKit), or the scroll back to the
+  focused element (a link within its chapter did nothing, by tap or click). The reader cancels `link` and goes a frame
+  later (checked by tap and click, both browsers, 390 and 1280, 32 of 32 each).
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
-  doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is logged and
-  ignored. The reader checks that a place was shown and opens the book at its start otherwise (checked with four kinds
+  doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
+  always with a line in the console. The reader checks that a place was shown and opens the book at its start otherwise (checked with four kinds
   of bad place in both browsers).
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
-  out again, and the book shows its page (2 of 140 openings logged it on 2026-12-08, both in Chromium, and both books
-  opened and turned; reviews counted 0 to 3 of 10 and 1 of 40, every book shown). The reader does nothing about it.
+  out again, and the book shows its page. Counts on 2026-12-08: 7 of 40 Chromium openings at 390 px and 0 of 20 in
+  WebKit in one review, 4 of 28 Chromium openings and none in WebKit in the fix round's reading checks; every book
+  showed and turned. The reader does nothing about it.
 - **No keys, no taps:** the renderers page only by a swipe (the reflowable one; the fixed-layout one has none) and
   by `prev()`/`next()`. Keys, taps and the fixed-layout swipe are the reader's, on the page and in each chapter's
   document (`load`).
@@ -123,16 +166,27 @@ entry of its own for anything else (foliate-js).
    files from it, run nothing).
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above
    (search for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
-   `useWebWorkers`). A new static import is shipped too; a new dynamic one is shipped when an EPUB reaches it.
+   `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`). A new static import is shipped
+   too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a `blob:` URL anywhere
+   but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail,
+   would carry no policy: stop there and change the reader first.
 3. Copy the shipped files, unchanged, over `plugins/epub/static/foliate/`; if `vendor/zip.js` changed, take its
    version from foliate-js's `package-lock.json` and copy that version's licence from its npm package. Update this
-   entry (commit, date, size) and, in `tests/test_epub.py`, the shipped files and the dynamic imports left out
-   (`test_the_vendored_library_is_whole`) and the frames' sandbox (`test_the_frames_sandbox_is_pinned`). Run the suite.
+   entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 and the dynamic imports left out
+   (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`) and the frames'
+   sandbox (`test_the_frames_sandbox_is_pinned`). Run the suite, in Docker as nobody (as every test and helper here).
 4. Check the reader in Chromium and WebKit, at 390 and 1280 px, with the app served under gunicorn on a throwaway
-   board. Make the books with `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL` (ORIGIN the board's address as the
-   browser reaches it, JS_URL the path of a post of that board sent as a .js file) and post them. Passing: the plain,
-   second, fixed-layout and a real book (a big one too) open and page by tap, swipe and keys, and keep their place;
-   the broken book shows the error line and Download; the obfuscated-font book opens on `http://localhost` and shows
-   the error line over plain HTTP at another address; the hostile book's every chapter shown and each link and button
-   pressed leave the board with the same posts, no mark of a script in any frame, no page of another site in a
-   chapter, and the reader on the book.
+   board. Make the books with `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD` (in Docker as nobody;
+   ORIGIN wpaste's address as the browser reaches it, JS_URL the path of a post of that board sent as a .js file,
+   BOARD the board's path, empty for the public board) and post them, with a real book: Pride and Prejudice
+   (Project Gutenberg #1342, the EPUB with images, fetched from gutenberg.org; 24.8 MB) and a big one. Passing: the
+   plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the plain
+   book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a tap and
+   by a click; the broken book shows the error line and Download, the encrypted one its own line; the obfuscated-font
+   book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and shows the error line
+   over plain HTTP at another address; the js-control book runs nothing; the hostile book's every chapter shown and
+   each link and button pressed (each ping link by a middle click too) leave the board with the same posts, no mark of
+   a script in any frame, no page of another site in a chapter, and the reader on the book; and in Chromium each
+   `blob:` address of the By address chapter (its own, its picture's, its frame's, each SVG link's) opened in a new
+   tab, and each SVG link middle-clicked and its address entered again in that tab, runs nothing (no `wpHostile` in
+   the tab), and its form and ping link post nothing.
