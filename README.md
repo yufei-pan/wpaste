@@ -220,7 +220,8 @@ files, with no board and no login.
 
 What the server contains is an honest plugin's mistakes: anything a plugin raises at import or in a hook (any
 exception, `sys.exit()` too) and a return of the wrong type or shape cost that plugin its buttons on that post or its
-answer (a 500), logged once per reload, and the board goes on. Not contained, and not a bug to report: an object made
+answer (a 500), logged once per reload (each different failure once: its exception's type and the line that raised
+it, whatever its message), and the board goes on. Not contained, and not a bug to report: an object made
 to misreport or raise when the server inspects it (its class, hash, equality, truth, iteration or text), code that
 changes the server's process (patching wpaste or a library, exiting it), work a hook leaves to run after it returns (a
 thread, a callback), and a hook that hangs (see `docs/limitations.md`). A plugin has the server's own rights, so no
@@ -245,9 +246,10 @@ guard stops one that means harm.
   with read permission, so a page only reads.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
   `value`, read as `flask.request.form.get('value')` (a button without a value sends none). It needs post permission:
-  anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Any 2xx answer moves
-  the board's clock, whatever you stored, so every open page of the board fetches the list again and draws the
-  buttons your action may have changed. The board page takes a 2xx as done and refreshes the board (it shows no
+  anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
+  action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
+  redirected), so every open page of the board fetches the list again and draws the buttons your action may have
+  changed. The board page takes a 2xx as done and refreshes the board (it shows no
   body), opens its login dialog on a 401, and shows "Action failed" on anything else; the button takes no tap until
   the answer has come and half a second has passed, so a double tap runs your action once.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`

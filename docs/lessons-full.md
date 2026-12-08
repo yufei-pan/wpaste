@@ -293,7 +293,8 @@
   it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or
   failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; anything
   else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500 (an action's `None` became a 204:
-  "One function makes every plugin answer", below), logged once per plugin and hook per load, and the server goes on.
+  "One function makes every plugin answer", below), logged once per load for each kind of failure ("A plugin's failure
+  is logged once per kind", below), and the server goes on.
   The static route has no board and no permission: it serves files only, though, like every request that takes the
   plugins, it may run a reload's imports. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it
   sets a CSP of its own or is a PDF (see "The default plugin CSP goes on every answer but a PDF", below). Static files
@@ -597,12 +598,31 @@
   evidence that the server will.
 
 ## 2026-12-08 A plugin action moves its board's clock
-- Changed: a plugin action answered with a 2xx moves its board's clock, whatever it stored, so every open page of the
-  board fetches the list again on its next poll. An action that fails or is refused, and a page, move nothing.
+- Changed: every answer of a plugin action moves its board's clock, whatever its status and whatever it stored, so
+  every open page of the board fetches the list again on its next poll. A request refused before the action runs (no
+  permission, no such post or plugin, no action), and a page, move nothing. The first version (fix round 4) moved it
+  on a 2xx only; every answer has moved it since the re-review of that round.
 - Why we had to change: the re-review of fix round 3 found that an action that stores nothing (a toggle whose state
   only its plugin knows) answered 204 without moving the clock, so the card whose buttons it changed kept the old ones
-  until something else moved it, on the page that tapped it too.
+  until something else moved it, on the page that tapped it too. The re-review of fix round 4 found the same with the
+  2xx rule for an action that stored its state and then redirected or raised: every open page, the one that tapped it
+  too, kept the old buttons.
 - Original design was wrong because: the clock moved only when the core stored or deleted something, as before plugins;
-  an action's effect on what the list shows is known only to its plugin.
+  an action's effect on what the list shows is known only to its plugin. The 2xx rule then read the answer's status
+  as whether anything changed, but an action may change things and still fail or redirect.
 - Lesson: an action whose effect only its plugin knows moves the clock of every answer it may have changed, whatever it
-  stored, because the host can't see what changed, only that something may have.
+  stored and whatever it answered, because the host can't see what changed, only that something may have.
+
+## 2026-12-08 A plugin's failure is logged once per kind
+- Changed: `log_plugin_failure` prints a failure of a plugin's hook once per load for each kind of failure: the plugin,
+  the hook, the exception's type and the line that raised it (the innermost frame of its traceback), never its message.
+  It printed once per plugin and hook, so after a hook's first failure every other went silent until a reload.
+- Why we had to change: the re-review of fix round 4 found (in the app and under gunicorn 27.0.1) that after one
+  failure of a page (a curly quote in its policy) its later, different failures (a status of 1000, a generated body
+  that raised late, a `None`) answered 500 with nothing in the log.
+- Original design was wrong because: the key was chosen to stop a failure that any visitor can repeat from printing a
+  traceback per request (review round 0), and took "the same hook" for "the same failure". The message stays out of
+  the key: it may hold a visitor's file name and differ on every post, which would print once per post again.
+- Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type and
+  the line that raised it), never only on who failed, or a second, different failure goes unseen; and never on its
+  message, which outside text writes and may differ on every request.

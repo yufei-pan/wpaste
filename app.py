@@ -640,8 +640,8 @@ class Plugin:
 
 
 class Registry:
-    '''One load of the plugins: never changed once swapped in. `logged` holds (plugin, hook) pairs whose failure was
-    already printed in this load, so a hook that fails on every post prints one traceback, not one per post.'''
+    '''One load of the plugins: never changed once swapped in. `logged` holds the failures already printed in this
+    load (log_plugin_failure), so a hook that fails on every post prints one traceback, not one per post.'''
     def __init__(self, load_id, signature, plugins):
         self.load_id = load_id
         self.signature = signature
@@ -700,15 +700,16 @@ class PluginHost:
 
     def signature(self):
         '''(plugins.disabled's stat, the name of every plugin folder, the stat of every file in each validly named
-        one, on or off). Every folder's name counts, a bad one too: the load's log line names it, so one dropped in or
-        renamed reloads, and an operator reads why it is left out at once; the files of a bad one don't, since it never
-        loads. Every file counts, not only .py (a plugin may read a data file at import), but those in the plugin's
-        own top-level static/ and templates/, which are read fresh on every use, so they need no reload, and whose
-        folders are not walked (a reader's library there may hold many files, and this runs on every poll); those in
-        __pycache__; and any file or folder whose name starts with a dot, as a plugin folder being copied in does, and
-        any file named #...#: an editor's swap or autosave file (by default vim writes .plugin.py.swp after 200 typed
-        characters or 4 s idle, Emacs #plugin.py# after 300 keystrokes or 30 s idle) would otherwise reload the
-        plugins, and move every open board's clock, while someone edits.'''
+        one, on or off). Every plugin folder's name counts (plugin_folders: not one starting with `.` or `_`), a bad
+        one too: the load's log line names it, so one dropped in or renamed reloads, and an operator reads why it is
+        left out at once; the files of a bad one don't, since it never loads. Every file counts, not only .py (a plugin
+        may read a data file at import), but those in the plugin's own top-level static/ and templates/, which are read
+        fresh on every use, so they need no reload, and whose folders are not walked (a reader's library there may
+        hold many files, and this runs on every poll); those in __pycache__; and any file or folder whose name starts
+        with a dot, as a plugin folder being copied in does, and any file named #...#: an editor's swap or autosave
+        file (by default vim writes .plugin.py.swp after 200 typed characters or 4 s idle, Emacs #plugin.py# after 300
+        keystrokes or 30 s idle) would otherwise reload the plugins, and move every open board's clock, while someone
+        edits.'''
         def stat(path):
             st = os.stat(path)
             return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -1354,9 +1355,9 @@ def delete_message(slug, message_id):
 # request does no plugin work, a reload's imports included; they find the post on that board only and check it is
 # live before any plugin page or action runs; then Ctx.answer makes the plugin's answer inside the guard (an HTTP
 # error it raises on purpose as given, anything else, or a status or header gunicorn would refuse, as a 500) and adds
-# nosniff and, unless the answer sets its own or is a PDF, a strict default CSP; an action's 2xx moves the board's
-# clock. The static route has no board: it takes the registry (and may run a reload) for anyone, and makes its answer
-# outside the guard (Werkzeug's own file sending, no plugin code). Fixed routes, because Flask 3.1 refuses
+# nosniff and, unless the answer sets its own or is a PDF, a strict default CSP; every answer of an action moves the
+# board's clock. The static route has no board: it takes the registry (and may run a reload) for anyone, and makes its
+# answer outside the guard (Werkzeug's own file sending, no plugin code). Fixed routes, because Flask 3.1 refuses
 # add_url_rule once the app has answered a request.
 #
 # What the host contains (README "Security model"): an honest plugin's mistakes, anything it raises at import or in a
@@ -1406,11 +1407,18 @@ def make_post(state, message_id, row, text=None):
 
 def log_plugin_failure(registry, name, hook):
     '''Print why a plugin hook failed (the traceback of what it raised: call it inside the except clause), once per
-    plugin and hook in a load: a hook that fails on every post must not print once per post. Through terminal_text,
-    newlines and tabs kept: an exception's message may hold a visitor's file name.'''
-    if (name, hook) in registry.logged:
+    kind of failure in a load: a hook that fails on every post must not print once per post, and a different failure
+    of the same hook must still print. A kind is the plugin, the hook, the exception's type and the line that raised
+    it (the innermost frame of its traceback), never its message, which may differ on every post (a visitor's file
+    name). Through terminal_text, newlines and tabs kept, since that message may hold control characters.'''
+    kind, _, tb = sys.exc_info()
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    where = (tb.tb_frame.f_code.co_filename, tb.tb_lineno) if tb is not None else None
+    key = (name, hook, f'{kind.__module__}.{kind.__qualname__}', where)
+    if key in registry.logged:
         return
-    registry.logged.add((name, hook))
+    registry.logged.add(key)
     print(terminal_text(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n'
                         f'{traceback.format_exc().rstrip()}', keep='\n\t'))
 
@@ -1490,8 +1498,8 @@ class Ctx:
         return hook in self._plugin.hooks
 
     def call(self, hook):
-        '''This plugin's hook(post, ctx); None when it has none or it raised anything (printed once per plugin and
-        hook in a load).'''
+        '''This plugin's hook(post, ctx); None when it has none or it raised anything (each kind of failure printed
+        once in a load: log_plugin_failure).'''
         fn = self._plugin.hooks.get(hook)
         if fn is None:
             return None
@@ -1507,7 +1515,8 @@ class Ctx:
         send_post or send_file) stays a stream. Never under a JavaScript type (JAVASCRIPT_TYPES): that goes out as
         text/plain, as a post's bytes do. Then finish_plugin_answer, which refuses a status or header gunicorn would.
         Anything else the hook raises, a page's None too (make_response refuses it), or a hook it doesn't have,
-        answers 500, printed once per plugin and hook in a load: any visitor can repeat the request.'''
+        answers 500, each kind of failure printed once in a load (log_plugin_failure): any visitor can repeat the
+        request.'''
         def work():
             try:
                 given = self._plugin.hooks[hook](self._post, self)
@@ -1544,8 +1553,9 @@ DEFAULT_PLUGIN_CSP = ("default-src 'self'; script-src 'self'; object-src 'none';
 
 # What gunicorn sends: a status of three digits and an optional reason, header names of token characters, header
 # values of space, tab, printable ASCII and U+0080 to U+00FF (gunicorn 27.0.1: STATUS_RE and HEADER_VALUE_RE in
-# gunicorn/http/wsgi.py, TOKEN_RE in gunicorn/http/message.py, after RFC 9110 and 9112). It answers anything else with
-# a bare 500 of its own that names no plugin, while the test client and Flask's own server send it.
+# gunicorn/http/wsgi.py, TOKEN_RE in gunicorn/http/message.py, after RFC 9110 and 9112; a test compares them with the
+# installed gunicorn's). It answers anything else with a bare 500 of its own that names no plugin, while the test
+# client sends it all, and Flask's own server everything but a character past U+00FF (it writes headers as Latin-1).
 SENDABLE_STATUS = re.compile(r'[0-9]{3}(?: [ \t\x21-\x7e\x80-\xff]*)?')
 SENDABLE_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+")
 SENDABLE_HEADER_VALUE = re.compile(r'[ \t\x21-\x7e\x80-\xff]*')
@@ -1579,10 +1589,12 @@ def finish_plugin_answer(response):
 @app.route('/p/<name>/<message_id>', methods=['GET', 'POST'], defaults={'slug': None})
 @app.route('/b/<slug>/p/<name>/<message_id>', methods=['GET', 'POST'])
 def plugin_post(slug, name, message_id):
-    '''GET runs the plugin's page, POST its action (the button's value in the form field `value`). An action answered
-    with a 2xx moves the board's clock, whatever it stored: it may have changed what any post's buttons are (a toggle
-    that only the plugin knows), and a poll's clock moves whenever anything in the answer it guards changes, so every
-    open page of the board fetches the list again (lesson 2026-12-05).'''
+    '''GET runs the plugin's page, POST its action (the button's value in the form field `value`). An action that ran
+    moves the board's clock, whatever it answered and whatever it stored: it may have changed what any post's buttons
+    are (a toggle that only the plugin knows), and stored before it failed or redirected, and a poll's clock moves
+    whenever anything in the answer it guards changes, so every open page of the board fetches the list again (lesson
+    2026-12-05). A request refused before the action runs (no permission, no such post or plugin, no action) moves
+    nothing.'''
     in_action = request.method == 'POST'
     state, perm, authed = resolve(slug, 'post' if in_action else 'read')
     registry = plugins.take()
@@ -1595,7 +1607,7 @@ def plugin_post(slug, name, message_id):
     if hook_name not in plugin.hooks:
         abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action')) if h in plugin.hooks])
     response = Ctx(registry, plugin, post, state, row, in_action).answer(hook_name)
-    if in_action and 200 <= response.status_code < 300:
+    if in_action:
         state.bump()
     return response
 

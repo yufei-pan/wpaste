@@ -245,8 +245,8 @@ def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_pa
 def test_the_signature_holds_each_files_inode_size_mtime_and_ctime(plugin_dir):
     """Every file of a plugin counts (a data file it reads at import too), but those in its own top-level static/ and
     templates/ (read fresh on every use), in __pycache__, those whose name, or a folder's, starts with a dot (vim's
-    swap file), and those named #...# (Emacs' autosave). Every folder's name counts, a bad one's too, but not its
-    files: it never loads."""
+    swap file), and those named #...# (Emacs' autosave). Every plugin folder's name counts (not one starting with `.`
+    or `_`, which is no plugin folder), a bad one's too, but not its files: it never loads."""
     folder = plugin_dir.write('t', 'X = 1\n', **{
         'helper.py': 'Y = 1\n', 'data.json': '{}', 'lib/static/x.py': '', 'lib/templates/y.txt': '',
         'static/a.css': '', 'templates/t.html': '', '.git/HEAD': '', '__pycache__/x.pyc': '', 'lib/__pycache__/y': '',
@@ -818,7 +818,8 @@ def page(post, ctx):
 
 def test_a_body_the_plugin_generates_is_read_inside_the_guard(plugin_dir, client, capsys):
     """What a generated body raises, before or after its first chunk, is the plugin's failure: a 500 with the door's
-    headers, printed once per load, never an error escaping the request or a cut-off 200."""
+    headers, each printed once per load (two lines that raise are two failures), never an error escaping the request
+    or a cut-off 200."""
     plugin_dir.write('t', STREAM_PLUGIN)
     mid = text_post(client)
     r = client.get(f'/p/t/{mid}?which=ok')
@@ -827,7 +828,7 @@ def test_a_body_the_plugin_generates_is_read_inside_the_guard(plugin_dir, client
         r = client.get(f'/p/t/{mid}?which={which}')
         assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff', which
     out = capsys.readouterr().out
-    assert out.count('Traceback') == 1 and 'before the first chunk' in out
+    assert out.count('Traceback') == 2 and 'before the first chunk' in out and 'after the first chunk' in out
 
 
 @pytest.mark.parametrize('how', ['generated', 'list'])
@@ -889,6 +890,14 @@ def page(post, ctx):
         return 'x', int(case)
     if case == 'reason':
         return 'x', '200 Fine \\u2013 really'
+    if case == 'reason-del':
+        return 'x', '200 Fine\\x7freally'
+    if case == 'del':
+        return 'x', 200, {'X-Note': 'a\\x7fb'}
+    if case == 'vt':
+        return 'x', 200, {'X-Note': 'a\\x0bb'}
+    if case == 'u100':
+        return 'x', 200, {'X-Note': 'a\\u0100b'}
     if case == 'latin1':
         return 'x', 200, {'X-Note': 'caf\\u00e9'}
     if case == 'iri':
@@ -896,11 +905,13 @@ def page(post, ctx):
 '''
 
 
-@pytest.mark.parametrize('case', ['dash', 'esc', 'name', 'type', '1000', '99', 'reason'])
+@pytest.mark.parametrize('case', ['dash', 'esc', 'name', 'type', '1000', '99', 'reason', 'reason-del', 'del', 'vt',
+                                  'u100'])
 def test_a_status_or_header_gunicorn_refuses_is_the_plugins_500(plugin_dir, client, capsys, case):
     """gunicorn answers a status or a header it refuses (an en dash or a curly quote pasted into a policy, an escape
-    character, a header name with spaces, a type with a euro sign given to send_post, a status of 1000 or 99) with a
-    bare 500 of its own that names no plugin; the test client and Flask's own server send them. The door checks them
+    character, DEL or a vertical tab, U+0100, the first character past Latin-1, a header name with spaces, a type with
+    a euro sign given to send_post, a status of 1000 or 99, DEL in a reason) with a bare 500 of its own that names no
+    plugin; the test client sends them all, and Flask's own server all but those past Latin-1. The door checks them
     against gunicorn's rules, so each is the plugin's 500, printed once per load, naming the header, not its value."""
     plugin_dir.write('t', HEADER_PLUGIN)
     mid = text_post(client)
@@ -910,6 +921,47 @@ def test_a_status_or_header_gunicorn_refuses_is_the_plugins_500(plugin_dir, clie
     out = capsys.readouterr().out
     assert out.count('Traceback') == 1 and 'plugin t: page failed' in out and 'gunicorn' in out
     assert 'img-src' not in out and '[2J' not in out
+
+
+def test_the_door_checks_by_the_installed_gunicorns_own_rules():
+    """SENDABLE_* are copies of gunicorn's patterns (gunicorn is not pinned): an upgrade that changes what it sends
+    fails here, not as a bare 500 under the real server. The token pattern is written differently, so it is compared
+    by what it matches, over every code point."""
+    from gunicorn.http import message, wsgi
+    assert wpaste.SENDABLE_STATUS.pattern == wsgi.STATUS_RE.pattern
+    assert wpaste.SENDABLE_HEADER_VALUE.pattern == wsgi.HEADER_VALUE_RE.pattern
+    every = ''.join(map(chr, range(sys.maxunicode + 1)))
+    assert ''.join(wpaste.SENDABLE_HEADER_NAME.findall(every)) == ''.join(message.TOKEN_RE.findall(every))
+    assert wsgi.TOKEN_RE is message.TOKEN_RE          # the one gunicorn checks a response's header names with
+
+
+def test_each_kind_of_failure_of_a_hook_is_logged_once_per_load(plugin_dir, client, capsys):
+    """A failure is printed once per plugin, hook, exception type and line that raised it in a load: a hook that fails
+    on every post prints one traceback, and a different failure of the same hook still prints its own (it was once per
+    hook, so after a first failure every other went silent). The message is no part of it: it may differ on every
+    post, and two failures that differ only there print once."""
+    plugin_dir.write('t', '''
+        from flask import request
+        def page(post, ctx):
+            how = request.args['how']
+            if how == 'value':
+                raise ValueError('names ' + request.args['name'])
+            if how == 'key':
+                raise KeyError(how)
+            if how == 'none':
+                return None
+            if how == 'status':
+                return 'x', 1000
+            return 'x', 200, {'X-Note': 'a\\x1bb'}
+    ''')
+    mid = text_post(client)
+    for how, name in (('value', 'first.pdf'), ('value', 'second.pdf'), ('key', ''), ('none', ''), ('status', ''),
+                      ('header', ''), ('key', ''), ('none', ''), ('status', ''), ('header', '')):
+        assert client.get(f'/p/t/{mid}', query_string={'how': how, 'name': name}).status_code == 500
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 5 and out.count('plugin t: page failed') == 5
+    assert 'names first.pdf' in out and 'second.pdf' not in out
+    assert "KeyError: 'key'" in out and 'TypeError' in out and "status '1000" in out and "header 'X-Note'" in out
 
 
 def test_what_gunicorn_sends_passes_the_door(plugin_dir, client):
@@ -923,18 +975,23 @@ def test_what_gunicorn_sends_passes_the_door(plugin_dir, client):
     assert r.status_code == 302 and r.headers['Location'] == '/b/%E6%96%87'
 
 
-def test_an_action_answered_with_a_2xx_moves_the_boards_clock(plugin_dir, client):
-    """Whatever it stored: an action may change what a post's buttons are (a toggle only the plugin knows), and a
-    poll's clock moves whenever anything in the answer it guards changes, so the page that tapped it, and every other
-    open page of the board, draws the change. An action that fails or is refused, and a page, move nothing."""
+def test_every_answer_of_an_action_moves_the_boards_clock(plugin_dir, client):
+    """An action that ran moves its board's clock, whatever it answered and whatever it stored: it may change what a
+    post's buttons are (a toggle only the plugin knows), or store and then fail or redirect, and a poll's clock moves
+    whenever anything in the answer it guards changes, so the page that tapped it, and every other open page of the
+    board, draws the change. A request refused before the action runs (no permission, no such plugin), and a page,
+    move nothing. The plugin here stores nothing the core sees (post_text moves the clock by itself), so only the
+    door can move it."""
     plugin_dir.write('t', '''
-        from flask import abort, request
+        from flask import abort, redirect, request
         def action(post, ctx):
             code = request.form['code']
             if code == 'none':
                 return None
             if code == 'raise':
                 raise RuntimeError('no')
+            if code == '303':
+                return redirect('/', 303)
             if int(code) >= 400:
                 abort(int(code))
             return 'done', int(code)
@@ -944,13 +1001,15 @@ def test_an_action_answered_with_a_2xx_moves_the_boards_clock(plugin_dir, client
     slug, _ = new_board(client, 'read')          # the client may post there; a visitor may only read
     for prefix, state in (('', wpaste.default_board), (f'/b/{slug}', wpaste.boards.state(slug))):
         mid = text_post(client, prefix)
-        for code, moves in (('none', True), ('200', True), ('202', True), ('404', False), ('raise', False)):
+        for code, status in (('none', 204), ('200', 200), ('202', 202), ('303', 303), ('404', 404), ('raise', 500)):
             before = state.last_update
-            r = client.post(f'{prefix}/p/t/{mid}', data={'code': code})
-            assert (r.status_code < 300, state.last_update > before) == (moves, moves), code
+            assert client.post(f'{prefix}/p/t/{mid}', data={'code': code}).status_code == status
+            assert state.last_update > before, code
             assert client.get(f'{prefix}/last-update').get_json()['last_update'] == state.last_update
         before = state.last_update
         assert client.get(f'{prefix}/p/t/{mid}').data == b'seen' and state.last_update == before
+        assert client.post(f'{prefix}/p/none/{mid}', data={'code': '200'}).status_code == 404
+        assert state.last_update == before
     before = wpaste.boards.state(slug).last_update
     assert wpaste.app.test_client().post(f'/b/{slug}/p/t/{mid}', data={'code': '200'}).status_code == 401
     assert wpaste.boards.state(slug).last_update == before
