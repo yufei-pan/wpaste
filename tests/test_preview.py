@@ -104,18 +104,45 @@ def test_a_template_viewer_with_its_own_csp_gets_that_policy(previews, client):
     assert '<p>own</p>' in r.get_data(as_text=True)
 
 
+def test_an_empty_csp_counts_as_none_and_gets_the_strict_default(previews, client):
+    previews.write('view', TEMPLATE_VIEWER.format(answer="{'template': 'v.html', 'csp': ''}"),
+                   **{'templates/v.html': '<p>empty</p>'})
+    m = file_post(client, b'x', 'c.xyz')
+    r = client.get(f'/p/preview/{m["id"]}')
+    assert r.status_code == 200 and r.headers['Content-Security-Policy'] == wpaste.DEFAULT_PLUGIN_CSP
+    assert '<p>empty</p>' in r.get_data(as_text=True)
+
+
+JUNK_ANSWERS = [
+    "{'serve': 5}", "{'serve': 'a/b', 'template': 'b'}", "['serve']", "{'serve': 'a/b', 'csp': 5}",
+    "{'serve': 'text/plain', 'csp': \"default-src 'none'\"}",     # a csp means nothing on a serve answer
+    "{'serve': 'text/plain', 'csp': ''}", "{'serve': ''}", "{'serve': 'plain'}", "{'serve': 'text/'}",
+    "{'serve': 'text/plain\\nX-Evil: 1'}", "{'serve': 'te xt/plain'}", "{'serve': 'text/pl\\u00e4in'}",
+    "{'template': 5}", "{'template': 'v.html', 'csp': 5}", "{'template': None}", "{}", 'None',
+]
+
+
 def test_a_viewer_that_raises_or_answers_junk_is_passed_over(previews, client, capsys):
     previews.write('a-raises', "REQUIRES = ['preview']\ndef preview(post, ctx):\n    raise RuntimeError('no')\n")
-    for name, answer in (('b-num', "{'serve': 5}"), ('c-both', "{'serve': 'a/b', 'template': 'b'}"),
-                         ('d-list', "['serve']"), ('e-csp', "{'serve': 'a/b', 'csp': 5}"), ('f-none', 'None')):
-        previews.write(name, TEMPLATE_VIEWER.format(answer=answer))
-    previews.write('z-good', SERVE_VIEWER.format(suffix='.xyz', mime='text/plain'))
+    for i, answer in enumerate(JUNK_ANSWERS):
+        previews.write(f'b-junk-{i:02}', TEMPLATE_VIEWER.format(answer=answer))
+    previews.write('z-good', SERVE_VIEWER.format(suffix='.xyz', mime='text/csv'))
+    assert len(wpaste.plugins.take().plugins) == len(JUNK_ANSWERS) + 3
     m = file_post(client, b'good', 'd.xyz')
     file_post(client, b'good', 'e.xyz')
     assert all(listed['buttons'] == OPEN for listed in messages(client))
     r = client.get(f'/p/preview/{m["id"]}')
-    assert r.status_code == 200 and r.data == b'good'
+    assert r.status_code == 200 and r.data == b'good' and r.mimetype == 'text/csv'     # z-good answered
     assert capsys.readouterr().out.count('Traceback') == 1
+
+
+@pytest.mark.parametrize('mime', ['text/plain', 'text/plain; charset=utf-8', 'application/epub+zip',
+                                  'application/vnd.ms-excel', 'TEXT/CSV;charset="utf-8"'])
+def test_a_serve_answer_takes_any_media_type(previews, client, mime):
+    previews.write('view', SERVE_VIEWER.format(suffix='.xyz', mime=mime))
+    m = file_post(client, b'x', 'k.xyz')
+    assert m['buttons'] == OPEN
+    assert client.get(f'/p/preview/{m["id"]}').headers['Content-Type'].startswith(mime.split(';')[0])
 
 
 def test_viewers_need_preview_loaded(previews, client, capsys):
@@ -128,6 +155,7 @@ def test_viewers_need_preview_loaded(previews, client, capsys):
 
 def test_a_plugin_that_does_not_require_preview_is_no_viewer(previews, client):
     previews.write('loner', "def preview(post, ctx):\n    return {'serve': 'text/plain'}\n")
+    assert 'loner' in wpaste.plugins.take().plugins
     assert file_post(client, b'x', 'g.xyz')['buttons'] == []
 
 
@@ -145,6 +173,15 @@ PDF = b'%PDF-1.4\n%%EOF\n'
 
 def test_the_shipped_plugins_load():
     assert list(wpaste.plugins.take().plugins) == ['pdf', 'preview']
+
+
+@pytest.mark.parametrize('size, shown', [
+    (0, '0 B'), (1023, '1023 B'), (1024, '1.0 KB'), (12595, '12.3 KB'), (1048524, '1023.9 KB'),
+    (1048525, '1.0 MB'), (1048575, '1.0 MB'), (1048576, '1.0 MB'), (1073689395, '1023.9 MB'), (1073689396, '1.0 GB'),
+    (1024 ** 5, '1024.0 TB'),
+])
+def test_the_frame_shows_a_size_in_its_largest_unit_below_1024(size, shown):
+    assert wpaste.plugins.take().plugins['preview'].module.human_size(size) == shown
 
 
 def test_a_pdf_file_post_has_an_open_button(client):
@@ -169,6 +206,30 @@ def test_open_shows_the_pdf_inline_with_no_csp(client):
 def test_no_open_for_what_only_looks_like_a_pdf(client):
     client.post('/message', data={'text': (io.BytesIO(b'%PDF-1.4 is how a PDF starts'), 'x.txt')})
     assert messages(client)[0]['type'] == 'text'
-    file_post(client, b'hello', 'fake.pdf')
-    file_post(client, b'', 'empty.pdf')
-    assert [m['buttons'] for m in messages(client)] == [[], [], []]
+    for data in (b'hello', b'', b'junk %PDF-1.4', b'%PDF', b'%pdf-1.4'):
+        file_post(client, data, 'fake.pdf')
+    assert [m['buttons'] for m in messages(client)] == [[]] * 6
+
+
+def test_the_pdf_viewer_reads_five_bytes_of_a_post(client, monkeypatch):
+    """preview() runs for every post on every list build, so it never reads a file whole."""
+    reads = []
+    real_open = wpaste.Post.open
+
+    class Counted:
+        def __init__(self, f):
+            self.f = f
+        def __enter__(self):
+            return self
+        def __exit__(self, *exc):
+            self.f.close()
+        def read(self, size=-1):
+            data = self.f.read(size)
+            reads.append(len(data))
+            return data
+
+    monkeypatch.setattr(wpaste.Post, 'open', lambda post: Counted(real_open(post)))
+    file_post(client, PDF + b'x' * 1_000_000, 'big.pdf')
+    file_post(client, b'y' * 1_000_000, 'big.bin')
+    assert [m['buttons'] for m in messages(client)] == [[], OPEN]
+    assert reads and max(reads) == 5
