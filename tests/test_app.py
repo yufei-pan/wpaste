@@ -418,7 +418,8 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     device's own scheme), applies it at load, and again on the device's change, another tab's storage event and
     pageshow, firing `wpaste-theme` on window only when what shows changes (the storage event comes for every key
     another tab writes); so any page that loads it follows the theme. The board page's scripts.js keeps only the
-    switch: it shows what is showing at load, on that event and after a click, and reads no stored choice of its own.
+    switch: it shows what is showing at load and on that event, which a click fires too, and reads no stored choice
+    of its own.
     A check of whole statements: no test runs the page's scripts (the browser checks are by hand)."""
     r = client.get('/static/js/theme.js')
     assert r.status_code == 200
@@ -461,23 +462,24 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
         '}',
     ]
     # A click flips what shows; landing on the device's own scheme forgets the stored choice (automatic again), any
-    # other click stores it.
+    # other click stores it; then it fires `wpaste-theme`, the one path by which the switch (and anything else drawn
+    # in the theme's colours) follows a change.
     start = scripts.index('function toggleTheme() {')
     assert scripts[start:start + 9] == [
         'function toggleTheme() {',
         "const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';",
         'document.documentElement.dataset.theme = theme;',
-        'showSwitch();',
         'try {',
         'if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);',
         'else localStorage.setItem(THEME_KEY, theme);',
         '} catch (e) { /* storage blocked */ }',
+        "window.dispatchEvent(new Event('wpaste-theme'));",
         '}',
     ]
     for statement in ("window.addEventListener('wpaste-theme', showSwitch);",
                       "document.getElementById('themeToggle').addEventListener('click', toggleTheme);"):
         assert scripts.count(statement) == 1, statement
-    assert scripts.count('showSwitch();') == 2      # after a click (above), and once at load
+    assert scripts.count('showSwitch();') == 1      # once at load; after that, on `wpaste-theme` only
 
 
 def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_half_a_second_has_passed(client):

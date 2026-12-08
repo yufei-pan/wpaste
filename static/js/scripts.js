@@ -66,7 +66,7 @@ function esc(s) {
 // a choice, a page back from the back/forward cache), is the head script
 // static/js/theme.js, which sets data-theme on <html> and fires `wpaste-theme`
 // on window each time what shows changes. Here the switch shows it, and a
-// click flips it.
+// click flips it and fires the same event, so the switch follows one path.
 // ===========================================================================
 const THEME_KEY = 'wpaste-theme';          // the key wpasteTheme() reads
 const deviceDark = matchMedia('(prefers-color-scheme: dark)');
@@ -81,18 +81,19 @@ function showSwitch() {
 	btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';
 }
 
-// A click flips what is showing. Landing on the device's own scheme forgets
-// the stored choice, so the page follows the device again. With storage
-// blocked nothing is stored: the click lasts until the device changes or the
-// page reloads or comes back from the back/forward cache.
+// A click flips what is showing, and fires `wpaste-theme` as theme.js does for
+// any other change. Landing on the device's own scheme forgets the stored
+// choice, so the page follows the device again. With storage blocked nothing
+// is stored: the click lasts until the device changes or the page reloads or
+// comes back from the back/forward cache.
 function toggleTheme() {
 	const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
 	document.documentElement.dataset.theme = theme;
-	showSwitch();
 	try {
 		if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);
 		else localStorage.setItem(THEME_KEY, theme);
 	} catch (e) { /* storage blocked */ }
+	window.dispatchEvent(new Event('wpaste-theme'));
 }
 
 window.addEventListener('wpaste-theme', showSwitch);
