@@ -212,7 +212,10 @@ class BoardState:
         self.last_update = time.time_ns()
 
     def bump(self):
-        self.last_update = time.time_ns()
+        '''Move the clock, always forward: a page fetches the list only when the clock it polls is later than the one
+        it drew, so a clock that went back (the server's own stepped back) would leave every open page stale until it
+        passed their value again.'''
+        self.last_update = max(self.last_update + 1, time.time_ns())
 
 
 # ---------------------------------------------------------------------------

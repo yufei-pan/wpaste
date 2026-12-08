@@ -78,6 +78,23 @@ def test_stale():
     assert wpaste._stale(['id', '', '', '', ''], 0, now)        # blank (old tombstone)
 
 
+# --- a board's clock ---------------------------------------------------------
+def test_a_boards_clock_only_moves_forward(monkeypatch):
+    """A page fetches the list only when the clock it polls is later than the one it drew, so a bump moves the clock
+    forward even when the server's own clock has stepped back (an NTP correction): taken as it was, every open page
+    would stay stale until the server's clock passed their value again."""
+    state = boards.BoardState(None, None, None)
+    drawn = state.last_update
+    monkeypatch.setattr(boards.time, 'time_ns', lambda: drawn - 3_600_000_000_000)     # an hour back
+    state.bump()
+    assert state.last_update == drawn + 1
+    state.bump()
+    assert state.last_update == drawn + 2
+    monkeypatch.setattr(boards.time, 'time_ns', lambda: drawn + 5_000_000_000)          # and on again
+    state.bump()
+    assert state.last_update == drawn + 5_000_000_000
+
+
 # --- rate limiter ------------------------------------------------------------
 def test_rate_limiter_allows_up_to_the_limit():
     rl = RateLimiter()

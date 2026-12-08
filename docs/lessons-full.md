@@ -283,9 +283,10 @@
   bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
   request may hold it across any number of swaps); each request takes that object once, no other request waits for an
   import, a failed load is not retried until its files change, the change signal covers every file the load may read
-  (but those read fresh on each use, an editor's swap and autosave files, and any under a dot-name; and it follows no
-  link to a folder, so what the load reads lives in real folders) and every folder name its log may name, and the poll
-  clock moves, after the swap, because the answers it guards changed.
+  (but those read fresh on each use, whose folders it does not walk, so what the load imports lives outside them; an
+  editor's swap and autosave files; and any under a dot-name; and it follows no link to a folder, so what the load
+  reads lives in real folders) and every folder name its log may name, and the poll clock moves, after the swap,
+  because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
 - Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`, the
@@ -603,29 +604,40 @@
 ## 2026-12-08 A plugin action moves its board's clock
 - Changed: every answer of a plugin action moves its board's clock, whatever its status and whatever it stored, so
   every open page of the board fetches the list again on its next poll. A request refused before the action runs (no
-  permission, no such post or plugin, no action), and a page, move nothing. The first version (fix round 4) moved it
-  on a 2xx only; every answer has moved it since the re-review of that round.
+  permission, no such post or plugin, no action), and a page, move nothing. It moves once the action has run, never
+  before: a poll in between would fetch a list without the change, and the clock would not move again. The first
+  version (fix round 4) moved it on a 2xx only; every answer has moved it since the re-review of that round.
 - Why we had to change: the re-review of fix round 3 found that an action that stores nothing (a toggle whose state
   only its plugin knows) answered 204 without moving the clock, so the card whose buttons it changed kept the old ones
   until something else moved it, on the page that tapped it too. The re-review of fix round 4 found the same with the
   2xx rule for an action that stored its state and then redirected or raised: every open page, the one that tapped it
   too, kept the old buttons.
-- Original design was wrong because: the clock moved only when the core stored or deleted something, as before plugins;
-  an action's effect on what the list shows is known only to its plugin. The 2xx rule then read the answer's status
+- Original design was wrong because: the clock moved only when something the core keeps changed (a post stored,
+  deleted or purged, a login or a logout, a board's settings), as before plugins; an action's effect on what the list
+  shows is known only to its plugin. The 2xx rule then read the answer's status
   as whether anything changed, but an action may change things and still fail or redirect.
 - Lesson: an action whose effect only its plugin knows moves the clock of every answer it may have changed, whatever it
   stored and whatever it answered, because the host can't see what changed, only that something may have.
 
 ## 2026-12-08 A plugin's failure is logged once per kind
 - Changed: `log_plugin_failure` prints a failure of a plugin's hook once per load for each kind of failure: the plugin,
-  the hook, the exception's type and the line that raised it (the innermost frame of its traceback), never its message.
-  It printed once per plugin and hook, so after a hook's first failure every other went silent until a reload.
+  the hook, the exception's type and the lines its traceback runs through (each frame's file and line), and, for the
+  door's own refusal of a status or header gunicorn would refuse (`Unsendable`, a `ValueError`), what it refused (the
+  header's name, or the status); never its message. It printed once per plugin and hook, so after a hook's first
+  failure every other went silent until a reload. The first version (fix round 5) keyed on the line that raised (the
+  innermost frame); the whole traceback, and what the door refused, since the re-review of that round.
 - Why we had to change: the re-review of fix round 4 found (in the app and under gunicorn 27.0.1) that after one
   failure of a page (a curly quote in its policy) its later, different failures (a status of 1000, a generated body
-  that raised late, a `None`) answered 500 with nothing in the log.
+  that raised late, a `None`) answered 500 with nothing in the log. The re-review of fix round 5 found (under gunicorn)
+  that when a library raises (`zipfile`, `json`) the innermost frame is the library's, so two failures from two lines
+  of a plugin shared it and the second was silent; and that the door refuses every header from one line, so a hook's
+  second refused header was silent too.
 - Original design was wrong because: the key was chosen to stop a failure that any visitor can repeat from printing a
-  traceback per request (review round 0), and took "the same hook" for "the same failure". The message stays out of
-  the key: it may hold a visitor's file name and differ on every post, which would print once per post again.
-- Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type and
-  the line that raised it), never only on who failed, or a second, different failure goes unseen; and never on its
-  message, which outside text writes and may differ on every request.
+  traceback per request (review round 0), and took "the same hook" for "the same failure"; the first fix then took
+  where an exception was raised for where the failure is, but a library raises from its own few lines for every caller,
+  and a shared check from one line for everything it refuses. The message stays out of the key: it may hold a
+  visitor's file name and differ on every post, which would print once per post again.
+- Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type, every
+  line its traceback runs through, and what a shared check refused), never only on who failed or the line that raised,
+  or a second, different failure goes unseen; and never on its message, which outside text writes and may differ on
+  every request.
