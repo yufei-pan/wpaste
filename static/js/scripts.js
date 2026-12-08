@@ -120,16 +120,15 @@ function stopPolling() {
 }
 
 // fetch() with a deadline and no caching, so the indicator reflects a real
-// round trip to the server. `init` adds fetch's own options (a POST's method
-// and body).
+// round trip to the server. The deadline covers the whole answer, its body
+// too: a body that stalls after its headers would otherwise hold the poll
+// (pollBusy) until the network gives up, and nothing would poll or redraw.
+// So the timer is never cleared: an abort once the body has been read
+// changes nothing. `init` adds fetch's own options (a POST's method and body).
 async function fetchFresh(url, ms, init) {
 	const ctrl = new AbortController();
-	const timer = setTimeout(() => ctrl.abort(), ms);
-	try {
-		return await fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });
-	} finally {
-		clearTimeout(timer);
-	}
+	setTimeout(() => ctrl.abort(), ms);
+	return fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });
 }
 
 // Connection indicator. live = the last request reached the server;
@@ -190,7 +189,7 @@ async function pollOnce() {
 		markFetchError(e);
 		return;
 	}
-	if (response.status === 401) {   // private board, not authed
+	if (response.status === 401) {   // private board, not authed: drawn at once, a hold or not (runPluginAction)
 		stopPolling();               // don't keep hammering a board we can't read
 		await takeDenial(response);
 		setConnState('locked');
@@ -207,8 +206,10 @@ async function pollOnce() {
 	}
 	setConnState('live');
 	if (!(data.last_update > lastKnownUpdate)) return;
-	// Never redrawn inside a plugin action button's hold (runPluginAction).
-	await actionHoldsEnded();
+	// While a plugin action button's hold is open the list is left to the
+	// refresh its end runs (runPluginAction), which also brings what the
+	// action did: fetched now, it would be fetched again then.
+	if (actionHolds.size) return;
 	// Only advance once the messages actually loaded, so a failed fetch is
 	// retried on the next poll instead of leaving the list stale.
 	if (await fetchMessages()) {
@@ -417,7 +418,7 @@ async function fetchMessages() {
         markFetchError(e);
         return false;
     }
-    if (response.status === 401) {
+    if (response.status === 401) {   // drawn at once, a hold or not, as pollOnce's
         stopPolling();
         await takeDenial(response);
         setConnState('locked');
@@ -433,6 +434,12 @@ async function fetchMessages() {
         return false;
     }
 
+    // The one place the list is drawn, and never inside a plugin action
+    // button's hold (runPluginAction): a list already on its way when a tap
+    // opens one waits for it to end (a poll that finds one open fetches
+    // none). The action's own refresh then polls again, and fetches the list
+    // again when the board's clock moved after this poll read it.
+    await actionHoldsEnded();
     // Refresh board state from the response and re-skin the UI accordingly.
     takeBoardState(result);
     applyPermUI();
@@ -660,20 +667,24 @@ function drawPluginButtons(container, message) {
 // at least ACTION_HOLD_MS has passed. The button ignores taps (a disabled
 // button gets no click) for that long, so a double tap runs the action once
 // even when the answer comes back at once (a few ms on a LAN). And while any
-// hold is open the board isn't redrawn (pollOnce waits for actionHoldsEnded):
-// a redraw could put another button under the second tap (the action's new
-// reply card pushes the tapped card down, or the card's row is drawn anew with
-// a button that takes taps). The action's own refresh runs when its hold ends.
-// 500 ms is Windows' default double-click time; Android's double-tap timeout
-// is 300 ms. An action not answered in ACTION_TIMEOUT, the deadline the list's
-// own fetch has, failed: a hung one ends its hold, and the board redraws again.
+// hold is open the board isn't redrawn (a poll fetches no list, and
+// fetchMessages waits for actionHoldsEnded before it draws one already on its
+// way): a redraw could put another button under the second tap (the action's
+// new reply card pushes the tapped card down, or the card's row is drawn anew
+// with a button that takes taps). The one exception is a board that answers
+// 401, cleared at once for its locked panel. When the hold ends the board
+// refreshes, whatever the answer was: every answer of an action moves the
+// board's clock, since it may have stored before it failed. 500 ms is Windows' default double-click time; Android's
+// double-tap timeout is 300 ms. An action not answered in ACTION_TIMEOUT, the
+// deadline the list's own fetch has, failed: a hung one ends its hold, and the
+// board redraws again (one that succeeds later still showed "Action failed").
 const ACTION_HOLD_MS = 500;
 const ACTION_TIMEOUT = 30000;
-const actionHolds = new Set();      // the holds open now, each a promise that never rejects
+const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends
 
 // Resolves once no hold is open, one that opens while it waits included.
 async function actionHoldsEnded() {
-	while (actionHolds.size) await Promise.all(actionHolds);
+	while (actionHolds.size) await Promise.allSettled(actionHolds);
 }
 
 function runPluginAction(el, button, id) {
@@ -683,23 +694,16 @@ function runPluginAction(el, button, id) {
 	if (button.value != null) body.append('value', button.value);
 	const hold = fetchFresh(pluginUrl(button, id), ACTION_TIMEOUT, { method: 'POST', body: body })
 		.then(response => {
-			if (response.status === 401) {
-				openLoginModal(BOARD, BOARD_DISPLAY);
-				return false;
-			}
-			if (!response.ok) {
-				showToast('Action failed');
-				return false;
-			}
-			return true;
+			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+			else if (!response.ok) showToast('Action failed');
 		})
-		.catch(error => { console.error('Error:', error); showToast('Action failed'); return false; })
-		.then(done => minimum.then(() => done));
+		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
+		.then(() => minimum);
 	actionHolds.add(hold);
-	hold.then(done => {
+	hold.finally(() => {
 		actionHolds.delete(hold);
 		el.disabled = false;
-		if (done) checkForUpdates();
+		checkForUpdates();
 	});
 }
 

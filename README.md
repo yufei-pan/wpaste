@@ -249,9 +249,12 @@ guard stops one that means harm.
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
   action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
   redirected), so every open page of the board fetches the list again and draws the buttons your action may have
-  changed. The board page takes a 2xx as done and refreshes the board (it shows no
-  body), opens its login dialog on a 401, and shows "Action failed" on anything else; the button takes no tap until
-  the answer has come and half a second has passed, so a double tap runs your action once.
+  changed. The board page shows no body: it opens its login dialog on a 401, shows "Action failed" on any other
+  answer but a 2xx, and refreshes the board whatever the answer. From the tap until the answer has come and half a
+  second has passed, the button takes no tap and the board isn't redrawn (but for a board that turns out closed to
+  the visitor, which shows its locked panel at once), so a double tap runs your action once. An answer that takes
+  longer than 30 seconds counts as failed: the page shows "Action failed" and the button takes taps again, even if
+  your action finishes later, and a tap then runs it again, so answer well within that.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must.
