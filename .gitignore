@@ -24,3 +24,6 @@ wpaste.service
 
 # Worktrees for branch work
 .worktrees/
+
+# Plugins an admin turned off (python app.py admin plugins disable NAME)
+/plugins.disabled

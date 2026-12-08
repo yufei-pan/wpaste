@@ -201,3 +201,25 @@
   when another page loads the upload as a script, and `nosniff` then lets it run because the type says JavaScript.
 - Lesson: a CSP's `'self'` covers every URL the origin serves, the visitors' uploads too, so anything uploaded is sent
   with `nosniff` and never under a JavaScript type, or `script-src 'self'` lets any upload run as the site.
+
+## 2026-12-07 Plugins are turned off in a file the server watches
+- Changed: a new admin command, `python app.py admin plugins [list | enable NAME | disable NAME]`, and a new file,
+  `plugins.disabled`, in the server's working folder (one plugin name per line, gitignored, written by a new file and a
+  rename, mode 0644). `list` (the default) prints one line per folder under `plugins/`, on or off, with what is wrong
+  that it can see without importing anything: a folder name that isn't a plugin name, a folder with no `plugin.py`, a
+  `REQUIRES` that isn't a literal list of names or a `plugin.py` that doesn't parse, a requirement naming no plugin
+  folder or one that is off; then one line per name the file lists with no folder. `enable` and `disable` edit the
+  file. Unlike the other admin commands, it is safe while the server runs.
+- Why we had to change: plugins (2026-12-07) are swapped without a restart, so an admin needs a way to turn one off
+  that a running server sees, and that cannot corrupt what the server holds. The other admin commands open the indexes
+  and the board registry and close them at the end; a close can rewrite a file the running server also writes, which
+  is why they run with the service stopped.
+- Original design was wrong because: there was no plugin interface before; the point is how the new command avoids
+  the old commands' rule. It is dispatched before `app.py` opens any store, writes only `plugins.disabled`, and the
+  server compares that file's stat on its polls and reloads when it changes. Whether a plugin loaded is not in the
+  listing: the command would have to import the plugin to know, in another process, maybe as another user and with
+  another Python, so its answer could differ from the server's. The server logs one line per reload instead, naming
+  what loaded and what was skipped and why.
+- Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
+  safe while the server runs; what the command cannot see (whether a plugin loaded) it leaves to the server's own log,
+  since a trial import of its own would be a second answer that can disagree.

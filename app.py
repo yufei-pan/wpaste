@@ -5,6 +5,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from datetime import datetime
 import time
 import os
+import ast
 import re
 import sys
 import math
@@ -12,6 +13,7 @@ import random
 import json
 import secrets
 import mimetypes
+import tempfile
 import threading
 import unicodedata
 import TSVZ
@@ -241,6 +243,163 @@ def terminal_name(name):
     of terminal_text. safe_name, for a download header, only removes what
     gunicorn refuses: it keeps the name the user sent.'''
     return terminal_text(name)
+
+# ---------------------------------------------------------------------------
+# Plugins: folders and the admin command
+#
+# A plugin is a folder plugins/<name>/ holding plugin.py, beside app.py (the real path, so a deploy that links app.py
+# into another folder still finds the plugins shipped with the code). Present means on; plugins.disabled, in the
+# server's working folder (where .wpaste_secret lives), lists the ones turned off, one name per line. `admin plugins`
+# is handled here, before anything below opens a store, so it is safe while the server runs: it imports no plugin and
+# only edits plugins.disabled, which the server watches.
+# ---------------------------------------------------------------------------
+PLUGIN_NAME = re.compile(r'[a-z0-9][a-z0-9_-]*')           # fullmatch; the name is the URL segment /p/<name>/
+PLUGIN_NAME_RULE = 'a-z, 0-9, - and _, starting with a letter or digit'
+PLUGINS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'plugins')   # tests set their own
+PLUGINS_DISABLED = 'plugins.disabled'                       # relative: the working folder
+
+
+def plugin_folders(plugins_dir):
+    '''The folders under plugins_dir, sorted, valid names or not, minus those starting with `.` or `_` (a plugin
+    being copied in as .name, a shared _lib, __pycache__). [] when plugins_dir is missing.'''
+    try:
+        entries = os.listdir(plugins_dir)
+    except FileNotFoundError:
+        return []
+    return sorted(e for e in entries if e[:1] not in ('.', '_') and os.path.isdir(os.path.join(plugins_dir, e)))
+
+
+def read_disabled(path):
+    '''The names plugins.disabled lists: each line stripped, blank lines dropped; an empty set when the file is
+    missing. Any other OSError is raised. Bytes that aren't UTF-8 read as os.listdir reads them, so a name still matches
+    its folder exactly.'''
+    try:
+        with open(path, encoding='utf-8', errors='surrogateescape') as f:
+            text = f.read()
+    except FileNotFoundError:
+        return set()
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def write_disabled(path, names):
+    '''Write plugins.disabled, sorted, one name per line, by a new file and a rename, so the server never reads half of
+    it. 0644 whatever the umask: it names plugins, no secret, and the service's account must read a file root wrote
+    (mkstemp makes 0600).'''
+    fd, tmp = tempfile.mkstemp(prefix='.plugins.disabled.', dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', errors='surrogateescape') as f:
+            os.fchmod(f.fileno(), 0o644)
+            f.write(''.join(name + '\n' for name in sorted(names)))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_requires(plugin_dir):
+    '''A plugin's REQUIRES, read from its source, never run: a top-level `REQUIRES = [...]` or `(...)` of plugin names
+    as string literals; none means []. Anything else raises ValueError; a SyntaxError passes up. The server and
+    `admin plugins` both read it here, so they can't disagree, and the server imports a plugin only after its
+    requirements loaded.'''
+    with open(os.path.join(plugin_dir, 'plugin.py'), 'rb') as f:
+        tree = ast.parse(f.read(), filename='plugin.py')
+    requires = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == 'REQUIRES' for t in targets):
+            continue
+        value = node.value
+        if not (isinstance(value, (ast.List, ast.Tuple)) and
+                all(isinstance(e, ast.Constant) and isinstance(e.value, str) and PLUGIN_NAME.fullmatch(e.value)
+                    for e in value.elts)):
+            raise ValueError('REQUIRES is not a list of plugin names')
+        requires = [e.value for e in value.elts]
+    return requires
+
+
+def is_plugin_folder(plugins_dir, name):
+    '''A folder the server would try to load: a valid name, holding plugin.py.'''
+    return bool(PLUGIN_NAME.fullmatch(name)) and os.path.isfile(os.path.join(plugins_dir, name, 'plugin.py'))
+
+
+def run_admin_plugins(argv):
+    '''`python app.py admin plugins [list | enable NAME | disable NAME]`. The listing shows what can be seen without
+    importing anything; whether a plugin loaded is the server's answer alone, in its log: a trial import here (another
+    process, maybe another user and Python) would be a second answer that can disagree.'''
+    import argparse
+    parser = argparse.ArgumentParser(
+        prog='app.py admin plugins',
+        description='List plugins, or turn one on or off in plugins.disabled. Safe while the server runs: it picks '
+                    'the change up at its next request.')
+    sub = parser.add_subparsers(dest='cmd')
+    sub.add_parser('list', help='list every plugin folder, on or off, and what is wrong with it (the default)')
+    sub.add_parser('enable', help='turn a plugin on').add_argument('name')
+    sub.add_parser('disable', help='turn a plugin off').add_argument('name')
+    args = parser.parse_args(argv)
+
+    def say(line, file=sys.stdout):
+        print(terminal_text(line, keep='\t'), file=file)
+
+    try:
+        disabled = read_disabled(PLUGINS_DISABLED)
+    except OSError as e:
+        say(f'{PLUGINS_DISABLED} is unreadable: {e}', file=sys.stderr)
+        return 1
+    folders = plugin_folders(PLUGINS_DIR)
+    plugins = {name for name in folders if is_plugin_folder(PLUGINS_DIR, name)}
+
+    if args.cmd in (None, 'list'):
+        for name in folders:
+            notes = []
+            if not PLUGIN_NAME.fullmatch(name):
+                state, notes = '-', [f'not a plugin name ({PLUGIN_NAME_RULE})']
+            elif name not in plugins:
+                state, notes = '-', ['no plugin.py']
+            else:
+                state = 'off' if name in disabled else 'on'
+                try:
+                    requires = read_requires(os.path.join(PLUGINS_DIR, name))
+                except SyntaxError as e:
+                    requires, notes = [], [f'plugin.py does not parse: {e}']
+                except (ValueError, OSError) as e:
+                    requires, notes = [], [str(e)]
+                for req in requires:
+                    if req not in plugins:
+                        notes.append(f'requires {req}, which is no plugin folder')
+                    elif req in disabled:
+                        notes.append(f'requires {req}, which is off')
+            say('\t'.join([name, state] + (['; '.join(notes)] if notes else [])))
+        for name in sorted(disabled - set(folders)):
+            say(f'{name}\t-\tlisted in plugins.disabled, but no such plugin folder')
+        say("Whether each plugin loaded is in the server's log: one line per reload.")
+        return 0
+
+    name, off = args.name, args.cmd == 'disable'
+    if name not in plugins and (off or name not in disabled):
+        say(f'No plugin folder named {name} in {PLUGINS_DIR}; admin plugins lists them.', file=sys.stderr)
+        return 1
+    if (name in disabled) == off:
+        say(f"{name} is already {'off' if off else 'on'}")
+        return 0
+    try:
+        write_disabled(PLUGINS_DISABLED, disabled | {name} if off else disabled - {name})
+    except OSError as e:
+        say(f'{PLUGINS_DISABLED} could not be written: {e}', file=sys.stderr)
+        return 1
+    say(f"{name} is now {'off' if off else 'on'} in plugins.disabled; a running server picks it up at its next request.")
+    return 0
+
+
+if __name__ == '__main__' and sys.argv[1:3] == ['admin', 'plugins']:
+    sys.exit(run_admin_plugins(sys.argv[3:]))
 
 # get_file has several default-board rules (/image, /video, /file, /text); by
 # default Werkzeug 308-redirects all but one of them to that one.
@@ -952,11 +1111,15 @@ def board_delete(slug):
 # ---------------------------------------------------------------------------
 # Admin CLI: `python app.py admin <list|remove-board|regen-totp>`
 # Run while the service is stopped (it mutates TSVZ-backed files the running
-# process holds in memory).
+# process holds in memory). `admin plugins` is the exception, handled near the
+# top of this file before any store opens (run_admin_plugins).
 # ---------------------------------------------------------------------------
 def run_admin(argv):
     import argparse
-    parser = argparse.ArgumentParser(prog='app.py admin', description='wpaste board administration')
+    parser = argparse.ArgumentParser(prog='app.py admin', description='wpaste board administration',
+                                     epilog='app.py admin plugins [list | enable NAME | disable NAME] lists plugins and '
+                                            'turns them on or off; unlike the commands above, it is safe while the '
+                                            'server runs.')
     sub = parser.add_subparsers(dest='cmd', required=True)
     sub.add_parser('list', help='list boards')
     p_rm = sub.add_parser('remove-board', help='delete a board and all its data')
