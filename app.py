@@ -1448,15 +1448,6 @@ class Ctx:
         variable may have any name (`self`, `template`).'''
         return self._plugin.jinja.get_template(template).render(vars)     # a dict: Jinja's own render takes `self`
 
-    def has_template(self, template):
-        '''Whether render(template) finds that template in this plugin's templates/ (and it compiles): how preview
-        tells a viewer's answer naming a template it doesn't have, before it offers Open.'''
-        try:
-            self._plugin.jinja.get_template(template)
-        except Exception:       # not found, not a template name, doesn't compile or can't be read
-            return False
-        return True
-
     def static_url(self, path):
         return f'/p/{self.name}/static/{path}'
 

@@ -62,18 +62,3 @@ don't raise these again without new evidence.
   README tells plugin writers that their functions run on the request threads and must not block.
 - Revisit when: a plugin needs slow or network work.
 - Approved: 2026-12-07, the user: "Accept it (Recommended)".
-
-### preview's frame page takes the theme only when it loads
-- Kind: deferred.
-- What the operator sees: a page a template viewer draws inside preview's frame takes the board's theme (the stored
-  choice, else the device's scheme) when it loads. A flip of the theme switch on the board in another tab, or the
-  device turning light or dark, shows there only after a reload. A viewer that gives its own CSP must allow wpaste's
-  own scripts and styles (`'self'`: `theme.js` and the two stylesheets), or its frame page loses the theme and the
-  board's look.
-- Why: no viewer shipped so far draws the frame page (the PDF viewer has the browser show the file itself); an
-  admin's own template viewer can, and its reader then sees the theme of when the page loaded, a reload away from the
-  board's. The EPUB reader is the first shipped template viewer, and a book is read for long sessions, where a theme
-  change while reading matters; following changes needs the board page's listeners (the storage event, the device's
-  change, `pageshow`) in a file the frame page loads, so it is built with the reader. The README tells a viewer's
-  writer that its own policy must allow wpaste's own scripts and styles.
-- Revisit when: the EPUB viewer is built, which adds them, and writes its CSP to allow the frame page's own files.

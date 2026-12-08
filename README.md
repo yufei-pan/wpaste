@@ -243,17 +243,14 @@ guard stops one that means harm.
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. The board page takes
   any 2xx answer as done and refreshes the board (it shows no body), opens its login dialog on a 401, and shows
   "Action failed" on anything else.
-- `preview(post, ctx)`, for a viewer (`REQUIRES = ['preview']`): `None` when the post isn't yours,
-  `{'serve': '<media type>'}` (`type/subtype`, parameters allowed) to have the post's bytes sent inline as that type
-  under wpaste's own headers, or `{'template': '<name>'}` (a template your `templates/` has, with an optional `'csp':
-  '<policy>'` and any keys of your own) to have your template drawn inside preview's frame page (the file's name and
-  size, Download, a link back to the board), with your keys and `post` (always the post: a key of yours named `post`
-  is replaced), under your policy, or the strict default when you give none (its whitespace is folded to single
-  spaces, so one written over several lines works and an empty one is none). Your policy must allow wpaste's own
-  scripts and styles (`'self'`): the frame page loads `theme.js` and two stylesheets, and without them it loses the
-  board's theme and look. Any other answer (not a plain dict, a template you don't have, a `'csp'` beside `'serve'`)
-  is taken as "not mine" and printed once per reload in the server's log. Viewers are asked in name order, and the
-  first that accepts a post opens it.
+- `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
+  says whether you show this post (true or false); it runs for every post each time a board's list is built, so it
+  must be cheap, as `buttons` must. `preview` is your answer to Open, anything a page may return:
+  `ctx.send_post('<media type>')` to have the browser show the post's own bytes (inline, under wpaste's own headers),
+  or a page of your own (`ctx.render(...)`), with headers of your own, a CSP among them, or the strict default when you
+  set none. Viewers are asked in name order, and the first that says yes gives the post its Open; when its `preview`
+  then fails, Open answers 500 and the server's log names your plugin, once per reload: fix it or turn it off. A
+  plugin with only one of the two is no viewer.
 
 `post` is the post, read-only: `id`, `board` (the board's slug, `None` on the public board), `type` (`text`, `image`,
 `video` or `file`), `filename`, `timestamp`, `size`, `url` (its file's URL), `text()` (a text post's content, else
@@ -261,7 +258,7 @@ guard stops one that means harm.
 
 `ctx` is your plugin for this post: `name` and `requires` (your plugin's name and `REQUIRES`), `render(template,
 **vars)` (your `templates/`, always escaped whatever the file's name; a variable may have any name),
-`has_template(template)` (whether `render` finds it), `static_url(path)` (your `static/`, served at
+`static_url(path)` (your `static/`, served at
 `/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (every loaded plugin's ctx for
 this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` held a function of that name once
 imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
@@ -299,14 +296,17 @@ The whole `pdf` plugin, as an example:
 REQUIRES = ['preview']
 
 
-def preview(post, ctx):
+def can_preview(post, ctx):
     # Asked for every post on every list build: a file post's first 5 bytes decide, never the whole file.
     if post.type != 'file':
-        return None
+        return False
     with post.open() as f:
-        if f.read(5) != b'%PDF-':
-            return None
-    return {'serve': 'application/pdf'}
+        return f.read(5) == b'%PDF-'
+
+
+def preview(post, ctx):
+    # Inline, as /file/<id> sends it: with no CSP, since browsers have refused to show a PDF under a restrictive one.
+    return ctx.send_post('application/pdf')
 ```
 
 ## Features

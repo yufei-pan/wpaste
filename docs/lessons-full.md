@@ -382,9 +382,10 @@
   answer has its whitespace folded to single spaces, so one written over several lines goes out on one and one that
   is empty or only whitespace counts as none: the core's strict default applies. `ctx.render(template, /, **vars)`
   takes its template name positionally only and hands Jinja the variables as one dict, so a viewer's extra key may
-  have any name (`self`, `template`). Before, any `str` was taken as `serve`, a `csp` beside it was ignored, `csp: ''`
-  was sent as an empty policy header, a template that didn't exist was taken (and hid a later viewer that could show
-  the post), and none of it was logged.
+  have any name (`template`; `self` is Jinja's own). At the first build of preview (3ae5ba5), any `str` was taken as
+  `serve`, a `csp` beside it was ignored, `csp: ''` was sent as an empty policy header, a template that didn't exist
+  was taken (and hid a later viewer that could show the post), and none of it was logged. Superseded the same day by
+  "A viewer answers Open itself" (below): the dict answer, its reader and `ctx.has_template` are gone.
 - Why we had to change: review round 0 of build 1 found that `csp: ''` sent `Content-Security-Policy:` with nothing in
   it, which skips the core's default (an empty policy allows everything), and that a `csp` beside `serve` silently
   meant nothing. The final review found a policy holding a line break (a 500 on Open: a header can't hold one), a key
@@ -510,3 +511,29 @@
   of ordinary objects), and the line is written down where reviewers read it; an object built to lie about itself,
   changes to the process, work left to run later and hangs are out of scope, since code with the host's rights can
   always do harm a guard can't stop.
+
+## 2026-12-07 A viewer answers Open itself
+- Changed: a viewer is a loaded plugin with `REQUIRES = ['preview']` that defines both `can_preview(post, ctx)` (a
+  cheap yes or no, asked on every list build) and `preview(post, ctx)`, its answer to Open: anything a page may return.
+  preview gives one Open when the first viewer by name says yes, and answers `/p/preview/<id>` with that viewer's
+  `ctx.answer('preview')`, the core's own answer-making. Gone: the dict answer (`{'serve': type}` and
+  `{'template': name, 'csp': policy, ...}`), preview's reader of it (the media-type pattern, the malformed-answer log),
+  `ctx.has_template`, preview's frame page (the file's name and size, Download, a link back) with its stylesheet and
+  `human_size`, and the deferral about the frame page's theme. A viewer that answered `serve` now returns
+  `ctx.send_post(type)`; one that answered `template` returns `ctx.render(...)`, with headers of its own. A viewer that
+  says yes and then fails answers Open with a 500 logged under its own name, where a malformed answer was passed over
+  as "not mine"; a plugin with only one of the two functions is no viewer. The shipped `pdf` viewer is the two
+  functions.
+- Why we had to change: preview's reader of the dict answer drew findings in every review round (round 0: an empty
+  `csp` sent as an empty policy, a `csp` beside `serve` ignored; final review: a policy with a line break, a key named
+  `self`, a template the viewer didn't have; the re-review of fix round 2: a policy holding a character gunicorn
+  refuses in a header, a key that isn't a string, a viewer's template failing logged as preview's). A design check
+  after the second fix round found the contract itself was the state those findings needed.
+- Original design was wrong because: it put a small language between the viewer and its answer (two kinds of dict, an
+  optional policy, extra keys as template variables) and made preview its reader, so every way a field could be wrong
+  had to be found and checked in preview, a step away from the code that wrote it; the viewer could make the answer
+  itself with what the core already gives any page (`send_post`, `render`, its own headers), finished by the door
+  every page passes. No shipped viewer drew the frame page, and the EPUB reader, its first planned user, is to draw its own bar.
+- Lesson: a plugin that answers for another passes on the other's own answer, made by the host's one answer-making,
+  never a description of an answer that it reads and builds; every such format is a reader to harden, and the answer
+  type the host already has needs none.
