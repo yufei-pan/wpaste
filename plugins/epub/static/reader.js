@@ -1,11 +1,10 @@
 // The EPUB reader: one book, paged by tap, swipe and keys, its place kept in
 // this browser, in the board's theme. The page (templates/reader.html, under
-// the plugin's EPUB_CSP) gives the book's URL in data-book (the post's own
+// the plugin's epub_csp) gives the book's URL in data-book (the post's own
 // file URL: foliate-js fetches it with the page's cookies, so a private board's
 // login carries) and the key of its place in data-key. foliate-js (./foliate/,
 // docs/deps.md) reads the book and draws it; each chapter is a frame of this
-// origin (a blob: document) under the page's policy, which runs none of the
-// book's scripts.
+// origin (a blob: document) under the page's policy, in which no script runs.
 import './foliate/view.js';
 
 const { book, key } = document.body.dataset;
@@ -14,8 +13,8 @@ const placeText = document.getElementById('place');
 const turnButtons = [document.getElementById('prev'), document.getElementById('next')];
 
 // --- The place: in this browser's own storage, never on the server. Every
-// storage call is in try/catch: with storage blocked (a private window, a site
-// setting) the reader works the same and opens the book at its start.
+// storage call is in try/catch: with storage blocked (a browser set to block
+// site data) the reader works the same and opens the book at its start.
 function savedPlace() {
 	try { return localStorage.getItem(key); } catch (e) { return null; }
 }
@@ -31,8 +30,10 @@ function keepPlace(cfi) {
 // `wpaste-theme`. The first style sheet comes before the book's own, so a book
 // that sets its colours keeps them in light, for which books are made; the
 // second comes after, so in dark every text takes the palette's ink on no
-// background (a book's black text would vanish), and a picture shows on white,
-// as on the board (a transparent line drawing stays readable).
+// background (a book's black text would vanish), and a picture (an image, an
+// inline SVG, a video) shows on white in the light palette's ink, as on the
+// board (a transparent line drawing stays readable, and so does an SVG drawn
+// in the text's colour or a broken image's alt text).
 function bookStyles() {
 	const css = getComputedStyle(document.documentElement);
 	const colour = name => css.getPropertyValue(name).trim();
@@ -44,7 +45,7 @@ a:any-link { color: ${colour('--accent-ink')}; }`;
 body, body * { color: inherit !important; background-color: transparent !important; ` +
 		`border-color: ${colour('--border-strong')} !important; }
 a:any-link, a:any-link * { color: ${colour('--accent-ink')} !important; }
-img, video { background-color: #fff !important; }`;
+img, svg, video { background-color: #fff !important; color: #1d232e !important; }`;
 	return [before, after];
 }
 
@@ -78,7 +79,7 @@ function onKey(e) {
 // a text selection only selects.
 function onTap(e, x) {
 	if (e.button !== 0 || e.defaultPrevented) return;
-	if (e.target.closest?.('a[href], button, input, select, textarea, label, summary, audio, video')) return;
+	if (e.target.closest?.('a[*|href], area[href], button, input, select, textarea, label, summary, audio, video')) return;
 	if (e.view?.getSelection?.()?.type === 'Range') return;
 	const { left, width } = view.getBoundingClientRect();
 	const at = (x - left) / width;
@@ -108,6 +109,17 @@ function onTouchStart(e) {
 	swipe = e.touches.length === 1 ? { x: e.touches[0].screenX, y: e.touches[0].screenY } : null;
 }
 
+// A finger moving more sideways than up or down in a fixed-layout book is the
+// reader's swipe, so the browser gets none of it: left to the browser, a swipe
+// to the right sends the tab back in Chromium on a phone. Two fingers (a pinch),
+// a move up or down, and any move on a zoomed page stay the browser's.
+function onTouchMove(e) {
+	if (!swipe || !view.isFixedLayout || e.touches.length !== 1 || !e.cancelable) return;
+	if ((window.visualViewport?.scale ?? 1) > 1) return;
+	const touch = e.touches[0];
+	if (Math.abs(touch.screenX - swipe.x) > Math.abs(touch.screenY - swipe.y)) e.preventDefault();
+}
+
 function onTouchEnd(e) {
 	const start = swipe;
 	swipe = null;
@@ -119,26 +131,58 @@ function onTouchEnd(e) {
 	else view.goLeft();
 }
 
-// A chapter loaded: its document gets the keys, the taps and (for a fixed
-// layout) the swipe; the reflowable renderer writes the book's colours into it
-// itself.
-function onLoad({ detail: { doc } }) {
-	doc.addEventListener('keydown', onKey);
-	doc.addEventListener('click', onChapterTap);
-	doc.addEventListener('touchstart', onTouchStart, { passive: true });
-	doc.addEventListener('touchend', onTouchEnd);
-}
-
 // A link out of the book opens in a new tab that can't reach this one (no
 // opener, no referrer), and only to a web or mail address: foliate counts any
 // scheme as external, javascript: too, and opens it with no noopener.
-function onExternalLink(e) {
-	e.preventDefault();
+function openOutside(href) {
 	let url;
-	try { url = new URL(e.detail.href_); } catch (err) { return; }
+	try { url = new URL(href); } catch (err) { return; }
 	if (['http:', 'https:', 'mailto:'].includes(url.protocol)) window.open(url.href, '_blank', 'noopener,noreferrer');
 }
 
+function onExternalLink(e) {
+	e.preventDefault();
+	openOutside(e.detail.href_);
+}
+
+// The links foliate-js leaves to the browser (it takes a[href] only): an SVG
+// link by xlink:href and an image map's area. The browser would send the
+// chapter's frame to the link's target, which the policy refuses for another
+// site (Chromium then shows its error page in the chapter, and paging stops
+// there). An address outside the book opens as foliate's links do; a place in
+// the book is followed when foliate-js finds it there (an SVG link to one is a
+// blob: URL by now, which it can't); anything else does nothing.
+const XLINK = 'http://www.w3.org/1999/xlink';
+
+function onChapterLink(e, index) {
+	if (e.defaultPrevented) return;              // foliate-js's link
+	const link = e.target.closest?.('a[*|href], area[href]');
+	if (!link) return;
+	e.preventDefault();
+	const href = link.getAttribute('href') ?? link.getAttributeNS(XLINK, 'href') ?? '';
+	if (view.book.isExternal(href)) {
+		openOutside(href);
+		return;
+	}
+	const target = view.book.sections[index]?.resolveHref?.(href);
+	if (target && view.book.resolveHref(target)?.index >= 0) view.goTo(target);
+}
+
+// A chapter loaded: its document gets the keys, its links, the taps and (for a
+// fixed layout) the swipe; the reflowable renderer writes the book's colours
+// into it itself.
+function onLoad({ detail: { doc, index } }) {
+	doc.addEventListener('keydown', onKey);
+	doc.addEventListener('click', e => onChapterLink(e, index));
+	doc.addEventListener('click', onChapterTap);
+	doc.addEventListener('touchstart', onTouchStart, { passive: true });
+	doc.addEventListener('touchmove', onTouchMove, { passive: false });
+	doc.addEventListener('touchend', onTouchEnd);
+}
+
+// The place line says "Opening…" (the page as sent) until the first page
+// shows, which takes a while for a big book on a phone's link, or a long
+// chapter, and then how far in the page is.
 let shown = false;      // a page of the book has been shown (its first relocate)
 
 function onRelocate({ detail }) {
@@ -147,8 +191,8 @@ function onRelocate({ detail }) {
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 
-// A book that can't be read (a broken zip behind the right first bytes, a
-// chapter foliate can't load): one line, and the bar's Download stays.
+// A book that can't be read (a zip that isn't a book, a broken one, a chapter
+// foliate can't load): one line, and the bar's Download stays.
 function fail(error) {
 	console.warn('wpaste epub: this book could not be shown', error);
 	document.getElementById('book').hidden = true;
@@ -165,12 +209,6 @@ async function start() {
 		view.addEventListener('relocate', onRelocate);
 		view.addEventListener('external-link', onExternalLink);
 		showTheme();
-		// The reflowable renderer measures itself (a ResizeObserver) once it is
-		// laid out, and lays out the chapter it holds; a chapter still loading
-		// then has no body yet, and foliate throws (an uncaught TypeError, in 5
-		// of 10 openings at 1280 px in Chromium). Two frames let that first
-		// measure pass before the first chapter loads.
-		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
 		// The saved place; else the start (the first chapter in the reading
 		// order): when there is none, it's blocked, or it doesn't resolve (a
 		// place foliate can't find shows nothing, and says nothing).
@@ -191,6 +229,7 @@ window.addEventListener('wpaste-theme', showTheme);
 document.addEventListener('keydown', onKey);
 view.addEventListener('click', e => onTap(e, e.clientX));
 view.addEventListener('touchstart', onTouchStart, { passive: true });
+view.addEventListener('touchmove', onTouchMove, { passive: false });
 view.addEventListener('touchend', onTouchEnd);
 turnButtons[0].addEventListener('click', () => view.prev());
 turnButtons[1].addEventListener('click', () => view.next());
