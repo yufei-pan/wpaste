@@ -1287,8 +1287,10 @@ def send_post_file(state, row, mime=None):
     # An uploaded HTML/SVG page opened directly runs in a sandbox with no
     # script and its own origin, so it can never act as wpaste (read or change
     # boards with the viewer's session). PDF is exempt: browsers have refused
-    # to show a sandboxed PDF (Chromium 159 shows one, checked 2026-12-07;
-    # Safari unchecked), and a PDF can't script this origin anyway.
+    # to show a PDF under a restrictive CSP (a 2018 report had Chrome blank
+    # one; Chromium 159 showed one under `sandbox` and under the default plugin
+    # CSP alike, checked 2026-12-07; Safari unchecked), and a PDF can't script
+    # this origin anyway.
     if essence != 'application/pdf':
         response.headers['Content-Security-Policy'] = 'sandbox'
     return response
@@ -1533,7 +1535,8 @@ def finish_plugin_answer(response):
     answer can hold XHTML), and on a style sheet, an image or a script that a page loads the policy does nothing. The
     one exception is a PDF, compared by its type's lowercased essence: a PDF can't script this origin, and browsers
     have refused to show one under a restrictive policy (a 2018 report had Chrome blank one whose policy forbids
-    objects; Chromium 159 showed one under this default, checked 2026-12-07; Safari unchecked).
+    objects; Chromium 159 showed one under this default and under `sandbox` alike, checked 2026-12-07; Safari
+    unchecked).
     send_post_file sends one with no CSP, as /file does.'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if (media_essence(response.headers.get('Content-Type')) != 'application/pdf' and

@@ -286,8 +286,8 @@
   failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; anything
   else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500 (an action's `None` became a 204:
   "One function makes every plugin answer", below), logged once per plugin and hook
-  per load, and the server goes on. The static route has no board and no permission: plugin code there is static files
-  only. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF
+  per load, and the server goes on. The static route has no board and no permission: it serves files only, though,
+  like every request that takes the plugins, it may run a reload's imports. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF
   (see "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's
   `send_from_directory`. A paste is now stored by one function, `store_paste`, which `/message` and a plugin action's
   `ctx.post_text` share; `/message` answers as before.
@@ -319,8 +319,8 @@
 - Why we had to change: the final review of build 1 found a plugin with a module-level `__getattr__` that raises for
   `buttons` turning `/messages` into a 500 for every visitor (the lookup of the hook ran outside any `try`), the same
   through `ctx.defines` and `ctx.call` (a broken viewer named before `pdf` cost every PDF its Open), a
-  `KeyboardInterrupt` raised at import escaping the load (every plugin route a 500, the import run again on every
-  request), and the `SyntaxError` branch of the load's failure line raising on a malformed exception: with round 0's
+  `KeyboardInterrupt` raised at import escaping the load (every request that takes the plugins a 500, `/last-update`
+  and `/messages` too, and the import run again on every request), and the `SyntaxError` branch of the load's failure line raising on a malformed exception: with round 0's
   `__str__` that raised and the button reading outside the `try`, five findings over two rounds on one part, plugin
   code escaping the containment.
 - Original design was wrong because: it asked the plugin's objects whenever a request needed something (an attribute
@@ -375,7 +375,8 @@
   is a guess at what every browser does with every type, and the first review already found two misses. The type that
   must go without the policy is known and single (a PDF: it can't script the origin, and browsers have refused to
   show one under a restrictive policy; a 2018 report had Chrome blank one whose policy forbids objects, while
-  Chromium 159 showed one under this default when checked on 2026-12-07, and Safari was not checked), and on a style
+  Chromium 159 showed one under this default and under `sandbox` alike when checked on 2026-12-07, and Safari was not
+  checked), and on a style
   sheet, an image or a script that a page loads, the policy does nothing.
 - Lesson: a default safety header goes on every answer, with the few named exceptions that must go without it, never
   only on a list of the types believed dangerous; and a type is compared by its lowercased essence.
@@ -432,7 +433,8 @@
   downloads; it was a 500.
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
-  header holding a character past U+00FF (or a control), so every download of such a post failed. It was there before
+  header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to
+  U+00FF only, so a C0 control but tab and DEL are refused too), so every download of such a post failed. It was there before
   the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.

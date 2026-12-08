@@ -212,10 +212,11 @@ action), looks the post up on that board only, and hides action buttons from a v
 plugin gives gets `X-Content-Type-Options: nosniff`, and, unless it sets a policy of its own or is a PDF, a strict
 default CSP (scripts only from wpaste's own files, no `<object>` or `<embed>`, no form posts, no framing by other
 sites); a PDF goes out with none, as `/file/<id>` sends it: a PDF can't script wpaste, and browsers have refused to show
-one under such a policy (Chrome, in a 2018 report; Chromium 159 shows it, Safari is unchecked). Neither an upload nor
-a plugin's page or action answer is ever sent under a JavaScript type (it goes out as `text/plain`; a plugin's own
-`static/` files keep their type), so `script-src 'self'` never lets a post run as wpaste. A plugin's `static/` folder
-is public: anyone can fetch its files, with no board and no login.
+one under such a policy (Chrome, in a 2018 report; Chromium 159 showed one under it, and under a sandbox, when checked
+on 2026-12-07; Safari is unchecked). Neither an upload nor a plugin's page or action answer is ever sent under a
+JavaScript type (it goes out as `text/plain`; a plugin's own `static/` files keep their type), so `script-src 'self'`
+never lets a post run as wpaste. A plugin's `static/` folder is public: anyone can fetch its files, with no board and no
+login.
 
 What the server contains is an honest plugin's mistakes: anything a plugin raises at import or in a hook (any
 exception, `sys.exit()` too) and a return of the wrong type or shape cost that plugin its buttons on that post or its
@@ -251,8 +252,8 @@ guard stops one that means harm.
   says whether you show this post (true or false); it runs for every post each time a board's list is built, so it
   must be cheap, as `buttons` must. `preview` is your answer to Open, anything a page may return:
   `ctx.send_post('<media type>')` to have the browser show the post's own bytes (inline, under wpaste's own headers),
-  or a page of your own (`ctx.render(...)`), with headers of your own, a CSP among them, or the strict default when you
-  set none. Viewers are asked in name order, and the first that says yes gives the post its Open; when its `preview`
+  or a page of your own (`ctx.render(...)`) with headers of your own (a CSP among them; the strict default when you set
+  none). Viewers are asked in name order, and the first that says yes gives the post its Open; when its `preview`
   then fails, Open answers 500 and the server's log names your plugin, once per reload: fix it or turn it off. A
   plugin with only one of the two is no viewer.
 
