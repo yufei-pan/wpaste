@@ -58,7 +58,7 @@ def test_admin_plugins_lists_every_folder_on_or_off_with_what_is_wrong(tmp_path)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
         f'Bad.Name\t-\t{NAME_NOTE}',
-        f'added-to\ton\t{REQUIRES_NOTE}',
+        'added-to\ton',            # changed as it runs: only the import shows it, in the server's log
         f'computed\ton\t{REQUIRES_NOTE}',
         'empty\t-\tno plugin.py',
         'needs-ghost\ton\trequires ghost, which is no plugin folder',

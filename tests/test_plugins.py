@@ -2,8 +2,10 @@
 and the buttons plugins put on posts. Each test loads plugins of its own (the plugin_dir fixture); code a test must
 observe running appends a line to a counter file under tmp_path, whose path the test writes into the plugin's source.'''
 import dataclasses
+import importlib.util
 import json
 import os
+import py_compile
 import sys
 import threading
 import time
@@ -34,7 +36,9 @@ def reload_lines(capsys):
 
 
 # --- the host: load, live reload, swap, clock ------------------------------------
-def test_plugins_load_in_name_order_and_skip_dot_underscore_and_bad_names(plugin_dir):
+def test_only_validly_named_folders_load_in_name_order(plugin_dir):
+    """A folder whose name is no plugin name is never loaded: one starting with . or _ (a plugin being copied in, a
+    shared helper folder) or holding a capital letter."""
     for name in ('b-c', 'a', '.new', '_lib', 'Bad'):
         plugin_dir.write(name, 'X = 1\n')
     assert list(wpaste.plugins.take().plugins) == ['a', 'b-c']
@@ -44,16 +48,23 @@ def test_plugins_load_in_name_order_and_skip_dot_underscore_and_bad_names(plugin
     ('def (\n', 'SyntaxError'),
     ('raise RuntimeError("x")\n', 'RuntimeError: x'),
     ('import sys; sys.exit(1)\n', 'SystemExit: 1'),
+    ('raise KeyboardInterrupt("x")\n', 'KeyboardInterrupt: x'),
+    ('raise GeneratorExit("x")\n', 'GeneratorExit: x'),
 ])
 def test_a_plugin_that_fails_to_import_is_left_out_and_the_others_load(plugin_dir, capsys, source, reason):
+    """Whatever an import raises (a BaseException too), the plugin is left out with the reason and the others load."""
     plugin_dir.write('good', 'X = 1\n')
     plugin_dir.write('broken', source)
     assert list(wpaste.plugins.take().plugins) == ['good']
     [line] = reload_lines(capsys)
     assert line.startswith('plugins: loaded good; skipped broken (')
     assert reason in line and 'plugin.py line 1' in line
-    assert not [m for m in sys.modules if m.startswith('_wpaste_plugin_') and
-                getattr(sys.modules[m], '__file__', '').startswith(plugin_dir.path + '/broken')]
+
+
+def test_an_error_in_a_helper_is_reported_at_the_helpers_line(plugin_dir, capsys):
+    plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'X = 1\nraise RuntimeError("in the helper")\n'})
+    assert wpaste.plugins.take().plugins == {}
+    assert reload_lines(capsys) == ['plugins: loaded (none); skipped t (RuntimeError: in the helper (helper.py line 2))']
 
 
 def test_a_missing_off_or_failed_requirement_leaves_the_plugin_out_unimported(plugin_dir, tmp_path, capsys):
@@ -70,6 +81,13 @@ def test_a_missing_off_or_failed_requirement_leaves_the_plugin_out_unimported(pl
     for part in ('on-ghost (requires ghost: missing)', 'on-base (requires base: off)',
                  'on-bad (requires bad: failed)', 'base (off)'):
         assert part in line
+
+
+def test_a_requirement_whose_folder_has_no_plugin_py_is_missing(plugin_dir, capsys):
+    plugin_dir.write('t', "REQUIRES = ['empty']\n")
+    os.mkdir(os.path.join(plugin_dir.path, 'empty'))
+    assert wpaste.plugins.take().plugins == {}
+    assert reload_lines(capsys) == ['plugins: loaded (none); skipped empty (no plugin.py), t (requires empty: missing)']
 
 
 def test_requirements_load_first_and_a_cycle_fails(plugin_dir, tmp_path, capsys):
@@ -102,15 +120,13 @@ def test_an_off_plugin_is_never_imported(plugin_dir, tmp_path, capsys):
 
 @pytest.mark.parametrize('requires', [
     'def make():\n    return ["base"]\nREQUIRES = make()\n',
-    'REQUIRES = []\nREQUIRES += ["base"]\n',
-    'if True:\n    REQUIRES = ["base"]\n',
-    'try:\n    REQUIRES = ["base"]\nexcept Exception:\n    pass\n',
-    'REQUIRES = ["base"]\nfrom os import sep as REQUIRES\n',
-    'REQUIRES, OTHER = ["base"], 1\n',
+    'REQUIRES = ["base", 5]\n',
+    'REQUIRES = "base"\n',
 ])
-def test_a_requires_this_server_cannot_read_leaves_the_plugin_out_unimported(plugin_dir, tmp_path, capsys, requires):
-    """REQUIRES is read from the source, never run: anything but a top-level literal list is refused, since what the
-    plugin holds when it runs could differ from what the server read."""
+def test_a_top_level_requires_that_is_no_literal_list_leaves_the_plugin_out_unimported(plugin_dir, tmp_path, capsys,
+                                                                                       requires):
+    """REQUIRES is read from the source, never run, so the server knows what to load first: a top-level REQUIRES that
+    isn't a literal list (or tuple) of plugin names is refused before anything is imported."""
     path, count_line = counter(tmp_path, 'imports')
     plugin_dir.write('base', 'X = 1\n')
     plugin_dir.write('t', requires + count_line)
@@ -120,17 +136,69 @@ def test_a_requires_this_server_cannot_read_leaves_the_plugin_out_unimported(plu
     assert line == f'plugins: loaded base; skipped t (ValueError: {wpaste.REQUIRES_RULE})'
 
 
-def test_an_import_error_whose_message_fails_is_still_reported(plugin_dir, capsys):
+@pytest.mark.parametrize('requires', [
+    'REQUIRES = []\nREQUIRES += ["base"]\n',
+    'REQUIRES = []\nREQUIRES.append("base")\n',
+    'REQUIRES = []\nREQUIRES[:] = ["base"]\n',
+    'REQUIRES = []\nglobals()["REQUIRES"] = ["base"]\n',
+    'if True:\n    REQUIRES = ["base"]\n',
+    'try:\n    REQUIRES = ["base"]\nexcept Exception:\n    pass\n',
+    'REQUIRES = ["base"]\nfrom os import sep as REQUIRES\n',
+    'REQUIRES, OTHER = ["base"], 1\n',
+    'from .other import *\n',
+])
+def test_a_requires_changed_as_the_plugin_runs_leaves_it_out(plugin_dir, tmp_path, capsys, requires):
+    """What the module holds once imported must be what the source said at the top level: a REQUIRES changed in any
+    way the reader can't see leaves the plugin out, never loaded with requirements it lacks."""
+    path, count_line = counter(tmp_path, 'imports')
+    plugin_dir.write('base', 'X = 1\n')
+    plugin_dir.write('t', requires + count_line, **{'other.py': 'REQUIRES = ["base"]\n'})
+    assert list(wpaste.plugins.take().plugins) == ['base']
+    assert count(path) == 1
+    [line] = reload_lines(capsys)
+    assert line == f'plugins: loaded base; skipped t (ValueError: {wpaste.REQUIRES_CHANGED})'
+
+
+@pytest.mark.parametrize('requires', [
+    'REQUIRES = ["base"]\n',
+    'REQUIRES = ("base",)\n',
+    'REQUIRES: list = ["base"]\n',
+    'REQUIRES = ["base"]\ndel REQUIRES\n',
+    'REQUIRES = []\nREQUIRES = ["base"]\n',
+])
+def test_a_requires_the_module_still_holds_loads(plugin_dir, requires):
+    plugin_dir.write('base', 'X = 1\n')
+    plugin_dir.write('t', requires)
+    registry = wpaste.plugins.take()
+    assert list(registry.plugins) == ['base', 't'] and registry.plugins['t'].requires == ('base',)
+
+
+ODD_EXCEPTIONS = '''
+class Odd(Exception):
+    def __str__(self):
+        raise KeyboardInterrupt('no message')
+class Unprintable:
+    def __format__(self, spec):
+        raise SystemExit('no text')
+class OddSyntax(SyntaxError):
+    lineno = property(lambda self: 1 / 0)
+'''
+
+
+@pytest.mark.parametrize('raised, reason', [
+    ('Odd()', 'Odd: (its message could not be read) (plugin.py line 10)'),
+    ('SyntaxError("bad", (Unprintable(), 1, 1, "x"))', 'SyntaxError: bad (? line 1)'),
+    ('SyntaxError(Unprintable())', 'an exception that could not be described'),
+    ('OddSyntax("bad")', 'an exception that could not be described'),
+])
+def test_an_import_error_that_fails_to_describe_itself_is_still_reported(plugin_dir, capsys, raised, reason):
+    """The exception is the plugin's own object: a message, a file name or a line number that raises when read still
+    leaves the plugin out with a line in the log, and the others load."""
     plugin_dir.write('good', 'X = 1\n')
-    plugin_dir.write('broken', '''
-        class Odd(Exception):
-            def __str__(self):
-                raise RuntimeError('no message')
-        raise Odd()
-    ''')
+    plugin_dir.write('broken', ODD_EXCEPTIONS + f'raise {raised}\n')
     assert list(wpaste.plugins.take().plugins) == ['good']
     [line] = reload_lines(capsys)
-    assert line == 'plugins: loaded good; skipped broken (Odd: (its message could not be read) (plugin.py line 5))'
+    assert line == f'plugins: loaded good; skipped broken ({reason})'
 
 
 def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_path):
@@ -146,16 +214,38 @@ def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_pa
 
 
 def test_the_signature_holds_each_files_inode_size_mtime_and_ctime(plugin_dir):
-    folder = plugin_dir.write('t', 'X = 1\n', **{'helper.py': 'Y = 1\n'})
+    """Every file of a plugin counts (a data file it reads at import too), but those in its own top-level static/ and
+    templates/ (read fresh on every use), in __pycache__, and those whose name, or a folder's, starts with a dot (an
+    editor's swap file)."""
+    folder = plugin_dir.write('t', 'X = 1\n', **{
+        'helper.py': 'Y = 1\n', 'data.json': '{}', 'lib/static/x.py': '', 'lib/templates/y.txt': '',
+        'static/a.css': '', 'templates/t.html': '', '.git/HEAD': '', '__pycache__/x.pyc': '', 'lib/__pycache__/y': '',
+        '.plugin.py.swp': 'x', 'lib/.inner.swp': 'x'})
+    plugin_dir.write('Bad', 'X = 1\n')
     disabled, files = wpaste.plugins.signature()
     assert disabled is None
     assert files == tuple((os.path.join('t', name),) + (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-                          for name in ('helper.py', 'plugin.py') for st in [os.stat(os.path.join(folder, name))])
+                          for name in ('data.json', 'helper.py', 'plugin.py', 'lib/static/x.py', 'lib/templates/y.txt')
+                          for st in [os.stat(os.path.join(folder, name))])
+
+
+def test_a_data_file_the_plugin_reads_reloads_it_and_its_static_files_do_not(plugin_dir):
+    plugin_dir.write('t', '''
+        import os
+        with open(os.path.join(os.path.dirname(__file__), 'words.txt')) as f:
+            WORDS = f.read()
+    ''', **{'words.txt': 'one', 'static/a.css': 'p {}', 'templates/t.html': 'x'})
+    first = wpaste.plugins.take()
+    assert first.plugins['t'].module.WORDS == 'one'
+    plugin_dir.write('t', None, **{'static/a.css': 'p { color: red }', 'templates/t.html': 'y'})
+    assert wpaste.plugins.take() is first
+    plugin_dir.write('t', None, **{'words.txt': 'two'})
+    assert wpaste.plugins.take().plugins['t'].module.WORDS == 'two'
 
 
 def test_an_edit_that_keeps_size_and_mtime_still_reloads(plugin_dir, tmp_path):
     """An editor or a copy that keeps a file's size and puts its mtime back (cp -p, rsync -t, an unpacked archive) still
-    changes its ctime, or its inode when it replaces the file."""
+    changes its ctime (a replacement by a rename changes its inode too; test_the_signature_holds_... pins the inode)."""
     folder = plugin_dir.write('t', 'X = 1\n')
     path = os.path.join(folder, 'plugin.py')
     assert wpaste.plugins.take().plugins['t'].module.X == 1
@@ -198,12 +288,29 @@ def test_a_helper_package_imports_relatively_too_and_its_edits_reload(plugin_dir
     assert wpaste.plugins.take().plugins['t'].module.inner.VALUE == 4
 
 
-def test_no_bytecode_is_written_or_read_in_a_plugin_folder(plugin_dir, monkeypatch):
+def test_no_bytecode_is_written_in_a_plugin_folder(plugin_dir, monkeypatch):
     # The container sets PYTHONDONTWRITEBYTECODE=1, which would hide a loader that writes it.
     monkeypatch.setattr(sys, 'dont_write_bytecode', False)
     folder = plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'VALUE = 1\n'})
     assert wpaste.plugins.take().plugins['t'].module.helper.VALUE == 1
     assert [d for _, dirs, _ in os.walk(folder) for d in dirs] == []
+
+
+def test_no_bytecode_is_read_from_a_plugin_folder(plugin_dir):
+    """A stale .pyc that a normal loader would take (its header matches the source's mtime and size) is never run:
+    the source is."""
+    folder = plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'VALUE = 9\n'})
+    helper = os.path.join(folder, 'helper.py')
+    py_compile.compile(helper, cfile=importlib.util.cache_from_source(helper), doraise=True)
+    stamp = os.stat(helper).st_mtime_ns
+    with open(helper, 'w') as f:
+        f.write('VALUE = 1\n')                  # the same size and, below, the same mtime: only the bytes differ
+    os.utime(helper, ns=(stamp, stamp))
+    spec = importlib.util.spec_from_file_location('stale_check', helper)     # a normal loader runs the .pyc
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.VALUE == 9
+    assert wpaste.plugins.take().plugins['t'].module.helper.VALUE == 1
 
 
 def test_disabling_and_enabling_through_the_file_takes_effect_without_a_restart(plugin_dir, capsys):
@@ -240,6 +347,21 @@ def test_an_unreadable_disabled_file_loads_no_plugin(plugin_dir, capsys):
     assert line.startswith('plugins: loaded (none); plugins.disabled unreadable (IsADirectoryError: ')
 
 
+def test_an_unreadable_plugins_folder_serves_without_plugins(tmp_path, client, monkeypatch, capsys):
+    """A plugins path that can't be listed (here a file, unreadable as a folder for any user) loads no plugin and says
+    so; every route still answers."""
+    path = tmp_path / 'plugins'
+    path.write_text('not a folder')
+    host = wpaste.PluginHost(str(path), str(tmp_path / 'plugins.disabled'), on_swap=wpaste.bump_loaded_boards)
+    monkeypatch.setattr(wpaste, 'plugins', host)
+    mid = text_post(client)
+    assert client.get('/last-update').status_code == 200
+    assert messages(client)[0]['buttons'] == []
+    assert client.get(f'/p/t/{mid}').status_code == 404
+    [line] = reload_lines(capsys)
+    assert line.startswith(f'plugins: loaded (none); {path} unreadable (NotADirectoryError: ')
+
+
 def test_a_reload_moves_the_clock_of_every_loaded_board(plugin_dir, client):
     slug, _ = new_board(client)
     named = wpaste.boards.state(slug)
@@ -248,6 +370,26 @@ def test_a_reload_moves_the_clock_of_every_loaded_board(plugin_dir, client):
     plugin_dir.write('t', 'X = 1\n')
     wpaste.plugins.take()
     assert wpaste.default_board.last_update > before[0] and named.last_update > before[1]
+
+
+def test_the_clock_moves_after_the_swap_never_before(plugin_dir, monkeypatch):
+    """A poll that sees the clock move fetches the list at once: by then the new registry must be in place, or the list
+    is built with the old plugins and the clock never moves for the new ones."""
+    host = wpaste.plugins
+    seen = []
+    monkeypatch.setattr(host, 'on_swap', lambda: seen.append(host.take()))     # what a request gets as the clock moves
+    plugin_dir.write('t', 'X = 1\n')
+    registry = host.take()
+    assert 't' in registry.plugins and seen == [registry]
+
+
+def test_last_update_answers_the_clock_its_own_check_moved(plugin_dir, client):
+    """/last-update is all an open page polls: a plugin change must move the clock it answers, in that same answer."""
+    wpaste.plugins.take()
+    first = client.get('/last-update').get_json()['last_update']
+    plugin_dir.write('t', 'X = 1\n')
+    answered = client.get('/last-update').get_json()['last_update']
+    assert answered > first and answered == wpaste.default_board.last_update
 
 
 def test_last_update_and_messages_check_for_changes(plugin_dir, client):
@@ -318,32 +460,77 @@ def test_a_request_during_a_reload_goes_on_with_the_registry_in_place(plugin_dir
     assert wpaste.plugins.take() is got['registry']
 
 
-def test_old_loads_leave_sys_modules_one_swap_after_they_are_replaced(plugin_dir):
+def test_a_thread_that_finds_the_reload_done_once_it_holds_the_lock_loads_nothing(plugin_dir, monkeypatch, capsys):
+    """Two requests see the same change; the one that gets the lock second finds the reload done and loads nothing
+    again (the signature is compared again under the lock)."""
+    host = wpaste.plugins
+    host.take()
+    plugin_dir.write('t', 'X = 1\n')
+    capsys.readouterr()
+    real = host._lock
+
+    class OtherRequestFirst:
+        raced = False
+        def acquire(self, blocking=True):
+            if not self.raced:                  # another request takes the lock and reloads first
+                self.raced = True
+                other = threading.Thread(target=host.take)
+                other.start()
+                other.join(10)
+            return real.acquire(blocking)
+        def release(self):
+            real.release()
+
+    monkeypatch.setattr(host, '_lock', OtherRequestFirst())
+    before = host._registry.load_id
+    registry = host.take()
+    assert registry.load_id == before + 1 and 't' in registry.plugins
+    assert reload_lines(capsys) == ['plugins: loaded t']
+
+
+def test_the_recorded_signature_is_the_one_taken_before_the_load(plugin_dir, tmp_path):
+    """A file that changes while the imports run (an edit landing mid-reload; simulated here by the plugin rewriting
+    itself once) differs from the recorded signature, so the next check loads the new version."""
+    marker = str(tmp_path / 'rewritten')
+    plugin_dir.write('t', f'''
+        import os
+        VERSION = 1
+        if not os.path.exists({marker!r}):
+            open({marker!r}, 'w').close()
+            with open(__file__) as f:
+                source = f.read()
+            with open(__file__, 'w') as f:
+                f.write(source.replace('VERSION = 1', 'VERSION = 22'))
+    ''')
+    assert wpaste.plugins.take().plugins['t'].module.VERSION == 1
+    assert wpaste.plugins.take().plugins['t'].module.VERSION == 22
+
+
+def test_old_loads_stay_in_sys_modules(plugin_dir):
+    """Nothing of a replaced load is taken apart while the process runs: requests that took it may still be running."""
     def held(load_id):
         return any(m.startswith(f'_wpaste_plugin_{load_id}_') for m in sys.modules)
     plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'VALUE = 1\n'})
-    first = wpaste.plugins.take().load_id
-    plugin_dir.write('t', None, **{'helper.py': 'VALUE = 2\n'})
-    second = wpaste.plugins.take().load_id
-    assert held(first) and held(second)          # requests that took the first may still be running
-    plugin_dir.write('t', None, **{'helper.py': 'VALUE = 3\n'})
-    third = wpaste.plugins.take().load_id
-    assert not held(first) and held(second) and held(third)
+    loads = [wpaste.plugins.take().load_id]
+    for value in (2, 3, 4):
+        plugin_dir.write('t', None, **{'helper.py': f'VALUE = {value}\n'})
+        loads.append(wpaste.plugins.take().load_id)
+    assert len(set(loads)) == 4 and all(held(load_id) for load_id in loads)
 
 
-def test_a_request_holding_the_replaced_load_can_still_import_its_helpers(plugin_dir):
-    """A plugin may import a helper inside a function; a request that took the registry before a swap runs that
-    import after it, through sys.modules."""
+def test_a_request_holding_a_replaced_load_can_still_import_its_helpers(plugin_dir):
+    """A helper imported inside a function, by a request that took the registry before two swaps, still imports (the
+    README asks for helpers imported at the top of plugin.py; one imported later is read when it is first imported)."""
     plugin_dir.write('t', '''
         def page(post, ctx):
             from . import helper
             return helper.VALUE
     ''', **{'helper.py': 'VALUE = 1\n'})
     held = wpaste.plugins.take()
-    plugin_dir.write('t', None, **{'helper.py': 'VALUE = 2\n'})
-    assert wpaste.plugins.take() is not held
-    # Its package is still in sys.modules, so the import works; it reads the helper as the disk holds it now.
-    assert held.plugins['t'].module.page(None, None) == 2
+    for value in (2, 3):
+        plugin_dir.write('t', None, **{'helper.py': f'VALUE = {value}\n'})
+        assert wpaste.plugins.take() is not held
+    assert held.plugins['t'].hooks['page'](None, None) in (1, 2, 3)
 
 
 def test_each_load_gets_its_own_jinja_environment_and_a_template_folder_may_come_later(plugin_dir):
@@ -408,6 +595,8 @@ def test_a_post_from_another_board_or_expired_404s_before_any_plugin_runs(plugin
     path = door_plugin(plugin_dir, tmp_path)
     slug, _ = new_board(client, 'public')
     public_id = text_post(client)
+    assert client.get(f'/p/t/{public_id}').data == b'page ok'        # the plugin answers a live post on its board
+    assert count(path) == 1
     assert client.get(f'/b/{slug}/p/t/{public_id}').status_code == 404
     assert client.post(f'/b/{slug}/p/t/{public_id}').status_code == 404
 
@@ -422,7 +611,7 @@ def test_a_post_from_another_board_or_expired_404s_before_any_plugin_runs(plugin
     assert client.get(f'/p/t/{gone}').status_code == 404
     assert client.post(f'/p/t/{gone}').status_code == 404
     assert client.get('/p/t/no-such-id').status_code == 404
-    assert count(path) == 0
+    assert count(path) == 1
 
 
 def test_an_unknown_off_or_failed_plugin_404s(plugin_dir, tmp_path, client):
@@ -461,7 +650,8 @@ def test_an_http_error_a_plugin_raises_is_its_answer(plugin_dir, client):
         assert r.status_code == code and r.headers['X-Content-Type-Options'] == 'nosniff'
 
 
-@pytest.mark.parametrize('body', ['raise RuntimeError("x")', 'import sys; sys.exit(3)', 'return None'])
+@pytest.mark.parametrize('body', ['raise RuntimeError("x")', 'import sys; sys.exit(3)', 'raise KeyboardInterrupt',
+                                  'raise GeneratorExit', 'return None'])
 def test_any_other_failure_answers_500_and_the_server_goes_on(plugin_dir, client, capsys, body):
     plugin_dir.write('t', f'def page(post, ctx):\n    {body}\ndef action(post, ctx):\n    {body}\n')
     plugin_dir.write('u', 'def page(post, ctx):\n    return "fine"\n')
@@ -478,6 +668,19 @@ def test_any_other_failure_answers_500_and_the_server_goes_on(plugin_dir, client
     plugin_dir.write('t', None, **{'other.py': ''})         # a reload logs the next failure again
     assert client.get(f'/p/t/{mid}').status_code == 500
     assert capsys.readouterr().out.count('Traceback') == 1
+
+
+def test_a_failure_is_logged_through_the_terminal_rule(plugin_dir, client, capsys):
+    """An exception's message may hold a visitor's file name: its control characters never reach the log raw."""
+    plugin_dir.write('t', '''
+        def page(post, ctx):
+            raise RuntimeError('name \\x1b[2J\\u202eevil\\x07')
+    ''')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').status_code == 500
+    out = capsys.readouterr().out
+    assert 'RuntimeError: name _[2J_evil_' in out and '\x1b' not in out and '\u202e' not in out
+    assert '\n' in out.strip()             # the traceback keeps its lines
 
 
 def test_the_default_plugin_csp(plugin_dir):
@@ -553,20 +756,63 @@ def test_ctx_call_runs_another_plugins_hook_and_a_failure_is_none(plugin_dir, cl
     ''')
     plugin_dir.write('good', 'def answer(post, ctx):\n    return [post.id, ctx.name]\n')
     plugin_dir.write('bad', 'def answer(post, ctx):\n    raise RuntimeError("no")\n')
+    plugin_dir.write('exits', 'def answer(post, ctx):\n    raise SystemExit(1)\n')
+    plugin_dir.write('stops', 'def answer(post, ctx):\n    raise KeyboardInterrupt\n')
     mid = text_post(client)
     for _ in range(2):
-        assert client.get(f'/p/asker/{mid}').get_json() == {'asker': None, 'bad': None, 'good': [mid, 'good']}
-    assert capsys.readouterr().out.count('Traceback') == 1
+        assert client.get(f'/p/asker/{mid}').get_json() == {'asker': None, 'bad': None, 'exits': None,
+                                                            'good': [mid, 'good'], 'stops': None}
+    assert capsys.readouterr().out.count('Traceback') == 3
 
 
-def test_plugin_static_never_leaves_its_folder(plugin_dir, client):
+ODD_MODULE = '''
+def __getattr__(name):
+    raise {error}(name)
+'''
+
+
+@pytest.mark.parametrize('error', ['KeyError', 'SystemExit', 'KeyboardInterrupt'])
+def test_a_module_that_raises_on_any_attribute_costs_nothing_but_itself(plugin_dir, client, capsys, error):
+    """A plugin's functions are read once, at load, from the module's own namespace: nothing a module does when asked
+    for an attribute (a module-level __getattr__) runs during a request, so the list, the door and the other plugins
+    answer as if it had no hooks."""
+    plugin_dir.write('odd', ODD_MODULE.format(error=error))
+    plugin_dir.write('asker', '''
+        def page(post, ctx):
+            return {c.name: [c.defines('preview'), c.call('preview')] for c in ctx.plugins()}
+    ''')
+    plugin_dir.write('z', "def buttons(post, ctx):\n    return [{'label': 'Z', 'kind': 'page'}]\n")
+    mid = text_post(client)
+    assert client.get('/last-update').status_code == 200
+    assert messages(client)[0]['buttons'] == [{'plugin': 'z', 'label': 'Z', 'kind': 'page', 'value': None}]
+    assert client.get(f'/p/odd/{mid}').status_code == 405 and client.post(f'/p/odd/{mid}').status_code == 405
+    assert client.get(f'/p/asker/{mid}').get_json() == {'asker': [False, None], 'odd': [False, None],
+                                                        'z': [False, None]}
+    assert 'Traceback' not in capsys.readouterr().out
+
+
+def test_a_function_a_plugin_adds_after_its_import_is_no_hook(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def page(post, ctx):
+            globals()['buttons'] = lambda post, ctx: [{'label': 'Late', 'kind': 'page'}]
+            return 'ok'
+    ''')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').data == b'ok'
+    assert messages(client)[0]['buttons'] == []
+
+
+def test_plugin_static_never_leaves_its_folder(plugin_dir, client, tmp_path):
     plugin_dir.write('t', 'X = 1\n', **{'static/a.css': 'p { color: red }'})
+    plugin_dir.disable('other')
+    (tmp_path / 'secret').write_text('three .. from static/ reach the folder that holds plugins/')
     r = client.get('/p/t/static/a.css')
     assert r.status_code == 200 and r.data == b'p { color: red }'
     assert r.mimetype == 'text/css' and r.headers['X-Content-Type-Options'] == 'nosniff'
     for path in ('/p/t/static/../plugin.py', '/p/t/static/%2e%2e/plugin.py', '/p/t/static/..%2f..%2fapp.py',
                  '/p/t/static/..%2f..%2f.wpaste_secret', '/p/t/static//etc/passwd', '/p/t/static/a\\..\\plugin.py',
-                 '/p/t/static/%2fetc%2fpasswd'):
+                 '/p/t/static/%2fetc%2fpasswd', '/p/t/static/..%2f..%2f..%2fsecret',
+                 '/p/t/static/..%2f..%2f..%2fplugins.disabled', '/p/t/static/a.css%2f..%2f..%2f..%2f..%2fsecret'):
         assert client.get(path, follow_redirects=True).status_code == 404, path
     assert client.get('/p/nope/static/a.css').status_code == 404
     plugin_dir.disable('t')
@@ -763,6 +1009,46 @@ def test_a_plugin_whose_buttons_raise_gives_none_and_is_logged_once_per_load(plu
     messages(client)
     messages(client)
     assert capsys.readouterr().out.count('Traceback') == 1
+
+
+@pytest.mark.parametrize('raised', ['SystemExit(1)', 'KeyboardInterrupt()', 'GeneratorExit()'])
+def test_a_buttons_hook_raising_any_base_exception_gives_none(plugin_dir, client, capsys, raised):
+    plugin_dir.write('bad', f'def buttons(post, ctx):\n    raise {raised}\n')
+    plugin_dir.write('good', "def buttons(post, ctx):\n    return [{'label': 'G', 'kind': 'page'}]\n")
+    text_post(client)
+    assert [b['plugin'] for b in messages(client)[0]['buttons']] == ['good']
+    assert 'plugin bad: buttons failed' in capsys.readouterr().out
+
+
+def test_a_buttons_hook_may_not_post(plugin_dir, client, capsys):
+    """buttons runs for every reader of the list, a reader with read permission only too: it may not write."""
+    plugin_dir.write('t', '''
+        def buttons(post, ctx):
+            ctx.post_text('written by a list build')
+            return [{'label': 'T', 'kind': 'page'}]
+    ''')
+    mid = text_post(client)
+    listed = messages(client)
+    assert [m['id'] for m in listed] == [mid] and listed[0]['buttons'] == []
+    assert 'post_text is for an action only' in capsys.readouterr().out
+
+
+def test_a_list_is_built_with_one_registry_throughout(plugin_dir, client):
+    """A plugin change that lands while a list is being built (here the buttons hook edits its plugin's folder on
+    every call) never mixes two versions in one answer: the next list has the new one."""
+    folder = plugin_dir.write('t', '''
+        import os
+        def buttons(post, ctx):
+            with open(os.path.join(os.path.dirname(__file__), 'edits.txt'), 'a') as f:
+                f.write('x')
+            return [{'label': __name__, 'kind': 'page'}]
+    ''', **{'edits.txt': ''})
+    for text in ('one', 'two', 'three'):
+        text_post(client, text=text)
+    labels = {m['buttons'][0]['label'] for m in messages(client)}
+    assert len(labels) == 1
+    assert {m['buttons'][0]['label'] for m in messages(client)} != labels
+    assert os.path.getsize(os.path.join(folder, 'edits.txt')) > 0
 
 
 def test_action_buttons_are_hidden_from_a_visitor_who_may_not_post(plugin_dir, client):

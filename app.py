@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations     # wpaste runs on Python 3.9: annotations such as `str | None` stay unevaluated
 from flask import (Flask, request, jsonify, render_template, send_file, send_from_directory, abort,
                    session, g, make_response, Response)
 from werkzeug.exceptions import HTTPException, InternalServerError
@@ -307,31 +308,19 @@ def write_disabled(path, names):
 
 
 REQUIRES_RULE = 'REQUIRES is not a list of plugin names set at the top level'
-
-
-def _binds_requires(node):
-    '''Whether an AST node binds the name REQUIRES (assigns, deletes, imports, defines or declares it).'''
-    if isinstance(node, ast.Name):
-        return node.id == 'REQUIRES' and isinstance(node.ctx, (ast.Store, ast.Del))
-    if isinstance(node, ast.alias):
-        return (node.asname or node.name.partition('.')[0]) == 'REQUIRES'
-    if isinstance(node, (ast.Global, ast.Nonlocal)):
-        return 'REQUIRES' in node.names
-    if isinstance(node, ast.arg):
-        return node.arg == 'REQUIRES'
-    # def and class, `except ... as`, and a match statement's captures name what they bind in `name` (`rest`).
-    return getattr(node, 'name', None) == 'REQUIRES' or getattr(node, 'rest', None) == 'REQUIRES'
+REQUIRES_CHANGED = 'REQUIRES changed at import'
 
 
 def read_requires(plugin_dir):
-    '''A plugin's REQUIRES, read from its source, never run: a top-level `REQUIRES = [...]` or `(...)` of plugin names
-    as string literals; none means []. Any other binding of the name (`REQUIRES += [...]`, one inside an `if` or a
-    `try`, an import as REQUIRES) raises ValueError, since what the plugin then holds when it runs can differ from what
-    this reads; a SyntaxError passes up. The server and `admin plugins` both read it here, so they can't disagree, and
-    the server imports a plugin only after its requirements loaded.'''
+    '''A plugin's REQUIRES, read from its source, never run: the top-level `REQUIRES = [...]` (or a tuple) of plugin
+    names as string literals; none means []. A top-level assignment of anything else raises ValueError (REQUIRES_RULE);
+    a SyntaxError passes up. The server and `admin plugins` both read it here, so they can't disagree, and the server
+    imports a plugin only after its requirements loaded. Whatever else the plugin does to the name when it runs (`+=`,
+    `.append`, an assignment inside an `if`, a star import) only the import can tell: the server then compares the
+    module's own REQUIRES with this, and leaves the plugin out when they differ (REQUIRES_CHANGED).'''
     with open(os.path.join(plugin_dir, 'plugin.py'), 'rb') as f:
         tree = ast.parse(f.read(), filename='plugin.py')
-    requires, read = [], set()
+    requires = []
     for node in tree.body:
         if isinstance(node, ast.Assign):
             targets = node.targets
@@ -339,8 +328,7 @@ def read_requires(plugin_dir):
             targets = [node.target]
         else:
             continue
-        names = [t for t in targets if isinstance(t, ast.Name) and t.id == 'REQUIRES']
-        if not names:
+        if not any(isinstance(t, ast.Name) and t.id == 'REQUIRES' for t in targets):
             continue
         value = node.value
         if not (isinstance(value, (ast.List, ast.Tuple)) and
@@ -348,9 +336,6 @@ def read_requires(plugin_dir):
                     for e in value.elts)):
             raise ValueError(REQUIRES_RULE)
         requires = [e.value for e in value.elts]
-        read.update(map(id, names))
-    if any(_binds_requires(node) and id(node) not in read for node in ast.walk(tree)):
-        raise ValueError(REQUIRES_RULE)
     return requires
 
 
@@ -524,12 +509,13 @@ boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
 # Plugins: the host
 #
 # The loaded plugins live in one Registry. A request that uses plugins or polls for them takes it once, through
-# plugins.take(), and uses that one throughout. take() first compares a signature of the plugin files (and of
+# plugins.take(), and uses that one throughout. take() first compares a signature of the plugin folders (and of
 # plugins.disabled) with the one the registry was loaded from; when they differ, one thread loads every enabled plugin
 # afresh into a new Registry and swaps it in with one assignment; the request that won the reload runs the imports
 # itself. A thread that finds a reload under way goes on with the registry in place and never waits for an import.
 # Each load imports each plugin as a new package (a name unique to that load), through a loader that neither reads nor
-# writes bytecode, so nothing from an old version survives.
+# writes bytecode, so nothing from an old version survives, and reads the plugin's functions once, into the Plugin's
+# `hooks`: no request reads a plugin module. Every call into plugin code, the import too, goes through guarded().
 # ---------------------------------------------------------------------------
 PLUGIN_PACKAGE = '_wpaste_plugin_'
 # One counter for the process, whichever host loads (the tests make several): a package name is never used twice, so
@@ -538,9 +524,9 @@ _plugin_load_ids = itertools.count(1)
 
 
 class _SourceOnlyLoader(importlib.abc.SourceLoader):
-    '''Loads a plugin's .py file from source every time. With no path_stats, SourceLoader.get_code neither reads nor
-    writes bytecode (CPython 3.13), so no stale .pyc can stand in for a changed file and no __pycache__ appears in a
-    plugin folder.'''
+    '''Loads a plugin's .py file from source every time. With no path_stats, SourceLoader.get_code never looks for
+    bytecode, so no stale .pyc can stand in for a changed file; and it writes none (with no source mtime it doesn't
+    try, and SourceLoader's own set_data writes nothing), so no __pycache__ appears in a plugin folder.'''
     def __init__(self, path):
         self.path = path
 
@@ -576,8 +562,9 @@ sys.meta_path.insert(0, _PluginFinder())
 @dataclasses.dataclass(frozen=True)
 class Plugin:
     name: str
-    requires: tuple
-    module: object
+    requires: tuple       # as read from the source (read_requires); the module's own, if any, equals it
+    hooks: dict           # every callable plugin.py holds once imported, by name: what requests read
+    module: object        # the module itself, for the tests and a debugger: no request reads it
     dir: str
     jinja: object         # this plugin's templates/, autoescaped whatever a template's name; Jinja re-reads a change
 
@@ -592,21 +579,40 @@ class Registry:
         self.logged = set()
 
 
-def describe_failure(e, folder):
-    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised.'''
-    if isinstance(e, SyntaxError):
-        name = e.filename or '?'
-        name = os.path.relpath(name, folder) if os.path.isabs(name) else name
-        return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
-    where = ''
-    for frame in traceback.extract_tb(e.__traceback__):
-        if frame.filename.startswith(folder + os.sep):
-            where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
+def guarded(work, failed):
+    '''The one door every call into plugin code goes through: an import, a hook, a viewer's answer, the reading of what
+    a hook returned. Gives what work() returns. When it raises anything at all (BaseException: sys.exit() and
+    KeyboardInterrupt too), calls failed(e) inside the except clause, so it may format the traceback, and gives None.
+    Nothing a plugin raises gets out, nor anything failed() raises: a request goes on whatever a plugin does.'''
     try:
-        message = str(e)
-    except (Exception, SystemExit):     # the plugin's own exception class may fail to say what it is
-        message = '(its message could not be read)'
-    return f'{type(e).__name__}: {message}{where}'
+        return work()
+    except BaseException as e:
+        try:
+            failed(e)
+        except BaseException:       # a log line that can't be written is no reason to fail the request
+            pass
+        return None
+
+
+def describe_failure(e, folder):
+    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised. Never raises:
+    the exception is the plugin's own object, and any part of it may fail to say what it is.'''
+    try:
+        if isinstance(e, SyntaxError):
+            name = e.filename if isinstance(e.filename, str) and e.filename else '?'
+            name = os.path.relpath(name, folder) if os.path.isabs(name) else name
+            return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
+        where = ''
+        for frame in traceback.extract_tb(e.__traceback__):
+            if frame.filename.startswith(folder + os.sep):
+                where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
+        try:
+            message = str(e)
+        except BaseException:
+            message = '(its message could not be read)'
+        return f'{type(e).__name__}: {message}{where}'
+    except BaseException:
+        return 'an exception that could not be described'
 
 
 class PluginHost:
@@ -615,7 +621,6 @@ class PluginHost:
         self.disabled_path = disabled_path
         self.on_swap = on_swap
         self._registry = Registry(0, None, {})        # the first check loads
-        self._replaced = None                          # the registry the last swap replaced
         self._lock = threading.Lock()                  # one reload at a time; only ever tried, never waited for
 
     def take(self):
@@ -625,9 +630,13 @@ class PluginHost:
         return self._registry
 
     def signature(self):
-        '''(plugins.disabled's stat, the stat of every .py file under each validly named plugin folder, on or off).
-        Templates and static files are read fresh on every use, so they are not in it, and their folders are not walked
-        (a reader's library there may hold many files, and this runs on every poll).'''
+        '''(plugins.disabled's stat, the stat of every file in each validly named plugin folder, on or off). Every
+        file counts, not only .py (a plugin may read a data file at import), but those in the plugin's own top-level
+        static/ and templates/, which are read fresh on every use, so they need no reload, and whose folders are not
+        walked (a reader's library there may hold many files, and this runs on every poll); those in __pycache__; and
+        any file or folder whose name starts with a dot, as a plugin folder being copied in does: an editor's swap
+        file (vim writes .plugin.py.swp beside the file every few seconds of typing) would otherwise reload the
+        plugins, and move every open board's clock, while someone edits.'''
         def stat(path):
             st = os.stat(path)
             return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -645,13 +654,12 @@ class PluginHost:
             for root, dirs, entries in os.walk(folder):
                 dirs[:] = sorted(d for d in dirs if d[:1] != '.' and d != '__pycache__' and
                                  not (root == folder and d in ('static', 'templates')))
-                for entry in sorted(entries):
-                    if entry.endswith('.py'):
-                        path = os.path.join(root, entry)
-                        try:
-                            files.append((os.path.relpath(path, self.plugins_dir),) + stat(path))
-                        except OSError:       # removed since the listing: the next check sees the new state
-                            pass
+                for entry in sorted(e for e in entries if e[:1] != '.'):
+                    path = os.path.join(root, entry)
+                    try:
+                        files.append((os.path.relpath(path, self.plugins_dir),) + stat(path))
+                    except OSError:       # removed since the listing: the next check sees the new state
+                        pass
         return (disabled, tuple(files))
 
     def check(self):
@@ -663,16 +671,12 @@ class PluginHost:
             signature = self.signature()               # another thread may have swapped while this one compared
             if signature == self._registry.signature:
                 return
-            new = self.load(signature)
-            replaced, self._registry = self._registry, new
-            # Requests that took the registry just replaced may still be running, and a helper a plugin imports lazily
-            # (inside a function) is looked up through sys.modules: that load's modules stay until the next swap. The
-            # load it replaced (two swaps back) goes now.
-            if self._replaced is not None:
-                gone = f'{PLUGIN_PACKAGE}{self._replaced.load_id}_'
-                for name in [m for m in list(sys.modules) if m.startswith(gone)]:
-                    sys.modules.pop(name, None)
-            self._replaced = replaced
+            # The signature taken before the load is the one recorded: a file that changes while the imports run then
+            # differs from it, and the next check loads again.
+            self._registry = self.load(signature)
+            # After the swap, never before: a poll that sees the clock move must find the new registry in place.
+            # Nothing of the registry just replaced is taken apart (its modules stay in sys.modules until the process
+            # ends): requests that took it may still be running, and a plugin may import a helper inside a function.
             self.on_swap()
         finally:
             self._lock.release()
@@ -719,11 +723,13 @@ class PluginHost:
                             {'off': 'off', 'missing': 'missing', 'no plugin.py': 'missing'}.get(fate, 'failed'))
                     fates[name] = f'requires {req}: {word}'
                     return fates[name]
-            try:
-                loaded[name] = self._import(name, f'{PLUGIN_PACKAGE}{load_id}_{position[name]}', requires[name])
-                fates[name] = 'loaded'
-            except (Exception, SystemExit) as e:     # sys.exit() at import leaves the plugin out like any failure
+            def failed(e):     # sys.exit() at import, or any other BaseException, leaves the plugin out
                 fates[name] = describe_failure(e, os.path.join(self.plugins_dir, name))
+            plugin = guarded(lambda: self._import(name, f'{PLUGIN_PACKAGE}{load_id}_{position[name]}', requires[name]),
+                             failed)
+            if plugin is not None:
+                loaded[name] = plugin
+                fates[name] = 'loaded'
             return fates[name]
 
         for name in names:
@@ -737,23 +743,30 @@ class PluginHost:
         return Registry(load_id, signature, plugins)
 
     def _import(self, name, package, requires):
+        '''Import one plugin as `package` and read it once: everything here runs inside load()'s guard, since the
+        module, its REQUIRES and its namespace are the plugin's own objects. Like any import, a failed one leaves what
+        it imported in sys.modules; nothing reads it again (each load imports under a new name).'''
         folder = os.path.join(self.plugins_dir, name)
         path = os.path.join(folder, 'plugin.py')
         spec = importlib.util.spec_from_file_location(package, path, loader=_SourceOnlyLoader(path),
                                                       submodule_search_locations=[folder])
         module = importlib.util.module_from_spec(spec)
         sys.modules[package] = module
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:
-            for m in [m for m in list(sys.modules) if m == package or m.startswith(package + '.')]:
-                sys.modules.pop(m, None)
-            raise
+        spec.loader.exec_module(module)
+        namespace = vars(module)        # the module's dict itself: a module-level __getattr__ never runs here
+        # The source said `requires` (read_requires), and the server loaded those first; whatever the module did to
+        # the name as it ran (`+=`, `.append`, an `if`, a star import) only shows now. A list or tuple equal to it, or
+        # no REQUIRES at all, keeps it; anything else leaves the plugin out, never loaded with requirements it lacks.
+        if 'REQUIRES' in namespace:
+            held = namespace['REQUIRES']
+            if type(held) not in (list, tuple) or tuple(held) != requires:
+                raise ValueError(REQUIRES_CHANGED)
+        hooks = {key: value for key, value in namespace.items() if callable(value)}
         # Made per load, so a template a former version left in Jinja's cache is never used; Flask's own environment
         # never re-reads a template outside debug. Made even with no templates/ yet: render() then raises
         # TemplateNotFound, as for a missing template, and a templates/ added later is found.
         jinja = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(folder, 'templates')), autoescape=True)
-        return Plugin(name, requires, module, folder, jinja)
+        return Plugin(name, requires, hooks, module, folder, jinja)
 
 
 plugins = PluginHost(PLUGINS_DIR, PLUGINS_DISABLED, on_swap=lambda: bump_loaded_boards())
@@ -1137,7 +1150,7 @@ def get_messages(slug):
     state, perm, authed = resolve(slug, 'read')
     registry = plugins.take()       # once: the whole list is built with one version of the plugins
     can_post = can(perm, 'post', authed)
-    with_buttons = any(callable(getattr(p.module, 'buttons', None)) for p in registry.plugins.values())
+    with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
     messages = []
     for unix_time, id, row in live_rows(state):
@@ -1271,12 +1284,13 @@ def delete_message(slug, message_id):
 # ---------------------------------------------------------------------------
 # Routes — plugins
 #
-# A plugin never owns a route or a permission check. The core's fixed routes resolve the board (read for a page,
-# post for an action, so a locked board answers 401 as everywhere) before any plugin code runs, a reload's imports
-# included; they find the post on that board only and check it is live before any plugin page or action runs; then
-# they call the plugin's hook, answer an HTTP error it raises on purpose as given and anything else as a 500, and add
-# nosniff and, unless the answer sets its own or is a PDF, a strict default CSP. Fixed routes, because Flask 3.1
-# refuses add_url_rule once the app has answered a request.
+# A plugin never owns a route or a permission check. The core's fixed routes for a post resolve the board (read for a
+# page, post for an action, so a locked board answers 401 as everywhere) before they take the registry, so a refused
+# request does no plugin work, a reload's imports included; they find the post on that board only and check it is
+# live before any plugin page or action runs; then they call the plugin's hook, answer an HTTP error it raises on
+# purpose as given and anything else as a 500, and add nosniff and, unless the answer sets its own or is a PDF, a
+# strict default CSP. The static route has no board: it takes the registry (and may run a reload) for anyone. Fixed
+# routes, because Flask 3.1 refuses add_url_rule once the app has answered a request.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class Post:
@@ -1317,56 +1331,57 @@ def make_post(state, message_id, row, text=None):
                 url=f'{board_prefix(state.slug)}/{row[3]}/{message_id}', _path=path, _text=text)
 
 
-def log_plugin_failure(registry, name, hook, why=None):
-    '''Print why a plugin hook failed (the traceback of what it raised, or `why`), once per plugin and hook in a
-    load: a hook that fails on every post must not print once per post.'''
+def log_plugin_failure(registry, name, hook):
+    '''Print why a plugin hook failed (the traceback of what it raised: call it inside the except clause), once per
+    plugin and hook in a load: a hook that fails on every post must not print once per post. Through terminal_text,
+    newlines and tabs kept: an exception's message may hold a visitor's file name.'''
     if (name, hook) in registry.logged:
         return
     registry.logged.add((name, hook))
-    print(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n'
-          f'{why or traceback.format_exc().rstrip()}')
+    print(terminal_text(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n'
+                        f'{traceback.format_exc().rstrip()}', keep='\n\t'))
 
 
 BUTTON_KINDS = ('page', 'action')
 
 
+def plugin_buttons(hook, plugin, ctx, post, can_post):
+    '''One plugin's buttons for a post, shape-checked where they enter: a button is kept only as a dict with a
+    non-empty str label, a kind of page or action, and a value that is a str or missing (None); an action button only
+    for a visitor who may post. Runs inside guarded(): reading what a plugin returned runs its code too (a list or dict
+    subclass runs its own methods as it is read).'''
+    given = hook(post, ctx)
+    if given is None:
+        return []
+    if not isinstance(given, (list, tuple)):
+        raise TypeError(f'buttons returned a {type(given).__name__}, not a list')
+    mine = []
+    for button in given:
+        if not isinstance(button, dict):
+            continue
+        label, kind, value = button.get('label'), button.get('kind'), button.get('value')
+        if not (isinstance(label, str) and label and isinstance(kind, str) and kind in BUTTON_KINDS and
+                (value is None or isinstance(value, str))):
+            continue
+        if kind == 'action' and not can_post:
+            continue
+        mine.append({'plugin': plugin.name, 'label': label, 'kind': kind, 'value': value})
+    return mine
+
+
 def message_buttons(registry, state, row, post, can_post):
     '''A post's buttons for /messages, from every loaded plugin with `buttons`, in name order, each
-    {plugin, label, kind, value}. What a plugin returns is shape-checked here, where it enters, so nothing it returns
-    can fail the list: a button is kept only as a dict with a non-empty str label, a kind of page or action, and a
-    value that is a str or missing (None). A raising plugin gives no buttons for the post (printed once per load).
-    Action buttons go only to a visitor who may post on the board.'''
+    {plugin, label, kind, value} (plugin_buttons). Nothing a plugin does can fail the list: a plugin that raises, in
+    its hook or while what it returned is read, gives no buttons for the post (printed once per load).'''
     if post is None:
         return []
     out = []
     for plugin in registry.plugins.values():
-        hook = getattr(plugin.module, 'buttons', None)
-        if not callable(hook):
+        hook = plugin.hooks.get('buttons')
+        if hook is None:
             continue
-        # The shape check runs inside the try too: what a plugin returns is its code (a list or dict subclass runs its
-        # own methods as it is read).
-        try:
-            given = hook(post, Ctx(registry, plugin, post, state, row))
-            if given is None:
-                continue
-            if not isinstance(given, (list, tuple)):
-                log_plugin_failure(registry, plugin.name, 'buttons', f'it returned a {type(given).__name__}, not a list')
-                continue
-            mine = []
-            for button in given:
-                if not isinstance(button, dict):
-                    continue
-                label, kind, value = button.get('label'), button.get('kind'), button.get('value')
-                if not (isinstance(label, str) and label and isinstance(kind, str) and kind in BUTTON_KINDS and
-                        (value is None or isinstance(value, str))):
-                    continue
-                if kind == 'action' and not can_post:
-                    continue
-                mine.append({'plugin': plugin.name, 'label': label, 'kind': kind, 'value': value})
-        except (Exception, SystemExit):
-            log_plugin_failure(registry, plugin.name, 'buttons')
-            continue
-        out += mine
+        out += guarded(lambda: plugin_buttons(hook, plugin, Ctx(registry, plugin, post, state, row), post, can_post),
+                       lambda e: log_plugin_failure(registry, plugin.name, 'buttons')) or []
     return out
 
 
@@ -1394,19 +1409,16 @@ class Ctx:
                 for plugin in self._registry.plugins.values()]
 
     def defines(self, hook):
-        return callable(getattr(self._plugin.module, hook, None))
+        '''Whether this plugin's plugin.py held a function `hook` once imported (read at load, never asked again).'''
+        return hook in self._plugin.hooks
 
     def call(self, hook):
-        '''This plugin's hook(post, ctx); None when it has none or it raised (printed once per plugin and hook in a
-        load).'''
-        fn = getattr(self._plugin.module, hook, None)
-        if not callable(fn):
+        '''This plugin's hook(post, ctx); None when it has none or it raised anything (printed once per plugin and
+        hook in a load).'''
+        fn = self._plugin.hooks.get(hook)
+        if fn is None:
             return None
-        try:
-            return fn(self._post, self)
-        except (Exception, SystemExit):
-            log_plugin_failure(self._registry, self.name, hook)
-            return None
+        return guarded(lambda: fn(self._post, self), lambda e: log_plugin_failure(self._registry, self.name, hook))
 
     def send_post(self, mime=None):
         '''The core's own sending of this post's bytes, inline (send_post_file).'''
@@ -1454,26 +1466,32 @@ def plugin_post(slug, name, message_id):
     plugin = registry.plugins.get(name)
     if post is None or plugin is None:
         abort(404)
-    hook = getattr(plugin.module, 'action' if in_action else 'page', None)
-    if not callable(hook):
-        abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action'))
-                                  if callable(getattr(plugin.module, h, None))])
-    try:
-        response = app.make_response(hook(post, Ctx(registry, plugin, post, state, row, in_action)))
-    except HTTPException as e:
-        response = e.get_response()
-    except (Exception, SystemExit):     # a None return too: make_response refuses it
-        # Printed once per plugin and hook in a load, as a failing `buttons` is: any visitor can repeat the request.
-        log_plugin_failure(registry, name, 'action' if in_action else 'page')
-        response = InternalServerError().get_response()
-    return finish_plugin_answer(response)
+    hook_name = 'action' if in_action else 'page'
+    hook = plugin.hooks.get(hook_name)
+    if hook is None:
+        abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action')) if h in plugin.hooks])
+    ctx = Ctx(registry, plugin, post, state, row, in_action)
+
+    def answer():
+        # The whole answer is made inside the guard: what the hook returns, or the HTTP error it raises, is its own
+        # object, and making a response of it runs its code.
+        try:
+            response = app.make_response(hook(post, ctx))
+        except HTTPException as e:
+            response = e.get_response()
+        return finish_plugin_answer(response)
+    # Any other failure, a None return too (make_response refuses it), is a 500, printed once per plugin and hook in a
+    # load, as a failing `buttons` is: any visitor can repeat the request.
+    response = guarded(answer, lambda e: log_plugin_failure(registry, name, hook_name))
+    return response if response is not None else finish_plugin_answer(InternalServerError().get_response())
 
 
 @app.route('/p/<name>/static/<path:path>')
 def plugin_static(name, path):
     '''A loaded plugin's static/ files: code only, no board, no permission. send_from_directory (Werkzeug's
     safe_join) refuses `..` and absolute paths and 404s a missing file; a path is never joined here by hand, since
-    three `..` from a static folder reach the app folder (.wpaste_secret, boards.nsv).'''
+    three `..` from a static folder reach the folder app.py is in, which under the example unit is also the working
+    folder (.wpaste_secret, and boards.nsv at its default path).'''
     plugin = plugins.take().plugins.get(name)
     if plugin is None:
         abort(404)

@@ -226,39 +226,50 @@
 
 ## 2026-12-07 Plugins are code dropped in a folder and reloaded live
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
-  live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin files (the
-  stat of every `.py` under each plugin folder, and of `plugins.disabled`) with the registry's; when it changed, one
-  thread (the request that found the change) loads every enabled plugin into a new registry and swaps it in. The
-  server logs one line per reload, naming what loaded and what was skipped and why. After a swap every loaded board's
-  clock moves, so open pages fetch the list again. `/messages` and `/last-update` gained no field from this part alone.
+  live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin folders
+  (the stat of every file in each plugin folder, but those in its own top-level `static/` and `templates/`, in
+  `__pycache__`, and any whose name, or a folder's, starts with a dot; and the stat of `plugins.disabled`) with the
+  registry's; when it changed, one thread (the request that found the change) loads every enabled plugin into a new
+  registry and swaps it in. The server logs one line per reload, naming what loaded and what was skipped and why.
+  After a swap every loaded board's clock moves, so open pages fetch the list again. `/messages` and `/last-update`
+  gained no field from this part alone.
 - Why we had to change: the user wants new ways to show posts (PDF, EPUB, logs) added as plugins, kept apart from the
   core, and swapped without restarting the server (2026-12-07).
 - Original design was wrong because: there was no plugin interface. The points that decided this design: Flask 3.1
   refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with
-  several threads (8 under the example unit), so a reload must be safe with requests in flight; Python caches modules
-  (`sys.modules`), bytecode (`__pycache__`, keyed by the source's size and its mtime in whole seconds) and templates
-  (Flask's Jinja
-  environment never re-reads one outside debug), and any of those caches would let an old version answer after a
-  change. Each load therefore imports each plugin as a new package (`_wpaste_plugin_<load>_<n>`), through a loader with
-  no bytecode at all, with a template environment of its own; the registry is replaced by one assignment, so a request
-  holding the old one finishes with it, and the old one's modules stay in `sys.modules` until the next swap (a helper
-  imported inside a function is looked up there; review round 0 found the first build dropping them at once, so such
-  an import in a request still running failed); the reload lock is only ever tried, so no other request waits for an
-  import (the one that found the change runs it); and the signature is recorded even when a plugin fails, so a broken
-  one doesn't cost an import on every poll.
+  several threads (4 by `gunicorn.conf.py`, 8 under the example unit), so a reload must be safe with requests in
+  flight; Python caches modules (`sys.modules`), bytecode (`__pycache__`, keyed by the source's size and its mtime in
+  whole seconds) and templates (Flask's Jinja environment never re-reads one outside debug), and any of those caches
+  would let an old version answer after a change. Each load therefore imports each plugin as a new package
+  (`_wpaste_plugin_<load>_<n>`), through a loader with no bytecode at all, with a template environment of its own;
+  the registry is replaced by one assignment, so a request holding the old one finishes with it; the reload lock is
+  only ever tried, so no other request waits for an import (the one that found the change runs it); and the
+  signature taken before the load is the one recorded, even when a plugin fails, so a broken one doesn't cost an
+  import on every poll and a file that changes while the imports run is loaded at the next check.
+  Two parts changed in the reviews. Old loads: the first build dropped a replaced load's modules from `sys.modules` at
+  once, so a helper imported inside a function failed in a request still running (review round 0); keeping them one
+  swap longer only moved the failure to a request that outlived two reloads (final review). Nothing of a replaced load
+  is taken apart now; its modules stay until the process ends, about 12 KB per load of the two shipped plugins
+  (tracemalloc over 200 reloads, Python 3.13), so even a thousand plugin edits between restarts keep about 12 MB. The
+  signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
+  (final review); it watches every file now but those read fresh on use and dot-files (an editor's swap file, written
+  every few seconds of typing, would otherwise reload the plugins and move every open board's clock).
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
-  bytecode) and swapped in by one assignment, and the replaced one stays whole until no request can still hold it;
-  each request takes that object once, no other request waits for an import, a failed load is not retried until its
-  files change, and the poll clock moves because the answers it guards changed.
+  bytecode) and swapped in by one assignment, and nothing of a replaced one is taken apart while the process runs (a
+  request may hold it across any number of swaps; count what that keeps); each request takes that object once, no
+  other request waits for an import, a failed load is not retried until its files change, the change signal covers
+  every file the load reads, and the poll clock moves, after the swap, because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
 - Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`,
   the button's value in the form field `value`) and `/p/<name>/static/<path>` (a loaded plugin's `static/` folder, no
-  board, no permission). Before any plugin code runs (a reload's imports too) the core resolves the board (read for
-  GET, post for POST, so a locked board answers 401 as everywhere); before any page or action runs it looks the post
-  up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or failed plugin is
-  a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; any other exception,
-  `sys.exit()` or a `None` return is a 500, logged once per plugin and hook per load, and the server goes on. Every
+  board, no permission). Before a page or action route takes the plugins (so before a reload's imports too) the core
+  resolves the board (read for GET, post for POST, so a locked board answers 401 as everywhere); before any page or
+  action runs it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an
+  unknown, off or failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its
+  answer; anything else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500, logged once per
+  plugin and hook per load, and the server goes on. The static route has no board and no permission: plugin code
+  there is static files only. Every
   answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF (see
   "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's `send_from_directory`. A paste is now stored by one function,
   `store_paste`, which `/message` and a plugin action's `ctx.post_text` share; `/message` answers as before.
@@ -269,12 +280,37 @@
   once the app has answered, so the core owns fixed routes and dispatches; the one permission door (`resolve`) stays
   the only one, and the post is looked up in the board it returned, never across boards; a GET passes with read
   permission, so a `page` only reads and anything that writes is an `action`; static files are served by Werkzeug's
-  `safe_join`, never a path joined by hand, because three `..` from a plugin's `static/` reach the app folder, where
-  `.wpaste_secret` and `boards.nsv` (every board's TOTP secret) live.
-- Lesson: a plugin never owns a route or a permission check: the core's fixed routes resolve the board before any
-  plugin code runs, find the post on that board and check it is live before any plugin page or action runs, answer a
+  `safe_join`, never a path joined by hand, because three `..` from a plugin's `static/` reach the folder `app.py` is
+  in, which under the example unit is also the working folder, where `.wpaste_secret` and, at its default path,
+  `boards.nsv` (every board's TOTP secret) live.
+- Lesson: a plugin never owns a route or a permission check: the core's fixed routes for a post resolve the board
+  before they take the plugins (a refused request runs no plugin code), find the post on that board and check it is live before any plugin page or action runs, answer a
   plugin's own HTTP error as given and anything else as a 500, and add `nosniff`, and a strict default CSP unless the
   answer sets its own or is a PDF, to what comes back.
+
+## 2026-12-07 A plugin is read once, at load, and every call into it passes one guard
+- Changed: a load reads each plugin's functions once, from the module's own namespace (`vars(module)`, the callables),
+  into the registry's `Plugin.hooks`; no request reads a plugin module again. So `ctx.defines(hook)` answers from the
+  load, a function a plugin adds after its import is no hook, and a module-level `__getattr__` never runs. Every call
+  into plugin code (the import, `buttons`, `page`, `action`, `ctx.call`, the reading of what a hook returned, the
+  making of a page's answer) goes through one function, `guarded`, which catches anything at all (`BaseException`:
+  `sys.exit()`, `KeyboardInterrupt` and `GeneratorExit` too) and lets nothing out of the request; a failed import
+  leaves the plugin out, a failed hook costs its buttons, its answer (a 500) or its `ctx.call` (`None`). The line that
+  says why a plugin failed to load (`describe_failure`) can't raise, and a hook's failure is printed through the
+  terminal rule (`terminal_text`, newlines and tabs kept), as every other line from outside text is.
+- Why we had to change: the final review of build 1 found a plugin with a module-level `__getattr__` that raises for
+  `buttons` turning `/messages` into a 500 for every visitor (the lookup of the hook ran outside any `try`), the same
+  through `ctx.defines` and `ctx.call` (a broken viewer named before `pdf` cost every PDF its Open), a
+  `KeyboardInterrupt` raised at import escaping the load (every plugin route a 500, the import run again on every
+  request), and the `SyntaxError` branch of the load's failure line raising on a malformed exception: with round 0's
+  `__str__` that raised and the button reading outside the `try`, five findings over two rounds on one part, plugin
+  code escaping the containment.
+- Original design was wrong because: it asked the plugin's objects whenever a request needed something (an attribute
+  lookup, a message, a shape) and put a `try` around each place it remembered; every such place was a new way out,
+  and the `try`s caught `Exception` and `SystemExit` by name, so whatever else a plugin raised went through.
+- Lesson: a host reads a plugin's interface once, inside the guarded load, and never asks the plugin's objects again
+  outside a guard; every call into plugin code passes one guard that catches everything, so containment is one place
+  to check, not one per call site.
 
 ## 2026-12-07 /messages carries each post's buttons
 - Changed: every message in `/messages` gains `buttons`, a list (empty when none) of `{"plugin", "label", "kind",
@@ -338,19 +374,24 @@
   nothing in the kind of answer it comes with makes the answer malformed, not ignored, since its writer thought it
   did something.
 
-## 2026-12-07 REQUIRES is read in one form only
+## 2026-12-07 REQUIRES is read from the source and checked after the import
 - Changed: `read_requires` (the server's and `admin plugins`' one reader of a plugin's `REQUIRES`, from the source,
-  never run) raises `ValueError` when the name is bound any other way than a top-level `REQUIRES = [...]` (or a
-  tuple) of name literals: `REQUIRES += [...]`, an assignment inside an `if` or a `try`, an import as `REQUIRES`, a
-  tuple target. The server leaves such a plugin out with that reason; `admin plugins` lists it.
+  never run) reads the top-level `REQUIRES = [...]` (or a tuple) of name literals, and refuses a top-level assignment
+  of anything else before anything is imported. After the import, the module's own `REQUIRES`, when it still has one,
+  must be a list or tuple equal to what was read; anything else leaves the plugin out with `ValueError: REQUIRES
+  changed at import`. The AST walk that refused every other binding of the name is gone. `admin plugins` reads only
+  the source, so a `REQUIRES` changed as the plugin runs shows only in the server's log.
 - Why we had to change: review round 0 of build 1 found that `REQUIRES = []` followed by `REQUIRES += ['preview']`,
   or `REQUIRES` set inside an `if`, read as no requirements: the plugin loaded without its requirement and, for a
-  viewer, without being one, with nothing logged.
-- Original design was wrong because: the reader looked only for the form it understood and took its absence for
-  "none", while the plugin, when run, could hold something else.
-- Lesson: a value read from source without running it is accepted in the one form the reader understands, and any
-  other binding of the name is an error, never skipped: a skipped one makes the reader and the running code disagree
-  in silence.
+  viewer, without being one, with nothing logged. Fix round 1 refused every other binding it could see in the source;
+  the final review found `.append`, a slice assignment, `globals()` and a star import still unseen: a second round of
+  findings on the same reader.
+- Original design was wrong because: it predicted from the source what the running module would hold, and every new
+  spelling of a change was a miss. The source is still the only place the order of the loads can come from (a plugin
+  is imported after its requirements); what the import made of it can be read after the import, in one comparison.
+- Lesson: a value read from source without running it, because it decides what happens before the code runs, is
+  checked against what the code holds once it has run, and a difference refuses the code; never try to predict from
+  the source every way the code could change it.
 
 ## 2026-12-07 A type guessed from a file's name must be ASCII
 - Changed: when a post's bytes match no type `filetype` knows, `send_post_file` takes the type `mimetypes` guesses from
