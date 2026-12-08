@@ -62,3 +62,24 @@ don't raise these again without new evidence.
   README tells plugin writers that their functions run on the request threads and must not block.
 - Revisit when: a plugin needs slow or network work.
 - Approved: 2026-12-07, the user: "Accept it (Recommended)".
+
+### preview's frame page takes the theme only when it loads
+- Kind: deferred.
+- What the operator sees: a page a template viewer draws inside preview's frame takes the board's theme (the stored
+  choice, else the device's scheme) when it loads. A flip of the theme switch on the board in another tab, or the
+  device turning light or dark, shows there only after a reload. A viewer that gives its own CSP must allow wpaste's
+  own scripts and styles (`'self'`: `theme.js` and the two stylesheets), or its frame page loses the theme and the
+  board's look.
+- Why: no viewer shipped so far draws the frame page (the PDF viewer has the browser show the file itself), so no
+  operator can meet it yet. The EPUB reader is the first template viewer, and a book is read for long sessions, where
+  a theme change while reading matters; following changes needs the board page's listeners (the storage event, the
+  device's change, `pageshow`) in a file the frame page loads.
+- Revisit when: the EPUB viewer is built, which adds them, and writes its CSP to allow the frame page's own files.
+
+### A quick double tap on a plugin's action button runs the action twice
+- Kind: deferred.
+- What the operator sees: each tap on an action button sends its POST at once, so two taps before the board refreshes
+  run the action twice (an options reply would be posted twice).
+- Why: no plugin shipped so far gives an action button (preview's Open is a page button), so no operator can meet it
+  yet. The options-reply plugin is the first with action buttons.
+- Revisit when: the options-reply plugin is built: the page then holds a button disabled while its POST is in flight.

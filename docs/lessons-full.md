@@ -205,8 +205,8 @@
 ## 2026-12-07 Plugins are turned off in a file the server watches
 - Changed: a new admin command, `python app.py admin plugins [list | enable NAME | disable NAME]`, and a new file,
   `plugins.disabled`, in the server's working folder (one plugin name per line, gitignored, written by a new file and a
-  rename, mode 0644). `list` (the default) prints one line per folder under `plugins/`, on or off, with what is wrong
-  that it can see without importing anything: a folder name that isn't a plugin name, a folder with no `plugin.py`, a
+  rename, mode 0644). `list` (the default) prints one line per folder under `plugins/` (but those starting with `.` or
+  `_`, which the server skips too), on or off, with what is wrong that it can see without importing anything: a folder name that isn't a plugin name, a folder with no `plugin.py`, a
   `REQUIRES` that isn't a literal list of names or a `plugin.py` that doesn't parse, a requirement naming no plugin
   folder or one that is off; then one line per name the file lists with no folder. `enable` and `disable` edit the
   file. Unlike the other admin commands, it is safe while the server runs.
@@ -228,33 +228,39 @@
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
   live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin files (the
   stat of every `.py` under each plugin folder, and of `plugins.disabled`) with the registry's; when it changed, one
-  thread loads every enabled plugin into a new registry and swaps it in. The server logs one line per reload, naming
-  what loaded and what was skipped and why. After a swap every loaded board's clock moves, so open pages fetch the list
-  again. `/messages` and `/last-update` gained no field from this part alone.
+  thread (the request that found the change) loads every enabled plugin into a new registry and swaps it in. The
+  server logs one line per reload, naming what loaded and what was skipped and why. After a swap every loaded board's
+  clock moves, so open pages fetch the list again. `/messages` and `/last-update` gained no field from this part alone.
 - Why we had to change: the user wants new ways to show posts (PDF, EPUB, logs) added as plugins, kept apart from the
   core, and swapped without restarting the server (2026-12-07).
 - Original design was wrong because: there was no plugin interface. The points that decided this design: Flask 3.1
-  refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with 8
-  threads, so a reload must be safe with requests in flight; Python caches modules (`sys.modules`), bytecode
-  (`__pycache__`, keyed by an mtime with one-second precision in older formats) and templates (Flask's Jinja
+  refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with
+  several threads (8 under the example unit), so a reload must be safe with requests in flight; Python caches modules
+  (`sys.modules`), bytecode (`__pycache__`, keyed by the source's size and its mtime in whole seconds) and templates
+  (Flask's Jinja
   environment never re-reads one outside debug), and any of those caches would let an old version answer after a
   change. Each load therefore imports each plugin as a new package (`_wpaste_plugin_<load>_<n>`), through a loader with
   no bytecode at all, with a template environment of its own; the registry is replaced by one assignment, so a request
-  holding the old one finishes with it; the reload lock is only ever tried, so no request waits for an import; and the
-  signature is recorded even when a plugin fails, so a broken one doesn't cost an import on every poll.
+  holding the old one finishes with it, and the old one's modules stay in `sys.modules` until the next swap (a helper
+  imported inside a function is looked up there; review round 0 found the first build dropping them at once, so such
+  an import in a request still running failed); the reload lock is only ever tried, so no other request waits for an
+  import (the one that found the change runs it); and the signature is recorded even when a plugin fails, so a broken
+  one doesn't cost an import on every poll.
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
-  bytecode) and swapped in by one assignment; each request takes that object once, no request waits for an import, a
-  failed load is not retried until its files change, and the poll clock moves because the answers it guards changed.
+  bytecode) and swapped in by one assignment, and the replaced one stays whole until no request can still hold it;
+  each request takes that object once, no other request waits for an import, a failed load is not retried until its
+  files change, and the poll clock moves because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
 - Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`,
   the button's value in the form field `value`) and `/p/<name>/static/<path>` (a loaded plugin's `static/` folder, no
-  board, no permission). Before any plugin code runs the core resolves the board (read for GET, post for POST, so a
-  locked board answers 401 as everywhere), looks the post up on that board only, and checks it is live (an expired one
-  is purged and 404s); an unknown, off or failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises
-  (`abort(404)`) is its answer; any other exception, `sys.exit()` or a `None` return is a 500, logged, and the server
-  goes on. Every plugin answer gets `nosniff`; an HTML, XHTML or SVG one without a CSP of its own gets
-  `DEFAULT_PLUGIN_CSP`. Static files go through Flask's `send_from_directory`. A paste is now stored by one function,
+  board, no permission). Before any plugin code runs (a reload's imports too) the core resolves the board (read for
+  GET, post for POST, so a locked board answers 401 as everywhere); before any page or action runs it looks the post
+  up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or failed plugin is
+  a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; any other exception,
+  `sys.exit()` or a `None` return is a 500, logged once per plugin and hook per load, and the server goes on. Every
+  answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF (see
+  "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's `send_from_directory`. A paste is now stored by one function,
   `store_paste`, which `/message` and a plugin action's `ctx.post_text` share; `/message` answers as before.
 - Why we had to change: plugins put buttons on posts that open a page for the post or act on it (2026-12-07), and the
   user's words set the bar: a plugin must never reach a post its visitor may not read, or act on a board they may not
@@ -265,9 +271,10 @@
   permission, so a `page` only reads and anything that writes is an `action`; static files are served by Werkzeug's
   `safe_join`, never a path joined by hand, because three `..` from a plugin's `static/` reach the app folder, where
   `.wpaste_secret` and `boards.nsv` (every board's TOTP secret) live.
-- Lesson: a plugin never owns a route or a permission check: the core's fixed routes resolve the board, find the post
-  on that board and check it is live before any plugin code runs, answer a plugin's own HTTP error as given and
-  anything else as a 500, and add `nosniff` and a strict default CSP to what comes back.
+- Lesson: a plugin never owns a route or a permission check: the core's fixed routes resolve the board before any
+  plugin code runs, find the post on that board and check it is live before any plugin page or action runs, answer a
+  plugin's own HTTP error as given and anything else as a 500, and add `nosniff`, and a strict default CSP unless the
+  answer sets its own or is a PDF, to what comes back.
 
 ## 2026-12-07 /messages carries each post's buttons
 - Changed: every message in `/messages` gains `buttons`, a list (empty when none) of `{"plugin", "label", "kind",
@@ -295,8 +302,64 @@
   `spawn_worker`, then `manage_workers`), so for up to the graceful timeout two workers ran, each with its own copy of
   the indexes and its own board clocks, both writing the same index files: what the single-worker rule exists to
   prevent. Found while designing plugin reloads (2026-12-07).
-- Original design was wrong because: the reload line came from a generic unit template, written for servers that keep
-  no state of their own in the worker. wpaste keeps its indexes, sessions and clocks in its one worker's memory, so a
-  second worker, even briefly, is a second writer.
+- Original design was wrong because: a reload that overlaps two workers suits a server that keeps no state of its own
+  in the worker. wpaste keeps its indexes, sessions and clocks in its one worker's memory, so a second worker, even
+  briefly, is a second writer.
 - Lesson: a reload signal that starts the new worker before the old one stops breaks a single-writer rule; with
   per-process state, offer only a restart, and let what must change live (plugins) reload by itself.
+
+## 2026-12-07 The default plugin CSP goes on every answer but a PDF
+- Changed: the core adds `DEFAULT_PLUGIN_CSP` to every answer a plugin gives that sets no CSP of its own (an empty or
+  blank one counts as none), whatever its type, except `application/pdf`, compared on the lowercased essence of its
+  `Content-Type`. The first build added it only to `text/html`, `application/xhtml+xml` and `image/svg+xml`, compared
+  as written. `ctx.send_post`'s answers are unchanged: their own `sandbox`, and none on a PDF.
+- Why we had to change: review round 0 of build 1 found that an answer under `text/xml` or `application/xml` holding
+  XHTML-namespaced markup runs its script in Chromium (checked in a live browser), and that `TEXT/HTML` passed the
+  case-sensitive check; either would have run a plugin's answer as wpaste with no policy at all. Latent: no shipped
+  plugin builds such an answer.
+- Original design was wrong because: it listed the types believed to run script and protected only those. That list
+  is a guess at what every browser does with every type, and the first review already found two misses. The type that
+  must go without the policy is known and single (a PDF, which browsers refuse to show under a restrictive policy),
+  and on a style sheet, an image or a script that a page loads, the policy does nothing.
+- Lesson: a default safety header goes on every answer, with the few named exceptions that must go without it, never
+  only on a list of the types believed dangerous; and a type is compared by its lowercased essence.
+
+## 2026-12-07 A viewer's answer is read strictly
+- Changed: preview passes over a viewer's answer (as "not mine") when its `serve` is not a media type (`type/subtype`
+  of token characters, parameters allowed) or comes with a `csp`, and an empty `csp` on a template answer counts as
+  none, so the core's strict default applies. Before, any str was taken as `serve`, a `csp` beside it was ignored, and
+  `csp: ''` was sent as an empty policy header.
+- Why we had to change: review round 0 of build 1 found that `csp: ''` sent `Content-Security-Policy:` with nothing in
+  it, which skips the core's default (an empty policy allows everything), and that a `csp` beside `serve` silently
+  meant nothing. Latent: no shipped viewer draws a template yet; the EPUB reader will.
+- Original design was wrong because: it read an optional security field by its presence, not its meaning, and
+  ignored a field that has no effect in the answer's kind, so a viewer's writer could believe a policy was set.
+- Lesson: an optional safety field that is empty counts as absent, so the safe default applies; a field that means
+  nothing in the kind of answer it comes with makes the answer malformed, not ignored, since its writer thought it
+  did something.
+
+## 2026-12-07 REQUIRES is read in one form only
+- Changed: `read_requires` (the server's and `admin plugins`' one reader of a plugin's `REQUIRES`, from the source,
+  never run) raises `ValueError` when the name is bound any other way than a top-level `REQUIRES = [...]` (or a
+  tuple) of name literals: `REQUIRES += [...]`, an assignment inside an `if` or a `try`, an import as `REQUIRES`, a
+  tuple target. The server leaves such a plugin out with that reason; `admin plugins` lists it.
+- Why we had to change: review round 0 of build 1 found that `REQUIRES = []` followed by `REQUIRES += ['preview']`,
+  or `REQUIRES` set inside an `if`, read as no requirements: the plugin loaded without its requirement and, for a
+  viewer, without being one, with nothing logged.
+- Original design was wrong because: the reader looked only for the form it understood and took its absence for
+  "none", while the plugin, when run, could hold something else.
+- Lesson: a value read from source without running it is accepted in the one form the reader understands, and any
+  other binding of the name is an error, never skipped: a skipped one makes the reader and the running code disagree
+  in silence.
+
+## 2026-12-07 A type guessed from a file's name must be ASCII
+- Changed: when a post's bytes match no type `filetype` knows, `send_post_file` takes the type `mimetypes` guesses from
+  the name only when it is ASCII; otherwise it sends `application/octet-stream`. A post named like `data:文/x,a` now
+  downloads; it was a 500.
+- Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
+  name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
+  header that isn't ASCII, so every download of such a post failed. It was there before the plugin work.
+- Original design was wrong because: it took the library's guess as a header value without checking it against what
+  a header may hold, as `safe_name` already does for the download name.
+- Lesson: anything outside text can steer (a guess from a name) is checked against the alphabet of the header it goes
+  into before it is sent, with a plain fallback; a library's guess is outside text too.
