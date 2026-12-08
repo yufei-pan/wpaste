@@ -7,22 +7,23 @@ import io
 import pytest
 
 import app as wpaste
-from conftest import messages, new_board, upload
+from conftest import WHATWG_JAVASCRIPT_TYPES, messages, new_board, upload
 
 OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
 
 VIEWER = '''
-REQUIRES = ['preview']
+REQUIRES = {requires}
 def can_preview(post, ctx):
-    return post.filename.endswith({suffix!r})
+    {can}
 def preview(post, ctx):
     {answer}
 '''
 
 
-def viewer(suffix='.xyz', answer="return ctx.send_post('text/plain')", head=''):
-    '''A viewer that says yes to a file named *<suffix> and answers Open with `answer` (one line of Python).'''
-    return head + VIEWER.format(suffix=suffix, answer=answer)
+def viewer(suffix='.xyz', answer="return ctx.send_post('text/plain')", can=None, requires="['preview']"):
+    '''A viewer that says yes to a file named *<suffix> (or answers can_preview with `can`) and answers Open with
+    `answer`, each one line of Python.'''
+    return VIEWER.format(requires=requires, can=can or f'return post.filename.endswith({suffix!r})', answer=answer)
 
 
 def file_post(client, data, name, prefix=''):
@@ -115,8 +116,7 @@ def test_a_viewer_that_accepts_and_then_fails_answers_open_under_its_own_name(pr
 
 
 def test_a_viewer_whose_can_preview_raises_is_passed_over_and_logged_once_per_load(previews, client, capsys):
-    previews.write('a-raises', viewer(answer='pass').replace("return post.filename.endswith('.xyz')",
-                                                             "raise RuntimeError('no')"))
+    previews.write('a-raises', viewer(answer='pass', can="raise RuntimeError('no')"))
     previews.write('b-view', viewer())
     m = file_post(client, b'good', 'd.xyz')
     file_post(client, b'good', 'e.xyz')
@@ -139,12 +139,25 @@ def test_a_plugin_with_can_preview_but_no_preview_is_no_viewer(previews, client,
             open({str(asked)!r}, 'a').write('x')
             return True
     ''')
+    assert loaded() == {'preview', 'a-half'}
     m = file_post(client, b'x', 'f.bin')
     assert m['buttons'] == [] and client.get(f'/p/preview/{m["id"]}').status_code == 404
     previews.write('b-view', viewer(suffix='.bin'))
     assert messages(client)[0]['buttons'] == OPEN
     assert client.get(f'/p/preview/{m["id"]}').data == b'x'
     assert not asked.exists()
+
+
+@pytest.mark.parametrize('said', ["b'%PDF-'", "'yes'", '1', '[True]'])
+def test_only_a_can_preview_that_returns_true_says_yes(previews, client, capsys, said):
+    """A yes is True, nothing else: a truthy answer of another type (bytes left from reading the file, a string, a
+    number) is a mistake, not a yes, so the post has no Open and its page 404s; the viewer's preview never runs."""
+    previews.write('a-odd', viewer(can=f'return {said}', answer="raise RuntimeError('asked')"))
+    m = file_post(client, b'x', 'f.xyz')
+    assert m['buttons'] == [] and client.get(f'/p/preview/{m["id"]}').status_code == 404
+    previews.write('a-odd', viewer(can='return True'))
+    assert messages(client)[0]['buttons'] == OPEN and client.get(f'/p/preview/{m["id"]}').data == b'x'
+    assert 'asked' not in capsys.readouterr().out
 
 
 def test_viewers_need_preview_loaded(previews, client, capsys):
@@ -156,7 +169,7 @@ def test_viewers_need_preview_loaded(previews, client, capsys):
 
 
 def test_a_plugin_that_does_not_require_preview_is_no_viewer(previews, client):
-    previews.write('loner', viewer().replace("REQUIRES = ['preview']\n", ''))
+    previews.write('loner', viewer(requires='[]'))
     assert loaded() == {'preview', 'loner'}
     assert file_post(client, b'x', 'g.xyz')['buttons'] == []
 
@@ -164,7 +177,7 @@ def test_a_plugin_that_does_not_require_preview_is_no_viewer(previews, client):
 @pytest.mark.parametrize('how', ['send_post', 'own'])
 @pytest.mark.parametrize('mime, sent', [
     ('text/html', 'text/html'), ('image/svg+xml', 'image/svg+xml'), ('application/xhtml+xml', 'application/xhtml+xml'),
-    *((mime, 'text/plain') for mime in sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JAVASCRIPT']),
+    *((mime, 'text/plain') for mime in [*WHATWG_JAVASCRIPT_TYPES, 'TEXT/JAVASCRIPT']),
 ])
 def test_a_viewer_never_sends_a_post_as_javascript(previews, client, how, mime, sent):
     """Whether through the core's sending (a page type still in the sandbox) or a response of its own (the default

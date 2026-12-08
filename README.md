@@ -189,9 +189,9 @@ The listing reads each plugin without running it, and says why the server will l
 without an import, in the words of the server's log: a bad name, no `plugin.py`, a `plugin.py` that doesn't parse or a
 `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or on a cycle; for a plugin that is
 off, what turning it on would give (`if turned on: requires preview: off`). An error a plugin raises when it is
-imported shows only in the server's log. Whether a plugin loaded is in
-that log, one line per reload, the first with the first request after the server starts (under systemd, `journalctl
--u wpaste`):
+imported shows only in the server's log. Whether a plugin loaded is in that log, one line per reload, the first at the
+first board poll, list or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A folder
+dropped in or renamed reloads too, so a bad name shows there at once:
 
 ```
 plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
@@ -212,11 +212,11 @@ action), looks the post up on that board only, and hides action buttons from a v
 plugin gives gets `X-Content-Type-Options: nosniff`, and, unless it sets a policy of its own or is a PDF, a strict
 default CSP (scripts only from wpaste's own files, no `<object>` or `<embed>`, no form posts, no framing by other
 sites); a PDF goes out with none, as `/file/<id>` sends it: a PDF can't script wpaste, and browsers have refused to show
-one under such a policy (Chrome, in a 2018 report; Chromium 159 showed one under it, and under a sandbox, when checked
-on 2026-12-07; Safari is unchecked). Neither an upload nor a plugin's page or action answer is ever sent under a
-JavaScript type (it goes out as `text/plain`; a plugin's own `static/` files keep their type), so `script-src 'self'`
-never lets a post run as wpaste. A plugin's `static/` folder is public: anyone can fetch its files, with no board and no
-login.
+one under such a policy (Chrome, in a 2018 report; Chromium 159, driven by Playwright, showed one under it, and under
+a sandbox, when checked on 2026-12-07; Safari is unchecked). Neither an upload nor a plugin's page or action answer is
+ever sent under a JavaScript type (it goes out as `text/plain`; a plugin's own `static/` files keep their type), so
+`script-src 'self'` never lets a post run as wpaste. A plugin's `static/` folder is public: anyone can fetch its
+files, with no board and no login.
 
 What the server contains is an honest plugin's mistakes: anything a plugin raises at import or in a hook (any
 exception, `sys.exit()` too) and a return of the wrong type or shape cost that plugin its buttons on that post or its
@@ -245,17 +245,20 @@ guard stops one that means harm.
   with read permission, so a page only reads.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
   `value`, read as `flask.request.form.get('value')` (a button without a value sends none). It needs post permission:
-  anything that writes is an action. An action that returns nothing (`None`) answers 204, done. The board page takes
-  any 2xx answer as done and refreshes the board (it shows no body), opens its login dialog on a 401, and shows
-  "Action failed" on anything else.
+  anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Any 2xx answer moves
+  the board's clock, whatever you stored, so every open page of the board fetches the list again and draws the
+  buttons your action may have changed. The board page takes a 2xx as done and refreshes the board (it shows no
+  body), opens its login dialog on a 401, and shows "Action failed" on anything else; the button takes no tap until
+  the answer has come and half a second has passed, so a double tap runs your action once.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
-  says whether you show this post (true or false); it runs for every post each time a board's list is built, so it
-  must be cheap, as `buttons` must. `preview` is your answer to Open, anything a page may return:
-  `ctx.send_post('<media type>')` to have the browser show the post's own bytes (inline, under wpaste's own headers),
-  or a page of your own (`ctx.render(...)`) with headers of your own (a CSP among them; the strict default when you set
-  none). Viewers are asked in name order, and the first that says yes gives the post its Open; when its `preview`
-  then fails, Open answers 500 and the server's log names your plugin, once per reload: fix it or turn it off. A
-  plugin with only one of the two is no viewer.
+  returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
+  read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must.
+  `preview` is your answer to Open, anything a page may return: `ctx.send_post('<media type>')` to have the browser
+  show the post's own bytes (inline, under wpaste's own headers), or a page of your own with headers of your own
+  (`flask.Response(ctx.render(...), headers={'Content-Security-Policy': ...})`; the strict default CSP when you set
+  none, unless the answer is a PDF). Viewers are asked in name order, and the first that says yes gives the post its
+  Open; when its `preview` then fails, Open answers 500 and the server's log names your plugin, once per reload: fix
+  it or turn it off. A plugin with only one of the two is no viewer.
 
 `post` is the post, read-only: `id`, `board` (the board's slug, `None` on the public board), `type` (`text`, `image`,
 `video` or `file`), `filename`, `timestamp`, `size`, `url` (its file's URL), `text()` (a text post's content, else
@@ -274,8 +277,14 @@ a text to the post's board, and returns the new post's id, or `None` for a blank
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
-streamed `Response`) is read whole before it goes out, so what it raises while it runs is a 500 too, never a cut-off
-answer; only the file `ctx.send_post` sends goes out as a stream.
+streamed `Response`) is read whole before it goes out, so what it raises while it runs is your answer or a 500 the
+same way, and an item in it that is neither text nor bytes is a 500, never a cut-off answer. A body marked
+`direct_passthrough` goes out as it is, as a stream, after your function has returned: the file `ctx.send_post`
+sends, any Flask `send_file`, or a `Response` you mark so yourself, whose own code then runs outside the server's
+guard. A status or a header the server can't send is a 500 too, logged under your plugin, checked as gunicorn checks
+them: a status that isn't three digits, a header name holding a space, a colon or another character a name can't
+hold, or a header value holding a character other than space, tab, printable ASCII and U+0080 to U+00FF (an en dash or
+a curly quote pasted into a policy, an escape character).
 
 Your hooks are the functions `plugin.py` holds once it is imported, read then and never asked for again: one you add
 later, or a module-level `__getattr__`, is not seen. Import your own helper files relatively (`from . import helper`),

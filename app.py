@@ -657,9 +657,14 @@ def _drop_load(prefix, plugins):
     namespace hold each other, so only the cycle collector can free a module, and left to its own thresholds it ran no
     full collection in ten reloads of a plugin holding 8 MiB, with an open tab's 12 polls and one list between each:
     the process grew by 8 MiB a reload. With this collect it stayed flat over 30 such reloads, at 2.7 ms a reload
-    (median, Python 3.13, 2026-12-07).'''
+    (median, Python 3.13, 2026-12-07), on a small heap: 2.6 to 2.9 ms in three runs of 60 reloads of the shipped
+    plugins in a freshly started app (34,218 objects tracked by the collector, 38 MiB resident; 2026-12-08). A full
+    collection's time grows with the objects the process holds.
+    The names are copied by list(), one C call, before they are read: an import on another thread may add a module
+    while they are, and a scan of the dict itself then raises RuntimeError, which ended this finalizer before it popped
+    anything, so that load stayed for good.'''
     plugins.clear()
-    for name in [name for name in sys.modules if name.startswith(prefix)]:
+    for name in [name for name in list(sys.modules) if name.startswith(prefix)]:
         sys.modules.pop(name, None)
     gc.collect()
 
@@ -694,14 +699,16 @@ class PluginHost:
         return self._registry
 
     def signature(self):
-        '''(plugins.disabled's stat, the stat of every file in each validly named plugin folder, on or off). Every
-        file counts, not only .py (a plugin may read a data file at import), but those in the plugin's own top-level
-        static/ and templates/, which are read fresh on every use, so they need no reload, and whose folders are not
-        walked (a reader's library there may hold many files, and this runs on every poll); those in __pycache__; and
-        any file or folder whose name starts with a dot, as a plugin folder being copied in does, and any file named
-        #...#: an editor's swap or autosave file (vim writes .plugin.py.swp beside the file every few seconds of
-        typing, Emacs #plugin.py# every 300 keystrokes by default) would otherwise reload the plugins, and move every
-        open board's clock, while someone edits.'''
+        '''(plugins.disabled's stat, the name of every plugin folder, the stat of every file in each validly named
+        one, on or off). Every folder's name counts, a bad one too: the load's log line names it, so one dropped in or
+        renamed reloads, and an operator reads why it is left out at once; the files of a bad one don't, since it never
+        loads. Every file counts, not only .py (a plugin may read a data file at import), but those in the plugin's
+        own top-level static/ and templates/, which are read fresh on every use, so they need no reload, and whose
+        folders are not walked (a reader's library there may hold many files, and this runs on every poll); those in
+        __pycache__; and any file or folder whose name starts with a dot, as a plugin folder being copied in does, and
+        any file named #...#: an editor's swap or autosave file (by default vim writes .plugin.py.swp after 200 typed
+        characters or 4 s idle, Emacs #plugin.py# after 300 keystrokes or 30 s idle) would otherwise reload the
+        plugins, and move every open board's clock, while someone edits.'''
         def stat(path):
             st = os.stat(path)
             return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -711,10 +718,12 @@ class PluginHost:
             disabled = None
         files = []
         try:
-            names = [n for n in plugin_folders(self.plugins_dir) if PLUGIN_NAME.fullmatch(n)]
+            names = plugin_folders(self.plugins_dir)
         except OSError:
             names = []
         for name in names:
+            if not PLUGIN_NAME.fullmatch(name):
+                continue
             folder = os.path.join(self.plugins_dir, name)
             for root, dirs, entries in os.walk(folder):
                 dirs[:] = sorted(d for d in dirs if d[:1] != '.' and d != '__pycache__' and
@@ -725,7 +734,7 @@ class PluginHost:
                         files.append((os.path.relpath(path, self.plugins_dir),) + stat(path))
                     except OSError:       # removed since the listing: the next check sees the new state
                         pass
-        return (disabled, tuple(files))
+        return (disabled, tuple(names), tuple(files))
 
     def check(self):
         if self.signature() == self._registry.signature:
@@ -1344,14 +1353,17 @@ def delete_message(slug, message_id):
 # page, post for an action, so a locked board answers 401 as everywhere) before they take the registry, so a refused
 # request does no plugin work, a reload's imports included; they find the post on that board only and check it is
 # live before any plugin page or action runs; then Ctx.answer makes the plugin's answer inside the guard (an HTTP
-# error it raises on purpose as given, anything else as a 500) and adds nosniff and, unless the answer sets its own or
-# is a PDF, a strict default CSP. The static route has no board: it takes the registry (and may run a reload) for
-# anyone. Fixed routes, because Flask 3.1 refuses add_url_rule once the app has answered a request.
+# error it raises on purpose as given, anything else, or a status or header gunicorn would refuse, as a 500) and adds
+# nosniff and, unless the answer sets its own or is a PDF, a strict default CSP; an action's 2xx moves the board's
+# clock. The static route has no board: it takes the registry (and may run a reload) for anyone, and makes its answer
+# outside the guard (Werkzeug's own file sending, no plugin code). Fixed routes, because Flask 3.1 refuses
+# add_url_rule once the app has answered a request.
 #
-# What the host contains (the stop rule, README "Plugins"): an honest plugin's mistakes, anything it raises at import or
-# in a hook and a return of the wrong type or shape made of ordinary objects, each costing that plugin's buttons or
-# answer. An object whose special methods misreport or raise when inspected, code that changes the process, work a
-# hook leaves to run after it returns, and a hang are not contained: a plugin has the server's own rights.
+# What the host contains (README "Security model"): an honest plugin's mistakes, anything it raises at import or in a
+# hook and a return of the wrong type or shape made of ordinary objects, each costing that plugin's buttons or answer.
+# An object whose special methods misreport or raise when inspected, code that changes the process, work a hook
+# leaves to run after it returns, and a hung hook (a known limitation) are not contained: a plugin has the server's
+# own rights.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class Post:
@@ -1489,21 +1501,22 @@ class Ctx:
         '''This plugin's hook(post, ctx) as the whole answer to this request, made inside the guard: the door answers
         a page or an action with it, and preview a viewer's Open. What the hook returns goes through Flask's
         make_response; an HTTP error it raises (abort(404)) is its answer; an action that returns None answers 204
-        (done, nothing to show). A body the hook generates is read whole here, so what it raises while it runs is this
-        plugin's failure, never a cut-off answer; a file from send_post stays a stream (direct_passthrough). Never
-        under a JavaScript type (JAVASCRIPT_TYPES): that goes out as text/plain, as a post's bytes do. Then
-        finish_plugin_answer. Anything else the hook raises, a page's None too (make_response refuses it), or a hook
-        it doesn't have, answers 500, printed once per plugin and hook in a load: any visitor can repeat the
-        request.'''
+        (done, nothing to show). A body the hook generates is read and joined here, as the body and its
+        Content-Length, so what it raises or yields wrong while it runs (an HTTP error too) is this plugin's answer or
+        failure, never a cut-off answer or an error after the guard; a body marked direct_passthrough (a file from
+        send_post or send_file) stays a stream. Never under a JavaScript type (JAVASCRIPT_TYPES): that goes out as
+        text/plain, as a post's bytes do. Then finish_plugin_answer, which refuses a status or header gunicorn would.
+        Anything else the hook raises, a page's None too (make_response refuses it), or a hook it doesn't have,
+        answers 500, printed once per plugin and hook in a load: any visitor can repeat the request.'''
         def work():
             try:
                 given = self._plugin.hooks[hook](self._post, self)
                 response = (app.response_class(status=204) if given is None and self._in_action else
                             app.make_response(given))
+                if not response.direct_passthrough:
+                    response.set_data(response.get_data())
             except HTTPException as e:
                 response = e.get_response()
-            if not response.direct_passthrough:
-                response.make_sequence()
             if media_essence(response.headers.get('Content-Type')) in JAVASCRIPT_TYPES:
                 response.mimetype = 'text/plain'
             return finish_plugin_answer(response)
@@ -1529,6 +1542,14 @@ class Ctx:
 DEFAULT_PLUGIN_CSP = ("default-src 'self'; script-src 'self'; object-src 'none'; form-action 'none'; "
                       "base-uri 'none'; frame-ancestors 'self'")
 
+# What gunicorn sends: a status of three digits and an optional reason, header names of token characters, header
+# values of space, tab, printable ASCII and U+0080 to U+00FF (gunicorn 27.0.1: STATUS_RE and HEADER_VALUE_RE in
+# gunicorn/http/wsgi.py, TOKEN_RE in gunicorn/http/message.py, after RFC 9110 and 9112). It answers anything else with
+# a bare 500 of its own that names no plugin, while the test client and Flask's own server send it.
+SENDABLE_STATUS = re.compile(r'[0-9]{3}(?: [ \t\x21-\x7e\x80-\xff]*)?')
+SENDABLE_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+")
+SENDABLE_HEADER_VALUE = re.compile(r'[ \t\x21-\x7e\x80-\xff]*')
+
 
 def finish_plugin_answer(response):
     '''nosniff on every answer a plugin gives, and the strict default CSP on each one that sets no CSP of its own (an
@@ -1536,20 +1557,32 @@ def finish_plugin_answer(response):
     answer can hold XHTML), and on a style sheet, an image or a script that a page loads the policy does nothing. The
     one exception is a PDF, compared by its type's lowercased essence: a PDF can't script this origin, and browsers
     have refused to show one under a restrictive policy (a 2018 report had Chrome blank one whose policy forbids
-    objects; Chromium 159 showed one under this default and under `sandbox` alike, checked 2026-12-07; Safari
-    unchecked).
-    send_post_file sends one with no CSP, as /file does.'''
+    objects; Chromium 159, driven by Playwright, showed one under this default and under `sandbox` alike, checked
+    2026-12-07; Safari unchecked). send_post_file sends one with no CSP, as /file does.
+    Then the status and every header as they will be sent (get_wsgi_headers: Werkzeug turns an IRI in Location into a
+    URI only then) are checked against what gunicorn sends (SENDABLE_*): one it would refuse (a curly quote or an en
+    dash pasted into a policy, an escape character, a type of send_post's with a euro sign, a status of 1000) raises
+    ValueError, which inside Ctx.answer's guard is the plugin's 500, logged under its name. It names a header, never
+    its value, which may be a secret, as gunicorn does.'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if (media_essence(response.headers.get('Content-Type')) != 'application/pdf' and
             not (response.headers.get('Content-Security-Policy') or '').strip()):
         response.headers['Content-Security-Policy'] = DEFAULT_PLUGIN_CSP
+    if not SENDABLE_STATUS.fullmatch(response.status):
+        raise ValueError(f'status {response.status!r} is not one gunicorn sends (three digits, then a reason)')
+    for name, value in response.get_wsgi_headers(request.environ).to_wsgi_list():
+        if not (SENDABLE_HEADER_NAME.fullmatch(name) and SENDABLE_HEADER_VALUE.fullmatch(value)):
+            raise ValueError(f'header {name!r} holds a character gunicorn refuses in a header')
     return response
 
 
 @app.route('/p/<name>/<message_id>', methods=['GET', 'POST'], defaults={'slug': None})
 @app.route('/b/<slug>/p/<name>/<message_id>', methods=['GET', 'POST'])
 def plugin_post(slug, name, message_id):
-    '''GET runs the plugin's page, POST its action (the button's value in the form field `value`).'''
+    '''GET runs the plugin's page, POST its action (the button's value in the form field `value`). An action answered
+    with a 2xx moves the board's clock, whatever it stored: it may have changed what any post's buttons are (a toggle
+    that only the plugin knows), and a poll's clock moves whenever anything in the answer it guards changes, so every
+    open page of the board fetches the list again (lesson 2026-12-05).'''
     in_action = request.method == 'POST'
     state, perm, authed = resolve(slug, 'post' if in_action else 'read')
     registry = plugins.take()
@@ -1561,7 +1594,10 @@ def plugin_post(slug, name, message_id):
     hook_name = 'action' if in_action else 'page'
     if hook_name not in plugin.hooks:
         abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action')) if h in plugin.hooks])
-    return Ctx(registry, plugin, post, state, row, in_action).answer(hook_name)
+    response = Ctx(registry, plugin, post, state, row, in_action).answer(hook_name)
+    if in_action and 200 <= response.status_code < 300:
+        state.bump()
+    return response
 
 
 @app.route('/p/<name>/static/<path:path>')

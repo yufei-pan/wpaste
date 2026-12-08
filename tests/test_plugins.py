@@ -2,6 +2,7 @@
 and the buttons plugins put on posts. Each test loads plugins of its own (the plugin_dir fixture); code a test must
 observe running appends a line to a counter file under tmp_path, whose path the test writes into the plugin's source.'''
 import dataclasses
+import gc
 import importlib.util
 import json
 import os
@@ -9,13 +10,14 @@ import py_compile
 import sys
 import threading
 import time
+import types
 import weakref
 
 import jinja2
 import pytest
 
 import app as wpaste
-from conftest import messages, new_board, upload
+from conftest import WHATWG_JAVASCRIPT_TYPES, messages, new_board, upload
 
 
 def counter(tmp_path, name):
@@ -243,17 +245,36 @@ def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_pa
 def test_the_signature_holds_each_files_inode_size_mtime_and_ctime(plugin_dir):
     """Every file of a plugin counts (a data file it reads at import too), but those in its own top-level static/ and
     templates/ (read fresh on every use), in __pycache__, those whose name, or a folder's, starts with a dot (vim's
-    swap file), and those named #...# (Emacs' autosave)."""
+    swap file), and those named #...# (Emacs' autosave). Every folder's name counts, a bad one's too, but not its
+    files: it never loads."""
     folder = plugin_dir.write('t', 'X = 1\n', **{
         'helper.py': 'Y = 1\n', 'data.json': '{}', 'lib/static/x.py': '', 'lib/templates/y.txt': '',
         'static/a.css': '', 'templates/t.html': '', '.git/HEAD': '', '__pycache__/x.pyc': '', 'lib/__pycache__/y': '',
         '.plugin.py.swp': 'x', 'lib/.inner.swp': 'x', '#plugin.py#': 'x', 'lib/#helper.py#': 'x'})
     plugin_dir.write('Bad', 'X = 1\n')
-    disabled, files = wpaste.plugins.signature()
-    assert disabled is None
+    disabled, names, files = wpaste.plugins.signature()
+    assert disabled is None and names == ('Bad', 't')
     assert files == tuple((os.path.join('t', name),) + (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
                           for name in ('data.json', 'helper.py', 'plugin.py', 'lib/static/x.py', 'lib/templates/y.txt')
                           for st in [os.stat(os.path.join(folder, name))])
+
+
+def test_a_folder_with_a_bad_name_reloads_so_the_log_names_it_at_once(plugin_dir, capsys):
+    """A folder dropped in under a name that is no plugin name (a capital, say) reloads at once, and the log line says
+    why it is left out, as the listing does; an edit inside it changes nothing (it never loads); renamed to a good
+    name, it loads."""
+    plugin_dir.write('a', 'X = 1\n')
+    first = wpaste.plugins.take()
+    capsys.readouterr()
+    plugin_dir.write('Bad', 'X = 1\n')
+    second = wpaste.plugins.take()
+    assert second is not first
+    assert reload_lines(capsys) == [
+        f'plugins: loaded a; skipped Bad (not a plugin name ({wpaste.PLUGIN_NAME_RULE}))']
+    plugin_dir.write('Bad', 'X = 2\n')
+    assert wpaste.plugins.take() is second
+    os.rename(os.path.join(plugin_dir.path, 'Bad'), os.path.join(plugin_dir.path, 'bad'))
+    assert list(wpaste.plugins.take().plugins) == ['a', 'bad']
 
 
 def test_a_data_file_the_plugin_reads_reloads_it_and_its_static_files_do_not(plugin_dir):
@@ -559,8 +580,43 @@ def test_a_replaced_load_is_freed_once_no_request_holds_it(plugin_dir):
         swapped.append(wpaste.plugins.take().load_id)
     assert [modules_of(load_id) != [] for load_id in swapped] == [False, False, True]     # the last is in place
     assert len(modules_of(held_id)) == 2 and kept() is not None
-    del held
-    assert modules_of(held_id) == [] and kept() is None
+    gc.disable()        # so only the finalizer's own collect can free it: no automatic one may run in between
+    try:
+        del held
+        assert modules_of(held_id) == [] and kept() is None
+    finally:
+        gc.enable()
+
+
+def test_a_replaced_load_leaves_even_when_a_module_is_added_while_its_names_are_read(plugin_dir):
+    """An import on another thread may add a module while a replaced load's finalizer reads sys.modules: it reads a
+    copy of the names, so the load still leaves (a read of the dict itself raised RuntimeError there, and the load
+    stayed for good). A module name whose startswith() adds a module stands in for that thread."""
+    plugin_dir.write('t', 'X = 1\n')
+    held = wpaste.plugins.take()
+    held_id = held.load_id
+
+    class Adding(str):
+        armed = False
+
+        def startswith(self, prefix, *args):
+            if Adding.armed:                    # once, while the finalizer reads the names
+                Adding.armed = False
+                sys.modules['_wpaste_test_added'] = types.ModuleType('_wpaste_test_added')
+            return str.startswith(self, prefix, *args)
+    adding = Adding('_wpaste_test_adding')
+    sys.modules[adding] = types.ModuleType(adding)
+    try:
+        plugin_dir.write('t', 'X = 2\n')
+        assert wpaste.plugins.take() is not held
+        assert modules_of(held_id) != []
+        Adding.armed = True
+        del held                                # the finalizer runs here
+        assert not Adding.armed and '_wpaste_test_added' in sys.modules
+        assert modules_of(held_id) == []
+    finally:
+        sys.modules.pop(adding, None)
+        sys.modules.pop('_wpaste_test_added', None)
 
 
 def test_a_request_holding_a_replaced_load_can_still_import_its_helpers(plugin_dir):
@@ -774,6 +830,132 @@ def test_a_body_the_plugin_generates_is_read_inside_the_guard(plugin_dir, client
     assert out.count('Traceback') == 1 and 'before the first chunk' in out
 
 
+@pytest.mark.parametrize('how', ['generated', 'list'])
+@pytest.mark.parametrize('items', ['5', 'None', '{}', "'one ', 5"])
+def test_a_body_item_that_is_not_text_is_the_plugins_500(plugin_dir, client, capsys, how, items):
+    """Werkzeug reads a body's items, and sums their lengths, only as the answer goes out: an item that is no text or
+    bytes (a number, None, a dict) failed after the guard (gunicorn's bare 500, or a 200 cut off, and a traceback per
+    request). The door joins the body inside the guard, so it is the plugin's 500, printed once per load; a good body
+    goes out whole, with its Content-Length."""
+    body = f'(item for item in [{items}])' if how == 'generated' else f'[{items}]'
+    plugin_dir.write('t', f'''
+        from flask import Response, request
+        def page(post, ctx):
+            if request.args.get('good'):
+                return Response((item for item in ['one ', b'two']), mimetype='text/plain')
+            return Response({body}, mimetype='text/plain')
+    ''')
+    mid = text_post(client)
+    for _ in range(2):
+        r = client.get(f'/p/t/{mid}')
+        assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 1 and 'plugin t: page failed' in out and 'TypeError' in out
+    r = client.get(f'/p/t/{mid}?good=1')
+    assert r.status_code == 200 and r.data == b'one two' and r.headers['Content-Length'] == '7'
+
+
+def test_an_http_error_a_generated_body_raises_is_its_answer(plugin_dir, client, capsys):
+    """abort() inside a generated body is the plugin's answer, as abort() in the hook is, never a 500."""
+    plugin_dir.write('t', '''
+        from flask import Response, abort
+        def page(post, ctx):
+            def body():
+                yield 'half '
+                abort(410)
+            return Response(body(), mimetype='text/plain')
+    ''')
+    mid = text_post(client)
+    r = client.get(f'/p/t/{mid}')
+    assert r.status_code == 410 and b'half' not in r.data
+    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert r.headers['Content-Security-Policy'] == wpaste.DEFAULT_PLUGIN_CSP
+    assert 'Traceback' not in capsys.readouterr().out
+
+
+HEADER_PLUGIN = '''
+from flask import Response, request
+def page(post, ctx):
+    case = request.args['case']
+    if case == 'dash':
+        return 'x', 200, {'Content-Security-Policy': "default-src 'self' \\u2013 img-src data:"}
+    if case == 'esc':
+        return 'x', 200, {'X-Note': 'a\\x1b[2Jb'}
+    if case == 'name':
+        return 'x', 200, {'Content Security Policy': "default-src 'none'"}
+    if case == 'type':
+        return ctx.send_post('text/pl\\u20acin')
+    if case in ('1000', '99'):
+        return 'x', int(case)
+    if case == 'reason':
+        return 'x', '200 Fine \\u2013 really'
+    if case == 'latin1':
+        return 'x', 200, {'X-Note': 'caf\\u00e9'}
+    if case == 'iri':
+        return Response('x', 302, {'Location': '/b/\\u6587'})
+'''
+
+
+@pytest.mark.parametrize('case', ['dash', 'esc', 'name', 'type', '1000', '99', 'reason'])
+def test_a_status_or_header_gunicorn_refuses_is_the_plugins_500(plugin_dir, client, capsys, case):
+    """gunicorn answers a status or a header it refuses (an en dash or a curly quote pasted into a policy, an escape
+    character, a header name with spaces, a type with a euro sign given to send_post, a status of 1000 or 99) with a
+    bare 500 of its own that names no plugin; the test client and Flask's own server send them. The door checks them
+    against gunicorn's rules, so each is the plugin's 500, printed once per load, naming the header, not its value."""
+    plugin_dir.write('t', HEADER_PLUGIN)
+    mid = text_post(client)
+    for _ in range(2):
+        r = client.get(f'/p/t/{mid}', query_string={'case': case})
+        assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 1 and 'plugin t: page failed' in out and 'gunicorn' in out
+    assert 'img-src' not in out and '[2J' not in out
+
+
+def test_what_gunicorn_sends_passes_the_door(plugin_dir, client):
+    """A header value of Latin-1 (U+00E9) is one gunicorn sends, and a Location that is an IRI is checked as it goes
+    out: Werkzeug turns it into a URI only then."""
+    plugin_dir.write('t', HEADER_PLUGIN)
+    mid = text_post(client)
+    r = client.get(f'/p/t/{mid}', query_string={'case': 'latin1'})
+    assert r.status_code == 200 and r.headers['X-Note'] == 'caf\u00e9'
+    r = client.get(f'/p/t/{mid}', query_string={'case': 'iri'})
+    assert r.status_code == 302 and r.headers['Location'] == '/b/%E6%96%87'
+
+
+def test_an_action_answered_with_a_2xx_moves_the_boards_clock(plugin_dir, client):
+    """Whatever it stored: an action may change what a post's buttons are (a toggle only the plugin knows), and a
+    poll's clock moves whenever anything in the answer it guards changes, so the page that tapped it, and every other
+    open page of the board, draws the change. An action that fails or is refused, and a page, move nothing."""
+    plugin_dir.write('t', '''
+        from flask import abort, request
+        def action(post, ctx):
+            code = request.form['code']
+            if code == 'none':
+                return None
+            if code == 'raise':
+                raise RuntimeError('no')
+            if int(code) >= 400:
+                abort(int(code))
+            return 'done', int(code)
+        def page(post, ctx):
+            return 'seen'
+    ''')
+    slug, _ = new_board(client, 'read')          # the client may post there; a visitor may only read
+    for prefix, state in (('', wpaste.default_board), (f'/b/{slug}', wpaste.boards.state(slug))):
+        mid = text_post(client, prefix)
+        for code, moves in (('none', True), ('200', True), ('202', True), ('404', False), ('raise', False)):
+            before = state.last_update
+            r = client.post(f'{prefix}/p/t/{mid}', data={'code': code})
+            assert (r.status_code < 300, state.last_update > before) == (moves, moves), code
+            assert client.get(f'{prefix}/last-update').get_json()['last_update'] == state.last_update
+        before = state.last_update
+        assert client.get(f'{prefix}/p/t/{mid}').data == b'seen' and state.last_update == before
+    before = wpaste.boards.state(slug).last_update
+    assert wpaste.app.test_client().post(f'/b/{slug}/p/t/{mid}', data={'code': '200'}).status_code == 401
+    assert wpaste.boards.state(slug).last_update == before
+
+
 def test_a_file_from_send_post_stays_a_stream(plugin_dir, client, monkeypatch):
     """Only a body the plugin generates is read whole at the door: a post's file from send_post goes out as a stream
     (with ranges), never read into memory first."""
@@ -787,11 +969,13 @@ def test_a_file_from_send_post_stays_a_stream(plugin_dir, client, monkeypatch):
     r = client.get(f'/p/t/{mid}')
     assert r.status_code == 200 and r.data == b'x' * (1 << 20)
     assert seen == [(True, False)]
-    assert client.get(f'/p/t/{mid}', headers={'Range': 'bytes=0-3'}).data == b'xxxx'
+    r = client.get(f'/p/t/{mid}', headers={'Range': 'bytes=0-3'})
+    assert r.status_code == 206 and r.data == b'xxxx'
+    assert seen == [(True, False), (True, False)]
 
 
-@pytest.mark.parametrize('mime', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript',
-                                                                    ' text/javascript ; charset=utf-8'])
+@pytest.mark.parametrize('mime', [*WHATWG_JAVASCRIPT_TYPES, 'TEXT/JavaScript',
+                                  ' text/javascript ; charset=utf-8'])
 def test_a_plugin_answer_never_goes_out_as_javascript(plugin_dir, client, mime):
     """`script-src 'self'` covers every plugin address too: a page that sends what a visitor uploaded under a response
     of its own still goes out as text/plain, as a post's bytes do. A plugin's static files are its own code and keep

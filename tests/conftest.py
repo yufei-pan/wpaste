@@ -17,6 +17,16 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+# The 16 JavaScript MIME type essences of the WHATWG MIME Sniffing standard ("JavaScript MIME type"), written out here
+# once, apart from the app's JAVASCRIPT_TYPES: the tests that no post or plugin answer goes out as JavaScript take
+# their types from this list, so a type dropped from the app's set fails them (test_app checks the two are equal).
+WHATWG_JAVASCRIPT_TYPES = (
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+    'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2',
+    'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript',
+    'text/x-ecmascript', 'text/x-javascript',
+)
+
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
 os.chdir(WORKDIR)
 with open('wpaste.config.json', 'w') as f:

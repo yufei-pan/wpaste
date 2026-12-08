@@ -2,8 +2,9 @@
 (/p/preview/<id>, board-prefixed on a named board) in a new tab, which answers with that viewer's answer.
 
 A viewer is a loaded plugin that has REQUIRES = ['preview'] and defines both of:
-  can_preview(post, ctx)   whether it shows this post. Asked for every post on every list build, so it must be cheap:
-                           decide from the post's fields or a few bytes, never by reading a big file.
+  can_preview(post, ctx)   True when it shows this post (anything else, a truthy bytes or string too, is no). Asked
+                           for every post on every list build, so it must be cheap: decide from the post's fields or
+                           a few bytes, never by reading a big file.
   preview(post, ctx)       its answer to Open: anything a page may return (ctx.send_post(type) to have the browser show
                            the post's own bytes, a page of its own), made as the core makes a page's (ctx.answer).
 Viewers are asked in name order; the first that says yes opens the post. One that says yes and then fails answers
@@ -15,7 +16,7 @@ def _viewer(ctx):
     '''The ctx of the first viewer, by name, that shows this post; None when none does.'''
     for other in ctx.plugins():
         if ('preview' in other.requires and other.defines('can_preview') and other.defines('preview') and
-                other.call('can_preview')):
+                other.call('can_preview') is True):
             return other
     return None
 

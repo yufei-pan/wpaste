@@ -108,9 +108,10 @@
   the bidi controls and U+200B stay replaced because they reorder or hide what a line shows.
 - Original design was wrong because: "safe to show on a terminal" was never decided once. Each new place that printed
   outside text wrote its own predicate, and each was right for the case in front of it and wrong for the next.
-- Lesson: decide what is safe to show on a terminal once, by Unicode category, in one function, and make every place that
-  prints outside text call it; a client of the server keeps a copy that its tests compare with this one over every code
-  point. A reviewer's check for a new print site is then "does it call the function", not a re-derivation of the rule.
+- Lesson: decide what is safe to show on a terminal once, by Unicode category, in one function, and make every place
+  that prints outside text call it; a client of the server keeps a copy that its tests compare with this one over every
+  code point. A reviewer's check for a new print site is then "does it call the function", not a re-derivation of the
+  rule.
 
 ## 2026-12-05 The page carries the board's state
 - Changed: the page (`/` and `/b/<slug>`) is drawn in the board's state. The template draws the board strip, the locked
@@ -234,49 +235,54 @@
   server's load, so the two disagreed wherever one rule was missing from the other; now one function
   (`plan_plugins`) decides every reason that shows without an import, for both.
 - Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
-  safe while the server runs, and names that file in each reply that read or wrote it; what the command cannot see (whether a plugin
-  loaded) it leaves to the server's own log, since a trial import of its own would be a second answer that can
-  disagree, and what both can see they decide by one shared function, so the listing and the log say the same.
+  safe while the server runs, and each reply names the file it read or wrote (a refusal of a name with no plugin folder
+  names that folder); what the command cannot see (whether a plugin loaded) it leaves to the server's own log, since a
+  trial import of its own would be a second answer that can disagree, and what both can see they decide by one shared
+  function, so the listing and the log say the same.
 
 ## 2026-12-07 Plugins are code dropped in a folder and reloaded live
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
-  live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin folders
-  (the stat of every file in each plugin folder, but those in its own top-level `static/` and `templates/`, in
-  `__pycache__`, any whose name, or a folder's, starts with a dot, and any named `#...#`, Emacs' autosave; and the stat
-  of `plugins.disabled`) with the registry's; when it changed, one thread (the request that found the change) loads every enabled plugin into a new
-  registry and swaps it in. The server logs one line per reload, naming what loaded and what was skipped and why.
-  After a swap every loaded board's clock moves, so open pages fetch the list again. `/messages` and `/last-update`
-  gained no field from this part alone.
+  live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin folders (the
+  name of every plugin folder, a bad one too; the stat of every file in each validly named one, but those in its own
+  top-level `static/` and `templates/`, in `__pycache__`, any whose name, or a folder's, starts with a dot, and any
+  named `#...#`, Emacs' autosave; and the stat of `plugins.disabled`) with the registry's; when it changed, one thread
+  (the request that found the change) loads every enabled plugin into a new registry and swaps it in. The server logs
+  one line per reload, naming what loaded and what was skipped and why. After a swap every loaded board's clock moves,
+  so open pages fetch the list again. `/messages` and `/last-update` gained no field from this part alone.
 - Why we had to change: the user wants new ways to show posts (PDF, EPUB, logs) added as plugins, kept apart from the
   core, and swapped without restarting the server (2026-12-07).
 - Original design was wrong because: there was no plugin interface. The points that decided this design: Flask 3.1
-  refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with
-  several threads (4 by `gunicorn.conf.py`, 8 under the example unit), so a reload must be safe with requests in
-  flight; Python caches modules (`sys.modules`), bytecode (`__pycache__`, keyed by the source's size and its mtime in
-  whole seconds) and templates (Flask's Jinja environment never re-reads one outside debug), and any of those caches
-  would let an old version answer after a change. Each load therefore imports each plugin as a new package
-  (`_wpaste_plugin_<load>_<n>`), through a loader with no bytecode at all, with a template environment of its own;
-  the registry is replaced by one assignment, so a request holding the old one finishes with it; the reload lock is
-  only ever tried, so no other request waits for an import (the one that found the change runs it); and the
-  signature taken before the load is the one recorded, even when a plugin fails, so a broken one doesn't cost an
-  import on every poll and a file that changes while the imports run is loaded at the next check.
-  Two parts changed in the reviews. Old loads: the first build dropped a replaced load's modules from `sys.modules` at
-  once, so a helper imported inside a function failed in a request still running (review round 0); keeping them one
-  swap longer only moved the failure to a request that outlived two reloads (final review); keeping them until the
-  process ended kept a copy of every plugin's module data per reload (13.6 KiB a reload of the two shipped plugins,
-  8 MiB of one that holds 8 MiB); a finalizer on the registry now frees a load once no request holds it (see "A
-  replaced plugin load is freed once no request holds it", below). A helper imported inside a function is read from disk when that import first runs, so a request on an old load can
-  get a newer helper than its `plugin.py`; the README asks for helpers imported at the top of `plugin.py`. The
-  signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
-  (final review); it watches every file now but those read fresh on use, dot-files and `#...#` files (an editor's swap
-  or autosave file, written every few seconds of typing, would otherwise reload the plugins and move every open
-  board's clock; the `#...#` rule came with the re-review of fix round 2). The top-level `static/` and `templates/`
-  are not walked at all, so a helper package must live outside them, or an edit to it is not seen (the README says
-  so since that re-review).
+  refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with several
+  threads (4 by `gunicorn.conf.py`, 8 under the example unit), so a reload must be safe with requests in flight; Python
+  caches modules (`sys.modules`), bytecode (`__pycache__`, keyed by the source's size and its mtime in whole seconds)
+  and templates (Flask's Jinja environment never re-reads one outside debug), and any of those caches would let an old
+  version answer after a change. Each load therefore imports each plugin as a new package (`_wpaste_plugin_<load>_<n>`),
+  through a loader with no bytecode at all, with a template environment of its own; the registry is replaced by one
+  assignment, so a request holding the old one finishes with it; the reload lock is only ever tried, so no other request
+  waits for an import (the one that found the change runs it); and the signature taken before the load is the one
+  recorded, even when a plugin fails, so a broken one doesn't cost an import on every poll and a file that changes while
+  the imports run is loaded at the next check. Two parts changed in the reviews. Old loads: the first build dropped a
+  replaced load's modules from `sys.modules` at once, so a helper imported inside a function failed in a request still
+  running (review round 0); keeping them one swap longer only moved the failure to a request that outlived two reloads
+  (final review); keeping them until the process ended kept a copy of every plugin's module data per reload (about 13.6
+  KiB a reload of the two shipped plugins together, 8 MiB of one that holds 8 MiB); a finalizer on the registry now
+  frees a load once no request holds it (see "A replaced plugin load is freed once no request holds it", below, which
+  also says how those numbers were measured). A helper imported inside a function is read from disk when that import
+  first runs, so a request on an old load can get a newer helper than its `plugin.py`; the README asks for helpers
+  imported at the top of `plugin.py`. The signature: the first build watched only `.py` files, so a data file a plugin
+  reads at import never reloaded it (final review); it watches every file now but those read fresh on use, dot-files and
+  `#...#` files (an editor's swap or autosave file, which by default vim writes after 200 typed characters or 4 s idle
+  and Emacs after 300 keystrokes or 30 s idle, would otherwise reload the plugins and move every open board's clock; the
+  `#...#` rule came with the re-review of fix round 2). The top-level `static/` and `templates/` are not walked at all,
+  so a helper package must live outside them, or an edit to it is not seen (the README says so since that re-review).
+  The names of the folders count since the re-review of fix round 3, bad ones too: the signature had walked only validly
+  named folders, so a folder dropped in under a bad name started no reload, and the log line that names it came only
+  with the next change.
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
   bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
   request may hold it across any number of swaps); each request takes that object once, no other request waits for an
-  import, a failed load is not retried until its files change, the change signal covers every file the load reads,
+  import, a failed load is not retried until its files change, the change signal covers every file the load may read
+  (but those read fresh on each use, and an editor's swap and autosave files) and every folder name its log may name,
   and the poll clock moves, after the swap, because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
@@ -287,15 +293,16 @@
   it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or
   failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; anything
   else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500 (an action's `None` became a 204:
-  "One function makes every plugin answer", below), logged once per plugin and hook
-  per load, and the server goes on. The static route has no board and no permission: it serves files only, though,
-  like every request that takes the plugins, it may run a reload's imports. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF
-  (see "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's
-  `send_from_directory`. A paste is now stored by one function, `store_paste`, which `/message` and a plugin action's
-  `ctx.post_text` share; `/message` answers as before.
-- Why we had to change: plugins put buttons on posts that open a page for the post or act on it (2026-12-07), and the
-  user's words set the bar: a plugin must never reach a post its visitor may not read, or act on a board they may not
-  post to; a broken plugin must never break the board; and a post's own script must never run as wpaste.
+  "One function makes every plugin answer", below), logged once per plugin and hook per load, and the server goes on.
+  The static route has no board and no permission: it serves files only, though, like every request that takes the
+  plugins, it may run a reload's imports. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it
+  sets a CSP of its own or is a PDF (see "The default plugin CSP goes on every answer but a PDF", below). Static files
+  go through Flask's `send_from_directory`. A paste is now stored by one function, `store_paste`, which `/message` and a
+  plugin action's `ctx.post_text` share; `/message` answers as before.
+- Why we had to change: plugins put buttons on posts that open a page for the post or act on it (the user's words,
+  2026-12-07), and the design's anti-goals set the bar: a plugin must never reach a post its visitor may not read, or
+  act on a board they may not post to; a broken plugin must never break the board; and a post's own script must never
+  run as wpaste.
 - Original design was wrong because: there was no plugin interface. The decisions: Flask 3.1 refuses `add_url_rule` once
   the app has answered, so the core owns fixed routes and dispatches; the one permission door (`resolve`) stays the only
   one, and the post is looked up in the board it returned, never across boards; a GET passes with read permission, so a
@@ -305,8 +312,8 @@
   TOTP secret) live.
 - Lesson: a plugin never owns a route or a permission check: the core's fixed routes for a post resolve the board before
   they take the plugins (a refused request runs no plugin code), find the post on that board and check it is live before
-  any plugin page or action runs, answer a plugin's own HTTP error as given and anything else as a 500, and add
-  `nosniff`, and a strict default CSP unless the answer sets its own or is a PDF, to what comes back.
+  any plugin page or action runs, answer a plugin's own HTTP error as given and anything else it raises as a 500, and
+  add `nosniff`, and a strict default CSP unless the answer sets its own or is a PDF, to what comes back.
 
 ## 2026-12-07 A plugin is read once, at load, and every call into it passes one guard
 - Changed: a load reads each plugin's functions once, from the module's own namespace (`vars(module)`, the callables),
@@ -321,10 +328,10 @@
 - Why we had to change: the final review of build 1 found a plugin with a module-level `__getattr__` that raises for
   `buttons` turning `/messages` into a 500 for every visitor (the lookup of the hook ran outside any `try`), the same
   through `ctx.defines` and `ctx.call` (a broken viewer named before `pdf` cost every PDF its Open), a
-  `KeyboardInterrupt` raised at import escaping the load (every request that takes the plugins a 500, `/last-update`
-  and `/messages` too, and the import run again on every request), and the `SyntaxError` branch of the load's failure line raising on a malformed exception: with round 0's
-  `__str__` that raised and the button reading outside the `try`, five findings over two rounds on one part, plugin
-  code escaping the containment.
+  `KeyboardInterrupt` raised at import escaping the load (every request that takes the plugins a 500, `/last-update` and
+  `/messages` too, and the import run again on every request), and the `SyntaxError` branch of the load's failure line
+  raising on a malformed exception: with round 0's `__str__` that raised and the button reading outside the `try`, five
+  findings over two rounds on one part, plugin code escaping the containment.
 - Original design was wrong because: it asked the plugin's objects whenever a request needed something (an attribute
   lookup, a message, a shape) and put a `try` around each place it remembered; every such place was a new way out,
   and the `try`s caught `Exception` and `SystemExit` by name, so whatever else a plugin raised went through.
@@ -377,9 +384,9 @@
   is a guess at what every browser does with every type, and the first review already found two misses. The type that
   must go without the policy is known and single (a PDF: it can't script the origin, and browsers have refused to
   show one under a restrictive policy; a 2018 report had Chrome blank one whose policy forbids objects, while
-  Chromium 159 showed one under this default and under `sandbox` alike when checked on 2026-12-07, and Safari was not
-  checked), and on a style
-  sheet, an image or a script that a page loads, the policy does nothing.
+  Chromium 159, driven by Playwright, showed one under this default and under `sandbox` alike when checked on
+  2026-12-07, and Safari was not checked), and on a style sheet, an image or a script that a page loads, the policy
+  does nothing.
 - Lesson: a default safety header goes on every answer, with the few named exceptions that must go without it, never
   only on a list of the types believed dangerous; and a type is compared by its lowercased essence.
 
@@ -435,24 +442,33 @@
   downloads; it was a 500.
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
-  header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to
-  U+00FF only, so a C0 control but tab and DEL are refused too), so every download of such a post failed. It was there before
+  header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to U+00FF
+  only, so a C0 control but tab and DEL are refused too), so every download of such a post failed. It was there before
   the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.
-- Lesson: anything outside text can steer (a guess from a name) is checked against the alphabet of the header it goes
-  into before it is sent, with a plain fallback; a library's guess is outside text too.
+  Since 2026-12-08 the door also checks every plugin answer's status and headers against gunicorn's rules ("A plugin
+  answer is checked against what the server can send", below).
+- Lesson: anything outside text can steer (a guess from a name) is checked before it is sent against what the header
+  it goes into may hold (here ASCII, a real media type's alphabet, inside gunicorn's), with a plain fallback; a
+  library's guess is outside text too.
 
 ## 2026-12-07 A replaced plugin load is freed once no request holds it
-- Changed: `load()` ties `weakref.finalize(registry, _drop_load, prefix, plugins)` to every registry it makes. Once no
-  request holds a replaced registry (at the swap when none does, else when the last request using it ends),
-  `_drop_load` empties that registry's plugins, pops the load's modules (`_wpaste_plugin_<load>_...`) from
-  `sys.modules` and runs `gc.collect()`. Before, a replaced load stayed in `sys.modules` until the process ended.
-  Measured on Python 3.13 (2026-12-07), each reload followed by an open tab's 12 polls and one list: a plugin holding
-  8 MiB at module level grew the process by 8 MiB a reload before, and now stays flat over 30 reloads; the finalizer
-  costs 2.7 ms a reload (median of 39). The two shipped plugins kept 13.7 and 13.6 KiB a reload before (tracemalloc,
-  after a `gc.collect()`, over 200 and 800 reloads), 0.1 to 0.3 KiB now. The README tells a plugin's writer never to
-  keep `ctx` past the call: a kept `ctx` holds its whole load.
+- Changed: `load()` ties `weakref.finalize(registry, _drop_load, prefix, plugins)` to every registry it loads plugins
+  into (the empty registry a load gives when `plugins.disabled` or the plugin folder can't be read imports nothing, so
+  it has nothing to free). Once no request holds a replaced registry (at the swap when none does, else when the last
+  request using it ends), `_drop_load` empties that registry's plugins, pops the load's modules
+  (`_wpaste_plugin_<load>_...`) from `sys.modules` and runs `gc.collect()`. Before, a replaced load stayed in
+  `sys.modules` until the process ended. Measured on Python 3.13 (2026-12-07), each reload followed by an open tab's 12
+  polls and one list: a plugin holding 8 MiB at module level grew the process by 8 MiB a reload before, and now stays
+  flat over 30 reloads; the finalizer costs 2.7 ms a reload (median of 39), on a small heap (2.6 to 2.9 ms in three runs
+  of 60 reloads in a freshly started app, 34,218 objects tracked by the collector and 38 MiB resident, 2026-12-08; a
+  full collection takes longer as the process holds more). The two shipped plugins together kept 13.7 KiB a reload over
+  200 reloads, and 13.6 KiB over 800, before (tracemalloc, after a `gc.collect()`), 0.1 to 0.3 KiB now. `_drop_load`
+  reads the names in `sys.modules` through a copy (`list()`, one C call) since the re-review of fix round 3: an import
+  on another thread may add a module while they are read, a read of the dict itself then raised `RuntimeError`, and the
+  load stayed for good (reproduced 49 times in 300 at a 1 us thread switch interval). The README tells a plugin's writer
+  never to keep `ctx` past the call: a kept `ctx` holds its whole load.
 - Why we had to change: the re-review of fix round 2 found the cost of "until the process ends" sized from the shipped
   plugins only: a plugin holding real data at import (a word list, a table, a model) kept a full copy per reload until
   a restart, and one writing into its own folder reloads on every poll, so memory grew without bound (8, 16, 24, 32,
@@ -475,36 +491,42 @@
 ## 2026-12-07 One function makes every plugin answer
 - Changed: `Ctx.answer(hook)` makes a plugin's answer to a request, all of it inside the guard; the door's page and
   action routes end with it, and preview answers Open with a viewer's `preview` through it (`ctx.answer` is part of
-  the plugin contract). It runs the hook and makes a response of what it returns (`make_response`); an HTTP error the
-  hook raises is its answer; an action that returns `None` answers 204 (it was a 500); a body the hook generates is read
-  whole before it leaves (`make_sequence()`), unless it is a file from `send_post` (`direct_passthrough`), which still
-  streams; an answer under a JavaScript type goes out as `text/plain` (a plugin's `static/` files keep theirs); then
-  `finish_plugin_answer` adds `nosniff` and the default CSP. Anything else it raises, or a page's `None`, is a 500,
-  logged once per plugin and hook per load.
+  the plugin contract). It runs the hook and makes a response of what it returns (`make_response`); an action that
+  returns `None` answers 204 (it was a 500); a body the hook generates is read and joined before it leaves, as the
+  body and its `Content-Length` (`set_data(get_data())`), unless it is marked `direct_passthrough` (a file from
+  `send_post` or any `send_file`), which still streams; an HTTP error the hook raises, or its body raises while it is
+  read, is its answer; an answer under a JavaScript type goes out as `text/plain` (a plugin's `static/` files, served
+  by the core outside the guard, keep theirs); then `finish_plugin_answer` adds `nosniff` and the default CSP. Anything
+  else it raises, an item in its body that is neither text nor bytes, or a page's `None`, is a 500, logged once per
+  plugin and hook per load.
 - Why we had to change: the re-review of fix round 2 found that a page answering a generator whose body raised before
   its first chunk let the error out of the request (a traceback in the log on every request), and after one chunk sent
   a cut-off 200, since the body ran after the guard, as the server wrote it out; that an action which stored a reply
   with `post_text` and returned nothing answered 500, so the page said "Action failed" over a reply that was posted,
   inviting a second tap; and that a plugin page could send a visitor's upload under a JavaScript type with a `Response`
   of its own, since the JavaScript rule lived only where a post's bytes are sent. The same answer-making was also about
-  to be copied into preview for its viewers.
+  to be copied into preview for its viewers. The re-review of fix round 3 found that the first version, which turned a
+  generated body into a list (`make_sequence()`) after the hook's `try`, still let two things out: an item that is no
+  text (a number, `None`, a dict), which Werkzeug measures only as the answer goes out (gunicorn's bare 500, or a 200
+  cut off, with a traceback per request), and an HTTP error raised inside the body, which became a 500.
 - Original design was wrong because: the door made the answer in a closure of its own, and took "made inside the
   guard" to mean the call and `make_response`, not the body, which a generator runs later, as it is written out; an
   earlier review had set reading the body aside because it would also read `send_post`'s files into memory, which
   `direct_passthrough` tells apart. A `None` meant "no answer" for a page and an action alike, though an action's work
   is done by then; and the rule that keeps uploads from running as script sat where one kind of answer is made, not
   where every plugin answer passes.
-- Lesson: every answer a plugin gives is made by one function, all of it inside the guard, a body it generates
-  included (only a file the core sends streams); what a hook returning nothing means is decided by what the hook is
-  for (an action's work is done: 204); and a rule about what an answer may be (never JavaScript) sits where every
-  answer passes, not where one kind of answer is made.
+- Lesson: every answer a plugin's hook gives is made by one function, all of it inside the guard, a body it
+  generates joined there too (only a body marked as a stream, a file, goes out as one); what a hook returning nothing
+  means is decided by what the hook is for (an action's work is done: 204); and a rule about what an answer may be
+  (never JavaScript) sits where every answer a hook makes passes, not where one kind of answer is made (a plugin's own
+  static files are its code, not an answer, and keep their type).
 
 ## 2026-12-07 The host contains an honest plugin's mistakes, and says what it doesn't
 - Changed: the README's security model and CLAUDE.md say what the host contains: anything a plugin raises at import or
   in a hook (any exception class) and a return of the wrong type or shape made of ordinary objects, each costing that
   plugin's buttons or answer, logged once per load. Not contained, and not a review finding: an object whose special
   methods (`__class__`, `__hash__`, `__eq__`, `__bool__`, `__iter__`, `__str__`) misreport or raise when inspected,
-  code that changes the process, work a hook schedules to run after it returns, and a hang (the approved known
+  code that changes the process, work a hook schedules to run after it returns, and a hung hook (the approved known
   limitation). No code changed for it: `guarded()` and the load-time snapshot of a plugin's functions are all of the
   containment, and the exact-type checks a reviewer proposed (`type(label) is str`) were not added, so an honest
   `Markup` label or a str-Enum kind keeps working.
@@ -520,8 +542,8 @@
   in far simpler ways.
 - Lesson: in-process plugin code is contained for an honest writer's mistakes (anything raised, a wrong type or shape
   of ordinary objects), and the line is written down where reviewers read it; an object built to lie about itself,
-  changes to the process, work left to run later and hangs are out of scope, since code with the host's rights can
-  always do harm a guard can't stop.
+  changes to the process, work left to run later and a hung hook (the approved limitation) are out of scope, since
+  code with the host's rights can always do harm a guard can't stop.
 
 ## 2026-12-07 A viewer answers Open itself
 - Changed: a viewer is a loaded plugin with `REQUIRES = ['preview']` that defines both `can_preview(post, ctx)` (a
@@ -530,11 +552,14 @@
   `ctx.answer('preview')`, the core's own answer-making. Gone: the dict answer (`{'serve': type}` and
   `{'template': name, 'csp': policy, ...}`), preview's reader of it (the media-type pattern, the malformed-answer log),
   `ctx.has_template`, preview's frame page (the file's name and size, Download, a link back) with its stylesheet and
-  `human_size`, and the deferral about the frame page's theme. A viewer that answered `serve` now returns
+  `human_size`; the deferral about the frame page's theme became one about any page a plugin draws of its own (the
+  EPUB reader first, to its build; `docs/limitations.md`). A viewer that answered `serve` now returns
   `ctx.send_post(type)`; one that answered `template` returns `ctx.render(...)`, with headers of its own. A viewer that
   says yes and then fails answers Open with a 500 logged under its own name, where a malformed answer was passed over
   as "not mine"; a plugin with only one of the two functions is no viewer. The shipped `pdf` viewer is the two
-  functions.
+  functions. Since the re-review of fix round 3, `can_preview` says yes only by returning `True`: preview took any
+  truthy value, so a viewer returning the bytes it read (`f.read(5)` where it meant `f.read(5) == b'%PDF-'`) gave every
+  non-empty file an Open that its `preview` then answered.
 - Why we had to change: preview's reader of the dict answer drew findings in every review round (round 0: an empty
   `csp` sent as an empty policy, a `csp` beside `serve` ignored; final review: a policy with a line break, a key named
   `self`, a template the viewer didn't have; the re-review of fix round 2: a policy holding a character gunicorn
@@ -543,8 +568,41 @@
 - Original design was wrong because: it put a small language between the viewer and its answer (two kinds of dict, an
   optional policy, extra keys as template variables) and made preview its reader, so every way a field could be wrong
   had to be found and checked in preview, a step away from the code that wrote it; the viewer could make the answer
-  itself with what the core already gives any page (`send_post`, `render`, its own headers), finished by the door
-  every page passes. No shipped viewer drew the frame page, and the EPUB reader, its first planned user, is to draw its own bar.
+  itself with what the core already gives any page (`send_post`, `render`, its own headers), finished by the door every
+  page passes. No shipped viewer drew the frame page, and the EPUB reader, its first planned user, is to draw its own
+  bar.
 - Lesson: a plugin that answers for another passes on the other's own answer, made by the host's one answer-making,
   never a description of an answer that it reads and builds; every such format is a reader to harden, and the answer
-  type the host already has needs none.
+  type the host already has needs none; and a yes from plugin code is `True` itself, since a truthy value of another
+  type is a mistake, not a yes.
+
+## 2026-12-08 A plugin answer is checked against what the server can send
+- Changed: `finish_plugin_answer` checks a plugin answer's status and its headers, as they will be sent
+  (`get_wsgi_headers`, after Werkzeug turns an IRI in `Location` into a URI), against gunicorn's rules (`SENDABLE_*`,
+  copied from gunicorn 27.0.1: a status of three digits and an optional reason, header names of token characters,
+  header values of space, tab, printable ASCII and U+0080 to U+00FF). One it would refuse raises `ValueError` inside
+  `Ctx.answer`'s guard: the plugin's 500, logged once per load under its name, naming the header but not its value.
+  Before, the test client and Flask's own server sent such an answer, and gunicorn answered it with a bare 500 of its
+  own that named no plugin.
+- Why we had to change: the re-review of fix round 3 found (under a real gunicorn) that an en dash or a curly quote
+  pasted into a policy, an escape character in a header, a type given to `send_post` with a euro sign, and a status of
+  1000 or 99 each gave gunicorn's own 500 on every request, while every test passed. An earlier ruling had rested on a
+  check of a viewer's media type that left with the dict answer.
+- Original design was wrong because: it took what the test client sends as what the server sends. The host made the
+  plugin's answer inside the guard but let the server be the first to read the status and headers, so a plugin's
+  honest mistake surfaced as the server's error, outside the guard and the plugin's log.
+- Lesson: a host that hands a plugin's answer to a server checks it, inside the guard, against the rules that server
+  sends by (its status and header alphabets), on the headers as they will go out, so a plugin's mistake is that
+  plugin's logged answer, not the server's bare error that names no one; a test client that sends anything is no
+  evidence that the server will.
+
+## 2026-12-08 A plugin action moves its board's clock
+- Changed: a plugin action answered with a 2xx moves its board's clock, whatever it stored, so every open page of the
+  board fetches the list again on its next poll. An action that fails or is refused, and a page, move nothing.
+- Why we had to change: the re-review of fix round 3 found that an action that stores nothing (a toggle whose state
+  only its plugin knows) answered 204 without moving the clock, so the card whose buttons it changed kept the old ones
+  until something else moved it, on the page that tapped it too.
+- Original design was wrong because: the clock moved only when the core stored or deleted something, as before plugins;
+  an action's effect on what the list shows is known only to its plugin.
+- Lesson: an action whose effect only its plugin knows moves the clock of every answer it may have changed, whatever it
+  stored, because the host can't see what changed, only that something may have.
