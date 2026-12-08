@@ -208,8 +208,18 @@ action), looks the post up on that board only, and hides action buttons from a v
 plugin gives gets `X-Content-Type-Options: nosniff`, and, unless it sets a policy of its own or is a PDF, a strict
 default CSP (scripts only from wpaste's own files, no `<object>` or `<embed>`, no form posts, no framing by other
 sites); a PDF goes out with none, as `/file/<id>` sends it: a PDF can't script wpaste, and browsers have refused to show
-one under such a policy (Chrome, in a 2018 report; Chromium 159 shows it, Safari is unchecked). Uploads are never sent
-as JavaScript, so `script-src 'self'` never lets a post run as wpaste.
+one under such a policy (Chrome, in a 2018 report; Chromium 159 shows it, Safari is unchecked). Neither an upload nor
+a plugin's page or action answer is ever sent under a JavaScript type (it goes out as `text/plain`; a plugin's own
+`static/` files keep their type), so `script-src 'self'` never lets a post run as wpaste. A plugin's `static/` folder
+is public: anyone can fetch its files, with no board and no login.
+
+What the server contains is an honest plugin's mistakes: anything a plugin raises at import or in a hook (any
+exception, `sys.exit()` too) and a return of the wrong type or shape cost that plugin its buttons on that post or its
+answer (a 500), logged once per reload, and the board goes on. Not contained, and not a bug to report: an object made
+to misreport or raise when the server inspects it (its class, hash, equality, truth, iteration or text), code that
+changes the server's process (patching wpaste or a library, exiting it), work a hook leaves to run after it returns (a
+thread, a callback), and a hook that hangs (see `docs/limitations.md`). A plugin has the server's own rights, so no
+guard stops one that means harm.
 
 ### Writing one
 
@@ -224,12 +234,15 @@ as JavaScript, so `script-src 'self'` never lets a post run as wpaste.
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
   post's fields, its text, or a few bytes of a file, never by reading a big file. A malformed button is dropped; an
   exception costs your buttons on that post and is logged once per reload.
-- `page(post, ctx)` returns anything Flask takes as an answer. A page button opens `/p/<name>/<id>` (on a named board
+- `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
+  `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
   with read permission, so a page only reads.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
   `value`, read as `flask.request.form.get('value')` (a button without a value sends none). It needs post permission:
-  anything that writes is an action.
+  anything that writes is an action. An action that returns nothing (`None`) answers 204, done. The board page takes
+  any 2xx answer as done and refreshes the board (it shows no body), opens its login dialog on a 401, and shows
+  "Action failed" on anything else.
 - `preview(post, ctx)`, for a viewer (`REQUIRES = ['preview']`): `None` when the post isn't yours,
   `{'serve': '<media type>'}` (`type/subtype`, parameters allowed) to have the post's bytes sent inline as that type
   under wpaste's own headers, or `{'template': '<name>'}` (a template your `templates/` has, with an optional `'csp':
@@ -251,13 +264,18 @@ as JavaScript, so `script-src 'self'` never lets a post run as wpaste.
 `has_template(template)` (whether `render` finds it), `static_url(path)` (your `static/`, served at
 `/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (every loaded plugin's ctx for
 this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` held a function of that name once
-imported) and `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
-reload), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as `mime` when given, else as
+imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
+reload) and `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
+answers Open with a viewer's `preview`), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as `mime` when given, else as
 `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts a text to the post's
 board, and returns the new post's id, or `None` for a blank text).
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
-(`sys.exit()` too) is a 500, logged once per reload, and the server goes on. Your hooks are the functions `plugin.py`
+(`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
+streamed `Response`) is read whole before it goes out, so what it raises while it runs is a 500 too, never a cut-off
+answer; only the file `ctx.send_post` sends goes out as a stream.
+
+Your hooks are the functions `plugin.py`
 holds once it is imported, read then and never asked for again: one you add later, or a module-level `__getattr__`,
 is not seen. Import your own helper files relatively (`from . import helper`), at the top of `plugin.py`, never inside
 a function: a helper imported later is read from disk when it is first imported, so it can be newer than the

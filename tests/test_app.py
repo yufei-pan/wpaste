@@ -199,8 +199,7 @@ def uploaded_row(client, data, name):
     upload(client, 'file', data, name)
     return wpaste.mainIndex[messages(client)[0]['id']]
 
-@pytest.mark.parametrize('asked', ['text/javascript', 'application/javascript', 'application/x-javascript',
-                                   'TEXT/JavaScript; charset=utf-8', 'text/ecmascript'])
+@pytest.mark.parametrize('asked', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript; charset=utf-8'])
 def test_send_post_file_never_sends_javascript_whatever_it_is_asked_for(client, asked):
     row = uploaded_row(client, b'alert(1)', 'x.bin')
     with wpaste.app.test_request_context():

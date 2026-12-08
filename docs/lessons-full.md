@@ -278,7 +278,8 @@
   the board (read for GET, post for POST, so a locked board answers 401 as everywhere); before any page or action runs
   it looks the post up on that board only and checks it is live (an expired one is purged and 404s); an unknown, off or
   failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises (`abort(404)`) is its answer; anything
-  else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500, logged once per plugin and hook
+  else it raises (any `BaseException`: `sys.exit()` too) or a `None` return is a 500 (an action's `None` became a 204:
+  "One function makes every plugin answer", below), logged once per plugin and hook
   per load, and the server goes on. The static route has no board and no permission: plugin code there is static files
   only. Every answer a plugin gives gets `nosniff`, and `DEFAULT_PLUGIN_CSP` unless it sets a CSP of its own or is a PDF
   (see "The default plugin CSP goes on every answer but a PDF", below). Static files go through Flask's
@@ -458,3 +459,54 @@
   swaps, so it goes exactly when its last user ends; a finalizer runs before its object lets go of what it holds, so
   it releases that first, then collects; and what keeping old versions costs is measured with a plugin that holds real
   data, not only with the ones shipped.
+
+## 2026-12-07 One function makes every plugin answer
+- Changed: `Ctx.answer(hook)` makes a plugin's answer to a request, all of it inside the guard; the door's page and
+  action routes end with it, and preview answers Open with a viewer's `preview` through it (`ctx.answer` is part of
+  the plugin contract). It runs the hook and makes a response of what it returns (`make_response`); an HTTP error the
+  hook raises is its answer; an action that returns `None` answers 204 (it was a 500); a body the hook generates is read
+  whole before it leaves (`make_sequence()`), unless it is a file from `send_post` (`direct_passthrough`), which still
+  streams; an answer under a JavaScript type goes out as `text/plain` (a plugin's `static/` files keep theirs); then
+  `finish_plugin_answer` adds `nosniff` and the default CSP. Anything else it raises, or a page's `None`, is a 500,
+  logged once per plugin and hook per load.
+- Why we had to change: the re-review of fix round 2 found that a page answering a generator whose body raised before
+  its first chunk let the error out of the request (a traceback in the log on every request), and after one chunk sent
+  a cut-off 200, since the body ran after the guard, as the server wrote it out; that an action which stored a reply
+  with `post_text` and returned nothing answered 500, so the page said "Action failed" over a reply that was posted,
+  inviting a second tap; and that a plugin page could send a visitor's upload under a JavaScript type with a `Response`
+  of its own, since the JavaScript rule lived only where a post's bytes are sent. The same answer-making was also about
+  to be copied into preview for its viewers.
+- Original design was wrong because: the door made the answer in a closure of its own, and took "made inside the
+  guard" to mean the call and `make_response`, not the body, which a generator runs later, as it is written out; an
+  earlier review had set reading the body aside because it would also read `send_post`'s files into memory, which
+  `direct_passthrough` tells apart. A `None` meant "no answer" for a page and an action alike, though an action's work
+  is done by then; and the rule that keeps uploads from running as script sat where one kind of answer is made, not
+  where every plugin answer passes.
+- Lesson: every answer a plugin gives is made by one function, all of it inside the guard, a body it generates
+  included (only a file the core sends streams); what a hook returning nothing means is decided by what the hook is
+  for (an action's work is done: 204); and a rule about what an answer may be (never JavaScript) sits where every
+  answer passes, not where one kind of answer is made.
+
+## 2026-12-07 The host contains an honest plugin's mistakes, and says what it doesn't
+- Changed: the README's security model and CLAUDE.md say what the host contains: anything a plugin raises at import or
+  in a hook (any exception class) and a return of the wrong type or shape made of ordinary objects, each costing that
+  plugin's buttons or answer, logged once per load. Not contained, and not a review finding: an object whose special
+  methods (`__class__`, `__hash__`, `__eq__`, `__bool__`, `__iter__`, `__str__`) misreport or raise when inspected,
+  code that changes the process, work a hook schedules to run after it returns, and a hang (the approved known
+  limitation). No code changed for it: `guarded()` and the load-time snapshot of a plugin's functions are all of the
+  containment, and the exact-type checks a reviewer proposed (`type(label) is str`) were not added, so an honest
+  `Markup` label or a str-Enum kind keeps working.
+- Why we had to change: every review of build 1 found a new way out of the containment (round 0: a message that
+  raised when printed; final review: a module-level `__getattr__`, a `KeyboardInterrupt` at import; the re-review of
+  fix round 2: a label whose class claims to be `str`, a planted non-str key hashing like `buttons`), each patched with
+  a guard of its own. A design check after the second fix round asked whether the part was needed, and how far it
+  should reach.
+- Original design was wrong because: it read the anti-goal "a broken plugin never breaks the board" as "nothing a
+  plugin does can break the board", for code that runs in the server's own process with its rights. No guard can meet
+  that (a plugin can replace the guard), so every round found another object to build. An honest writer's mistakes are
+  what an operator meets; an object built to lie about its own type is deliberate harm, which a trusted plugin can do
+  in far simpler ways.
+- Lesson: in-process plugin code is contained for an honest writer's mistakes (anything raised, a wrong type or shape
+  of ordinary objects), and the line is written down where reviewers read it; an object built to lie about itself,
+  changes to the process, work left to run later and hangs are out of scope, since code with the host's rights can
+  always do harm a guard can't stop.

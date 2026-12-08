@@ -1243,6 +1243,11 @@ JAVASCRIPT_TYPES = frozenset({
 })
 
 
+def media_essence(content_type):
+    '''A Content-Type's essence, as browsers compare it: the type/subtype before any parameter, trimmed, lower case.'''
+    return (content_type or '').split(';', 1)[0].strip().lower()
+
+
 def send_post_file(state, row, mime=None):
     '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given,
     else a text row as text/plain, else what filetype sniffs, then what the name says, else octet-stream. Never under a
@@ -1266,7 +1271,7 @@ def send_post_file(state, row, mime=None):
             # post). A real type is ASCII, so anything else goes out as octet-stream.
             guessed = mimetypes.guess_type(download_name)[0]
             mime = kind.mime if kind else (guessed if guessed and guessed.isascii() else 'application/octet-stream')
-    essence = mime.split(';', 1)[0].strip().lower()
+    essence = media_essence(mime)
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
     response = send_file(file_path, mimetype=mime, download_name=download_name)
@@ -1327,10 +1332,15 @@ def delete_message(slug, message_id):
 # A plugin never owns a route or a permission check. The core's fixed routes for a post resolve the board (read for a
 # page, post for an action, so a locked board answers 401 as everywhere) before they take the registry, so a refused
 # request does no plugin work, a reload's imports included; they find the post on that board only and check it is
-# live before any plugin page or action runs; then they call the plugin's hook, answer an HTTP error it raises on
-# purpose as given and anything else as a 500, and add nosniff and, unless the answer sets its own or is a PDF, a
-# strict default CSP. The static route has no board: it takes the registry (and may run a reload) for anyone. Fixed
-# routes, because Flask 3.1 refuses add_url_rule once the app has answered a request.
+# live before any plugin page or action runs; then Ctx.answer makes the plugin's answer inside the guard (an HTTP
+# error it raises on purpose as given, anything else as a 500) and adds nosniff and, unless the answer sets its own or
+# is a PDF, a strict default CSP. The static route has no board: it takes the registry (and may run a reload) for
+# anyone. Fixed routes, because Flask 3.1 refuses add_url_rule once the app has answered a request.
+#
+# What the host contains (the stop rule, README "Plugins"): an honest plugin's mistakes, anything it raises at import or
+# in a hook and a return of the wrong type or shape made of ordinary objects, each costing that plugin's buttons or
+# answer. An object whose special methods misreport or raise when inspected, code that changes the process, work a
+# hook leaves to run after it returns, and a hang are not contained: a plugin has the server's own rights.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class Post:
@@ -1470,6 +1480,31 @@ class Ctx:
             return None
         return guarded(lambda: fn(self._post, self), lambda e: log_plugin_failure(self._registry, self.name, hook))
 
+    def answer(self, hook):
+        '''This plugin's hook(post, ctx) as the whole answer to this request, made inside the guard: the door answers
+        a page or an action with it, and preview a viewer's Open. What the hook returns goes through Flask's
+        make_response; an HTTP error it raises (abort(404)) is its answer; an action that returns None answers 204
+        (done, nothing to show). A body the hook generates is read whole here, so what it raises while it runs is this
+        plugin's failure, never a cut-off answer; a file from send_post stays a stream (direct_passthrough). Never
+        under a JavaScript type (JAVASCRIPT_TYPES): that goes out as text/plain, as a post's bytes do. Then
+        finish_plugin_answer. Anything else the hook raises, a page's None too (make_response refuses it), or a hook
+        it doesn't have, answers 500, printed once per plugin and hook in a load: any visitor can repeat the
+        request.'''
+        def work():
+            try:
+                given = self._plugin.hooks[hook](self._post, self)
+                response = (app.response_class(status=204) if given is None and self._in_action else
+                            app.make_response(given))
+            except HTTPException as e:
+                response = e.get_response()
+            if not response.direct_passthrough:
+                response.make_sequence()
+            if media_essence(response.headers.get('Content-Type')) in JAVASCRIPT_TYPES:
+                response.mimetype = 'text/plain'
+            return finish_plugin_answer(response)
+        response = guarded(work, lambda e: log_plugin_failure(self._registry, self.name, hook))
+        return response if response is not None else finish_plugin_answer(InternalServerError().get_response())
+
     def send_post(self, mime=None):
         '''The core's own sending of this post's bytes, inline (send_post_file).'''
         return send_post_file(self._state, self._row, mime)
@@ -1499,8 +1534,8 @@ def finish_plugin_answer(response):
     objects; Chromium 159 showed one under this default, checked 2026-12-07; Safari unchecked).
     send_post_file sends one with no CSP, as /file does.'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    essence = (response.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
-    if essence != 'application/pdf' and not (response.headers.get('Content-Security-Policy') or '').strip():
+    if (media_essence(response.headers.get('Content-Type')) != 'application/pdf' and
+            not (response.headers.get('Content-Security-Policy') or '').strip()):
         response.headers['Content-Security-Policy'] = DEFAULT_PLUGIN_CSP
     return response
 
@@ -1518,23 +1553,9 @@ def plugin_post(slug, name, message_id):
     if post is None or plugin is None:
         abort(404)
     hook_name = 'action' if in_action else 'page'
-    hook = plugin.hooks.get(hook_name)
-    if hook is None:
+    if hook_name not in plugin.hooks:
         abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action')) if h in plugin.hooks])
-    ctx = Ctx(registry, plugin, post, state, row, in_action)
-
-    def answer():
-        # The whole answer is made inside the guard: what the hook returns, or the HTTP error it raises, is its own
-        # object, and making a response of it runs its code.
-        try:
-            response = app.make_response(hook(post, ctx))
-        except HTTPException as e:
-            response = e.get_response()
-        return finish_plugin_answer(response)
-    # Any other failure, a None return too (make_response refuses it), is a 500, printed once per plugin and hook in a
-    # load, as a failing `buttons` is: any visitor can repeat the request.
-    response = guarded(answer, lambda e: log_plugin_failure(registry, name, hook_name))
-    return response if response is not None else finish_plugin_answer(InternalServerError().get_response())
+    return Ctx(registry, plugin, post, state, row, in_action).answer(hook_name)
 
 
 @app.route('/p/<name>/static/<path:path>')

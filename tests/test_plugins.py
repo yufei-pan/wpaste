@@ -675,7 +675,7 @@ def test_an_http_error_a_plugin_raises_is_its_answer(plugin_dir, client):
 
 
 @pytest.mark.parametrize('body', ['raise RuntimeError("x")', 'import sys; sys.exit(3)', 'raise KeyboardInterrupt',
-                                  'raise GeneratorExit', 'return None'])
+                                  'raise GeneratorExit', 'return 42'])
 def test_any_other_failure_answers_500_and_the_server_goes_on(plugin_dir, client, capsys, body):
     plugin_dir.write('t', f'def page(post, ctx):\n    {body}\ndef action(post, ctx):\n    {body}\n')
     plugin_dir.write('u', 'def page(post, ctx):\n    return "fine"\n')
@@ -705,6 +705,105 @@ def test_a_failure_is_logged_through_the_terminal_rule(plugin_dir, client, capsy
     out = capsys.readouterr().out
     assert 'RuntimeError: name _[2J_evil_' in out and '\x1b' not in out and '\u202e' not in out
     assert '\n' in out.strip()             # the traceback keeps its lines
+
+
+def test_an_action_that_returns_nothing_answers_204_and_a_page_that_does_500(plugin_dir, client):
+    """An action that stores with post_text and returns nothing has done its work: 204, so the page takes it as done
+    and a second tap isn't invited by "Action failed". A page that returns nothing has no answer to show: a 500."""
+    plugin_dir.write('t', '''
+        def action(post, ctx):
+            ctx.post_text('stored once')
+        def page(post, ctx):
+            pass
+    ''')
+    mid = text_post(client)
+    r = client.post(f'/p/t/{mid}')
+    assert r.status_code == 204 and r.data == b'' and r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert [m['content'] for m in messages(client)] == ['stored once', 'hello']
+    assert client.get(f'/p/t/{mid}').status_code == 500
+
+
+STREAM_PLUGIN = '''
+from flask import Response, request
+def page(post, ctx):
+    which = request.args['which']
+    def body():
+        if which == 'early':
+            raise RuntimeError('before the first chunk')
+        yield 'one '
+        if which == 'late':
+            raise RuntimeError('after the first chunk')
+        yield 'two'
+    return Response(body(), mimetype='text/plain')
+'''
+
+
+def test_a_body_the_plugin_generates_is_read_inside_the_guard(plugin_dir, client, capsys):
+    """What a generated body raises, before or after its first chunk, is the plugin's failure: a 500 with the door's
+    headers, printed once per load, never an error escaping the request or a cut-off 200."""
+    plugin_dir.write('t', STREAM_PLUGIN)
+    mid = text_post(client)
+    r = client.get(f'/p/t/{mid}?which=ok')
+    assert r.status_code == 200 and r.data == b'one two'
+    for which in ('early', 'late', 'early', 'late'):
+        r = client.get(f'/p/t/{mid}?which={which}')
+        assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff', which
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 1 and 'before the first chunk' in out
+
+
+def test_a_file_from_send_post_stays_a_stream(plugin_dir, client, monkeypatch):
+    """Only a body the plugin generates is read whole at the door: a post's file from send_post goes out as a stream
+    (with ranges), never read into memory first."""
+    plugin_dir.write('t', 'def page(post, ctx):\n    return ctx.send_post()\n')
+    upload(client, 'file', b'x' * (1 << 20), 'big.bin')
+    mid = messages(client)[0]['id']
+    seen = []
+    real = wpaste.finish_plugin_answer
+    monkeypatch.setattr(wpaste, 'finish_plugin_answer',
+                        lambda response: seen.append((response.direct_passthrough, response.is_sequence)) or real(response))
+    r = client.get(f'/p/t/{mid}')
+    assert r.status_code == 200 and r.data == b'x' * (1 << 20)
+    assert seen == [(True, False)]
+    assert client.get(f'/p/t/{mid}', headers={'Range': 'bytes=0-3'}).data == b'xxxx'
+
+
+@pytest.mark.parametrize('mime', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript', ' text/javascript ; charset=utf-8'])
+def test_a_plugin_answer_never_goes_out_as_javascript(plugin_dir, client, mime):
+    """`script-src 'self'` covers every plugin address too: a page that sends what a visitor uploaded under a response
+    of its own still goes out as text/plain, as a post's bytes do. A plugin's static files are its own code and keep
+    their type."""
+    plugin_dir.write('t', '''
+        from flask import Response, request
+        def page(post, ctx):
+            return Response(post.text(), headers={'Content-Type': request.args['mime']})
+    ''', **{'static/x.js': 'alert(1)'})
+    mid = text_post(client, text='alert(1)')
+    r = client.get(f'/p/t/{mid}', query_string={'mime': mime})
+    assert r.status_code == 200 and r.mimetype == 'text/plain' and r.data == b'alert(1)'
+    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert client.get('/p/t/static/x.js').mimetype == 'text/javascript'
+
+
+def test_a_failure_whose_log_line_cannot_be_written_still_answers(plugin_dir, client, monkeypatch):
+    """guarded() lets out nothing its failure callback raises either: with the log unwritable (stdout a broken pipe),
+    a failing buttons hook still costs only its buttons and a failing page still answers 500 through the door."""
+    plugin_dir.write('bad', '''
+        def buttons(post, ctx):
+            raise RuntimeError('no buttons')
+        def page(post, ctx):
+            raise RuntimeError('no page')
+    ''')
+    plugin_dir.write('good', "def buttons(post, ctx):\n    return [{'label': 'G', 'kind': 'page'}]\n")
+    mid = text_post(client)
+    wpaste.plugins.take()
+
+    def broken(*args, **kwargs):
+        raise BrokenPipeError('stdout is gone')
+    monkeypatch.setattr(wpaste, 'print', broken)
+    assert [b['plugin'] for b in messages(client)[0]['buttons']] == ['good']
+    r = client.get(f'/p/bad/{mid}')
+    assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
 
 
 def test_the_default_plugin_csp(plugin_dir):
