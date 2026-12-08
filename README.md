@@ -184,10 +184,12 @@ pages of a fixed-layout book keep their own colours (its bar follows).
 
 The book is drawn by foliate-js (vendored, see `docs/deps.md`). No script of a book runs, nor any of wpaste's that a
 book names: the page runs only its own two scripts and the modules they import, which carry a nonce made fresh for
-each answer (`epub_csp` in `plugins/epub/plugin.py`), and every file of the book (a chapter, a picture, a frame of it)
-carries a policy of its own in its bytes, which lets it run no script and send no request (a fetch, a form, a ping)
-to the board or anywhere else, wherever it is opened: in the reader, or on its own by its `blob:` address (pasted
-into a tab, or a middle click on one of its SVG links), where Chromium would give it no policy of the page's. A book
+each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an SVG picture, a page
+framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and send no request (a
+fetch, a form, a ping) to the board or anywhere else, wherever it is opened: in the reader, or on its own by its
+`blob:` address (pasted into a tab, or a middle click on one of its SVG links), where Chromium would give it no policy
+of the page's; any other file of the book goes as a type no browser shows as a page (a picture, a style sheet), or as
+a download. A book
 can still have the browser open a connection to a site it names: in Safari a preconnect hint opens a bare connection;
 in Chromium a prerender hint sends a request (a GET), and a frame the policy refuses or a meta refresh opens a bare
 connection. That site learns your address and when you opened that page, but nothing of the board, and no cookie of

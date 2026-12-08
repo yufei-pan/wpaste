@@ -87,9 +87,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `fixed-layout.js` line 86; a test pins both strings), so a script in it would run as wpaste. foliate-js says why it
   allows scripts: "`allow-scripts` is needed for events because of WebKit bug
   https://bugs.webkit.org/show_bug.cgi?id=218086" (`paginator.js` line 242); a review could not reproduce that bug in
-  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. In Chromium, Chromium's console
-  says so on each opening ("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute
-  can escape its sandboxing"): the policies are the wall. The page's (`epub_csp` in `plugin.py`) has a `script-src`
+  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. Chromium's console warns of it on
+  each opening ("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its
+  sandboxing"): the policies are the wall. The page's (`epub_csp` in `plugin.py`) has a `script-src`
   of a nonce made fresh for each answer, carried by the page's two scripts (`theme.js`, `reader.js`), and the
   modules reader.js imports carry it on, static imports and view.js's `import()` alike (checked in Chromium and
   WebKit, 2026-12-08). foliate-js's README asks for less: "It is therefore imperative that you use Content Security
@@ -102,12 +102,14 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   the book opened on its own by its `blob:` address (pasted into a tab, or a middle click on an SVG link in the book,
   which foliate-js has pointed at a `blob:` URL) gets no policy in Chromium (crbug.com/40053796), and ran the book's
   script there as wpaste, with the reader's login (checked 2026-12-08, Chromium 159). So the reader writes a policy
-  into each file's own bytes on foliate-js's `data` event (`BOOK_POLICY` in `reader.js`, the rules beside it):
+  into each document's own bytes, and gives any other file a type no browser shows as a page, on foliate-js's `data`
+  event (`BOOK_POLICY` in `reader.js`, the rules beside it):
   `createURL` in `epub.js`, the one place foliate-js makes a `blob:` URL of a book's file, dispatches it and builds
   the blob from what the event's detail holds after it (a test pins that, and that the only other `blob:` URL
   foliate-js makes is a media overlay's audio, which the reader never plays). With it no file of the hostile book ran
   a script or posted anything in a tab of its own (Chromium at 390 and 1280; WebKit with the same bytes served on
-  their own), and in the reader every book read as before (2 browsers, 2 widths, 8 books). Its cost is one more parse
+  their own), and in the reader the books read as before (2 browsers, 2 widths: plain, Pride and Prejudice, the
+  Proxmox guide, a dark-SVG book, fixed-layout, hostile, broken; the font book on https). Its cost is one more parse
   and serialize of each document: about 0.15 s for a chapter of 23.5 MB, 1 to 4 ms for one of 168 KB (Chromium and
   WebKit). What it changes: an `xml-stylesheet` instruction in a book's XML no longer applies, a file whose type a
   browser could show as a document but isn't XHTML, SVG or HTML opens as a download by its address, and an HTML page
