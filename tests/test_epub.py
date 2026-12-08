@@ -6,6 +6,8 @@ import hashlib
 import io
 import os
 import re
+import secrets
+import struct
 import zipfile
 
 import pytest
@@ -34,9 +36,15 @@ def epub():
     return wpaste.plugins.take().plugins['epub'].module
 
 
-def file_post(client, data, name, prefix=''):
-    upload(client, 'file', data, name, prefix=prefix)
-    return messages(client, prefix)[0]
+def file_post(client, data, name, prefix='', field='file'):
+    '''Upload `data` named `name` and give the post it made: the upload must be answered 200 and add one post (a
+    refused upload fails here, not later as some other post's buttons).'''
+    before = {m['id'] for m in messages(client, prefix)}
+    r = upload(client, field, data, name, prefix=prefix)
+    assert r.status_code == 200, (name, r.status_code, r.get_json())
+    made = [m for m in messages(client, prefix) if m['id'] not in before]
+    assert len(made) == 1, (name, made)
+    return made[0]
 
 
 def test_epub_gets_open(shipped, client):
@@ -50,7 +58,8 @@ def test_which_posts_get_the_reader(shipped, client):
     Info-ZIP's extra field too), whatever its name; or a zip named .epub, in any case (`mimetype` last, deflated, or no
     book at all: the reader then shows its error line). Nothing else gets the reader: not a zip (the right bytes
     after a wrong signature), another first entry (one whose name runs on into the type, an OpenDocument file's), a
-    PDF named .epub (the PDF viewer's Open), a text post."""
+    name that only holds .epub or ends in "epub" without the dot, a PDF named .epub (the PDF viewer's Open), a text
+    post (a paste, or a text file named .epub)."""
     book = plain_book()
     files = {'META-INF/container.xml': 'x'}
     last = make_epub(files, mimetype_first=False)
@@ -67,13 +76,16 @@ def test_which_posts_get_the_reader(shipped, client):
         z.writestr('mimetypeapplication/epub+zip', 'x' * 20)
     no_open = [(last, 'x.zip'), (deflated, 'x.zip'), (odt.getvalue(), 'x.odt'), (spoof.getvalue(), 'x.zip'),
                (b'PK\x05\x06' + book[4:], 'x.epub'), (b'PK\x03\x05' + book[4:], 'book.zip'),
-               (book[:30] + b'MIMETYPE' + book[38:], 'case.zip'), (book[:57], 'cut.zip'), (b'PK\x03', 'x.epub')]
+               (book[:30] + b'MIMETYPE' + book[38:], 'case.zip'), (book[:57], 'cut.zip'), (b'PK\x03', 'x.epub'),
+               (last, 'xepub'), (last, 'x.epub.zip')]
     for data, name in no_open:
         assert file_post(client, data, name)['buttons'] == [], name
     pdf = file_post(client, PDF, 'x.epub')
     assert pdf['buttons'] == OPEN and client.get(f'/p/preview/{pdf["id"]}').mimetype == 'application/pdf'
     client.post('/message', data={'message': 'PK\x03\x04 a text post'})
     assert messages(client)[0]['type'] == 'text' and messages(client)[0]['buttons'] == []
+    text = file_post(client, b'PK\x03\x04 a text file', 'x.epub', field='text')
+    assert text['type'] == 'text' and text['buttons'] == []
 
 
 def test_is_epub_reads_the_header_by_its_own_lengths(shipped, epub):
@@ -186,32 +198,86 @@ def test_reader_on_named_board(shipped, client, epub):
         assert r.status_code == 200 and slug.encode() not in r.data and m['id'].encode() not in r.data
 
 
-@pytest.mark.parametrize('path, mime', [
-    ('foliate/view.js', 'text/javascript'), ('foliate/epub.js', 'text/javascript'),
-    ('foliate/vendor/zip.js', 'text/javascript'), ('reader.js', 'text/javascript'), ('reader.css', 'text/css'),
+JS = {'text/javascript', 'application/javascript'}    # the host's mime table decides which (a browser runs either)
+
+
+@pytest.mark.parametrize('path, mimes', [
+    ('foliate/view.js', JS), ('foliate/epub.js', JS), ('foliate/vendor/zip.js', JS), ('reader.js', JS),
+    ('reader.css', {'text/css'}),
 ])
-def test_static_served(shipped, client, path, mime):
+def test_static_served(shipped, client, path, mimes):
     r = client.get(f'/p/epub/static/{path}')
-    assert r.status_code == 200 and r.mimetype == mime and r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert r.status_code == 200 and r.mimetype in mimes and r.headers['X-Content-Type-Options'] == 'nosniff'
+
+
+FOLIATE = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
+# The vendored files as copied from foliate-js 78914ae (docs/deps.md): an update changes them here, in the same commit.
+FOLIATE_SHA256 = {
+    'LICENSE': 'b621ffc351fe263bc9b09dd0bc1c9332fda9c462a3904c1e4f0b4d3236b9c28c',
+    'epub.js': 'dfe347495039e9b5991478986ec6b7713cf9efbcd8f475a77ef7b967c5176298',
+    'epubcfi.js': 'e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645',
+    'fixed-layout.js': '7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c',
+    'overlayer.js': 'd3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb',
+    'paginator.js': '51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea',
+    'progress.js': '544f5e90babc0cb31c5caf971a5f06dd6249ec06600cb62f672fa7179811fde1',
+    'text-walker.js': '4ad740ab6142b5be428700ef4d270253cef6649cf6e047ae7d2698a7aec65e92',
+    'vendor/zip.js': '2a0d43157e4a447c6e43351225758795b75a33e8dfec10c6767248df2182949a',
+    'vendor/zip.js.LICENSE': '1b7ebc8d7889ed25491484ab2b102370742ca6c0b26650a0c62cc2269b579b84',
+    'view.js': 'e0093af921feb03bb58fb51aeedc321fa108a4158d215f6913ecf7925415c945',
+}
+# A module specifier: `import ... from '...'`, `export ... from '...'`, `import '...'`, or `import('...')` (not CSS's
+# `@import "..."`, which epub.js writes into a book's style sheets).
+SPECIFIER = re.compile(r"""(?<![\w@.$])(?:from\s*|import\s*\(\s*|import\s+)(['"])([^'"\n]+)\1""")
+
+
+def foliate_source(name):
+    with open(os.path.join(FOLIATE, name), encoding='utf-8') as f:
+        return f.read()
 
 
 def test_the_vendored_library_is_whole():
-    """Every module view.js reaches for an EPUB is there, unchanged from foliate-js 78914ae (docs/deps.md): the static
-    imports of each shipped module resolve to a shipped file, and only the formats an EPUB never reaches (CBZ, FB2,
-    MOBI, PDF) and search and text-to-speech, which the reader never calls, are left out."""
-    root = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
-    shipped_files = {os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs}
-    assert shipped_files == {'LICENSE', 'view.js', 'epub.js', 'epubcfi.js', 'paginator.js', 'fixed-layout.js',
-                             'progress.js', 'overlayer.js', 'text-walker.js', 'vendor/zip.js',
-                             'vendor/zip.js.LICENSE'}
+    """Every file is as copied from foliate-js 78914ae (docs/deps.md), byte for byte, and every module it names
+    resolves to a shipped file: each static import and export-from (a browser would fail the whole reader on one it
+    can't load), and each import() but those an EPUB never reaches (CBZ, FB2, MOBI, PDF) and search and
+    text-to-speech, which the reader never calls."""
+    shipped_files = {os.path.relpath(os.path.join(d, f), FOLIATE) for d, _, fs in os.walk(FOLIATE) for f in fs}
+    assert shipped_files == set(FOLIATE_SHA256)
+    for name, digest in FOLIATE_SHA256.items():
+        with open(os.path.join(FOLIATE, name), 'rb') as f:
+            assert hashlib.sha256(f.read()).hexdigest() == digest, name
     left_out = set()
-    for name in shipped_files - {'LICENSE', 'vendor/zip.js.LICENSE', 'vendor/zip.js'}:
-        with open(os.path.join(root, name), encoding='utf-8') as f:
-            source = f.read()
-        for target in re.findall(r"^import\b[^'()]*?'\./([^']+)'", source, re.M):
-            assert target in shipped_files, (name, target)
-        left_out |= set(re.findall(r"import\('\./([^']+)'\)", source)) - shipped_files
+    for name in sorted(n for n in shipped_files if n.endswith('.js')):
+        source = foliate_source(name)
+        for match in SPECIFIER.finditer(source):
+            target = os.path.normpath(os.path.join(os.path.dirname(name), match.group(2)))
+            if target in shipped_files:
+                continue
+            assert 'import(' in match.group(0) or 'import (' in match.group(0), (name, match.group(0))
+            left_out.add(target)
     assert left_out == {'comic-book.js', 'fb2.js', 'mobi.js', 'pdf.js', 'vendor/fflate.js', 'search.js', 'tts.js'}
+
+
+def test_the_book_files_pass_the_readers_hook():
+    """reader.js writes a policy into each file of a book (onBookFile) on foliate-js's `data` event, and opens no
+    book when the event's target is missing. That rests on epub.js: the book's `transformTarget` is its Loader's
+    eventTarget, and createURL, the one place a file of the book becomes a blob: URL, dispatches `data` and makes the
+    blob of what the event's detail holds after it, data and type awaited. The only other blob: URL in foliate-js is a
+    media overlay's audio, which the reader never plays (view.startMediaOverlay). An update that changes any of it
+    fails here (docs/deps.md, "Updating it")."""
+    epub = foliate_source('epub.js')
+    assert 'this.transformTarget = this.#loader.eventTarget' in epub
+    create = re.search(r'\n    async createURL\(href, data, type, parent\) \{\n(.*?)\n    \}\n', epub, re.S).group(1)
+    statements = [line.strip() for line in create.splitlines()]
+    order = ['const detail = { data, type }', "const event = new CustomEvent('data', { detail })",
+             'this.eventTarget.dispatchEvent(event)', 'const newData = await event.detail.data',
+             'const newType = await event.detail.type',
+             'const url = URL.createObjectURL(new Blob([newData], { type: newType }))']
+    assert [line for line in statements if line in order] == order
+    made = {name: foliate_source(name).count('createObjectURL') for name in FOLIATE_SHA256 if name.endswith('.js')}
+    assert {name: n for name, n in made.items() if n} == {'epub.js': 2}
+    assert 'const url = URL.createObjectURL(await this.book.loadBlob(src))' in epub      # the media overlay's audio
+    reader = foliate_source(os.path.join('..', 'reader.js'))
+    assert 'startMediaOverlay' not in reader and 'mediaOverlay' not in reader
 
 
 def test_the_frames_sandbox_is_pinned():
@@ -219,7 +285,7 @@ def test_the_frames_sandbox_is_pinned():
     nothing more. The reader rests on it (plugin.py, epub_csp): no CSP directive restricts top-level navigation, so a
     book's link or form with target=_top is refused by the sandbox alone (no allow-top-navigation), as a form is (no
     allow-forms). An update of foliate-js that changes either string, or adds another, fails here."""
-    root = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
+    root = FOLIATE
     found = {}
     for folder, _, names in os.walk(root):
         for name in names:
@@ -233,18 +299,43 @@ def test_the_frames_sandbox_is_pinned():
                      'fixed-layout.js': (1, ['allow-same-origin allow-scripts'])}
 
 
-def test_the_font_book_obfuscates_its_font():
-    """obfuscated_font_book's font is stored as the IDPF algorithm leaves it (EPUB 3.3, Open Container Format,
-    "Resource obfuscation"), so the book opens only where foliate-js can restore it, which takes a SHA-1 from Web
-    Crypto: the SHA-1 of the book's unique identifier, XORed over its first 1040 bytes, restores it."""
+def test_the_font_book_obfuscates_a_real_font():
+    """obfuscated_font_book's font is a real TrueType font (minimal_font: its table directory and checksums as OpenType
+    has them, the whole font summing to 0xB1B0AFBA), stored as the IDPF algorithm leaves it (EPUB 3.3, Open Container
+    Format, "Resource obfuscation"): the SHA-1 of the book's unique identifier, XORed over its first 1040 bytes (the
+    whole font), restores it. With another key it doesn't: the browser check's wrong-key book fails to load it."""
+    font = epub_books.minimal_font()
+    tag, count = struct.unpack('>IH', font[:6])
+    assert tag == 0x00010000 and count == 10 and len(font) <= 1040
+    tables = {font[12 + 16 * i:16 + 16 * i]: struct.unpack('>III', font[16 + 16 * i:28 + 16 * i]) for i in range(count)}
+    assert set(tables) == {b'OS/2', b'cmap', b'glyf', b'head', b'hhea', b'hmtx', b'loca', b'maxp', b'name', b'post'}
+    head = tables[b'head'][1]
+    for name, (checksum, offset, length) in tables.items():
+        data = font[offset:offset + length]
+        if name == b'head':
+            data = data[:8] + b'\0' * 4 + data[12:]
+        assert epub_books.sfnt_checksum(data) == checksum, name
+    assert font[head + 12:head + 16] == b'\x5f\x0f\x3c\xf5' and epub_books.sfnt_checksum(font) == 0xB1B0AFBA
     with zipfile.ZipFile(io.BytesIO(epub_books.obfuscated_font_book())) as z:
-        stored = z.read('OEBPS/font.otf')
+        stored = z.read('OEBPS/font.ttf')
         opf = z.read('OEBPS/content.opf').decode()
         assert 'http://www.idpf.org/2008/embedding' in z.read('META-INF/encryption.xml').decode()
     ident = re.search(r'<dc:identifier id="uid">([^<]*)</dc:identifier>', opf).group(1)
     key = hashlib.sha1(ident.encode()).digest()
-    restored = bytes(b ^ key[i % len(key)] for i, b in enumerate(stored[:1040])) + stored[1040:]
-    assert restored == bytes(range(256)) * 8 and stored[:1040] != restored[:1040] and stored[1040:] == restored[1040:]
+    assert bytes(b ^ key[i % len(key)] for i, b in enumerate(stored)) == font and stored != font
+    with zipfile.ZipFile(io.BytesIO(epub_books.obfuscated_font_book(key='urn:uuid:another'))) as z:
+        assert bytes(b ^ key[i % len(key)] for i, b in enumerate(z.read('OEBPS/font.ttf'))) != font
+
+
+def test_the_encrypted_book_says_so():
+    """encrypted_book's encryption.xml names AES for every chapter, as a book sold with DRM has it, and its chapters
+    are no XHTML: the reader shows its line for an encrypted book (a method other than the two font obfuscations)."""
+    with zipfile.ZipFile(io.BytesIO(epub_books.encrypted_book())) as z:
+        enc = z.read('META-INF/encryption.xml').decode()
+        chapters = sorted(n for n in z.namelist() if n.startswith('OEBPS/chapter'))
+        assert chapters and all(not z.read(n).startswith(b'<?xml') for n in chapters)
+    assert re.findall(r'Algorithm="([^"]+)"', enc) == [epub_books.AES] * len(chapters)
+    assert re.findall(r'URI="([^"]+)"', enc) == chapters
 
 
 def directives(policy):
@@ -260,6 +351,10 @@ def test_csp_parts(shipped, epub, client):
     nonce = nonce_of(client.get(f'/p/preview/{m["id"]}'))
     assert len(nonce) == 22                                  # 128 bits in base64url, as CSP Level 3 asks
     policy = epub.epub_csp(nonce)
+    # Each directive once, in this order: directives() keeps the last of a repeat, a browser enforces the first.
+    assert [part.split()[0] for part in policy.split(';')] == [
+        'default-src', 'script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'frame-src', 'object-src',
+        'form-action', 'base-uri', 'frame-ancestors']
     d = directives(policy)
     assert d['script-src'] == [f"'nonce-{nonce}'"] and d['default-src'] == ["'self'"]
     assert 'script-src-elem' not in d and 'script-src-attr' not in d and 'worker-src' not in d
@@ -287,6 +382,38 @@ def test_a_fresh_nonce_for_each_answer(shipped, client):
     assert len(nonces) == 20
 
 
+def test_the_nonce_comes_from_secrets(shipped, client, monkeypatch):
+    """The nonce is the system's secure random source's (secrets.token_urlsafe of 16 bytes), one for each answer: one
+    made any other way (a clock, a counter) would pass every other test here."""
+    m = file_post(client, plain_book(), 'book.epub')
+    made = []
+    real = secrets.token_urlsafe
+
+    def token(n):
+        made.append((n, real(n)))
+        return made[-1][1]
+    monkeypatch.setattr(secrets, 'token_urlsafe', token)
+    r, _ = reader(client, f'/p/preview/{m["id"]}')
+    assert made == [(16, nonce_of(r))]
+
+
+def test_the_reader_page_holds_what_its_script_takes(shipped, client):
+    """Every element reader.js takes by its id is on the page, and the page keeps its shape: the doctype (standards
+    mode), the phone's viewport, the board's style sheet (the palette), the body's class (the reader's layout), and
+    its two lines for a book that can't be shown, hidden until the script shows one."""
+    m = file_post(client, plain_book(), 'book.epub')
+    _, page = reader(client, f'/p/preview/{m["id"]}')
+    taken = set(re.findall(r"getElementById\('([^']+)'\)", client.get('/p/epub/static/reader.js').get_data(as_text=True)))
+    assert taken == {'book', 'place', 'prev', 'next', 'error', 'encrypted'}
+    for element in taken:
+        assert len(re.findall(f' id="{element}"', page)) == 1, element
+    assert page.startswith('<!DOCTYPE html>\n')
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1.0">' in page
+    assert '<link rel="stylesheet" href="/static/css/style.css">' in page
+    assert re.search(r'<body class="reader" data-', page)
+    assert re.findall(r'<p class="reader-error" id="([a-z]+)" hidden>', page) == ['error', 'encrypted']
+
+
 def test_the_book_is_served_as_the_board_serves_it(shipped, client):
     """The reader fetches the book from the post's own file URL: the bytes as stored, in the sandbox, as /file gives
     any file."""
@@ -297,8 +424,8 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
     assert zipfile.ZipFile(io.BytesIO(r.data)).namelist()[0] == 'mimetype'
 
 
-@pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'fixed_layout_book', 'broken_book',
-                                  'obfuscated_font_book'])
+@pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'js_control_book', 'fixed_layout_book', 'broken_book',
+                                  'obfuscated_font_book', 'encrypted_book'])
 def test_every_test_book_gets_open(shipped, client, book):
     """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
     bytes are right; the reader then shows its error line)."""
@@ -306,9 +433,11 @@ def test_every_test_book_gets_open(shipped, client, book):
 
 
 def test_reader_script_keeps_its_rules(client):
-    """What the reader's script must never stop doing, pinned as whole statements (no test runs it; the browser checks
-    are by hand): every storage call sits in a try (storage blocked: the book opens at its start), a link out of the
-    book opens only to a web or mail address, with no opener and no referrer, and nothing is written as HTML."""
+    """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
+    "Updating it"): the two lines that touch storage each start with a `try`; the one window.open names only web
+    and mail addresses and opens with no opener and no referrer, and external-link is handled by a function whose
+    first statement cancels foliate-js's own open; and no line uses innerHTML, outerHTML, insertAdjacentHTML,
+    document.write, eval or new Function."""
     lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
