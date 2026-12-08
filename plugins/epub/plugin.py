@@ -1,8 +1,8 @@
 '''epub: Open shows an EPUB in a reader page of its own, in a new tab: paging by tap, swipe and keys, the place kept in
 that browser, the board's theme followed. A viewer for the preview plugin.
 
-The book is read in the browser by foliate-js (static/foliate/, vendored unchanged; docs/deps.md), which fetches it
-from the post's own file URL (same origin: the session cookie carries the login) and makes each file of the book it
+The book is read in the browser by foliate-js (static/foliate/, vendored, one line changed; docs/deps.md), which fetches
+it from the post's own file URL (same origin: the session cookie carries the login) and makes each file of the book it
 shows (a chapter, a picture, a style sheet) a blob: URL of the page's own origin, a chapter shown in a frame.
 foliate-js can't stop a book's scripts by itself (its frames have `allow-same-origin allow-scripts`). Two policies
 do: the page's, epub_csp, which runs only the page's own scripts (a chapter's frame takes it from the page), and the

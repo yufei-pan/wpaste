@@ -211,10 +211,12 @@ def test_static_served(shipped, client, path, mimes):
 
 
 FOLIATE = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
-# The vendored files as copied from foliate-js 78914ae (docs/deps.md): an update changes them here, in the same commit.
+# The vendored files as copied from foliate-js 78914ae (docs/deps.md), but two: epub.js differs by one line (LINK_LINE),
+# and vendor/zip.js.LICENSE is the npm package @zip.js/zip.js 2.8.22's (foliate-js ships no licence for its bundle). An
+# update changes them here, in the same commit.
 FOLIATE_SHA256 = {
     'LICENSE': 'b621ffc351fe263bc9b09dd0bc1c9332fda9c462a3904c1e4f0b4d3236b9c28c',
-    'epub.js': 'dfe347495039e9b5991478986ec6b7713cf9efbcd8f475a77ef7b967c5176298',
+    'epub.js': '9f52f9cc64e850be83a265b21e5389cb41bc5ec1cbdaeb5cb0a616164f6e113c',
     'epubcfi.js': 'e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645',
     'fixed-layout.js': '7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c',
     'overlayer.js': 'd3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb',
@@ -230,21 +232,31 @@ FOLIATE_SHA256 = {
 SPECIFIER = re.compile(r"""(?<![\w@.$])(?:from\s*|import\s*\(\s*|import\s+)(['"])([^'"\n]+)\1""")
 
 
+# The one line of epub.js that differs from foliate-js 78914ae: its Loader no longer reads a link (<a>, an SVG link by
+# xlink:href) as naming a file of the book, so it leaves the link's own address in the chapter (upstream it makes the
+# target a blob: URL and puts that in its place); pictures by xlink:href (<image>, <use>) still become blob: URLs.
+LINK_LINE = "            for (const el of doc.querySelectorAll('[*|href]:not([href]):not(a)'))"
+
+
 def foliate_source(name):
     with open(os.path.join(FOLIATE, name), encoding='utf-8') as f:
         return f.read()
 
 
 def test_the_vendored_library_is_whole():
-    """Every file is as copied from foliate-js 78914ae (docs/deps.md), byte for byte, and every module it names
-    resolves to a shipped file: each static import and export-from (a browser would fail the whole reader on one it
-    can't load), and each import() but those an EPUB never reaches (CBZ, FB2, MOBI, PDF) and search and
-    text-to-speech, which the reader never calls."""
+    """Every file is the one its sha256 pins: as copied from foliate-js 78914ae, byte for byte, but epub.js, whose one
+    changed line is here (LINK_LINE: an update that recomputes the digests and forgets the line fails), and
+    vendor/zip.js.LICENSE, the npm package's. Every module a shipped file names is shipped, by name: each static
+    import and export-from (a browser would fail the whole reader on one it can't load), and each import() but those
+    an EPUB never reaches (CBZ, FB2, MOBI, PDF) and search and text-to-speech, which the reader never calls. That
+    nothing else is reached is the pinned digests' and the browser check's (docs/deps.md, "Updating it")."""
     shipped_files = {os.path.relpath(os.path.join(d, f), FOLIATE) for d, _, fs in os.walk(FOLIATE) for f in fs}
     assert shipped_files == set(FOLIATE_SHA256)
     for name, digest in FOLIATE_SHA256.items():
         with open(os.path.join(FOLIATE, name), 'rb') as f:
             assert hashlib.sha256(f.read()).hexdigest() == digest, name
+    lines = foliate_source('epub.js').splitlines()
+    assert lines.count(LINK_LINE) == 1 and "querySelectorAll('[*|href]:not([href])')" not in foliate_source('epub.js')
     left_out = set()
     for name in sorted(n for n in shipped_files if n.endswith('.js')):
         source = foliate_source(name)

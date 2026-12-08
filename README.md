@@ -187,7 +187,7 @@ book names: the page runs only its own two scripts and the modules they import, 
 each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an SVG picture, a page
 framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and send no request (a
 fetch, a form, a ping) to the board or anywhere else, wherever it is opened: in the reader, or on its own by its
-`blob:` address (pasted into a tab, or a middle click on one of its SVG links), where Chromium would give it no policy
+`blob:` address (pasted into a tab), where Chromium would give it no policy
 of the page's; any other file of the book goes as a type no browser shows as a page (a picture, a style sheet), or as
 a download. A book
 can still have the browser open a connection to a site it names: in Safari a preconnect hint opens a bare connection;

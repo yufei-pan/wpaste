@@ -19,12 +19,12 @@ const encryptedLine = document.getElementById('encrypted');
 // the book it shows (a chapter, a picture, a style sheet, a font) a blob: URL
 // of this page's origin, and each one passes its `data` event first
 // (book.transformTarget: its Loader's createURL, the one place it makes them).
-// Such a URL also opens in a tab of its own (its address pasted, a middle click
-// on an SVG link in the book), and there Chromium gives the document no policy
-// at all (the HTML standard and WebKit give it the policy of the page that made
-// it; crbug.com/40053796): a book's script would run as wpaste, with the
-// reader's login. So the reader writes the policy into each file's own bytes,
-// where it holds however the file is opened:
+// Such a URL also opens in a tab of its own, its address pasted there, and in
+// that tab Chromium gives the document no policy at all (the HTML standard and
+// WebKit give it the policy of the page that made it; crbug.com/40053796): a
+// book's script would run as wpaste, with the reader's login. So the reader
+// writes the policy into each file's own bytes, where it holds however the file
+// is opened:
 // - an XML document (XHTML whose root is XHTML's <html>, SVG whose root is an
 //   <svg>) gets a <meta> policy as the first thing in its root, in the book's
 //   own <head> when that comes first; only the root is written back, so nothing
@@ -242,26 +242,16 @@ function onLink(e) {
 }
 
 // The links foliate-js leaves to the browser (it takes a[href] only): an SVG
-// link by xlink:href and an image map's area. The browser would send the
-// chapter's frame to the link's target, which the policy refuses for another
-// site (Chromium then shows its error page in the chapter, and paging stops
-// there). An address outside the book opens as foliate's links do; a place in
-// the book is followed when foliate-js finds it there; anything else does
-// nothing.
+// link by xlink:href and an image map's area, each with its own address (the
+// vendored epub.js leaves a link's address as the book has it: docs/deps.md).
+// The browser would send the chapter's frame to the link's target, which the
+// policy refuses for another site (Chromium then shows its error page in the
+// chapter, and paging stops there). An address outside the book opens as
+// foliate's links do; a place in the book is followed when foliate-js finds it
+// there; anything else does nothing.
 const XLINK = 'http://www.w3.org/1999/xlink';
-const REWRITTEN = '[*|href]:not([href])';
 
-// An SVG link's own address. When foliate-js loaded the chapter it read each
-// element of REWRITTEN as naming a file of the book, and put in its place the
-// blob: URL it made of that file (a chapter too); the chapter's source has the
-// address, on the element at the same place among them.
-async function sourceHref(link, index) {
-	const at = [...link.ownerDocument.querySelectorAll(REWRITTEN)].indexOf(link);
-	const source = await view.book.sections[index].createDocument();
-	return source.querySelectorAll(REWRITTEN)[at]?.getAttributeNS(XLINK, 'href') ?? '';
-}
-
-async function onChapterLink(e, index) {
+function onChapterLink(e, index) {
 	if (e.defaultPrevented) return;              // foliate-js's link
 	const link = e.target.closest?.('a[*|href], area[href]');
 	if (!link) return;
@@ -271,8 +261,7 @@ async function onChapterLink(e, index) {
 		openOutside(href);
 		return;
 	}
-	const own = href.startsWith('blob:') ? await sourceHref(link, index) : href;
-	const target = own && view.book.sections[index]?.resolveHref?.(own);
+	const target = view.book.sections[index]?.resolveHref?.(href);
 	if (target && view.book.resolveHref(target)?.index >= 0) goSoon(target);
 }
 

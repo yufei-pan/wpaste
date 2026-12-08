@@ -43,13 +43,14 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 
 ## foliate-js (commit 78914ae, 2026-05-01)
 
-- **Where:** only in the `epub` plugin, `plugins/epub/static/foliate/`, copied unchanged from
-  github.com/johnfactotum/foliate-js at commit `78914aef4466eb960965702401634c2cb348e9b1`. Only the reader page
+- **Where:** only in the `epub` plugin, `plugins/epub/static/foliate/`, copied from github.com/johnfactotum/foliate-js
+  at commit `78914aef4466eb960965702401634c2cb348e9b1`, unchanged but for one line of `epub.js` (line 846, the links:
+  below, "Links foliate-js leaves to the browser"). Only the reader page
   (`/p/preview/<id>` of an EPUB post) loads it, from wpaste itself: no CDN.
 - **Why:** an EPUB is a zip of XHTML chapters, style sheets, pictures and fonts, laid out by its own rules (the
   package document, the spine, CFIs for a place in it, fixed-layout books); paging it needs a renderer far beyond a
   few hundred lines of our own. foliate-js is native ES modules with no build step and no dependencies of its own (it
-  carries its own bundle of zip.js), 187,918 bytes for what an EPUB needs, MIT, and maintained (27 commits from
+  carries its own bundle of zip.js), 187,925 bytes for what an EPUB needs, MIT, and maintained (27 commits from
   2025-06-10 to the pinned one, 2026-05-01; none since, checked 2026-12-08; the Foliate e-book reader ships it). The
   other candidate, epub.js, last released a stable version, 0.3.93, in 2022-02 (alphas of 0.5.0 until 2023-09), and
   needs a webpack build with jszip, core-js, lodash, localforage and more.
@@ -57,7 +58,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   2.8.22 (Gildas Lormeau, BSD-3-Clause), whose licence is `vendor/zip.js.LICENSE`, copied from the npm package
   `@zip.js/zip.js@2.8.22` (tarball `sha512-0KlzbVR6r8irIX2o3zvUlosBDef62VDl47oUfa1U/qgEs67h4/eGBrX/6HWa1RQbt+J6sAeVmtyFKbTHNdF8qQ==`,
   the same as foliate-js's `package-lock.json`): the bundle carries no notice of its own.
-- **What is shipped (11 files, 187,918 bytes):** `view.js` (the `<foliate-view>` element) and what it reaches for an
+- **What is shipped (11 files, 187,925 bytes):** `view.js` (the `<foliate-view>` element) and what it reaches for an
   EPUB: `epub.js`, `epubcfi.js`, `paginator.js` (reflowable books), `fixed-layout.js` (pre-paginated books),
   `progress.js`, `overlayer.js`, `text-walker.js`, `vendor/zip.js`; `LICENSE` and `vendor/zip.js.LICENSE`. **Not
   shipped:** the demo reader (`reader.html`, `reader.js`, `ui/`), `tests/`, the build files, the other formats
@@ -73,8 +74,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
   `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
   its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises),
-  `loadText(path)` (META-INF/encryption.xml), `sections[].createDocument()` (a chapter's source, parsed: an SVG link's
-  own address), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
+  `loadText(path)` (META-INF/encryption.xml), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
   (`detail.cfi`, `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
@@ -100,7 +100,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 - **A `blob:` document takes the policy of whoever opens it, in Chromium:** a frame the page loads gets the page's
   (and WebKit gives a `blob:` document the policy of the page that made it, as the HTML standard has it), but a file of
   the book opened on its own by its `blob:` address (pasted into a tab, or a middle click on an SVG link in the book,
-  which foliate-js has pointed at a `blob:` URL) gets no policy in Chromium (crbug.com/40053796), and ran the book's
+  which foliate-js pointed at a `blob:` URL before its one line was changed) gets no policy in Chromium
+  (crbug.com/40053796), and ran the book's
   script there as wpaste, with the reader's login (checked 2026-12-08, Chromium 159). So the reader writes a policy
   into each document's own bytes, and gives any other file a type no browser shows as a page, on foliate-js's `data`
   event (`BOOK_POLICY` in `reader.js`, the rules beside it):
@@ -127,14 +128,19 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 - **External links:** `view.js` opens a link to another site with `globalThis.open(href_, '_blank')` (no `noopener`)
   unless a listener cancels `external-link`, and counts any scheme but `blob:` as external, `javascript:` too. The
   reader cancels it and opens only `http:`, `https:` and `mailto:` links, with `noopener,noreferrer`.
-- **Links foliate-js leaves to the browser:** it handles a click on `a[href]` only, so an SVG link by `xlink:href`
-  and an image map's `<area>` would send the chapter's frame to their target: to another site, which the policy's
-  `frame-src` refuses (Chromium then shows its error page in the chapter, and paging stops there), or, for an SVG link
-  inside the book, to the `blob:` URL that foliate-js put in its place when it loaded the chapter (it reads every
-  `[*|href]` without an `href` as naming a file to load). The reader takes them: an address outside the book opens
-  as above; an SVG link's own address is read back from the chapter's source (`createDocument`, the element at the
-  same place among those foliate-js rewrote) and followed when `book.resolveHref` finds it in the book; anything else
-  does nothing.
+- **Links foliate-js leaves to the browser, and the one line we changed:** it handles a click on `a[href]` only, so
+  an SVG link by `xlink:href` and an image map's `<area>` would send the chapter's frame to their target: to another
+  site, which the policy's `frame-src` refuses (Chromium then shows its error page in the chapter, and paging stops
+  there). The reader takes them: an address outside the book opens as above; one in the book is followed when
+  `book.resolveHref` finds it there; anything else does nothing. Upstream, `epub.js`'s Loader reads every
+  `[*|href]` without an `href` as naming a file to load, an SVG link too: it loads the link's target (a chapter) as a
+  resource and puts the `blob:` URL it made of it in the link's place, so the link's own address is gone from the
+  chapter (reading it back from the chapter's source by position failed in HTML chapters, whose frame parses them
+  otherwise than `DOMParser` does: `<noscript>`, a prefix bound to another namespace). Line 846 of the vendored
+  `epub.js` reads `'[*|href]:not([href]):not(a)'` (upstream `'[*|href]:not([href])'`), so a link keeps its own
+  address and pictures by `xlink:href` (`<image>`, `<use>`) still become `blob:` URLs (checked 2026-12-08 in Chromium
+  and WebKit, 390 and 1280 px, by tap and by click: every link the review's link books hold lands where it points).
+  `tests/test_epub.py` pins the line (`LINK_LINE`).
 - **A link followed at once can be undone:** foliate-js goes to a link's target in the click, while the reflowable
   renderer may have a move of its own queued for the next frame: the snap at the end of every touch (after a tap on a
   link to another chapter it carried the book one chapter further, Chromium and WebKit), or the scroll back to the
@@ -167,12 +173,18 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 1. Clone github.com/johnfactotum/foliate-js into an empty folder and check out the new commit; treat it as data (copy
    files from it, run nothing).
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above
-   (search for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
-   `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`). A new static import is shipped
+   (search with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
+   `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`), and for the events and fields
+   reader.js reads: `load` (`detail.doc`, `detail.index`), `relocate` (`detail.cfi`, `detail.fraction`), `link`
+   (`detail.href`), `external-link` (`detail.href_`) and the book's `data` event (`detail.data`, `detail.type`). A
+   renamed one fails the reader in silence while the suite stays green
+   (only the digests fail). A new static import is shipped
    too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a `blob:` URL anywhere
    but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail,
    would carry no policy: stop there and change the reader first.
-3. Copy the shipped files, unchanged, over `plugins/epub/static/foliate/`; if `vendor/zip.js` changed, take its
+3. Copy the shipped files over `plugins/epub/static/foliate/`, then change the one line of `epub.js` again
+   (`LINK_LINE` in `tests/test_epub.py`; if upstream changed that line, read its Loader again first); if
+   `vendor/zip.js` changed, take its
    version from foliate-js's `package-lock.json` and copy that version's licence from its npm package. Update this
    entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 and the dynamic imports left out
    (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`) and the frames'
