@@ -372,11 +372,12 @@ def describe_failure(e, folder):
 
 def plan_plugins(plugins_dir, names, disabled):
     '''What can be known of each folder in `names` without importing anything, decided here alone for the server's
-    loads and for `admin plugins`, so the two give one answer wherever no import is needed: (fates, requires, order). `fates` holds, for each
-    folder that will not be imported, why, as the server's log line and the listing both say it; `requires` holds each
-    other one's REQUIRES (read_requires), and `order` names those, each after its requirements. A requirement's fate
-    shows in its requirer's as one word: missing (no such plugin folder), off, a cycle (both on one), failed (its
-    plugin.py can't be read) or left out (for a reason of its own); the server adds failed for a failed import.'''
+    loads and for `admin plugins`, so the two give one answer wherever no import is needed: (fates, requires, order).
+    `fates` holds, for each folder that will not be imported, why, as the server's log line and the listing both say
+    it; `requires` holds each other one's REQUIRES (read_requires), and `order` names those, each after its
+    requirements. A requirement's fate shows in its requirer's as one word: missing (no such plugin folder), off, a
+    cycle (both on one), failed (its plugin.py can't be read) or left out (for a reason of its own); the server adds
+    failed for a failed import.'''
     fates, words, requires = {}, {}, {}
     for name in names:
         folder = os.path.join(plugins_dir, name)

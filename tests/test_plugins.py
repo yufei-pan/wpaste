@@ -782,15 +782,16 @@ def test_a_file_from_send_post_stays_a_stream(plugin_dir, client, monkeypatch):
     mid = messages(client)[0]['id']
     seen = []
     real = wpaste.finish_plugin_answer
-    monkeypatch.setattr(wpaste, 'finish_plugin_answer',
-                        lambda response: seen.append((response.direct_passthrough, response.is_sequence)) or real(response))
+    monkeypatch.setattr(wpaste, 'finish_plugin_answer', lambda response: seen.append(
+        (response.direct_passthrough, response.is_sequence)) or real(response))
     r = client.get(f'/p/t/{mid}')
     assert r.status_code == 200 and r.data == b'x' * (1 << 20)
     assert seen == [(True, False)]
     assert client.get(f'/p/t/{mid}', headers={'Range': 'bytes=0-3'}).data == b'xxxx'
 
 
-@pytest.mark.parametrize('mime', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript', ' text/javascript ; charset=utf-8'])
+@pytest.mark.parametrize('mime', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript',
+                                                                    ' text/javascript ; charset=utf-8'])
 def test_a_plugin_answer_never_goes_out_as_javascript(plugin_dir, client, mime):
     """`script-src 'self'` covers every plugin address too: a page that sends what a visitor uploaded under a response
     of its own still goes out as text/plain, as a post's bytes do. A plugin's static files are its own code and keep
