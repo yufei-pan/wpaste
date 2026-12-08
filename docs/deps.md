@@ -125,6 +125,12 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     browsers show as text, in a frame and in a tab (as a download, a chapter of such a type, text/plain too, left the
     reader waiting for it forever; checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG);
   - an HTML page of a book renders in standards mode.
+- **A chapter's background is drawn in the reader page itself:** the reflowable renderer copies the computed
+  `background` of a chapter's `body` or `html` onto the page (`paginator.js` `getBackground`), so the page's
+  `img-src` decides what that background may load. It is `blob: data:` only: with `'self'` a book's
+  `background: url(<board address>)` made the page send that GET with the reader's login (found 2026-12-08;
+  no board GET changes data, but `/access` counts against the reader's limit). So the page's own CSS loads no
+  picture or font, and the page has no icon.
 - **foliate-js needs `style-src 'unsafe-inline'`:** the reflowable renderer draws its shadow DOM with a `<style>`
   element and `setStyles` writes `<style>` elements into each chapter (the fixed-layout renderer uses
   `adoptedStyleSheets`); the book's own `<style>` and `style=""` need it too: without it a book loses its colours and

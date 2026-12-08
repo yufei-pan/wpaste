@@ -407,7 +407,8 @@ def directives(policy):
 
 def test_csp_parts(shipped, epub, client):
     """Scripts only by the answer's nonce (no 'self': a book could name any script wpaste serves; no blob:, no inline,
-    no eval); the book's pictures, fonts, styles and media only from blob:, data: and wpaste; its frames only blob:; no
+    no eval); the book's pictures, fonts and media only from blob: and data: (nothing of wpaste's: foliate-js copies a
+    chapter's background into the page), its styles also from wpaste's own files; its frames only blob:; no
     form posts, no <object>, no <base>, no framing by other sites; no source names another host. And a value the door
     can send (not a 500)."""
     m = file_post(client, plain_book(), 'book.epub')
@@ -425,7 +426,7 @@ def test_csp_parts(shipped, epub, client):
     assert d['form-action'] == ["'none'"] and d['object-src'] == ["'none'"] and d['base-uri'] == ["'none'"]
     assert d['frame-ancestors'] == ["'self'"] and d['frame-src'] == ['blob:']
     for name in ('img-src', 'font-src', 'media-src'):
-        assert d[name] == ["'self'", 'blob:', 'data:'], name
+        assert d[name] == ['blob:', 'data:'], name
     assert d['style-src'] == ["'self'", 'blob:', 'data:', "'unsafe-inline'"]
     allowed = {"'self'", "'none'", 'blob:', 'data:', "'unsafe-inline'", f"'nonce-{nonce}'"}
     assert {source for sources in d.values() for source in sources} <= allowed

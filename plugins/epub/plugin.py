@@ -32,9 +32,12 @@ def epub_csp(nonce):
         "style-src 'self' blob: data: 'unsafe-inline'",  # the book's style sheets (blob:), its <style> and style="",
                                        # and foliate-js's own <style> (in its shadow DOM, and the reader's colours in
                                        # each chapter); CSS runs no script, and fetches only what the lines below allow
-        "img-src 'self' blob: data:",  # the book's pictures (blob: once foliate-js has read them from the zip)
-        "font-src 'self' blob: data:", # the book's fonts, the same way
-        "media-src 'self' blob: data:",  # a book's audio or video, the same way
+        "img-src blob: data:",         # the book's pictures (blob: once foliate-js has read them from the zip), and
+                                       # nothing of wpaste's: foliate-js copies a chapter's background into this page
+                                       # (paginator.js getBackground), so with 'self' a book's `background: url(...)`
+                                       # made the page fetch any board address with the reader's login
+        "font-src blob: data:",        # the book's fonts, the same way (the page's own CSS loads no font or picture)
+        "media-src blob: data:",       # a book's audio or video, the same way
         "frame-src blob:",             # the chapters' frames; a book can't frame a board page or another site
         "object-src 'none'",           # no <object> or <embed> in a book
         "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with
