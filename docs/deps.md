@@ -26,10 +26,10 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 - **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), the
   industry norm for Markdown in a browser (one of its two common parsers), with no dependencies.
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
-  board's TOTP secret at setup. The industry norm for that: one of the two most used QR libraries on npm (10.8 million
-  downloads in the week to 2026-12-07), and the one with no dependencies (`qrcode`, the other, has some). The file is
-  the package's `qrcode.js`, not minified whatever its name (the same bytes in 1.4.4 to 1.5.2, checked 2026-12-08);
-  2.x (2.0.4, 2025-08-07) exists and is not taken.
+  board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm (in
+  the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million, qrcode-generator 10.8 million), with
+  no dependencies (`qrcode` has three). The file is the package's `qrcode.js`, not minified whatever its name (the
+  same bytes in 1.4.4 to 1.5.2, checked 2026-12-08); 2.x (2.0.4, 2025-08-07) exists and is not taken.
 
 ## filetype 1.2.0 (2022-11-02)
 
@@ -70,7 +70,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   EPUB, or a zip named `.epub`, only, and `view.js` imports each of those only for its own format), `search.js` and
   `tts.js` (imported only by `view.search()` and `view.initTTS()`, which the reader never calls), `dict.js`,
   `opds.js`, `footnotes.js`,
-  `quote-image.js` and `uri-template.js` (nothing imports them). `tests/test_epub.py` pins each shipped file's
+  `quote-image.js` and `uri-template.js` (no shipped file imports them). `tests/test_epub.py` pins each shipped file's
   sha256, checks that every module a shipped one names (import, export-from, `import()`) is shipped, and lists the
   dynamic ones left out (and that every shipped module is named by another, but `view.js`).
 - **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'`, then the `foliate-view`
@@ -196,33 +196,51 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`), and for the events and fields
-   reader.js reads: `load` (`detail.doc`, `detail.index`), `relocate` (`detail.cfi`, `detail.fraction`), `link`
-   (`detail.href`), `external-link` (`detail.href_`), the book's `data` event (`detail.data`, `detail.type`) and
-   `resources.manifest` (`href`, `mediaType`). A renamed one fails the reader in silence while the suite stays green
-   (only the digests fail). A new static import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A
-   file of the book that becomes a `blob:` URL anywhere but `createURL`, or a `createURL` that no longer dispatches
-   `data` and builds its blob from the event's detail, would carry no policy: stop there and change the reader first.
-3. Copy the shipped files over `plugins/epub/static/foliate/`, then change the one line of `epub.js` again
-   (`LINK_LINE` in `tests/test_epub.py`; if upstream changed that line, read its Loader again first); if
-   `vendor/zip.js` changed, take its
-   version from foliate-js's `package-lock.json` and copy that version's licence from its npm package. Update this
+   reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
+   (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`), `emit('link', { a, href }`
+   and `emit('external-link', { a, href_ }` (`link`, `external-link`), `CustomEvent('data', { detail })` and
+   `Object.defineProperty(detail, 'name'` (the book's `data` event: `detail.data`, `detail.type`, `detail.name`),
+   `id: item.href` (`sections[].id`) and `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
+   `mediaType`). A renamed one fails the reader in silence while the suite stays green (only the digests fail). A new
+   static import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes
+   a `blob:` URL anywhere but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from
+   the event's detail, would carry no policy: stop there and change the reader first.
+3. Copy the 10 shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`) over
+   `plugins/epub/static/foliate/`. Print upstream's line (`grep -n -F '[*|href]' epub.js` in the clone) beside
+   `LINK_LINE` (`tests/test_epub.py`): when they differ by `:not(a)` alone, change the line again; when upstream
+   changed it otherwise, read its Loader again first. If `vendor/zip.js` changed, take its version from foliate-js's
+   `package-lock.json` and copy that version's licence from its npm package over `vendor/zip.js.LICENSE`. Update this
    entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 and the dynamic imports left out
    (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`) and the frames'
    sandbox (`test_the_frames_sandbox_is_pinned`). Run the suite, in Docker as nobody (as every test and helper here).
-4. Check the reader in Chromium and WebKit, at 390 and 1280 px, with the app served under gunicorn on a throwaway
-   board. Make the books with `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD` (in Docker as nobody;
+4. By hand (no script does it): check the reader in Chromium and WebKit, at 390 and 1280 px, with the app served
+   under gunicorn, its access log on, on a throwaway named board (`/b/<slug>`: the hostile book tries that board's own
+   routes too). Make the books with `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD` (in Docker as nobody;
    ORIGIN wpaste's address as the browser reaches it, JS_URL the path of a post of that board sent as a .js file,
-   BOARD the board's path, empty for the public board) and post them, with a real book: Pride and Prejudice
-   (Project Gutenberg #1342, the EPUB with images, fetched from gutenberg.org; 24.8 MB). Passing: the
-   plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the plain
-   book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a tap and
-   by a click; the broken book shows the error line and Download, the encrypted one its own line; the obfuscated-font
-   book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and shows the error line
-   over plain HTTP at another address; the js-control book runs nothing; the hostile book's every chapter shown and
-   each link and button pressed (each ping link by a middle click too) leave the board with the same posts, no mark of
-   a script in any frame, no page of another site in a chapter, and the reader on the book; and in Chromium each
-   chapter's `blob:` address, opened in a new tab while the chapter is shown (foliate-js revokes it when it leaves
-   it), and each of the By address chapter's (its picture's and its frames') runs nothing there (no `wpHostile` in
-   the tab), and its forms, formaction button and ping links post nothing there, its javascript: links and the
-   figure's hover run nothing. A copy of the reader without the hook (its `transformTarget` line removed) shows each
-   of those live in Chromium (checked 2026-12-08).
+   BOARD the board's path) and post them to the board, with a real book: Pride and Prejudice, Project Gutenberg #1342,
+   its EPUB3 with images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08). Passing:
+   - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
+     plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
+     tap and by a click;
+   - both SVG-pages books show every page and turn past each both ways, their first page green (its style sheet),
+     its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks are green in its
+     first four chapters, the fifth's in the book's colours;
+   - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
+     obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
+     shows the error line over plain HTTP at another address;
+   - nothing of a book runs: not the js-control book's post, not the SVG pages' scripts and handlers, and not the
+     hostile book, whose every chapter shown and each link and button pressed (each ping link by a middle click too)
+     leave no mark of a script in any frame (no `wpHostile`), no page of another site in a chapter, and the reader on
+     the book;
+   - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's), opened while the chapter is
+     shown (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted into a new tab and by
+     `window.open` from the reader (a pasted address's tab can't fetch the board, so a fetch attack looks dead there
+     alone), and so each of the By address chapter's (its picture's and its frames'): nothing runs there (no
+     `wpHostile` in the tab), its forms, formaction buttons and ping links post nothing, its javascript: links and the
+     figure's hover run nothing;
+   - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the
+     book's file): no `?xml-stylesheet`, no write route. The board's state alone can't tell: WebKit sent a ping
+     without the reader's cookie, which a private board refuses for want of a login, not by any policy. And the board
+     keeps its posts and settings, and the reader its login.
+   A copy of the reader without the hook (its `transformTarget` line removed) shows the hostile book's attacks live in
+   Chromium (checked 2026-12-08).
