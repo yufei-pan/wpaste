@@ -1569,8 +1569,9 @@ SENDABLE_HEADER_VALUE = re.compile(r'[ \t\x21-\x7e\x80-\xff]*')
 
 class Unsendable(ValueError):
     '''A plugin answer's status or header that gunicorn would refuse (finish_plugin_answer). Its message names what
-    was refused, the status or the header's name, for the log alone: log_plugin_failure keys on the line that raised
-    it, one for each of a status, a header's name and a header's value, never on what was refused.'''
+    was refused, the status or the header's name, for the log alone: log_plugin_failure keys on the exception's type
+    and the lines its traceback runs through, so the three refusals, each raised from its own line here (a status, a
+    header's name, a header's value), are three kinds, and what was refused never is.'''
 
 
 def finish_plugin_answer(response):

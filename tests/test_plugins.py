@@ -982,6 +982,7 @@ def test_one_line_that_raises_two_types_is_two_kinds(plugin_dir, client, capsys)
     out = capsys.readouterr().out
     assert out.count('Traceback') == 2
     assert 'TypeError' in out and 'KeyError' in out
+    assert out.count("return {'read': doc['read']}") == 2
 
 
 def test_two_lines_that_reach_one_raise_in_a_library_are_two_kinds(plugin_dir, client, capsys):
