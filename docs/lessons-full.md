@@ -653,7 +653,8 @@
   clearing a choice, a page back from the back/forward cache) moved from the board page's `scripts.js` into the head
   script `static/js/theme.js`, which already held the rule (`wpasteTheme()`) and applied it before the first paint.
   theme.js now applies the rule again on each of those and fires `wpaste-theme` on `window` when what shows changes;
-  `scripts.js` keeps only the switch (a click flips and stores; the switch's pressed state and title follow the event).
+  `scripts.js` keeps only the switch (a click flips, stores and fires the same event; the switch's pressed state and
+  title follow the event, whoever fired it).
 - Why we had to change: the EPUB reader is a plugin's page of its own, which loads theme.js but not the board's
   scripts. With the listeners in `scripts.js` it took the theme only when it loaded, so a flip on the board in another
   tab or the device turning dark showed only after a reload, during a book read for an hour (the deferral "A plugin's

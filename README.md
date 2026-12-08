@@ -165,17 +165,24 @@ a restart. Three ship with wpaste: `preview` puts an **Open** button on every po
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
 book in a reader page of its own.
 
-The EPUB reader gives Open to a file post that is an EPUB by its first bytes, whatever its name: a zip whose first
-entry is `mimetype`, stored and holding `application/epub+zip`, as the EPUB standard requires (a book made otherwise
-has only Download). It pages by a tap on the left or right third of the page, a swipe, the arrow keys, Page Up and
-Page Down, and Space (Shift+Space back); its bar has the book's name, a link back to the board, previous and next, how
-far in you are, and Download. It keeps your place in that browser only, in its local storage under
-`wpaste-epub:<board>:<post id>` (the board's name, empty for the public board); nothing goes to the server, and with
-storage blocked (a private window, say) a book opens at its start. It follows the board's theme as it changes. The
-book is drawn by foliate-js (vendored, see `docs/deps.md`). A book's own scripts never run: the page's policy
-(`EPUB_CSP` in `plugins/epub/plugin.py`, each part's reason beside it) allows scripts from wpaste's own files only (and
-no upload is ever sent as JavaScript), the book's pictures, fonts and styles only from the book itself and wpaste,
-no form posts, and nothing from another site.
+The EPUB reader gives Open to a file post that is a zip and either starts as the EPUB standard has a book start (its
+first entry `mimetype`, stored, holding `application/epub+zip`), whatever its name, or is named `.epub`, in any case:
+a book whose maker broke that rule (Info-ZIP's `zip` without `-X`, `mimetype` put last) opens too, and a zip named
+`.epub` that holds no book opens to a line saying it can't be shown, beside Download. Any other file keeps only its
+file link. The reader pages by a tap on the left or right third of the page, a swipe, the arrow keys, Page Up and
+Page Down, and Space (Shift+Space back); its bar has the file's name, a link back to the board, previous and next, how
+far in you are ("Opening…" until the first page shows), and Download. It keeps your place in that browser only, in
+its local storage under `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes
+to the server, and in a browser set to block site data a book opens at its start. Safari deletes what a site's
+scripts stored (a place, a theme choice) after seven days of Safari use without your interacting with that site
+(WebKit's tracking prevention; a web app on the Home Screen counts its own days). It follows the board's theme as it
+changes. The book is drawn by foliate-js (vendored, see `docs/deps.md`). No script runs in a book's frame: the page's
+policy (`epub_csp` in `plugins/epub/plugin.py`, each part's reason beside it) runs only the page's own two scripts,
+which carry a nonce made fresh for each answer, so neither a book's scripts nor any of wpaste's that a book names run
+there. It takes the book's pictures, fonts and styles only from the book itself and wpaste, and refuses form posts. A
+book can still have the browser open a connection to a site it names (a resource hint such as preconnect, or a frame
+the policy then refuses): that site learns your address and when you opened that page, but nothing of the board, and
+no cookie.
 
 ### Installing, removing, turning off
 
@@ -308,7 +315,8 @@ any stylesheet, and `/static/css/style.css` for the palette (`--bg`, `--surface`
 first paint and keeps it current while the page is open: a flip of the switch on a board in another tab, the device
 turning light or dark, the page coming back from the back/forward cache. Each time that changes what shows it fires
 `wpaste-theme` on `window`: redraw then whatever you draw in the theme's colours that CSS doesn't follow by itself (a
-frame's own document, a canvas). Both are wpaste's own files, so `script-src 'self'`, the default CSP's, loads them.
+frame's own document, a canvas). The default CSP loads both, theme.js by its `script-src 'self'` and style.css by its
+`default-src 'self'`; a page under a policy of its own allows them in it (the EPUB reader gives theme.js its nonce).
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
