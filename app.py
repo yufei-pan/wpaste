@@ -713,6 +713,73 @@ def get_messages(slug):
     return jsonify({"messages": messages, **board_fields(state.slug, perm, authed)})
 
 
+def live_row(state, message_id):
+    '''The board's row for `message_id` when it is there and not stale, else None. A stale row is purged (as
+    live_rows would), so a link to an expired post 404s and its file is gone.'''
+    row = state.index[message_id] if message_id in state.index else None
+    if row is None:
+        return None
+    if _stale(row, board_retention(state.slug), time.time()):
+        _purge(state, message_id)
+        return None
+    return row
+
+
+def confined_path(state, row):
+    '''The real path of a row's file when it lies inside the board's own folder and exists, else None. Both sides are
+    made absolute: commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path
+    against the code folder rather than the working directory the data lives in.'''
+    base = os.path.realpath(state.base_dir)
+    file_path = os.path.realpath(row[2])
+    if os.path.commonpath([base, file_path]) != base or not os.path.exists(file_path):
+        return None
+    return file_path
+
+
+# The WHATWG MIME Sniffing standard's JavaScript MIME type essences: with nosniff a browser runs a script only when it
+# comes under one of these. `script-src 'self'` covers every URL this site serves, each post's file too, so a post is
+# never sent under one: send_post_file sends it as text/plain instead.
+JAVASCRIPT_TYPES = frozenset({
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+    'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2',
+    'text/javascript1.3', 'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript',
+    'text/x-ecmascript', 'text/x-javascript',
+})
+
+
+def send_post_file(state, row, mime=None):
+    '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given,
+    else a text row as text/plain, else what filetype sniffs, then what the name says, else octet-stream. Never under a
+    JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
+    file_path = confined_path(state, row)
+    if file_path is None:
+        abort(404, description="Message not found.")
+    # The stored name goes into Content-Disposition, and gunicorn refuses a header value with a control character
+    # (ESC, BEL, DEL: a 500 on every download of that post; Werkzeug itself refuses a newline). The page and the
+    # listing still show the name as stored.
+    download_name = safe_name(row[4])
+    if mime is None:
+        if row[3] == 'text':
+            # Whatever its bytes or name suggest: sniffing would serve text that
+            # starts %PDF- as a PDF (no sandbox), BM or PK.. as an image or a zip.
+            mime = 'text/plain'     # Werkzeug adds the charset
+        else:
+            kind = filetype.guess(file_path)
+            mime = kind.mime if kind else (mimetypes.guess_type(download_name)[0] or 'application/octet-stream')
+    essence = mime.split(';', 1)[0].strip().lower()
+    if essence in JAVASCRIPT_TYPES:
+        mime = essence = 'text/plain'
+    response = send_file(file_path, mimetype=mime, download_name=download_name)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    # An uploaded HTML/SVG page opened directly runs in a sandbox with no
+    # script and its own origin, so it can never act as wpaste (read or change
+    # boards with the viewer's session). PDF is exempt: browsers refuse to show
+    # a sandboxed PDF, and it can't script this origin anyway.
+    if essence != 'application/pdf':
+        response.headers['Content-Security-Policy'] = 'sandbox'
+    return response
+
+
 @app.route('/image/<message_id>', methods=['GET'], defaults={'slug': None})
 @app.route('/video/<message_id>', methods=['GET'], defaults={'slug': None})
 @app.route('/file/<message_id>', methods=['GET'], defaults={'slug': None})
@@ -723,44 +790,11 @@ def get_messages(slug):
 @app.route('/b/<slug>/text/<message_id>', methods=['GET'])
 def get_file(slug, message_id):
     state, perm, authed = resolve(slug, 'read')
-    index = state.index
     message_id = os.path.splitext(message_id)[0]  # tolerate an extension in the URL
-    row = index[message_id] if message_id in index else None
+    row = live_row(state, message_id)
     if row is None:
         abort(404, description="Message not found.")
-    if _stale(row, board_retention(state.slug), time.time()):
-        _purge(state, message_id)
-        abort(404, description="Message not found.")
-    # The stored name goes into Content-Disposition, and gunicorn refuses a header value with a control character
-    # (ESC, BEL, DEL: a 500 on every download of that post; Werkzeug itself refuses a newline). The page and the
-    # listing still show the name as stored.
-    download_name = safe_name(row[4])
-    # Confine to this board's directory before serving. Both sides are made
-    # absolute: commonpath() refuses to compare absolute with relative, and
-    # send_file() would resolve a relative path against the code folder rather
-    # than the working directory the data lives in.
-    base = os.path.realpath(state.base_dir)
-    file_path = os.path.realpath(row[2])
-    if os.path.commonpath([base, file_path]) != base:
-        abort(404, description="Path not valid.")
-    if not os.path.exists(file_path):
-        abort(404, description="File not found.")
-    if row[3] == 'text':
-        # Whatever its bytes or name suggest: sniffing would serve text that
-        # starts %PDF- as a PDF (no sandbox), BM or PK.. as an image or a zip.
-        mime = 'text/plain'     # Werkzeug adds the charset
-    else:
-        kind = filetype.guess(file_path)
-        mime = kind.mime if kind else (mimetypes.guess_type(download_name)[0] or 'application/octet-stream')
-    response = send_file(file_path, mimetype=mime, download_name=download_name)
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    # An uploaded HTML/SVG page opened directly runs in a sandbox with no
-    # script and its own origin, so it can never act as wpaste (read or change
-    # boards with the viewer's session). PDF is exempt: browsers refuse to show
-    # a sandboxed PDF, and it can't script this origin anyway.
-    if mime != 'application/pdf':
-        response.headers['Content-Security-Policy'] = 'sandbox'
-    return response
+    return send_post_file(state, row)
 
 
 @app.route('/delete_all', methods=['POST'], defaults={'slug': None})

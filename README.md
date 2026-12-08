@@ -152,7 +152,8 @@ find messages/ boards/ -name '*.deleted' -delete   # your BASE_DIR and BOARDS_DI
 
 Uploaded files are served with `Content-Security-Policy: sandbox` (PDFs
 excepted), so an uploaded HTML or SVG page can be viewed but never runs script
-as wpaste.
+as wpaste. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as
+plain text, so no upload can run as a script on wpaste's pages.
 
 ## Features
 

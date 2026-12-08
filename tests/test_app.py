@@ -172,6 +172,45 @@ def test_pdf_is_not_sandboxed(client):
     assert r.headers['Content-Type'] == 'application/pdf'
     assert 'Content-Security-Policy' not in r.headers
 
+@pytest.mark.parametrize('name', ['x.js', 'x.mjs', 'X.JS'])
+def test_a_javascript_post_is_served_as_plain_text(client, name):
+    '''`script-src 'self'` covers every post's URL, so a post is never sent under a JavaScript type: with nosniff a
+    browser then refuses to run it as a script on any page.'''
+    upload(client, 'file', b'alert(1)', name)
+    r = client.get(messages(client)[0]['content'])
+    assert r.mimetype == 'text/plain'
+    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert r.headers['Content-Security-Policy'] == 'sandbox'
+
+def uploaded_row(client, data, name):
+    upload(client, 'file', data, name)
+    return wpaste.mainIndex[messages(client)[0]['id']]
+
+@pytest.mark.parametrize('asked', ['text/javascript', 'application/javascript', 'application/x-javascript',
+                                   'TEXT/JavaScript; charset=utf-8', 'text/ecmascript'])
+def test_send_post_file_never_sends_javascript_whatever_it_is_asked_for(client, asked):
+    row = uploaded_row(client, b'alert(1)', 'x.bin')
+    with wpaste.app.test_request_context():
+        response = wpaste.send_post_file(wpaste.default_board, row, asked)
+    assert response.mimetype == 'text/plain'
+    assert response.headers['X-Content-Type-Options'] == 'nosniff'
+
+def test_send_post_file_takes_the_type_it_is_given(client):
+    row = uploaded_row(client, b'%PDF-1.4\n%%EOF', 'doc.bin')
+    with wpaste.app.test_request_context():
+        pdf = wpaste.send_post_file(wpaste.default_board, row, 'application/pdf')
+        text = wpaste.send_post_file(wpaste.default_board, row, 'text/plain; charset=utf-8')
+    assert pdf.mimetype == 'application/pdf' and 'Content-Security-Policy' not in pdf.headers
+    assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == 'sandbox'
+    for response in (pdf, text):
+        assert response.headers['Content-Disposition'].startswith('inline')
+        assert response.headers['X-Content-Type-Options'] == 'nosniff'
+
+def test_a_post_is_sent_with_ranges(client):
+    upload(client, 'file', b'%PDF-1.4\n%%EOF', 'doc.pdf')
+    r = client.get(messages(client)[0]['content'], headers={'Range': 'bytes=0-3'})
+    assert r.status_code == 206 and r.data == b'%PDF'
+
 def test_unrecognised_image_is_kept_as_a_file(client):
     r = upload(client, 'image', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg')
     assert r.status_code == 200 and r.get_json()['success']

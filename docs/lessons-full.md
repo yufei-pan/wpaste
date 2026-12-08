@@ -185,3 +185,19 @@
 - Lesson: a cookie that a browser's tabs share is sent only by an answer that changes it, or that means to push its
   expiry on (here a page load, which is not in flight across a login the way a poll is), never by every answer: an
   answer that sends back what its request carried writes it over whatever changed while the request was in flight.
+
+## 2026-12-07 Uploads are never JavaScript
+- Changed: a post's bytes go out through one function, `send_post_file`, which `get_file` (`/file/<id>` and the rest)
+  and a plugin's `ctx.send_post` share. It sends a post whose type would be JavaScript (`.js` and `.mjs`, or any type
+  in the WHATWG list of JavaScript MIME types, whatever a caller asks for) as `text/plain`. A `.js` post opened
+  directly now shows as text; it still downloads byte for byte.
+- Why we had to change: plugin pages (the coming EPUB reader first) are drawn under a CSP that allows scripts from
+  `'self'` only, meant as wpaste's own files. But `'self'` is the whole origin, and every post's file URL is on it.
+  Anyone could put an EPUB holding `<script src="/file/<id>">` and a `.js` post on the public board, and a visitor who
+  opened the book would run that script as wpaste, with their login on every board (found by the spec check,
+  2026-12-07, before any plugin page existed).
+- Original design was wrong because: uploads were sent under the type their bytes or name suggested, with `nosniff`
+  and a `sandbox` CSP on the upload's own answer. The sandbox protects the upload opened as a page; it does nothing
+  when another page loads the upload as a script, and `nosniff` then lets it run because the type says JavaScript.
+- Lesson: a CSP's `'self'` covers every URL the origin serves, the visitors' uploads too, so anything uploaded is sent
+  with `nosniff` and never under a JavaScript type, or `script-src 'self'` lets any upload run as the site.
