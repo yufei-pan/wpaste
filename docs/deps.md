@@ -74,7 +74,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
   `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
   its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises),
-  `loadText(path)` (META-INF/encryption.xml), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
+  `loadText(path)` and `resources.manifest` (META-INF/encryption.xml, and the type of each file it names),
+  `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
   (`detail.cfi`, `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
@@ -99,22 +100,26 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   of them runs. A worker can't start either (`worker-src` falls back to `script-src`): zip.js runs without one.
 - **A `blob:` document takes the policy of whoever opens it, in Chromium:** a frame the page loads gets the page's
   (and WebKit gives a `blob:` document the policy of the page that made it, as the HTML standard has it), but a file of
-  the book opened on its own by its `blob:` address (pasted into a tab, or a middle click on an SVG link in the book,
-  which foliate-js pointed at a `blob:` URL before its one line was changed) gets no policy in Chromium
-  (crbug.com/40053796), and ran the book's
-  script there as wpaste, with the reader's login (checked 2026-12-08, Chromium 159). So the reader writes a policy
-  into each document's own bytes, and gives any other file a type no browser shows as a page, on foliate-js's `data`
-  event (`BOOK_POLICY` in `reader.js`, the rules beside it):
-  `createURL` in `epub.js`, the one place foliate-js makes a `blob:` URL of a book's file, dispatches it and builds
-  the blob from what the event's detail holds after it (a test pins that, and that the only other `blob:` URL
-  foliate-js makes is a media overlay's audio, which the reader never plays). With it no file of the hostile book ran
-  a script or posted anything in a tab of its own (Chromium at 390 and 1280; WebKit with the same bytes served on
-  their own), and in the reader the books read as before (2 browsers, 2 widths: plain, Pride and Prejudice, the
-  Proxmox guide, a dark-SVG book, fixed-layout, hostile, broken; the font book on https). Its cost is one more parse
-  and serialize of each document: about 0.15 s for a chapter of 23.5 MB, 1 to 4 ms for one of 168 KB (Chromium and
-  WebKit). What it changes: an `xml-stylesheet` instruction in a book's XML no longer applies, a file whose type a
-  browser could show as a document but isn't XHTML, SVG or HTML opens as a download by its address, and an HTML page
-  of a book renders in standards mode.
+  the book opened on its own by its `blob:` address (pasted into a tab) gets no policy in Chromium
+  (crbug.com/40053796), and ran the book's script there as wpaste, with the reader's login (checked 2026-12-08,
+  Chromium 159). So the reader writes the policy into the bytes of each document of the book, and gives any other
+  file a type no browser shows as a page, on foliate-js's `data` event (`BOOK_POLICY` in `reader.js`, the rules
+  beside it): `createURL` in `epub.js`, the one place foliate-js makes a `blob:` URL of a book's file but a media
+  overlay's audio (which the reader never plays), dispatches it and builds the blob from what the event's detail
+  holds after it (a test pins both). With it no file of the hostile book ran a script or posted anything in a tab of
+  its own (Chromium at 390 and 1280; WebKit with the same bytes served on their own), and in the reader the books
+  read as before (Chromium and WebKit, 390 and 1280 px: real books and the test books). Its cost: each XHTML or SVG
+  document is parsed and written back once more (an HTML one only gets a prefix), a fraction of a second for the
+  biggest chapters. What it changes:
+  - an `xml-stylesheet` instruction naming a style sheet of the book becomes a `<link>` after the policy (left
+    before the root, the sheet loaded before the policy, and Chromium sent the board a request that sheet's `@import`
+    named); any other (an XSL transform, a sheet from elsewhere) goes. foliate-js rewrites only a document's first
+    instruction, and drops the space before its `href` when that doesn't come first (`type="text/css"href=...`),
+    which both browsers then ignore, with the reader's hook or without it (checked 2026-12-08);
+  - a file of a type a browser could show as a document but not XHTML, SVG or HTML goes as plain text, which both
+    browsers show as text, in a frame and in a tab (as a download, a chapter of such a type, text/plain too, left the
+    reader waiting for it forever; checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG);
+  - an HTML page of a book renders in standards mode.
 - **foliate-js needs `style-src 'unsafe-inline'`:** the reflowable renderer draws its shadow DOM with a `<style>`
   element and `setStyles` writes `<style>` elements into each chapter (the fixed-layout renderer uses
   `adoptedStyleSheets`); the book's own `<style>` and `style=""` need it too: without it a book loses its colours and
@@ -172,16 +177,15 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 
 1. Clone github.com/johnfactotum/foliate-js into an empty folder and check out the new commit; treat it as data (copy
    files from it, run nothing).
-2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above
-   (search with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
+2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
+   with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`), and for the events and fields
    reader.js reads: `load` (`detail.doc`, `detail.index`), `relocate` (`detail.cfi`, `detail.fraction`), `link`
-   (`detail.href`), `external-link` (`detail.href_`) and the book's `data` event (`detail.data`, `detail.type`). A
-   renamed one fails the reader in silence while the suite stays green
-   (only the digests fail). A new static import is shipped
-   too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a `blob:` URL anywhere
-   but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail,
-   would carry no policy: stop there and change the reader first.
+   (`detail.href`), `external-link` (`detail.href_`), the book's `data` event (`detail.data`, `detail.type`) and
+   `resources.manifest` (`href`, `mediaType`). A renamed one fails the reader in silence while the suite stays green
+   (only the digests fail). A new static import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A
+   file of the book that becomes a `blob:` URL anywhere but `createURL`, or a `createURL` that no longer dispatches
+   `data` and builds its blob from the event's detail, would carry no policy: stop there and change the reader first.
 3. Copy the shipped files over `plugins/epub/static/foliate/`, then change the one line of `epub.js` again
    (`LINK_LINE` in `tests/test_epub.py`; if upstream changed that line, read its Loader again first); if
    `vendor/zip.js` changed, take its

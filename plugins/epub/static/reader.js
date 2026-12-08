@@ -18,21 +18,26 @@ const encryptedLine = document.getElementById('encrypted');
 // --- The policy each file of the book carries. foliate-js makes every file of
 // the book it shows (a chapter, a picture, a style sheet, a font) a blob: URL
 // of this page's origin, and each one passes its `data` event first
-// (book.transformTarget: its Loader's createURL, the one place it makes them).
-// Such a URL also opens in a tab of its own, its address pasted there, and in
-// that tab Chromium gives the document no policy at all (the HTML standard and
-// WebKit give it the policy of the page that made it; crbug.com/40053796): a
-// book's script would run as wpaste, with the reader's login. So the reader
-// writes the policy into each file's own bytes, where it holds however the file
-// is opened:
+// (book.transformTarget: its Loader's createURL, the one place it makes them
+// but a media overlay's audio, which the reader never plays). Such a URL also
+// opens in a tab of its own, its address pasted there, and in that tab
+// Chromium gives the document no policy at all (the HTML standard and WebKit
+// give it the policy of the page that made it; crbug.com/40053796): a book's
+// script would run as wpaste, with the reader's login. So the reader writes the
+// policy into each file's own bytes, where it holds however the file is opened:
 // - an XML document (XHTML whose root is XHTML's <html>, SVG whose root is an
 //   <svg>) gets a <meta> policy as the first thing in its root, in the book's
-//   own <head> when that comes first; only the root is written back, so nothing
-//   comes before it (an xml-stylesheet instruction no longer applies);
+//   own <head> when that comes first; only the root is written back, so
+//   nothing comes before it: an xml-stylesheet instruction naming a style
+//   sheet of the book (styleSheetOf) becomes a <link> after the policy (kept
+//   before the root, the sheet loads before the policy, and Chromium sent the
+//   board a request its @import named), and any other (an XSL transform) goes;
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
 // - any other file keeps its type only when a browser shows no document of
-//   that type (INERT), else it goes as a download (application/octet-stream).
+//   that type (INERT), else it goes as plain text (FALLBACK), which a browser
+//   shows as text, in a frame and in a tab alike: a chapter of another type
+//   shows its text (as a download, the reader would wait for it forever).
 // Nothing in the policy names this origin, so a book's document can send no
 // request to the board of any kind (a fetch, a ping, a form, a picture).
 const BOOK_POLICY = [
@@ -48,15 +53,41 @@ const BOOK_POLICY = [
 ].join('; ');
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 const XML_ROOTS = { 'application/xhtml+xml': [XHTML_NS, 'html'], 'image/svg+xml': ['http://www.w3.org/2000/svg', 'svg'] };
+// The types EPUB books give fonts (font/*, and EPUB 2's).
+const FONT_TYPES = ['font/[a-z0-9.-]+', 'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)'];
+const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);
 // The types a file keeps: a browser that opens one shows no document of it.
-const INERT = new RegExp('^(?:' + [
+const INERT = anyOf([
 	'image/[a-z0-9.-]+',     // a picture, shown as one or not at all; not SVG (image/svg+xml, a document: no + here)
 	'audio/[a-z0-9.-]+',     // audio and video, shown in the browser's player
 	'video/[a-z0-9.-]+',
-	'font/[a-z0-9.-]+',      // a font, and the types EPUB 2 books give fonts: downloaded
-	'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)',
+	...FONT_TYPES,           // a font: downloaded
 	'text/css',              // a style sheet, shown as text (typed otherwise, a chapter in standards mode refuses it)
-].join('|') + ')$');
+	'text/plain',            // text, shown as text: no browser reads text/plain as a document that runs script
+]);
+// The type of any other file: plain text, in UTF-8 (a book's text formats are).
+const FALLBACK = 'text/plain;charset=utf-8';
+
+// The style sheet an xml-stylesheet instruction (`node`) names, when it names
+// one of the book: of a CSS type (exactly text/css, or none, as browsers have
+// it) and a blob: URL (a file of the book: foliate-js put the URL in its
+// place); else null. Its pseudo-attributes must read as XML reads attributes
+// (name="value" or name='value', apart by spaces), as browsers read them; a
+// browser ignores such an instruction otherwise (foliate-js's rewrite of one
+// whose href doesn't come first drops the space before it).
+const PSEUDO = /(?:^|\s+)([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gy;
+
+function styleSheetOf(node) {
+	if (node.nodeType !== Node.PROCESSING_INSTRUCTION_NODE || node.target !== 'xml-stylesheet') return null;
+	const pseudo = {};
+	let end = 0;
+	for (const m of node.data.matchAll(PSEUDO)) {
+		pseudo[m[1]] = m[2] ?? m[3];
+		end = m.index + m[0].length;
+	}
+	const css = !node.data.slice(end).trim() && ['', 'text/css'].includes(pseudo.type ?? '');
+	return css && /^blob:/.test(pseudo.href ?? '') ? pseudo : null;
+}
 
 // The file as it goes into its blob: URL, with its policy.
 async function withPolicy(data, essence) {
@@ -72,9 +103,20 @@ async function withPolicy(data, essence) {
 			const meta = head.insertBefore(doc.createElementNS(XHTML_NS, 'meta'), head.firstChild);
 			meta.setAttribute('http-equiv', 'Content-Security-Policy');
 			meta.setAttribute('content', BOOK_POLICY);
+			let at = meta;
+			for (const node of doc.childNodes) {
+				if (node === top) break;
+				const sheet = styleSheetOf(node);
+				if (!sheet) continue;
+				const link = doc.createElementNS(XHTML_NS, 'link');
+				link.setAttribute('rel', 'stylesheet');
+				link.setAttribute('href', sheet.href);
+				if (sheet.media) link.setAttribute('media', sheet.media);
+				at = head.insertBefore(link, at.nextSibling);
+			}
 			return [new XMLSerializer().serializeToString(top), essence];   // UTF-8, XML's own default
 		}
-		if (essence === 'image/svg+xml') return [data, 'application/octet-stream'];  // no picture: a download
+		if (essence === 'image/svg+xml') return [data, FALLBACK];  // no picture
 	}
 	return [`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">${text}`,
 		'text/html;charset=utf-8'];
@@ -85,7 +127,7 @@ function onBookFile({ detail }) {
 	const { data, type } = detail;
 	const essence = String(type ?? '').split(';')[0].trim().toLowerCase();
 	if (essence !== 'text/html' && !XML_ROOTS[essence]) {
-		if (!INERT.test(essence)) detail.type = 'application/octet-stream';
+		if (!INERT.test(essence)) detail.type = FALLBACK;
 		return;
 	}
 	const file = Promise.resolve(data).then(given => withPolicy(given, essence));
@@ -299,17 +341,27 @@ function fail(error, line = errorLine) {
 }
 
 // The two ways a book may hide a font, which foliate-js undoes: the IDPF's (EPUB
-// 3.3, Open Container Format, "Resource obfuscation") and Adobe's. Any other
-// method that META-INF/encryption.xml names is a book's content encrypted
-// (DRM), which foliate-js would show as the noise it is.
+// 3.3, Open Container Format, "Resource obfuscation") and Adobe's. A file that
+// META-INF/encryption.xml names with any other method shows as the noise it is:
+// a font so hidden only falls back to another font, but anything else (a
+// chapter, a picture) is a book's content encrypted (DRM). A file is a font by
+// its type in the book's manifest or its name's extension.
 const ENC = 'http://www.w3.org/2001/04/xmlenc#';
 const FONT_OBFUSCATIONS = ['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC'];
+const FONT = anyOf(FONT_TYPES);
+const FONT_NAME = /\.(?:[ot]tf|ttc|woff2?)$/i;
 
 async function encrypted(epub) {
 	const xml = await epub.loadText('META-INF/encryption.xml');
 	if (!xml) return false;
-	const methods = new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(ENC, 'EncryptionMethod');
-	return [...methods].some(method => !FONT_OBFUSCATIONS.includes(method.getAttribute('Algorithm')));
+	const entries = new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(ENC, 'EncryptedData');
+	return [...entries].some(entry => {
+		const method = entry.getElementsByTagNameNS(ENC, 'EncryptionMethod')[0]?.getAttribute('Algorithm');
+		if (FONT_OBFUSCATIONS.includes(method)) return false;
+		const uri = entry.getElementsByTagNameNS(ENC, 'CipherReference')[0]?.getAttribute('URI') ?? '';
+		const type = epub.resources.manifest.find(item => item.href === uri)?.mediaType ?? '';
+		return !FONT.test(type.toLowerCase()) && !FONT_NAME.test(uri);
+	});
 }
 
 async function start() {
