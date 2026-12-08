@@ -7,6 +7,8 @@ import os
 import shutil
 import sys
 import tempfile
+import textwrap
+import time
 import uuid
 
 import pyotp
@@ -78,3 +80,63 @@ def messages(client, prefix=''):
     r = client.get(f'{prefix}/messages')
     assert r.status_code == 200
     return r.get_json()['messages']
+
+
+class PluginDir:
+    '''A plugin folder of a test's own, which the test's PluginHost loads. Every file it writes gets an mtime strictly
+    later than the last one it set: Linux file times advance by the kernel's coarse clock tick (a few ms), so two
+    writes inside one tick could otherwise look unchanged to the host, and the test would flake.'''
+    def __init__(self, path, disabled):
+        self.path = path
+        self.disabled = disabled
+        self._mtime = time.time_ns()
+
+    def touch(self, file):
+        self._mtime = max(self._mtime + 10_000_000, time.time_ns())   # 10 ms on: past any coarse clock tick
+        os.utime(file, ns=(self._mtime, self._mtime))
+
+    def write(self, name, plugin_py='', **files):
+        '''plugins/<name>/plugin.py (dedented), and each extra file by its path relative to the folder
+        (write('t', src, **{'templates/t.html': '...'})).'''
+        folder = os.path.join(self.path, name)
+        for rel, text in {'plugin.py': plugin_py, **files}.items():
+            if text is None:
+                continue
+            target = os.path.join(folder, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, 'w', encoding='utf-8') as f:
+                f.write(textwrap.dedent(text))
+            self.touch(target)
+        return folder
+
+    def copy_shipped(self, name):
+        folder = os.path.join(self.path, name)
+        shutil.copytree(os.path.join(ROOT, 'plugins', name), folder,
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        for root, _, files in os.walk(folder):
+            for f in files:
+                self.touch(os.path.join(root, f))
+        return folder
+
+    def disable(self, *names):
+        wpaste.write_disabled(self.disabled, wpaste.read_disabled(self.disabled) | set(names))
+        self.touch(self.disabled)
+
+    def enable(self, *names):
+        wpaste.write_disabled(self.disabled, wpaste.read_disabled(self.disabled) - set(names))
+        self.touch(self.disabled)
+
+    def remove(self, name):
+        shutil.rmtree(os.path.join(self.path, name))
+
+
+@pytest.fixture
+def plugin_dir(tmp_path, monkeypatch):
+    '''An empty plugin folder, loaded by a PluginHost of the test's own in place of the app's (which loads the shipped
+    plugins).'''
+    path = tmp_path / 'plugins'
+    path.mkdir()
+    helper = PluginDir(str(path), str(tmp_path / 'plugins.disabled'))
+    monkeypatch.setattr(wpaste, 'plugins',
+                        wpaste.PluginHost(helper.path, helper.disabled, on_swap=wpaste.bump_loaded_boards))
+    return helper

@@ -283,6 +283,11 @@ class Boards:
                 self._states[slug] = st
             return st
 
+    def loaded_states(self):
+        '''The boards loaded so far, copied under the lock (a board may be loading or deleted meanwhile).'''
+        with self._lock:
+            return list(self._states.values())
+
     # --- lifecycle ---------------------------------------------------------
     def create(self, slug, display, perm=DEFAULT_PERM, retention='', secret=None):
         '''Atomically register a NEW board and return its TOTP secret, or None if

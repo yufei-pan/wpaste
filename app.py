@@ -12,11 +12,17 @@ import math
 import random
 import json
 import secrets
+import dataclasses
+import importlib.abc
+import importlib.util
+import itertools
+import traceback
 import mimetypes
 import tempfile
 import threading
 import unicodedata
 import TSVZ
+import jinja2
 #import imghdr
 import filetype
 
@@ -491,6 +497,235 @@ boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
 
 
 # ---------------------------------------------------------------------------
+# Plugins: the host
+#
+# The loaded plugins live in one Registry. A request that uses plugins or polls for them takes it once, through
+# plugins.take(), and uses that one throughout. take() first compares a signature of the plugin files (and of
+# plugins.disabled) with the one the registry was loaded from; when they differ, one thread loads every enabled plugin
+# afresh into a new Registry and swaps it in with one assignment. A thread that finds a reload under way goes on with
+# the registry in place and never waits for an import. Each load imports each plugin as a new package (a name unique
+# to that load), through a loader that neither reads nor writes bytecode, so nothing from an old version survives.
+# ---------------------------------------------------------------------------
+PLUGIN_PACKAGE = '_wpaste_plugin_'
+# One counter for the process, whichever host loads (the tests make several): a package name is never used twice, so
+# a helper a former load left in sys.modules can never answer for a new one.
+_plugin_load_ids = itertools.count(1)
+
+
+class _SourceOnlyLoader(importlib.abc.SourceLoader):
+    '''Loads a plugin's .py file from source every time. With no path_stats, SourceLoader.get_code neither reads nor
+    writes bytecode (CPython 3.13), so no stale .pyc can stand in for a changed file and no __pycache__ appears in a
+    plugin folder.'''
+    def __init__(self, path):
+        self.path = path
+
+    def get_filename(self, fullname):
+        return self.path
+
+    def get_data(self, path):
+        with open(path, 'rb') as f:
+            return f.read()
+
+
+class _PluginFinder(importlib.abc.MetaPathFinder):
+    '''Finds the modules under a plugin's package (`from . import helper`, `from .lib import x`): <folder>/<name>.py
+    or <folder>/<name>/__init__.py, through _SourceOnlyLoader. It claims every name under the plugin packages, so no
+    other finder can hand a plugin a compiled or cached module instead.'''
+    wpaste_plugin_finder = True
+
+    def find_spec(self, fullname, path, target=None):
+        if not fullname.startswith(PLUGIN_PACKAGE) or '.' not in fullname or not path:
+            return None
+        last = fullname.rpartition('.')[2]
+        module = os.path.join(path[0], last + '.py')
+        if os.path.isfile(module):
+            return importlib.util.spec_from_file_location(fullname, module, loader=_SourceOnlyLoader(module))
+        package = os.path.join(path[0], last, '__init__.py')
+        if os.path.isfile(package):
+            return importlib.util.spec_from_file_location(fullname, package, loader=_SourceOnlyLoader(package),
+                                                          submodule_search_locations=[os.path.dirname(package)])
+        raise ModuleNotFoundError(f'No module named {fullname!r}', name=fullname)
+
+
+if not any(getattr(finder, 'wpaste_plugin_finder', False) for finder in sys.meta_path):
+    sys.meta_path.insert(0, _PluginFinder())
+
+
+@dataclasses.dataclass(frozen=True)
+class Plugin:
+    name: str
+    requires: tuple
+    module: object
+    dir: str
+    jinja: object         # this plugin's templates/, autoescaped whatever a template's name; Jinja re-reads a change
+
+
+class Registry:
+    '''One load of the plugins: never changed once swapped in. `logged` holds (plugin, hook) pairs whose failure was
+    already printed in this load, so a hook that fails on every post prints one traceback, not one per post.'''
+    def __init__(self, load_id, signature, plugins):
+        self.load_id = load_id
+        self.signature = signature
+        self.plugins = plugins        # name -> Plugin, in name order
+        self.logged = set()
+
+
+def describe_failure(e, folder):
+    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised.'''
+    if isinstance(e, SyntaxError):
+        name = e.filename or '?'
+        name = os.path.relpath(name, folder) if os.path.isabs(name) else name
+        return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
+    where = ''
+    for frame in traceback.extract_tb(e.__traceback__):
+        if frame.filename.startswith(folder + os.sep):
+            where = f' ({os.path.relpath(frame.filename, folder)} line {frame.lineno})'
+    return f'{type(e).__name__}: {e}{where}'
+
+
+class PluginHost:
+    def __init__(self, plugins_dir, disabled_path, on_swap):
+        self.plugins_dir = plugins_dir
+        self.disabled_path = disabled_path
+        self.on_swap = on_swap
+        self._registry = Registry(0, None, {})        # the first check loads
+        self._lock = threading.Lock()                  # one reload at a time; only ever tried, never waited for
+
+    def take(self):
+        '''The registry in place, after a check for changed plugin files. A request calls it once and uses what it
+        returns throughout, so a list build never mixes two versions.'''
+        self.check()
+        return self._registry
+
+    def signature(self):
+        '''(plugins.disabled's stat, the stat of every .py file under each validly named plugin folder, on or off).
+        Templates and static files are read fresh on every use, so they are not in it, and their folders are not walked
+        (a reader's library there may hold many files, and this runs on every poll).'''
+        def stat(path):
+            st = os.stat(path)
+            return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        try:
+            disabled = stat(self.disabled_path)
+        except OSError:
+            disabled = None
+        files = []
+        try:
+            names = [n for n in plugin_folders(self.plugins_dir) if PLUGIN_NAME.fullmatch(n)]
+        except OSError:
+            names = []
+        for name in names:
+            folder = os.path.join(self.plugins_dir, name)
+            for root, dirs, entries in os.walk(folder):
+                dirs[:] = sorted(d for d in dirs if d[:1] != '.' and d != '__pycache__' and
+                                 not (root == folder and d in ('static', 'templates')))
+                for entry in sorted(entries):
+                    if entry.endswith('.py'):
+                        path = os.path.join(root, entry)
+                        try:
+                            files.append((os.path.relpath(path, self.plugins_dir),) + stat(path))
+                        except OSError:       # removed since the listing: the next check sees the new state
+                            pass
+        return (disabled, tuple(files))
+
+    def check(self):
+        if self.signature() == self._registry.signature:
+            return
+        if not self._lock.acquire(blocking=False):     # a reload is under way: go on with the registry in place
+            return
+        try:
+            signature = self.signature()               # another thread may have swapped while this one compared
+            if signature == self._registry.signature:
+                return
+            new = self.load(signature)
+            self._registry = new
+            current = f'{PLUGIN_PACKAGE}{new.load_id}_'
+            for name in [m for m in list(sys.modules) if m.startswith(PLUGIN_PACKAGE) and not m.startswith(current)]:
+                sys.modules.pop(name, None)
+            self.on_swap()
+        finally:
+            self._lock.release()
+
+    def load(self, signature):
+        '''Load every enabled plugin, requirements first, into a new Registry, and print one line naming what loaded
+        and what was skipped, with the reason. The signature is recorded even when a plugin fails, so a broken plugin
+        is tried again only after its files change.'''
+        load_id = next(_plugin_load_ids)
+        try:
+            disabled = read_disabled(self.disabled_path)
+        except OSError as e:
+            print(terminal_text(f'plugins: loaded (none); {PLUGINS_DISABLED} unreadable ({type(e).__name__}: {e})'))
+            return Registry(load_id, signature, {})
+        try:
+            names = [n for n in plugin_folders(self.plugins_dir) if PLUGIN_NAME.fullmatch(n)]
+        except OSError as e:
+            print(terminal_text(f'plugins: loaded (none); {self.plugins_dir} unreadable ({type(e).__name__}: {e})'))
+            return Registry(load_id, signature, {})
+        position = {name: i for i, name in enumerate(names)}   # keeps package names unique whatever a name holds
+        fates, requires, loaded = {}, {}, {}
+        for name in names:
+            folder = os.path.join(self.plugins_dir, name)
+            if name in disabled:
+                fates[name] = 'off'
+            elif not os.path.isfile(os.path.join(folder, 'plugin.py')):
+                fates[name] = 'no plugin.py'
+            else:
+                try:
+                    requires[name] = tuple(read_requires(folder))
+                except Exception as e:
+                    fates[name] = describe_failure(e, folder)
+
+        def settle(name, path):
+            if name in fates:
+                return fates[name]
+            if name in path:
+                return 'a cycle'
+            for req in requires[name]:
+                fate = settle(req, path + (name,)) if req in requires else fates.get(req, 'missing')
+                if fate != 'loaded':
+                    word = {'off': 'off', 'missing': 'missing', 'no plugin.py': 'missing'}.get(fate, 'failed')
+                    fates[name] = f'requires {req}: {word}'
+                    return fates[name]
+            try:
+                loaded[name] = self._import(name, f'{PLUGIN_PACKAGE}{load_id}_{position[name]}', requires[name])
+                fates[name] = 'loaded'
+            except (Exception, SystemExit) as e:     # sys.exit() at import leaves the plugin out like any failure
+                fates[name] = describe_failure(e, os.path.join(self.plugins_dir, name))
+            return fates[name]
+
+        for name in names:
+            settle(name, ())
+        plugins = {name: loaded[name] for name in names if name in loaded}
+        line = 'plugins: loaded ' + (', '.join(plugins) or '(none)')
+        skipped = [f'{name} ({fates[name]})' for name in names if name not in plugins]
+        if skipped:
+            line += '; skipped ' + ', '.join(skipped)
+        print(terminal_text(line))      # one line, whatever an exception's message holds
+        return Registry(load_id, signature, plugins)
+
+    def _import(self, name, package, requires):
+        folder = os.path.join(self.plugins_dir, name)
+        path = os.path.join(folder, 'plugin.py')
+        spec = importlib.util.spec_from_file_location(package, path, loader=_SourceOnlyLoader(path),
+                                                      submodule_search_locations=[folder])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[package] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            for m in [m for m in list(sys.modules) if m == package or m.startswith(package + '.')]:
+                sys.modules.pop(m, None)
+            raise
+        # Made per load, so a template a former version left in Jinja's cache is never used; Flask's own environment
+        # never re-reads a template outside debug. Made even with no templates/ yet: render() then raises
+        # TemplateNotFound, as for a missing template, and a templates/ added later is found.
+        jinja = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(folder, 'templates')), autoescape=True)
+        return Plugin(name, requires, module, folder, jinja)
+
+
+plugins = PluginHost(PLUGINS_DIR, PLUGINS_DISABLED, on_swap=lambda: bump_loaded_boards())
+
+
+# ---------------------------------------------------------------------------
 # Auth / permission helpers
 # ---------------------------------------------------------------------------
 def get_client_ip():
@@ -848,6 +1083,7 @@ def post_message(slug):
 @app.route('/b/<slug>/last-update', methods=['GET'])
 def get_last_update(slug):
     state, perm, authed = resolve(slug, 'read')
+    plugins.take()          # an open page polls only this: a plugin change must reach it here, and moves the clock
     return jsonify({"last_update": state.last_update})
 
 
@@ -855,6 +1091,7 @@ def get_last_update(slug):
 @app.route('/b/<slug>/messages', methods=['GET'])
 def get_messages(slug):
     state, perm, authed = resolve(slug, 'read')
+    registry = plugins.take()
     prefix = f'/b/{state.slug}' if state.slug else ''
     messages = []
     for unix_time, id, row in live_rows(state):
@@ -1042,6 +1279,15 @@ def bump_sessions(cslug):
     may evict another session.'''
     state = boards.state(cslug)
     if state:                       # None when the board was deleted meanwhile
+        state.bump()
+
+
+def bump_loaded_boards():
+    '''A plugin reload moves the clock of every loaded board, because the buttons in its list answer may have changed:
+    a poll's clock moves whenever anything in the answer it guards changes. A board not loaded yet has no open page
+    polling it. loaded_states() copies the list under the registry's lock, so a board being loaded can't race it.'''
+    default_board.bump()
+    for state in boards.loaded_states():
         state.bump()
 
 

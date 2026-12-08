@@ -223,3 +223,25 @@
 - Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
   safe while the server runs; what the command cannot see (whether a plugin loaded) it leaves to the server's own log,
   since a trial import of its own would be a second answer that can disagree.
+
+## 2026-12-07 Plugins are code dropped in a folder and reloaded live
+- Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
+  live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin files (the
+  stat of every `.py` under each plugin folder, and of `plugins.disabled`) with the registry's; when it changed, one
+  thread loads every enabled plugin into a new registry and swaps it in. The server logs one line per reload, naming
+  what loaded and what was skipped and why. After a swap every loaded board's clock moves, so open pages fetch the list
+  again. `/messages` and `/last-update` gained no field from this part alone.
+- Why we had to change: the user wants new ways to show posts (PDF, EPUB, logs) added as plugins, kept apart from the
+  core, and swapped without restarting the server (2026-12-07).
+- Original design was wrong because: there was no plugin interface. The points that decided this design: Flask 3.1
+  refuses `add_url_rule` once the app has answered, so plugins can't add routes; the server is one process with 8
+  threads, so a reload must be safe with requests in flight; Python caches modules (`sys.modules`), bytecode
+  (`__pycache__`, keyed by an mtime with one-second precision in older formats) and templates (Flask's Jinja
+  environment never re-reads one outside debug), and any of those caches would let an old version answer after a
+  change. Each load therefore imports each plugin as a new package (`_wpaste_plugin_<load>_<n>`), through a loader with
+  no bytecode at all, with a template environment of its own; the registry is replaced by one assignment, so a request
+  holding the old one finishes with it; the reload lock is only ever tried, so no request waits for an import; and the
+  signature is recorded even when a plugin fails, so a broken one doesn't cost an import on every poll.
+- Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
+  bytecode) and swapped in by one assignment; each request takes that object once, no request waits for an import, a
+  failed load is not retried until its files change, and the poll clock moves because the answers it guards changed.
