@@ -196,6 +196,12 @@ connection; in Chromium a prerender hint sends a request (a GET), and a frame th
 a bare connection. That site learns your address and when you opened that page, but nothing of the board, and no cookie
 of wpaste's.
 
+Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
+off localhost; a broken book with a chapter file missing shows the chapter before it again for some pages and loses
+the place saved there; a link to a file of the book that isn't a page (a picture, a PDF), or to `tel:` or `sms:`, does
+nothing; an SVG picture whose own style uses `:first-child` may show a part in the wrong colour; and the contacts and
+Safari's deletion above.
+
 ### Installing, removing, turning off
 
 A plugin is a folder `plugins/<name>/` beside `app.py` (beside its real file, when `app.py` is a link), holding

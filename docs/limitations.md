@@ -67,3 +67,65 @@ don't raise these again without new evidence.
   of their own with a time limit, a stuck load abandoned).
 - Approved: 2026-12-07, the user: "Accept it (Recommended)" (a hook). Widened to an import 2026-12-08 by chief's
   decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit").
+
+### An EPUB book with obfuscated fonts doesn't open over plain HTTP
+- Kind: known limitation.
+- What the operator sees: on a board reached over plain HTTP at an address other than localhost, a book whose fonts
+  are obfuscated (META-INF/encryption.xml naming the IDPF algorithm) opens to the reader's line saying it can't be
+  shown, with Download; over HTTPS, or on localhost, it opens.
+- Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain
+  HTTP off localhost doesn't have, and it fails the whole book before it opens. A fix would build the book in the
+  reader with a SHA-1 of our own (a copy of foliate-js's zip loader and about 30 lines).
+- Revisit when: an operator serving the board over plain HTTP reports it.
+- Approved: 2026-12-08, chief's decision (C597), option "Known limitation (Recommended)".
+
+### An EPUB book can make the browser contact a site it names
+- Kind: known limitation.
+- What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in
+  Safari a `preconnect` hint opens a bare connection; in Chromium a `prerender` hint sends a GET, and a frame the
+  policy refuses or a meta refresh opens a bare connection. That site learns the reader's address and when the page
+  was opened; nothing of the board, and no cookie of wpaste's.
+- Why: no CSP directive covers these hints or the connection before a refusal; a filter of the book's `<link>`
+  elements would stop two of them, not the frame's connection or a name lookup.
+- Revisit when: books from strangers are read on a board.
+- Approved: 2026-12-08, the user: "Known limitation (Recommended)".
+
+### A broken EPUB book with a chapter file missing repeats a chapter
+- Kind: known limitation.
+- What the operator sees: in a book whose reading order names a chapter file the zip doesn't hold (not the first),
+  the reader shows the chapter before it again for some pages, then goes on; the place saved there is lost on the
+  next opening, which starts at the beginning.
+- Why: foliate-js carries on past a chapter it can't load and keeps the previous one on screen; skipping it with a
+  notice would reach into the library's internals for broken books only.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-08, chief's decision (C598), option "Known limitation (Recommended)".
+
+### Safari may delete the EPUB reader's saved places
+- Kind: known limitation.
+- What the operator sees: Safari deletes what a site's scripts stored, the reader's saved places and the board's
+  theme choice, after 7 days with no click, tap or key press on the site (scrolling doesn't count); a book then
+  opens at its start. A web app added to the Home Screen is exempt for its own site.
+- Why: the place is kept in the browser only, by the owner's pick ("Yes, per browser (Recommended)", 2026-12-07);
+  this is WebKit's tracking prevention (webkit.org/tracking-prevention). Keeping it on the server would reverse that
+  pick.
+- Revisit when: the owner loses a place to it.
+- Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
+
+### A link in an EPUB book to a file outside its reading order does nothing
+- Kind: known limitation.
+- What the operator sees: a link in a book to one of its files that isn't a page of the book (a picture, a PDF), or
+  to a `tel:` or `sms:` address, does nothing, with no message; links to its pages, to a place in a page, and to web
+  and mail addresses work.
+- Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
+  the book's policy too; such links are rare in books.
+- Revisit when: a real book needs it.
+- Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
+
+### An SVG picture's own :first-child style may change in the EPUB reader
+- Kind: known limitation.
+- What the operator sees: in an SVG picture of a book whose own style uses `:first-child`, a part may show in the
+  wrong colour.
+- Why: each file of a book carries its policy as the first element inside its root, ahead of anything that could
+  run; the picture's first child is then that element. No other place keeps the policy ahead of the picture.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
