@@ -124,6 +124,7 @@ logins are not yet (see `docs/limitations.md`).
 
 There is no admin *account* — administration is done from the server shell while
 the service is **stopped** (it edits the same files the running process caches).
+The one exception is `admin plugins` (see Plugins), which is safe while it runs.
 The commands work from any directory: they use the data in wpaste's own folder,
 where the server runs.
 
@@ -155,6 +156,99 @@ excepted), so an uploaded HTML or SVG page can be viewed but never runs script
 as wpaste. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as
 plain text, so no upload can run as a script on wpaste's pages.
 
+## Plugins
+
+Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
+a restart. Two ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens it
+in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer.
+
+### Installing, removing, turning off
+
+A plugin is a folder `plugins/<name>/` beside `app.py`, holding `plugin.py`. Its name is lower-case letters, digits,
+`-` and `_`, starting with a letter or digit, and is its address (`/p/<name>/...`). Folders starting with `.` or `_`
+are skipped, so install a plugin whole: copy it to `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by
+deleting its folder (or renaming it back to `.<name>`). Nothing needs a restart: the server notices at its next
+request, and an open board shows the change within one poll (5 s).
+
+```bash
+python app.py admin plugins                  # every plugin folder, on or off, and what is wrong with it
+python app.py admin plugins disable <name>   # turn one off (it is listed in plugins.disabled)
+python app.py admin plugins enable <name>    # and on again
+```
+
+Unlike the other admin commands, these are safe while the server runs: they only edit `plugins.disabled` in wpaste's
+folder, which the server watches. Whether a plugin loaded is in the server's log, one line per reload (under systemd,
+`journalctl -u wpaste`):
+
+```
+plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
+```
+
+A plugin of your own lives in the deploy checkout, untracked. Name it distinctively: a later release that ships a
+plugin of the same name stops the fast-forward pull.
+
+### Security model
+
+A plugin is trusted code with the server's own rights, not a sandbox: install only code you would put into wpaste
+itself. The core checks the board's permission before any plugin code runs (read for a page, post for an action),
+looks the post up on that board only, and hides action buttons from a visitor who may not post. Every plugin answer
+gets `X-Content-Type-Options: nosniff`, and an HTML one without a policy of its own a strict default CSP (scripts only
+from wpaste's own files, no `<object>` or `<embed>`, no form posts, no framing by other sites). Uploads are never sent
+as JavaScript, so `script-src 'self'` never lets a post run as wpaste.
+
+### Writing one
+
+`plugins/<name>/plugin.py` may define any of these (a plugin with none of them just loads):
+
+- `REQUIRES = ['preview']`: plugins that must load first. A literal list of names, read from the source without
+  running it. When one is missing, off or failed, this plugin is left out.
+- `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
+  `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
+  post's fields, its text, or a few bytes of a file, never by reading a big file. A malformed button is dropped; an
+  exception costs your buttons on that post and is logged once per reload.
+- `page(post, ctx)` returns anything Flask takes as an answer. A page button opens `/p/<name>/<id>` (on a named board
+  `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
+  with read permission, so a page only reads.
+- `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in
+  `flask.request.form['value']`. It needs post permission: anything that writes is an action.
+- `preview(post, ctx)`, for a viewer (`REQUIRES = ['preview']`): `None` when the post isn't yours,
+  `{'serve': '<media type>'}` to have the post's bytes sent inline as that type, or `{'template': '<name>'}` (with an
+  optional `'csp': '<policy>'` and any keys of your own) to have your template drawn inside preview's frame page (the
+  file's name and size, Download, a link back to the board), with `post` and your keys.
+
+`post` is the post, read-only: `id`, `board` (the board's slug, `None` on the public board), `type` (`text`, `image`,
+`video` or `file`), `filename`, `timestamp`, `size`, `url` (its file's URL), `text()` (a text post's content, else
+`None`) and `open()` (its bytes, read-only).
+
+`ctx` is your plugin for this post: `render(template, **vars)` (your `templates/`, always escaped whatever the file's
+name), `static_url(path)` (your `static/`, served at `/p/<name>/static/<path>`), `url()` (this post's address for your
+plugin), `plugins()` (every loaded plugin's ctx for this post), `send_post(media_type)` (wpaste's own sending of the
+post's bytes, inline), and, in an action only, `post_text(text)` (posts a text to the post's board, and returns the new
+post's id).
+
+`flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; any other exception is a
+500, logged, and the server goes on. Import your own helper files relatively (`from . import helper`), never with a
+plain `import helper`, which would stay cached across reloads. No state survives a reload: each one imports your plugin
+afresh. Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and
+eight stop the site until a restart (see `docs/limitations.md`).
+
+The whole `pdf` plugin, as an example:
+
+```python
+'''pdf: Open shows a PDF in the browser's own viewer. A viewer for the preview plugin.'''
+REQUIRES = ['preview']
+
+
+def preview(post, ctx):
+    # Asked for every post on every list build: a file post's first 5 bytes decide, never the whole file.
+    if post.type != 'file':
+        return None
+    with post.open() as f:
+        if f.read(5) != b'%PDF-':
+            return None
+    return {'serve': 'application/pdf'}
+```
+
 ## Features
 
 ![The public board](etc/screenshot-board.png)
@@ -167,6 +261,7 @@ plain text, so no upload can run as a script on wpaste's pages.
 - Live updates across every open browser
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)

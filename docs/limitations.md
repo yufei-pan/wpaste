@@ -52,3 +52,13 @@ don't raise these again without new evidence.
   and a longer lifetime is a security call. Reaching this takes 31 days with no reload, and it costs one code.
 - Revisit when: the owner meets it, or a board is kept open as a long-running display.
 - Approved: 2026-12-05, chief's decision (C478), option "Accept it as a known limitation (Recommended)".
+
+### A plugin hook that hangs holds a server thread
+- Kind: known limitation.
+- What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`,
+  say) holds one of the server's 8 threads per request that reaches it; with 8 stuck, the whole site stops answering
+  until a restart.
+- Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
+  README tells plugin writers that their functions run on the request threads and must not block.
+- Revisit when: a plugin needs slow or network work.
+- Approved: 2026-12-07, the user: "Accept it (Recommended)".

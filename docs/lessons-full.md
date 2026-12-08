@@ -286,3 +286,17 @@
 - Lesson: buttons are computed once, at the source, from the post with the visitor's permission applied, and every
   client reads the same field; what a plugin returns is shape-checked where it enters, so nothing it returns can fail
   the whole answer; the field is on every message, empty when there are none.
+
+## 2026-12-07 The example unit has no reload
+- Changed: `wpaste.service.example` no longer has `ExecReload=/bin/kill -s HUP $MAINPID`; a comment in its place says
+  why and to use a restart. A `systemctl reload wpaste` on a unit made from the example now fails at once instead of
+  doing anything. Plugins reload by themselves, with no signal.
+- Why we had to change: on HUP gunicorn starts the new worker before it stops the old one (`Arbiter.reload`:
+  `spawn_worker`, then `manage_workers`), so for up to the graceful timeout two workers ran, each with its own copy of
+  the indexes and its own board clocks, both writing the same index files: what the single-worker rule exists to
+  prevent. Found while designing plugin reloads (2026-12-07).
+- Original design was wrong because: the reload line came from a generic unit template, written for servers that keep
+  no state of their own in the worker. wpaste keeps its indexes, sessions and clocks in its one worker's memory, so a
+  second worker, even briefly, is a second writer.
+- Lesson: a reload signal that starts the new worker before the old one stops breaks a single-writer rule; with
+  per-process state, offer only a restart, and let what must change live (plugins) reload by itself.
