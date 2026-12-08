@@ -4,6 +4,7 @@ its own wpaste.config.json (the first config path searched).'''
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -90,6 +91,14 @@ def messages(client, prefix=''):
     r = client.get(f'{prefix}/messages')
     assert r.status_code == 200
     return r.get_json()['messages']
+
+
+def code_lines(script):
+    """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped, a
+    comment after a statement too (one after a space: no string in the page's scripts holds ' // '), so a pin holds
+    the statement, not what its comment says."""
+    lines = (re.sub(r'\s+//\s.*$', '', line).strip() for line in script.splitlines())
+    return [line for line in lines if line and not line.startswith('//')]
 
 
 class PluginDir:

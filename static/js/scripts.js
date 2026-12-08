@@ -230,7 +230,9 @@ async function pollOnce() {
 		return;
 	}
 	setConnState('live');
-	if (!(data.last_update > lastKnownUpdate)) return;
+	// Any change of the board's clock fetches the list, one that went back too
+	// (the server's clock was set back, or it restarted after that).
+	if (data.last_update === lastKnownUpdate) return;
 	// While a plugin action button's hold is open the list is left to the
 	// refresh its end runs (runPluginAction), which also brings what the
 	// action did: fetched now, it would be fetched again then.

@@ -17,7 +17,7 @@ import pyotp
 import pytest
 
 import app as wpaste
-from conftest import ROOT, WHATWG_JAVASCRIPT_TYPES, messages, new_board, upload
+from conftest import ROOT, WHATWG_JAVASCRIPT_TYPES, code_lines, messages, new_board, upload
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
 
@@ -413,14 +413,6 @@ def test_page_markup_puts_the_theme_script_before_the_stylesheet_and_has_the_swi
     assert 'id="themeToggle"' in topbar[:topbar.index('</header>')]
 
 
-def code_lines(script):
-    """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped, a
-    comment after a statement too (one after a space: no string in the page's scripts holds ' // '), so a pin holds
-    the statement, not what its comment says."""
-    lines = (re.sub(r'\s+//\s.*$', '', line).strip() for line in script.splitlines())
-    return [line for line in lines if line and not line.startswith('//')]
-
-
 def test_the_theme_script_holds_the_one_theme_rule(client):
     """theme.js defines the theme rule once, as wpasteTheme() (the stored choice when it is light or dark, else the
     device's own scheme), and applies it at load; the board page's scripts.js calls that function wherever it applies
@@ -583,7 +575,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
     assert scripts[start:start + 8] == [
         "setConnState('live');",
-        'if (!(data.last_update > lastKnownUpdate)) return;',
+        'if (data.last_update === lastKnownUpdate) return;',
         'if (actionHolds.size) return;',
         'if (await fetchMessages()) {',
         'lastKnownUpdate = data.last_update;',
@@ -600,6 +592,23 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert [line for line in scripts if 'drawPluginButtons(' in line] == [
         'drawPluginButtons(entry.pluginButtons, message);', 'drawPluginButtons(pluginButtons, message);',
         'function drawPluginButtons(container, message) {']
+
+
+def test_a_401_stops_the_poll_for_good(client):
+    """A 401 to the board's clock or its list (the session ended, or the board was made private elsewhere) stops the
+    poll before it draws the locked panel, and stopping clears pollTimer, which the poll's other callers read (a
+    hold's end, the tab shown again, the network back), so nothing polls a board the page can't read until a login
+    reloads the page. A check of whole statements: no test runs the page's scripts."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function stopPolling() {')
+    assert scripts[start:start + 3] == [
+        'function stopPolling() {', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', '}']
+    for function, denied in (('async function pollOnce() {', 'return;'),
+                             ('async function fetchMessages() {', 'return false;')):
+        start = scripts.index('if (response.status === 401) {', scripts.index(function))
+        assert scripts[start:start + 7] == [
+            'if (response.status === 401) {', 'stopPolling();', 'await takeDenial(response);',
+            "setConnState('locked');", 'renderLocked();', denied, '}'], function
 
 
 def page_body(client, path, **kw):

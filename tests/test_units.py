@@ -1,6 +1,8 @@
 import base64
 from datetime import datetime, timezone
 import hmac
+import operator
+import re
 import struct
 import time
 
@@ -9,6 +11,7 @@ import pytest
 
 import app as wpaste
 import boards
+from conftest import code_lines
 from boards import PERMS, RateLimiter, can, canonical_slug
 
 
@@ -79,20 +82,40 @@ def test_stale():
 
 
 # --- a board's clock ---------------------------------------------------------
-def test_a_boards_clock_only_moves_forward(monkeypatch):
-    """A page fetches the list only when the clock it polls is later than the one it drew, so a bump moves the clock
-    forward even when the server's own clock has stepped back (an NTP correction): taken as it was, every open page
-    would stay stale until the server's clock passed their value again."""
-    state = boards.BoardState(None, None, None)
-    drawn = state.last_update
+JS_COMPARE = {'===': operator.eq, '!==': operator.ne, '>': operator.gt, '>=': operator.ge, '<': operator.lt,
+              '<=': operator.le}
+
+def page_skips_the_list(scripts, polled, drawn):
+    """Whether the page's poll, finding the board's clock at `polled` with its list drawn at `drawn`, fetches no list:
+    pollOnce's one statement that compares the two, read and evaluated on the two numbers as the page holds them (a
+    JSON number is a double: today's clock in ns is exact only to 256 ns)."""
+    [line] = [line for line in scripts if line.startswith('if (') and 'lastKnownUpdate' in line]
+    found = re.fullmatch(r'if \((!?)\(?data\.last_update (===|!==|>=|<=|>|<) lastKnownUpdate\)?\) return;', line)
+    assert found, line
+    return JS_COMPARE[found.group(2)](float(polled), float(drawn)) != bool(found.group(1))
+
+def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
+    """The page skips the list only when the board's clock it polls is the one it drew: a later clock and an earlier
+    one both fetch it. A check of the page's statements: no test runs the page's scripts."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert [line for line in scripts if 'lastKnownUpdate' in line] == [
+        'let lastKnownUpdate = 0;', 'if (data.last_update === lastKnownUpdate) return;',
+        'lastKnownUpdate = data.last_update;']
+    drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
+    assert page_skips_the_list(scripts, drawn, drawn)
+    assert not page_skips_the_list(scripts, drawn + 1_000_000_000, drawn)               # a second later
+    assert not page_skips_the_list(scripts, drawn - 1_000_000_000, drawn)               # and earlier
+
+def test_a_clock_set_back_still_brings_every_open_page_the_change(client, monkeypatch):
+    """A bump takes the server's own time, which an NTP correction may set back (a restart after that starts the clock
+    lower too): the clock a page polls is then earlier than the one it drew, and the page still fetches the list."""
+    drawn = client.get('/last-update').get_json()['last_update']
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     monkeypatch.setattr(boards.time, 'time_ns', lambda: drawn - 3_600_000_000_000)     # an hour back
-    state.bump()
-    assert state.last_update == drawn + 1
-    state.bump()
-    assert state.last_update == drawn + 2
-    monkeypatch.setattr(boards.time, 'time_ns', lambda: drawn + 5_000_000_000)          # and on again
-    state.bump()
-    assert state.last_update == drawn + 5_000_000_000
+    assert client.post('/message', data={'message': 'after the step'}).status_code == 200
+    polled = client.get('/last-update').get_json()['last_update']
+    assert polled == drawn - 3_600_000_000_000
+    assert not page_skips_the_list(scripts, polled, drawn)
 
 
 # --- rate limiter ------------------------------------------------------------
