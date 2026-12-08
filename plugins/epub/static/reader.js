@@ -4,13 +4,92 @@
 // file URL: foliate-js fetches it with the page's cookies, so a private board's
 // login carries) and the key of its place in data-key. foliate-js (./foliate/,
 // docs/deps.md) reads the book and draws it; each chapter is a frame of this
-// origin (a blob: document) under the page's policy, in which no script runs.
+// origin (a blob: document) under the page's policy and its own (BOOK_POLICY,
+// below), in which no script runs.
 import './foliate/view.js';
 
 const { book, key } = document.body.dataset;
 const view = document.createElement('foliate-view');
 const placeText = document.getElementById('place');
 const turnButtons = [document.getElementById('prev'), document.getElementById('next')];
+
+// --- The policy each file of the book carries. foliate-js makes every file of
+// the book it shows (a chapter, a picture, a style sheet, a font) a blob: URL
+// of this page's origin, and each one passes its `data` event first
+// (book.transformTarget: its Loader's createURL, the one place it makes them).
+// Such a URL also opens in a tab of its own (its address pasted, a middle click
+// on an SVG link in the book), and there Chromium gives the document no policy
+// at all (the HTML standard and WebKit give it the policy of the page that made
+// it; crbug.com/40053796): a book's script would run as wpaste, with the
+// reader's login. So the reader writes the policy into each file's own bytes,
+// where it holds however the file is opened:
+// - an XML document (XHTML whose root is XHTML's <html>, SVG whose root is an
+//   <svg>) gets a <meta> policy as the first thing in its root, in the book's
+//   own <head> when that comes first; only the root is written back, so nothing
+//   comes before it (an xml-stylesheet instruction no longer applies);
+// - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
+//   and the <meta> policy before its text, and goes as HTML (in standards mode);
+// - any other file keeps its type only when a browser shows no document of
+//   that type (INERT), else it goes as a download (application/octet-stream).
+// Nothing in the policy names this origin, so a book's document can send no
+// request to the board of any kind (a fetch, a ping, a form, a picture).
+const BOOK_POLICY = [
+	"default-src 'none'",                     // anything not named below: no script, no request, no worker, no <object>
+	"style-src blob: data: 'unsafe-inline'",  // the book's style sheets, its <style> and style="", and the reader's
+	                                          // colours in each chapter (foliate-js's setStyles)
+	"img-src blob: data:",                    // the book's pictures (blob: once foliate-js has read them from the zip)
+	"font-src blob: data:",                   // its fonts, the same way
+	"media-src blob: data:",                  // its audio and video, the same way
+	"frame-src blob:",                        // a file of the book framed in a chapter
+	"form-action 'none'",                     // no form posts (form-action has no fallback to default-src)
+	"base-uri 'none'",                        // no <base> (nor has base-uri)
+].join('; ');
+const XHTML_NS = 'http://www.w3.org/1999/xhtml';
+const XML_ROOTS = { 'application/xhtml+xml': [XHTML_NS, 'html'], 'image/svg+xml': ['http://www.w3.org/2000/svg', 'svg'] };
+// The types a file keeps: a browser that opens one shows no document of it.
+const INERT = new RegExp('^(?:' + [
+	'image/[a-z0-9.-]+',     // a picture, shown as one or not at all; not SVG (image/svg+xml, a document: no + here)
+	'audio/[a-z0-9.-]+',     // audio and video, shown in the browser's player
+	'video/[a-z0-9.-]+',
+	'font/[a-z0-9.-]+',      // a font, and the types EPUB 2 books give fonts: downloaded
+	'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)',
+	'text/css',              // a style sheet, shown as text (typed otherwise, a chapter in standards mode refuses it)
+].join('|') + ')$');
+
+// The file as it goes into its blob: URL, with its policy.
+async function withPolicy(data, essence) {
+	const text = data instanceof Blob ? await data.text() : String(data ?? '');
+	const root = XML_ROOTS[essence];
+	if (root) {
+		const doc = new DOMParser().parseFromString(text, essence);
+		const top = doc.documentElement;
+		if (!doc.querySelector('parsererror') && top?.namespaceURI === root[0] && top.localName === root[1]) {
+			const first = top.firstElementChild;
+			const head = first?.namespaceURI === XHTML_NS && first.localName === 'head' ? first
+				: top.insertBefore(doc.createElementNS(XHTML_NS, 'head'), top.firstChild);
+			const meta = head.insertBefore(doc.createElementNS(XHTML_NS, 'meta'), head.firstChild);
+			meta.setAttribute('http-equiv', 'Content-Security-Policy');
+			meta.setAttribute('content', BOOK_POLICY);
+			return [new XMLSerializer().serializeToString(top), essence];   // UTF-8, XML's own default
+		}
+		if (essence === 'image/svg+xml') return [data, 'application/octet-stream'];  // no picture: a download
+	}
+	return [`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">${text}`,
+		'text/html;charset=utf-8'];
+}
+
+// foliate-js awaits the data and the type it is handed back.
+function onBookFile({ detail }) {
+	const { data, type } = detail;
+	const essence = String(type ?? '').split(';')[0].trim().toLowerCase();
+	if (essence !== 'text/html' && !XML_ROOTS[essence]) {
+		if (!INERT.test(essence)) detail.type = 'application/octet-stream';
+		return;
+	}
+	const file = Promise.resolve(data).then(given => withPolicy(given, essence));
+	detail.data = file.then(([made]) => made);
+	detail.type = file.then(([, made]) => made, () => type);  // a file that can't be read fails on its data
+}
 
 // --- The place: in this browser's own storage, never on the server. Every
 // storage call is in try/catch: with storage blocked (a browser set to block
@@ -205,6 +284,10 @@ async function start() {
 	document.getElementById('book').append(view);
 	try {
 		await view.open(book);
+		// Every file of the book carries its policy (onBookFile): a foliate-js
+		// without the hook would make files that carry none, so no book opens.
+		if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');
+		view.book.transformTarget.addEventListener('data', onBookFile);
 		view.addEventListener('load', onLoad);
 		view.addEventListener('relocate', onRelocate);
 		view.addEventListener('external-link', onExternalLink);
