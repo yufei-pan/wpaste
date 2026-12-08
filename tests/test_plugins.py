@@ -9,6 +9,7 @@ import py_compile
 import sys
 import threading
 import time
+import weakref
 
 import jinja2
 import pytest
@@ -511,21 +512,39 @@ def test_the_recorded_signature_is_the_one_taken_before_the_load(plugin_dir, tmp
     assert wpaste.plugins.take().plugins['t'].module.VERSION == 22
 
 
-def test_old_loads_stay_in_sys_modules(plugin_dir):
-    """Nothing of a replaced load is taken apart while the process runs: requests that took it may still be running."""
-    def held(load_id):
-        return any(m.startswith(f'_wpaste_plugin_{load_id}_') for m in sys.modules)
-    plugin_dir.write('t', 'from . import helper\n', **{'helper.py': 'VALUE = 1\n'})
-    loads = [wpaste.plugins.take().load_id]
+def modules_of(load_id):
+    return sorted(m for m in sys.modules if m.startswith(f'{wpaste.PLUGIN_PACKAGE}{load_id}_'))
+
+
+def test_a_replaced_load_is_freed_once_no_request_holds_it(plugin_dir):
+    """A load no request holds leaves sys.modules at the swap, and what its module holds is freed (a module's functions
+    and its namespace hold each other, so only the collector frees them); one a request still holds stays whole, across
+    any number of swaps, until that request lets go."""
+    plugin_dir.write('t', '''
+        from . import helper
+        class Kept:
+            pass
+        KEPT = Kept()
+        def page(post, ctx):
+            return 'ok'
+    ''', **{'helper.py': 'VALUE = 1\n'})
+    held = wpaste.plugins.take()
+    held_id, kept = held.load_id, weakref.ref(held.plugins['t'].module.KEPT)
+    assert modules_of(held_id) == [f'_wpaste_plugin_{held_id}_0', f'_wpaste_plugin_{held_id}_0.helper']
+    swapped = []
     for value in (2, 3, 4):
         plugin_dir.write('t', None, **{'helper.py': f'VALUE = {value}\n'})
-        loads.append(wpaste.plugins.take().load_id)
-    assert len(set(loads)) == 4 and all(held(load_id) for load_id in loads)
+        swapped.append(wpaste.plugins.take().load_id)
+    assert [modules_of(load_id) != [] for load_id in swapped] == [False, False, True]     # the last is in place
+    assert len(modules_of(held_id)) == 2 and kept() is not None
+    del held
+    assert modules_of(held_id) == [] and kept() is None
 
 
 def test_a_request_holding_a_replaced_load_can_still_import_its_helpers(plugin_dir):
-    """A helper imported inside a function, by a request that took the registry before two swaps, still imports (the
-    README asks for helpers imported at the top of plugin.py; one imported later is read when it is first imported)."""
+    """A helper imported inside a function, by a request that took the registry before two swaps, still imports: its
+    load stays whole while the request holds it. It is read from disk when it is first imported, so it is the newest
+    (the README asks for helpers imported at the top of plugin.py)."""
     plugin_dir.write('t', '''
         def page(post, ctx):
             from . import helper
@@ -535,7 +554,7 @@ def test_a_request_holding_a_replaced_load_can_still_import_its_helpers(plugin_d
     for value in (2, 3):
         plugin_dir.write('t', None, **{'helper.py': f'VALUE = {value}\n'})
         assert wpaste.plugins.take() is not held
-    assert held.plugins['t'].hooks['page'](None, None) in (1, 2, 3)
+    assert held.plugins['t'].hooks['page'](None, None) == 3
 
 
 def test_each_load_gets_its_own_jinja_environment_and_a_template_folder_may_come_later(plugin_dir):

@@ -265,7 +265,9 @@ a function: a helper imported later is read from disk when it is first imported,
 it fails, or finds another module of that name. A helper folder is a package, with an `__init__.py`. Each reload
 imports your plugin afresh, run by the request that found the change, so keep the import itself cheap; your module's
 own variables start over, but what the import did to objects outside it (a handler added to a shared logger, say) is
-done again on top. The server reloads when any file in your folder changes, but those in your top-level `static/`
+done again on top. A replaced version is freed once no request is still using it, so never keep `ctx` past the call
+(in a module variable, a thread or a callback): a kept `ctx` holds that whole version of every plugin in memory, as
+anything of yours left in an object outside your module (that logger's handler) holds your module. The server reloads when any file in your folder changes, but those in your top-level `static/`
 and `templates/` (read fresh on every use), in `__pycache__`, and any whose name, or a folder's, starts with a dot;
 so a plugin never writes into its own folder (one that did would reload on every request), and helper folders are
 real folders, not links (the server doesn't follow links when it looks for changes). Your functions run on the

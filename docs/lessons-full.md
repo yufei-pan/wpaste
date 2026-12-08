@@ -257,19 +257,19 @@
   import on every poll and a file that changes while the imports run is loaded at the next check.
   Two parts changed in the reviews. Old loads: the first build dropped a replaced load's modules from `sys.modules` at
   once, so a helper imported inside a function failed in a request still running (review round 0); keeping them one
-  swap longer only moved the failure to a request that outlived two reloads (final review). Nothing of a replaced load
-  is taken apart now; its modules stay until the process ends, about 12 KB per load of the two shipped plugins
-  (tracemalloc over 200 reloads, Python 3.13), so even a thousand plugin edits between restarts keep about 12 MB. A
-  helper imported inside a function is read from disk when that import first runs, so a request on an old load can
+  swap longer only moved the failure to a request that outlived two reloads (final review); keeping them until the
+  process ended kept a copy of every plugin's module data per reload (13.6 KiB a reload of the two shipped plugins,
+  8 MiB of one that holds 8 MiB); a finalizer on the registry now frees a load once no request holds it (see "A
+  replaced plugin load is freed once no request holds it", below). A helper imported inside a function is read from disk when that import first runs, so a request on an old load can
   get a newer helper than its `plugin.py`; the README asks for helpers imported at the top of `plugin.py`. The
   signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
   (final review); it watches every file now but those read fresh on use and dot-files (an editor's swap file, written
   every few seconds of typing, would otherwise reload the plugins and move every open board's clock).
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
-  bytecode) and swapped in by one assignment, and nothing of a replaced one is taken apart while the process runs (a
-  request may hold it across any number of swaps; count what that keeps); each request takes that object once, no
-  other request waits for an import, a failed load is not retried until its files change, the change signal covers
-  every file the load reads, and the poll clock moves, after the swap, because the answers it guards changed.
+  bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
+  request may hold it across any number of swaps); each request takes that object once, no other request waits for an
+  import, a failed load is not retried until its files change, the change signal covers every file the load reads,
+  and the poll clock moves, after the swap, because the answers it guards changed.
 
 ## 2026-12-07 Plugin pages and actions pass the core's door
 - Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`, the
@@ -429,3 +429,32 @@
   a header may hold, as `safe_name` already does for the download name.
 - Lesson: anything outside text can steer (a guess from a name) is checked against the alphabet of the header it goes
   into before it is sent, with a plain fallback; a library's guess is outside text too.
+
+## 2026-12-07 A replaced plugin load is freed once no request holds it
+- Changed: `load()` ties `weakref.finalize(registry, _drop_load, prefix, plugins)` to every registry it makes. Once no
+  request holds a replaced registry (at the swap when none does, else when the last request using it ends),
+  `_drop_load` empties that registry's plugins, pops the load's modules (`_wpaste_plugin_<load>_...`) from
+  `sys.modules` and runs `gc.collect()`. Before, a replaced load stayed in `sys.modules` until the process ended.
+  Measured on Python 3.13 (2026-12-07), each reload followed by an open tab's 12 polls and one list: a plugin holding
+  8 MiB at module level grew the process by 8 MiB a reload before, and now stays flat over 30 reloads; the finalizer
+  costs 2.7 ms a reload (median of 39). The two shipped plugins kept 13.7 and 13.6 KiB a reload before (tracemalloc,
+  after a `gc.collect()`, over 200 and 800 reloads), 0.1 to 0.3 KiB now. The README tells a plugin's writer never to
+  keep `ctx` past the call: a kept `ctx` holds its whole load.
+- Why we had to change: the re-review of fix round 2 found the cost of "until the process ends" sized from the shipped
+  plugins only: a plugin holding real data at import (a word list, a table, a model) kept a full copy per reload until
+  a restart, and one writing into its own folder reloads on every poll, so memory grew without bound (8, 16, 24, 32,
+  40 MB over five toggles of an 8 MiB plugin). It was the third round of findings on this part: dropping the modules at
+  the swap broke a running request's lazy import (review round 0), dropping them one swap later broke one that
+  outlived two reloads (final review), then they were never dropped.
+- Original design was wrong because: each rule tied the cleanup to the swaps (at the swap, one later, never), and the
+  swaps say nothing about when the last request using a load ends. The registry is the one object every request holds
+  for its whole life, so its death is exactly that moment, and a finalizer on it needs no state of the host's and no
+  count. Two details came from measuring. A module's functions and its namespace hold each other, so only the cycle
+  collector frees them, and left to its own thresholds it ran no full collection in ten reloads. And a finalizer runs
+  before the object it watches lets go of what it holds, so a `gc.collect()` in it alone found the load still held
+  and freed it only at the next reload, one dead copy always kept, until the finalizer emptied the registry's plugins
+  first.
+- Lesson: code swapped live is freed by a finalizer on the object every user of it holds, never by a rule about the
+  swaps, so it goes exactly when its last user ends; a finalizer runs before its object lets go of what it holds, so
+  it releases that first, then collects; and what keeping old versions costs is measured with a plugin that holds real
+  data, not only with the ones shipped.
