@@ -224,11 +224,12 @@ files, with no board and no login.
 What the server contains is an honest plugin's mistakes: anything a plugin raises at import or in a hook (any
 exception, `sys.exit()` too) and a return of the wrong type or shape cost that plugin its buttons on that post or its
 answer (a 500), logged once per reload (each different failure once: its exception's type and the lines its
-traceback runs through, whatever its message), and the board goes on. Not contained, and not a bug to report: an
-object made to misreport or raise when the server inspects it (its class, hash, equality, truth, iteration or text),
-code that changes the server's process (patching wpaste or a library, exiting it), work a hook leaves to run after
-it returns (a thread, a callback), and a hook that hangs (see `docs/limitations.md`). A plugin has the server's own
-rights, so no guard stops one that means harm.
+traceback runs through, each line once, whatever its message; of two headers the server would refuse for the same
+reason, a name or a value, from the same lines of yours, only the first is logged), and the board goes on. Not
+contained, and not a bug to report: an object made to misreport or raise when the server inspects it (its class,
+hash, equality, truth, iteration or text), code that changes the server's process (patching wpaste or a library,
+exiting it), work a hook leaves to run after it returns (a thread, a callback), and a hook that hangs (see
+`docs/limitations.md`). A plugin has the server's own rights, so no guard stops one that means harm.
 
 ### Writing one
 

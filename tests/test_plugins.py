@@ -987,25 +987,70 @@ def test_two_lines_that_reach_one_raise_in_a_library_are_two_kinds(plugin_dir, c
     assert out.count("return {'read': json.loads(request.args['doc'])}") == 1
 
 
-def test_each_header_the_door_refuses_is_its_own_kind(plugin_dir, client, capsys):
-    """The door refuses every header from one line, so what it refused (the header's name, or the status) is part of
-    the kind: two different headers refused print once each, the same header again prints nothing whatever its value
-    (never part of the kind: it may hold a visitor's text), and a refused status is a kind of its own."""
+def test_one_helper_reached_from_two_plugin_lines_is_two_kinds(plugin_dir, client, capsys):
+    """Every line the traceback runs through is in the kind, not only the innermost of the plugin's: a helper of the
+    plugin's raises from its one line (here through json's) whichever line called it, and only the calling line tells
+    the two failures apart."""
+    plugin_dir.write('t', '''
+        import json
+        from flask import request
+        def helper(doc):
+            return json.loads(doc)
+        def page(post, ctx):
+            if request.args['where'] == 'one':
+                return helper(request.args['doc'])
+            return {'read': helper(request.args['doc'])}
+    ''')
+    mid = text_post(client)
+    for where, doc in (('one', 'first'), ('two', 'second'), ('one', 'third'), ('two', 'fourth')):
+        assert client.get(f'/p/t/{mid}', query_string={'where': where, 'doc': doc}).status_code == 500
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 2
+    assert out.count("return helper(request.args['doc'])") == 1
+    assert out.count("return {'read': helper(request.args['doc'])}") == 1
+
+
+def test_a_line_the_traceback_runs_through_again_counts_once(plugin_dir, client, capsys):
+    """The kind keeps each line of the traceback once, in order: a recursion as deep as a visitor asks runs its own
+    line again on each level, and every depth a kind of its own would print a traceback for each depth up to the
+    recursion limit, on every line that can raise."""
+    plugin_dir.write('t', '''
+        from flask import request
+        def down(n):
+            if n:
+                return down(n - 1)
+            raise ValueError('at the bottom')
+        def page(post, ctx):
+            return down(int(request.args['depth']))
+    ''')
+    mid = text_post(client)
+    for depth in range(1, 51):
+        assert client.get(f'/p/t/{mid}', query_string={'depth': depth}).status_code == 500
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 1 and out.count('return down(n - 1)') == 1
+
+
+def test_the_doors_refusals_of_a_status_a_header_name_and_a_header_value_are_three_kinds(plugin_dir, client, capsys):
+    """The door refuses a status, a header's name and a header's value from three lines, so from one line of a plugin
+    they are three kinds. What it refused is no part of the kind (a header's name, like its value and a status, may be
+    a visitor's text, and every one a kind of its own would print once per visitor's request again): a second header
+    refused for its value, or for its name, prints nothing, nor does a second status, whatever they held."""
     plugin_dir.write('t', '''
         from flask import request
         def page(post, ctx):
-            what, value = request.args['what'], request.args['value']
-            if what == 'status':
-                return 'x', '200 Fine \\u2013 ' + value
-            return 'x', 200, {'X-One' if what == 'one' else 'X-Two': 'a\\x1b' + value}
+            return 'x', request.args['status'], {request.args['name']: request.args['value']}
     ''')
     mid = text_post(client)
-    for what, value in (('one', 'a'), ('two', 'b'), ('one', 'c'), ('two', 'd'), ('status', 'e'), ('status', 'f')):
-        assert client.get(f'/p/t/{mid}', query_string={'what': what, 'value': value}).status_code == 500
+    for status, name, value in (('200 OK', 'X-One', 'a\x1b1'), ('200 OK', 'X-Two', 'a\x1b2'), ('200 OK', 'X c', 'ok'),
+                                ('200 OK', 'X d', 'ok'), ('200 Fine \u2013 e', 'X-Ok', 'ok'),
+                                ('200 Fine \u2013 f', 'X-Ok', 'ok'), ('200 OK', 'X-One', 'a\x1b3')):
+        r = client.get(f'/p/t/{mid}', query_string={'status': status, 'name': name, 'value': value})
+        assert r.status_code == 500, (status, name, value)
     out = capsys.readouterr().out
     assert out.count('Traceback') == 3
-    assert out.count("Unsendable: header 'X-One'") == 1 and out.count("Unsendable: header 'X-Two'") == 1
-    assert out.count("Unsendable: status '200 Fine \u2013 e'") == 1
+    assert out.count("Unsendable: header 'X-One' holds") == 1 and "'X-Two'" not in out
+    assert out.count("Unsendable: header 'X c' has a name") == 1 and "'X d'" not in out
+    assert out.count("Unsendable: status '200 Fine \u2013 e'") == 1 and "Fine \u2013 f" not in out
 
 
 def test_what_gunicorn_sends_passes_the_door(plugin_dir, client):
@@ -1067,16 +1112,18 @@ def test_every_answer_of_an_action_moves_the_boards_clock(plugin_dir, client):
 def test_an_actions_clock_moves_after_its_work_never_before(plugin_dir, client):
     """The door moves the clock once the action has run: moved before it, a poll that read the clock while the action
     was still storing would fetch a list without the change, and the clock would not move again after it, so no open
-    page would draw the change. The action answers with the clock as it stood when its work was done."""
+    page would draw the change. The action answers with the clock as it stood when its work was done: the clock as the
+    tap found it (it did not move before), and the clock moves after."""
     plugin_dir.write('t', '''
         import app
         def action(post, ctx):
             return str(app.default_board.last_update)
     ''')
-    mid = text_post(client)
+    mid = text_post(client)                     # the plugin loaded: no reload moves the clock during the requests
     for _ in range(2):
-        seen = int(client.post(f'/p/t/{mid}').data)
-        assert wpaste.default_board.last_update > seen
+        before = wpaste.default_board.last_update
+        assert int(client.post(f'/p/t/{mid}').data) == before
+        assert wpaste.default_board.last_update > before
 
 
 def test_a_file_from_send_post_stays_a_stream(plugin_dir, client, monkeypatch):

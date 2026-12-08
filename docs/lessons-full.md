@@ -621,23 +621,29 @@
 
 ## 2026-12-08 A plugin's failure is logged once per kind
 - Changed: `log_plugin_failure` prints a failure of a plugin's hook once per load for each kind of failure: the plugin,
-  the hook, the exception's type and the lines its traceback runs through (each frame's file and line), and, for the
-  door's own refusal of a status or header gunicorn would refuse (`Unsendable`, a `ValueError`), what it refused (the
-  header's name, or the status); never its message. It printed once per plugin and hook, so after a hook's first
-  failure every other went silent until a reload. The first version (fix round 5) keyed on the line that raised (the
-  innermost frame); the whole traceback, and what the door refused, since the re-review of that round.
+  the hook, the exception's type and the distinct lines its traceback runs through, in order (each frame's file and
+  line; a line run again, as by a recursion, counts once); never its message, nor what the door refused when it
+  refused a status or header gunicorn would refuse (`Unsendable`, a `ValueError`): it refuses a status, a header's name
+  and a header's value from three lines, so those are three kinds. Until fix round 5 it printed once per plugin and
+  hook, so after a hook's first failure every other went silent until a reload. Fix round 5 keyed on the line that
+  raised (the innermost frame); fix round 6 on every frame of the traceback and, for the door's refusals, what it
+  refused (the header's name, or the status); fix round 7 on each distinct frame once, and on nothing the door refused.
 - Why we had to change: the re-review of fix round 4 found (in the app and under gunicorn 27.0.1) that after one
   failure of a page (a curly quote in its policy) its later, different failures (a status of 1000, a generated body
   that raised late, a `None`) answered 500 with nothing in the log. The re-review of fix round 5 found (under gunicorn)
   that when a library raises (`zipfile`, `json`) the innermost frame is the library's, so two failures from two lines
-  of a plugin shared it and the second was silent; and that the door refuses every header from one line, so a hook's
-  second refused header was silent too.
+  of a plugin shared it and the second was silent; and that the door refused every header from one line, so a hook's
+  second refused header was silent too. The re-review of fix round 6 found that the key grew with what a visitor
+  sends: a recursion as deep as a request asks ran its line once per level, so each depth was a kind (40 depths, 40
+  tracebacks), and a header's name that a plugin copies from a request was a kind per name (2,000 names, 2,000
+  tracebacks, every name held in the key set).
 - Original design was wrong because: the key was chosen to stop a failure that any visitor can repeat from printing a
   traceback per request (review round 0), and took "the same hook" for "the same failure"; the first fix then took
   where an exception was raised for where the failure is, but a library raises from its own few lines for every caller,
-  and a shared check from one line for everything it refuses. The message stays out of the key: it may hold a
-  visitor's file name and differ on every post, which would print once per post again.
-- Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type, every
-  line its traceback runs through, and what a shared check refused), never only on who failed or the line that raised,
-  or a second, different failure goes unseen; and never on its message, which outside text writes and may differ on
-  every request.
+  and a shared check from one line for everything it refuses. The next took the traceback as it ran and what a check
+  refused, both of which a visitor can vary. The message stays out of the key: it may hold a visitor's file name and
+  differ on every post, which would print once per post again.
+- Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type and
+  each line its traceback runs through, once), never only on who failed or the line that raised, or a second,
+  different failure goes unseen; and never on what a visitor can vary (its message, what a check refused, how often a
+  line ran), which may differ on every request.

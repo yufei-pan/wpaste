@@ -1409,18 +1409,19 @@ def make_post(state, message_id, row, text=None):
 def log_plugin_failure(registry, name, hook):
     '''Print why a plugin hook failed (the traceback of what it raised: call it inside the except clause), once per
     kind of failure in a load: a hook that fails on every post must not print once per post, and a different failure
-    of the same hook must still print. A kind is the plugin, the hook, the exception's type and the lines its
-    traceback runs through (each frame's file and line, so two plugin lines that reach the same raise in a library
-    are two kinds), and, for the door's own refusal of an answer gunicorn would refuse (Unsendable), what was refused;
-    never the message, which may differ on every post (a visitor's file name). Through terminal_text, newlines and
-    tabs kept, since that message may hold control characters.'''
-    kind, error, tb = sys.exc_info()
+    of the same hook must still print. A kind is the plugin, the hook, the exception's type and the distinct lines its
+    traceback runs through, in order (each frame's file and line, so two plugin lines that reach the same raise in a
+    library are two kinds; a line run again, as by a recursion as deep as a visitor asks, counts once). Never the
+    message, which may differ on every post (a visitor's file name), nor what the door refused (Unsendable): it refuses
+    a status, a header's name and a header's value from three lines, so they are three kinds, and a second header
+    refused for the same reason from the same plugin lines prints nothing (a header's name may be a visitor's text
+    too). Through terminal_text, newlines and tabs kept, since that message may hold control characters.'''
+    kind, _, tb = sys.exc_info()
     lines = []
     while tb is not None:
         lines.append((tb.tb_frame.f_code.co_filename, tb.tb_lineno))
         tb = tb.tb_next
-    refused = error.refused if isinstance(error, Unsendable) else None
-    key = (name, hook, f'{kind.__module__}.{kind.__qualname__}', tuple(lines), refused)
+    key = (name, hook, f'{kind.__module__}.{kind.__qualname__}', tuple(dict.fromkeys(lines)))
     if key in registry.logged:
         return
     registry.logged.add(key)
@@ -1567,12 +1568,9 @@ SENDABLE_HEADER_VALUE = re.compile(r'[ \t\x21-\x7e\x80-\xff]*')
 
 
 class Unsendable(ValueError):
-    '''A plugin answer's status or header that gunicorn would refuse (finish_plugin_answer). `refused` is what: the
-    header's name, or 'status'. Every refusal raises from the same lines, so log_plugin_failure keys on it: two
-    different headers refused are two failures. A name is set by the plugin's own code, so the kinds stay few.'''
-    def __init__(self, refused, message):
-        super().__init__(message)
-        self.refused = refused
+    '''A plugin answer's status or header that gunicorn would refuse (finish_plugin_answer). Its message names what
+    was refused, the status or the header's name, for the log alone: log_plugin_failure keys on the line that raised
+    it, one for each of a status, a header's name and a header's value, never on what was refused.'''
 
 
 def finish_plugin_answer(response):
@@ -1587,17 +1585,19 @@ def finish_plugin_answer(response):
     URI only then) are checked against what gunicorn sends (SENDABLE_*): one it would refuse (a curly quote or an en
     dash pasted into a policy, an escape character, a type of send_post's with a euro sign, a status of 1000) raises
     Unsendable (a ValueError), which inside Ctx.answer's guard is the plugin's 500, logged under its name once for each
-    header or status refused. It names a header, never its value, which may be a secret, as gunicorn does.'''
+    kind of refusal (a status, a header's name, a header's value). It names a header, never its value, which may be a
+    secret, as gunicorn does.'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if (media_essence(response.headers.get('Content-Type')) != 'application/pdf' and
             not (response.headers.get('Content-Security-Policy') or '').strip()):
         response.headers['Content-Security-Policy'] = DEFAULT_PLUGIN_CSP
     if not SENDABLE_STATUS.fullmatch(response.status):
-        raise Unsendable('status',
-                         f'status {response.status!r} is not one gunicorn sends (three digits, then a reason)')
+        raise Unsendable(f'status {response.status!r} is not one gunicorn sends (three digits, then a reason)')
     for name, value in response.get_wsgi_headers(request.environ).to_wsgi_list():
-        if not (SENDABLE_HEADER_NAME.fullmatch(name) and SENDABLE_HEADER_VALUE.fullmatch(value)):
-            raise Unsendable(name, f'header {name!r} holds a character gunicorn refuses in a header')
+        if not SENDABLE_HEADER_NAME.fullmatch(name):
+            raise Unsendable(f'header {name!r} has a name gunicorn refuses (a space, say, or a colon)')
+        if not SENDABLE_HEADER_VALUE.fullmatch(value):
+            raise Unsendable(f'header {name!r} holds a character gunicorn refuses in a header')
     return response
 
 
