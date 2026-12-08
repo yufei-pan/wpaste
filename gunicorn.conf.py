@@ -1,7 +1,7 @@
 # Gunicorn configuration for wpaste.
 #
-# wpaste keeps per-process in-memory state: the `last_update_time` used by the
-# /last-update long-poll and the TSVZ-backed `mainIndex`. With more than one
+# wpaste keeps per-process in-memory state: each board's `last_update` clock,
+# which pages poll at /last-update, and the TSVZ-backed `mainIndex`. With more than one
 # worker, each process would have its own copy, so:
 #   - clients polling worker B never see messages posted to worker A, and
 #   - multiple processes writing the same mainIndex.tsv can clobber each other.

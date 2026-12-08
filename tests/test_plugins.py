@@ -966,6 +966,24 @@ def test_each_kind_of_failure_of_a_hook_is_logged_once_per_load(plugin_dir, clie
     assert "KeyError: 'key'" in out and 'TypeError' in out and "status '1000" in out and "header 'X-Note'" in out
 
 
+def test_one_line_that_raises_two_types_is_two_kinds(plugin_dir, client, capsys):
+    """The exception's type is part of the kind: one plugin line that fails two ways (a JSON list has no key, a JSON
+    object lacks it) prints once for each type, with the same lines in both tracebacks."""
+    plugin_dir.write('t', '''
+        import json
+        from flask import request
+        def page(post, ctx):
+            doc = json.loads(request.args['doc'])
+            return {'read': doc['read']}
+    ''')
+    mid = text_post(client)
+    for doc in ('[1]', '{}', '[2]', '{}'):
+        assert client.get(f'/p/t/{mid}', query_string={'doc': doc}).status_code == 500
+    out = capsys.readouterr().out
+    assert out.count('Traceback') == 2
+    assert 'TypeError' in out and 'KeyError' in out
+
+
 def test_two_lines_that_reach_one_raise_in_a_library_are_two_kinds(plugin_dir, client, capsys):
     """A library raises from its own line whichever line of the plugin called it, so the kind is every line the
     traceback runs through, not only the last: two calls that fail in json's one raise (two documents that aren't

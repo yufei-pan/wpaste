@@ -645,5 +645,5 @@
   differ on every post, which would print once per post again.
 - Lesson: a failure printed once to keep a log from flooding is keyed on what makes it the same failure (its type and
   each line its traceback runs through, once), never only on who failed or the line that raised, or a second,
-  different failure goes unseen; and never on what a visitor can vary (its message, what a check refused, how often a
-  line ran), which may differ on every request.
+  different failure goes unseen; and never on what a visitor can vary without bound (its message, what a check
+  refused, how often a line ran), which may differ on every request.
