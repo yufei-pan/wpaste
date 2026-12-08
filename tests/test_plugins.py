@@ -1,6 +1,8 @@
 '''The plugin interface: the host that loads plugins and swaps them live, the door every plugin page and action passes,
 and the buttons plugins put on posts. Each test loads plugins of its own (the plugin_dir fixture); code a test must
 observe running appends a line to a counter file under tmp_path, whose path the test writes into the plugin's source.'''
+import dataclasses
+import json
 import os
 import sys
 import threading
@@ -10,7 +12,7 @@ import jinja2
 import pytest
 
 import app as wpaste
-from conftest import new_board
+from conftest import messages, new_board, upload
 
 
 def counter(tmp_path, name):
@@ -227,3 +229,268 @@ def test_each_load_gets_its_own_jinja_environment_and_a_template_folder_may_come
     assert registry.plugins['u'].jinja.get_template('t.html').render() == 'late'
     plugin_dir.write('t', 'X = 2\n')
     assert wpaste.plugins.take().plugins['t'].jinja is not registry.plugins['t'].jinja
+
+
+# --- the door: pages, actions and static files -------------------------------------
+DOOR_PLUGIN = '''
+def page(post, ctx):
+    open({count!r}, "a").write("page\\n")
+    return "page ok"
+
+def action(post, ctx):
+    open({count!r}, "a").write("action\\n")
+    return "action ok"
+'''
+
+
+def door_plugin(plugin_dir, tmp_path, name='t'):
+    path = str(tmp_path / f'{name}.count')
+    plugin_dir.write(name, DOOR_PLUGIN.format(count=path))
+    return path
+
+
+def text_post(client, prefix='', text='hello'):
+    client.post(f'{prefix}/message', data={'message': text})
+    return messages(client, prefix)[0]['id']
+
+
+@pytest.mark.parametrize('perm, get, post', [
+    ('private', 401, 401),
+    ('read', 200, 401),
+    ('append', 200, 200),
+    ('public', 200, 200),
+])
+def test_the_door_follows_the_board_level(plugin_dir, tmp_path, client, perm, get, post):
+    path = door_plugin(plugin_dir, tmp_path)
+    slug, _ = new_board(client, perm)
+    mid = text_post(client, f'/b/{slug}')
+    anon = wpaste.app.test_client()
+    assert anon.get(f'/b/{slug}/p/t/{mid}').status_code == get
+    assert anon.post(f'/b/{slug}/p/t/{mid}').status_code == post
+    assert count(path) == (get == 200) + (post == 200)
+    r = anon.get(f'/b/{slug}/p/t/{mid}')
+    if get == 401:
+        assert r.get_json() == {'success': False, 'auth_required': True, 'perm': perm}
+    assert client.get(f'/b/{slug}/p/t/{mid}').data == b'page ok'
+    assert client.post(f'/b/{slug}/p/t/{mid}').data == b'action ok'
+
+
+def test_a_post_from_another_board_or_expired_404s_before_any_plugin_runs(plugin_dir, tmp_path, client,
+                                                                          monkeypatch):
+    path = door_plugin(plugin_dir, tmp_path)
+    slug, _ = new_board(client, 'public')
+    public_id = text_post(client)
+    assert client.get(f'/b/{slug}/p/t/{public_id}').status_code == 404
+    assert client.post(f'/b/{slug}/p/t/{public_id}').status_code == 404
+
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    row = wpaste.mainIndex[public_id]
+    wpaste.mainIndex[public_id] = [str(float(row[1]) - 7200)] + list(row[2:])
+    assert client.get(f'/p/t/{public_id}').status_code == 404
+    assert public_id not in wpaste.mainIndex
+
+    gone = text_post(client)
+    client.post(f'/delete/{gone}')
+    assert client.get(f'/p/t/{gone}').status_code == 404
+    assert client.post(f'/p/t/{gone}').status_code == 404
+    assert client.get('/p/t/no-such-id').status_code == 404
+    assert count(path) == 0
+
+
+def test_an_unknown_off_or_failed_plugin_404s(plugin_dir, tmp_path, client):
+    door_plugin(plugin_dir, tmp_path, 'off')
+    plugin_dir.disable('off')
+    plugin_dir.write('bad', 'raise RuntimeError("no")\n' + DOOR_PLUGIN.format(count=str(tmp_path / 'bad')))
+    mid = text_post(client)
+    for name in ('nope', 'off', 'bad'):
+        assert client.get(f'/p/{name}/{mid}').status_code == 404
+        assert client.post(f'/p/{name}/{mid}').status_code == 404
+
+
+def test_a_hook_the_plugin_lacks_answers_405(plugin_dir, client):
+    plugin_dir.write('reads', 'def page(post, ctx):\n    return "ok"\n')
+    plugin_dir.write('writes', 'def action(post, ctx):\n    return "ok"\n')
+    plugin_dir.write('neither', 'X = 1\n')
+    mid = text_post(client)
+    r = client.post(f'/p/reads/{mid}')
+    assert r.status_code == 405 and r.headers['Allow'] == 'GET'
+    r = client.get(f'/p/writes/{mid}')
+    assert r.status_code == 405 and r.headers['Allow'] == 'POST'
+    assert client.get(f'/p/neither/{mid}').status_code == 405
+    assert client.get(f'/p/reads/{mid}').data == b'ok'
+    assert client.post(f'/p/writes/{mid}').data == b'ok'
+
+
+def test_an_http_error_a_plugin_raises_is_its_answer(plugin_dir, client):
+    plugin_dir.write('t', '''
+        from flask import abort, request
+        def page(post, ctx):
+            abort(int(request.args['code']))
+    ''')
+    mid = text_post(client)
+    for code in (404, 400):
+        r = client.get(f'/p/t/{mid}?code={code}')
+        assert r.status_code == code and r.headers['X-Content-Type-Options'] == 'nosniff'
+
+
+@pytest.mark.parametrize('body', ['raise RuntimeError("x")', 'import sys; sys.exit(3)', 'return None'])
+def test_any_other_failure_answers_500_and_the_server_goes_on(plugin_dir, client, capsys, body):
+    plugin_dir.write('t', f'def page(post, ctx):\n    {body}\n')
+    plugin_dir.write('u', 'def page(post, ctx):\n    return "fine"\n')
+    mid = text_post(client)
+    r = client.get(f'/p/t/{mid}')
+    assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert 'Traceback' in capsys.readouterr().out
+    assert client.get(f'/p/u/{mid}').data == b'fine'
+
+
+def test_every_plugin_answer_has_nosniff_and_html_gets_the_strict_default(plugin_dir, client):
+    plugin_dir.write('t', '''
+        from flask import Response, request
+        def page(post, ctx):
+            kind = request.args['kind']
+            if kind == 'html':
+                return '<p>hi</p>'
+            if kind == 'own':
+                return '<p>hi</p>', 200, {'Content-Security-Policy': "default-src 'none'"}
+            if kind == 'svg':
+                return Response('<svg xmlns="http://www.w3.org/2000/svg"/>', mimetype='image/svg+xml')
+            if kind == 'xhtml':
+                return Response('<html xmlns="http://www.w3.org/1999/xhtml"/>', mimetype='application/xhtml+xml')
+            return Response('hi', mimetype='text/plain')
+    ''')
+    mid = text_post(client)
+    answers = {kind: client.get(f'/p/t/{mid}?kind={kind}') for kind in ('html', 'own', 'svg', 'xhtml', 'plain')}
+    for r in answers.values():
+        assert r.status_code == 200 and r.headers['X-Content-Type-Options'] == 'nosniff'
+    for kind in ('html', 'svg', 'xhtml'):
+        assert answers[kind].headers['Content-Security-Policy'] == wpaste.DEFAULT_PLUGIN_CSP
+    assert answers['own'].headers['Content-Security-Policy'] == "default-src 'none'"
+    assert 'Content-Security-Policy' not in answers['plain'].headers
+
+
+def test_render_escapes_every_template_whatever_its_name(plugin_dir, client):
+    plugin_dir.write('t', '''
+        from flask import request
+        def page(post, ctx):
+            return ctx.render(request.args['t'], name='<b>')
+    ''', **{'templates/t.html': 'html {{ name }}', 'templates/t.j2': 'j2 {{ name }}'})
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}?t=t.html').data == b'html &lt;b&gt;'
+    assert client.get(f'/p/t/{mid}?t=t.j2').data == b'j2 &lt;b&gt;'
+    plugin_dir.write('t', None, **{'templates/t.j2': 'changed {{ name }}'})
+    assert client.get(f'/p/t/{mid}?t=t.j2').data == b'changed &lt;b&gt;'
+    assert client.get(f'/p/t/{mid}?t=missing.html').status_code == 500
+
+
+def test_ctx_addresses(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def page(post, ctx):
+            return {'url': ctx.url(), 'static': ctx.static_url('x.css'), 'names': [c.name for c in ctx.plugins()],
+                    'defines': [c.defines('page') for c in ctx.plugins()]}
+    ''')
+    plugin_dir.write('a', 'X = 1\n')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').get_json() == {
+        'url': f'/p/t/{mid}', 'static': '/p/t/static/x.css', 'names': ['a', 't'], 'defines': [False, True]}
+    slug, _ = new_board(client)
+    bid = text_post(client, f'/b/{slug}')
+    assert client.get(f'/b/{slug}/p/t/{bid}').get_json()['url'] == f'/b/{slug}/p/t/{bid}'
+
+
+def test_ctx_call_runs_another_plugins_hook_and_a_failure_is_none(plugin_dir, client, capsys):
+    plugin_dir.write('asker', '''
+        def page(post, ctx):
+            return {c.name: c.call('answer') for c in ctx.plugins()}
+    ''')
+    plugin_dir.write('good', 'def answer(post, ctx):\n    return [post.id, ctx.name]\n')
+    plugin_dir.write('bad', 'def answer(post, ctx):\n    raise RuntimeError("no")\n')
+    mid = text_post(client)
+    for _ in range(2):
+        assert client.get(f'/p/asker/{mid}').get_json() == {'asker': None, 'bad': None, 'good': [mid, 'good']}
+    assert capsys.readouterr().out.count('Traceback') == 1
+
+
+def test_plugin_static_never_leaves_its_folder(plugin_dir, client):
+    plugin_dir.write('t', 'X = 1\n', **{'static/a.css': 'p { color: red }'})
+    r = client.get('/p/t/static/a.css')
+    assert r.status_code == 200 and r.data == b'p { color: red }'
+    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    for path in ('/p/t/static/../plugin.py', '/p/t/static/%2e%2e/plugin.py', '/p/t/static/..%2f..%2fapp.py',
+                 '/p/t/static/..%2f..%2f.wpaste_secret', '/p/t/static//etc/passwd', '/p/t/static/a\\..\\plugin.py',
+                 '/p/t/static/%2fetc%2fpasswd'):
+        assert client.get(path, follow_redirects=True).status_code == 404, path
+    assert client.get('/p/nope/static/a.css').status_code == 404
+    plugin_dir.disable('t')
+    assert client.get('/p/t/static/a.css').status_code == 404
+
+
+def test_the_post_view(plugin_dir, client):
+    plugin_dir.write('t', '''
+        SEEN = []
+        def page(post, ctx):
+            SEEN.append(post)
+            return 'ok'
+    ''')
+    slug, _ = new_board(client)
+    prefix = f'/b/{slug}'
+    tid = text_post(client, prefix, 'some text')
+    upload(client, 'file', b'\x00\x01bytes', 'data.bin', prefix=prefix)
+    fid = messages(client, prefix)[0]['id']
+    for mid in (tid, fid):
+        assert client.get(f'{prefix}/p/t/{mid}').status_code == 200
+    text, file = wpaste.plugins.take().plugins['t'].module.SEEN
+    assert (text.id, text.board, text.type, text.filename) == (tid, slug, 'text', f'{tid}.txt')
+    assert (file.id, file.board, file.type, file.filename) == (fid, slug, 'file', 'data.bin')
+    assert isinstance(text.timestamp, int) and abs(text.timestamp - time.time()) < 60
+    assert (text.size, file.size) == (9, 7)
+    assert (text.url, file.url) == (f'{prefix}/text/{tid}', f'{prefix}/file/{fid}')
+    assert (text.text(), file.text()) == ('some text', None)
+    with file.open() as f:
+        assert f.read() == b'\x00\x01bytes'
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        text.id = 'other'
+
+
+def test_post_text_from_an_action_stores_a_paste_and_moves_the_clock(plugin_dir, client):
+    plugin_dir.write('t', '''
+        from flask import request
+        def action(post, ctx):
+            return {'id': ctx.post_text(f're {post.id}: ' + request.form['value'])}
+    ''')
+    mid = text_post(client, text='Deploy now?')
+    before = client.get('/last-update').get_json()['last_update']
+    new = client.post(f'/p/t/{mid}', data={'value': 'Deploy now'}).get_json()['id']
+    listed = {m['id']: m for m in messages(client)}
+    assert listed[new]['content'] == f're {mid}: Deploy now'
+    assert listed[new]['filename'] == f'{new}.txt' and listed[new]['type'] == 'text'
+    assert client.get('/last-update').get_json()['last_update'] > before
+    plugin_dir.write('t', '''
+        from flask import request
+        def action(post, ctx):
+            return {'id': ctx.post_text(request.form['value'])}
+    ''')
+    assert client.post(f'/p/t/{mid}', data={'value': '   '}).get_json() == {'id': None}
+    assert len(messages(client)) == 2
+
+
+def test_post_text_outside_an_action_is_refused(plugin_dir, client):
+    plugin_dir.write('t', 'def page(post, ctx):\n    return ctx.post_text("sneaky")\n')
+    mid = text_post(client)
+    assert client.get(f'/p/t/{mid}').status_code == 500
+    assert [m['id'] for m in messages(client)] == [mid]
+
+
+def test_send_post_is_the_core_sending(plugin_dir, client):
+    plugin_dir.write('t', '''
+        from flask import request
+        def page(post, ctx):
+            return ctx.send_post(request.args['mime'])
+    ''')
+    upload(client, 'file', b'%PDF-1.4\n%%EOF', 'doc.pdf')
+    mid = messages(client)[0]['id']
+    r = client.get(f'/p/t/{mid}?mime=application/pdf')
+    assert r.mimetype == 'application/pdf' and r.headers['Content-Disposition'].startswith('inline')
+    assert 'Content-Security-Policy' not in r.headers and r.headers['X-Content-Type-Options'] == 'nosniff'
+    r = client.get(f'/p/t/{mid}?mime=text/javascript')
+    assert r.mimetype == 'text/plain' and r.headers['Content-Security-Policy'] == 'sandbox'

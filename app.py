@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-from flask import (Flask, request, jsonify, render_template, send_file, abort,
+from flask import (Flask, request, jsonify, render_template, send_file, send_from_directory, abort,
                    session, g, make_response, Response)
+from werkzeug.exceptions import HTTPException, InternalServerError
 from werkzeug.middleware.proxy_fix import ProxyFix
 from datetime import datetime
 import time
@@ -1009,6 +1010,24 @@ def favicon():
 # ---------------------------------------------------------------------------
 # Routes — messages (default board: bare paths; named boards: /b/<slug>/...)
 # ---------------------------------------------------------------------------
+def store_paste(state, text):
+    '''Store a pasted text on a board, as `<id>.txt` under today's folder, and move its clock. The one way a paste is
+    stored: /message and a plugin action's ctx.post_text both come here. Returns the new post's id, or None (and stores
+    nothing) when the text is blank.'''
+    if not text.strip():
+        return None
+    dir_path = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
+    os.makedirs(dir_path, exist_ok=True)
+    file_id = generate_random_id(state.index)
+    file_path = os.path.join(dir_path, f"{file_id}.txt")
+    # Text is stored and read as UTF-8 whatever the server's locale.
+    with open(file_path, 'w', encoding='utf-8') as file:
+        file.write(text)
+    state.index[file_id] = [str(datetime.now().timestamp()), file_path, 'text', f"{file_id}.txt"]
+    state.bump()
+    return file_id
+
+
 @app.route('/message', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/message', methods=['POST'])
 def post_message(slug):
@@ -1020,15 +1039,7 @@ def post_message(slug):
         os.makedirs(dir_path, exist_ok=True)
 
     stored = 0      # a POST that stores nothing must not answer success
-    message = request.form.get('message', '')
-    if message.strip():
-        file_id = generate_random_id(index)
-        file_path = os.path.join(dir_path, f"{file_id}.txt")
-        # Text is stored and read as UTF-8 whatever the server's locale.
-        with open(file_path, 'w', encoding='utf-8') as file:
-            file.write(message)
-        index[file_id] = [str(datetime.now().timestamp()), file_path, 'text', f"{file_id}.txt"]
-        state.bump()
+    if store_paste(state, request.form.get('message', '')):
         stored += 1
 
     # A text file sent as a `text` part keeps its name, so the page can show it
@@ -1214,6 +1225,169 @@ def delete_message(slug, message_id):
         state.bump()
         return jsonify({"success": True, "message": f"Message {message_id} deleted successfully."})
     return jsonify({"success": False, "message": "Message not found."})
+
+
+# ---------------------------------------------------------------------------
+# Routes — plugins
+#
+# A plugin never owns a route or a permission check. The core's fixed routes resolve the board (read for a page,
+# post for an action, so a locked board answers 401 as everywhere), find the post on that board only and check it is
+# live, before any plugin code runs; then they call the plugin's hook, answer an HTTP error it raises on purpose as
+# given and anything else as a 500, and add nosniff and, to HTML, a strict default CSP. Fixed routes, because Flask
+# 3.1 refuses add_url_rule once the app has answered a request.
+# ---------------------------------------------------------------------------
+@dataclasses.dataclass(frozen=True)
+class Post:
+    '''One live post, read-only, as a plugin sees it.'''
+    id: str
+    board: str | None             # the board's slug, None for the public board
+    type: str                     # text, image, video or file
+    filename: str
+    timestamp: int
+    url: str                      # the core's file URL: <prefix>/<type>/<id>
+    _path: str = dataclasses.field(repr=False)
+    _text: str | None = dataclasses.field(repr=False, default=None)
+
+    @property
+    def size(self):
+        return os.path.getsize(self._path)
+
+    def text(self):
+        '''A text post's content as /messages shows it (read once per list build); None for any other post.'''
+        if self.type != 'text':
+            return None
+        return self._text if self._text is not None else read_text(self._path)
+
+    def open(self):
+        return open(self._path, 'rb')
+
+
+def board_prefix(slug):
+    return f'/b/{slug}' if slug else ''
+
+
+def make_post(state, message_id, row, text=None):
+    '''The Post for a live row of this board, or None when its file is outside the board's folder or gone.'''
+    path = confined_path(state, row)
+    if path is None:
+        return None
+    return Post(id=message_id, board=state.slug, type=row[3], filename=row[4], timestamp=int(float(row[1])),
+                url=f'{board_prefix(state.slug)}/{row[3]}/{message_id}', _path=path, _text=text)
+
+
+def log_plugin_failure(registry, name, hook):
+    '''Print the traceback of a plugin hook that raised, once per plugin and hook in a load: a hook that fails on
+    every post must not print once per post.'''
+    if (name, hook) in registry.logged:
+        return
+    registry.logged.add((name, hook))
+    print(f'plugin {name}: {hook} failed (printed once until the plugins reload)\n{traceback.format_exc().rstrip()}')
+
+
+class Ctx:
+    '''What a plugin hook gets beside the post: one plugin, one post, one request.'''
+    def __init__(self, registry, plugin, post, state, row, in_action=False):
+        self._registry, self._plugin, self._post = registry, plugin, post
+        self._state, self._row, self._in_action = state, row, in_action
+        self.name = plugin.name
+        self.requires = plugin.requires
+
+    def render(self, template, **vars):
+        '''This plugin's templates/<template>, autoescaped whatever its name.'''
+        return self._plugin.jinja.get_template(template).render(**vars)
+
+    def static_url(self, path):
+        return f'/p/{self.name}/static/{path}'
+
+    def url(self):
+        return f'{board_prefix(self._post.board)}/p/{self.name}/{self._post.id}'
+
+    def plugins(self):
+        '''Every loaded plugin's own Ctx for this post, in name order (how preview finds its viewers).'''
+        return [Ctx(self._registry, plugin, self._post, self._state, self._row)
+                for plugin in self._registry.plugins.values()]
+
+    def defines(self, hook):
+        return callable(getattr(self._plugin.module, hook, None))
+
+    def call(self, hook):
+        '''This plugin's hook(post, ctx); None when it has none or it raised (printed once per plugin and hook in a
+        load).'''
+        fn = getattr(self._plugin.module, hook, None)
+        if not callable(fn):
+            return None
+        try:
+            return fn(self._post, self)
+        except (Exception, SystemExit):
+            log_plugin_failure(self._registry, self.name, hook)
+            return None
+
+    def send_post(self, mime=None):
+        '''The core's own sending of this post's bytes, inline (send_post_file).'''
+        return send_post_file(self._state, self._row, mime)
+
+    def post_text(self, text):
+        '''In an action only: store `text` as a paste on the post's board (store_paste). The new post's id, or None
+        when the text is blank. A page answers a GET, which passes with read permission, so it may not write.'''
+        if not self._in_action:
+            raise RuntimeError('post_text is for an action only: a page answers a GET, which needs read permission')
+        return store_paste(self._state, text)
+
+
+# The core's CSP for an HTML plugin answer that sets none (also XHTML and SVG, the other documents that run script).
+# Each directive is one rule of the design: scripts only from wpaste's own files ('self', and no upload is ever sent
+# as JavaScript: send_post_file); everything else from wpaste only, so no inline style or script; no <object> or
+# <embed>; no form posts anywhere (a form can't post to the board with the visitor's login); no <base> to redirect
+# relative URLs; no framing by other sites.
+DEFAULT_PLUGIN_CSP = ("default-src 'self'; script-src 'self'; object-src 'none'; form-action 'none'; "
+                      "base-uri 'none'; frame-ancestors 'self'")
+SCRIPT_DOCUMENT_TYPES = ('text/html', 'application/xhtml+xml', 'image/svg+xml')
+
+
+def finish_plugin_answer(response):
+    '''nosniff on every plugin answer; the strict default CSP on a document that runs script and sets no CSP of its
+    own. Other answers (a PDF, plain text) keep the headers their sender gave.'''
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if response.mimetype in SCRIPT_DOCUMENT_TYPES and 'Content-Security-Policy' not in response.headers:
+        response.headers['Content-Security-Policy'] = DEFAULT_PLUGIN_CSP
+    return response
+
+
+@app.route('/p/<name>/<message_id>', methods=['GET', 'POST'], defaults={'slug': None})
+@app.route('/b/<slug>/p/<name>/<message_id>', methods=['GET', 'POST'])
+def plugin_post(slug, name, message_id):
+    '''GET runs the plugin's page, POST its action (the button's value in the form field `value`).'''
+    in_action = request.method == 'POST'
+    state, perm, authed = resolve(slug, 'post' if in_action else 'read')
+    registry = plugins.take()
+    row = live_row(state, message_id)
+    post = make_post(state, message_id, row) if row is not None else None
+    plugin = registry.plugins.get(name)
+    if post is None or plugin is None:
+        abort(404)
+    hook = getattr(plugin.module, 'action' if in_action else 'page', None)
+    if not callable(hook):
+        abort(405, valid_methods=[method for method, h in (('GET', 'page'), ('POST', 'action'))
+                                  if callable(getattr(plugin.module, h, None))])
+    try:
+        response = app.make_response(hook(post, Ctx(registry, plugin, post, state, row, in_action)))
+    except HTTPException as e:
+        response = e.get_response()
+    except (Exception, SystemExit):     # a None return too: make_response refuses it
+        print(f"plugin {name}: {'action' if in_action else 'page'} failed\n{traceback.format_exc().rstrip()}")
+        response = InternalServerError().get_response()
+    return finish_plugin_answer(response)
+
+
+@app.route('/p/<name>/static/<path:path>')
+def plugin_static(name, path):
+    '''A loaded plugin's static/ files: code only, no board, no permission. send_from_directory (Werkzeug's
+    safe_join) refuses `..` and absolute paths and 404s a missing file; a path is never joined here by hand, since
+    three `..` from a static folder reach the app folder (.wpaste_secret, boards.nsv).'''
+    plugin = plugins.take().plugins.get(name)
+    if plugin is None:
+        abort(404)
+    return finish_plugin_answer(send_from_directory(os.path.join(plugin.dir, 'static'), path))
 
 
 # ---------------------------------------------------------------------------

@@ -245,3 +245,26 @@
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
   bytecode) and swapped in by one assignment; each request takes that object once, no request waits for an import, a
   failed load is not retried until its files change, and the poll clock moves because the answers it guards changed.
+
+## 2026-12-07 Plugin pages and actions pass the core's door
+- Changed: new routes `/p/<name>/<id>` and `/b/<slug>/p/<name>/<id>` (GET runs a plugin's `page`, POST its `action`,
+  the button's value in the form field `value`) and `/p/<name>/static/<path>` (a loaded plugin's `static/` folder, no
+  board, no permission). Before any plugin code runs the core resolves the board (read for GET, post for POST, so a
+  locked board answers 401 as everywhere), looks the post up on that board only, and checks it is live (an expired one
+  is purged and 404s); an unknown, off or failed plugin is a 404, a missing hook a 405. An HTTP error the plugin raises
+  (`abort(404)`) is its answer; any other exception, `sys.exit()` or a `None` return is a 500, logged, and the server
+  goes on. Every plugin answer gets `nosniff`; an HTML, XHTML or SVG one without a CSP of its own gets
+  `DEFAULT_PLUGIN_CSP`. Static files go through Flask's `send_from_directory`. A paste is now stored by one function,
+  `store_paste`, which `/message` and a plugin action's `ctx.post_text` share; `/message` answers as before.
+- Why we had to change: plugins put buttons on posts that open a page for the post or act on it (2026-12-07), and the
+  user's words set the bar: a plugin must never reach a post its visitor may not read, or act on a board they may not
+  post to; a broken plugin must never break the board; and a post's own script must never run as wpaste.
+- Original design was wrong because: there was no plugin interface. The decisions: Flask 3.1 refuses `add_url_rule`
+  once the app has answered, so the core owns fixed routes and dispatches; the one permission door (`resolve`) stays
+  the only one, and the post is looked up in the board it returned, never across boards; a GET passes with read
+  permission, so a `page` only reads and anything that writes is an `action`; static files are served by Werkzeug's
+  `safe_join`, never a path joined by hand, because three `..` from a plugin's `static/` reach the app folder, where
+  `.wpaste_secret` and `boards.nsv` (every board's TOTP secret) live.
+- Lesson: a plugin never owns a route or a permission check: the core's fixed routes resolve the board, find the post
+  on that board and check it is live before any plugin code runs, answer a plugin's own HTTP error as given and
+  anything else as a 500, and add `nosniff` and a strict default CSP to what comes back.
