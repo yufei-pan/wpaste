@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -335,6 +336,23 @@ def test_delete_board(client):
     assert client.get(f'/b/{slug}/messages').status_code == 404
     assert not os.path.exists(os.path.join(wpaste.BOARDS_DIR, slug))
     assert wpaste.boards.state(slug) is None
+
+
+def test_the_cookie_key_file_is_0600_whatever_the_umask_and_a_looser_one_is_refused(tmp_path, capsys):
+    """The key signs every login cookie: its file is written 0600 even under an open umask, read back as the key, and
+    one that group or others may read or write is refused (it may already be exposed), so a fresh key is made."""
+    path = str(tmp_path / '.wpaste_secret')
+    umask = os.umask(0)
+    try:
+        wpaste._persist_secret(path, 'key')
+    finally:
+        os.umask(umask)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert wpaste._load_existing_secret(path) == 'key'
+    for mode in (0o640, 0o604, 0o620, 0o602, 0o610, 0o601):
+        os.chmod(path, mode)
+        assert wpaste._load_existing_secret(path) is None, oct(mode)
+        assert 'insecure permissions' in capsys.readouterr().out
 
 
 # --- page ----------------------------------------------------------------------

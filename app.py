@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from __future__ import annotations     # wpaste runs on Python 3.9: annotations such as `str | None` stay unevaluated
+from __future__ import annotations     # annotations such as `str | None` stay unevaluated: imports on Python 3.9 too
 from flask import (Flask, request, jsonify, render_template, send_file, send_from_directory, abort,
                    session, g, make_response, Response)
 from werkzeug.exceptions import HTTPException, InternalServerError
@@ -269,6 +269,7 @@ PLUGIN_NAME = re.compile(r'[a-z0-9][a-z0-9_-]*')           # fullmatch; the name
 PLUGIN_NAME_RULE = 'a-z, 0-9, - and _, starting with a letter or digit'
 PLUGINS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'plugins')   # tests set their own
 PLUGINS_DISABLED = 'plugins.disabled'                       # relative: the working folder
+EDITOR_AUTOSAVE = re.compile(r'#.*#')                       # fullmatch: Emacs' autosave of a file being edited
 
 
 def plugin_folders(plugins_dir):
@@ -347,13 +348,15 @@ def read_requires(plugin_dir):
 
 
 def describe_failure(e, folder):
-    '''Why a plugin failed to load, in one line: the exception and where in the plugin it was raised. Never raises:
-    the exception is the plugin's own object, and any part of it may fail to say what it is.'''
+    '''Why a plugin failed to load: the exception and the innermost line of the plugin's own files in its traceback
+    (for a SyntaxError, the file and line it names; a part it doesn't name is left out). Never raises: the exception
+    is the plugin's own object, and any part of it may fail to say what it is.'''
     try:
         if isinstance(e, SyntaxError):
-            name = e.filename if isinstance(e.filename, str) and e.filename else '?'
-            name = os.path.relpath(name, folder) if os.path.isabs(name) else name
-            return f'{type(e).__name__}: {e.msg} ({name} line {e.lineno})'
+            name = e.filename if isinstance(e.filename, str) and e.filename else None
+            name = os.path.relpath(name, folder) if name and os.path.isabs(name) else name
+            where = ' '.join(part for part in (name, None if e.lineno is None else f'line {e.lineno}') if part)
+            return f'{type(e).__name__}: {e.msg}' + (f' ({where})' if where else '')
         where = ''
         for frame in traceback.extract_tb(e.__traceback__):
             if frame.filename.startswith(folder + os.sep):
@@ -369,7 +372,7 @@ def describe_failure(e, folder):
 
 def plan_plugins(plugins_dir, names, disabled):
     '''What can be known of each folder in `names` without importing anything, decided here alone for the server's
-    loads and for `admin plugins`, so the two never give two answers: (fates, requires, order). `fates` holds, for each
+    loads and for `admin plugins`, so the two give one answer wherever no import is needed: (fates, requires, order). `fates` holds, for each
     folder that will not be imported, why, as the server's log line and the listing both say it; `requires` holds each
     other one's REQUIRES (read_requires), and `order` names those, each after its requirements. A requirement's fate
     shows in its requirer's as one word: missing (no such plugin folder), off, a cycle (both on one), failed (its
@@ -427,7 +430,7 @@ def run_admin_plugins(argv):
     parser = argparse.ArgumentParser(
         prog='app.py admin plugins',
         description='List plugins, or turn one on or off in plugins.disabled. Safe while the server runs: it picks '
-                    'the change up at its next request.')
+                    'the change up at its next board poll, list or plugin request.')
     sub = parser.add_subparsers(dest='cmd')
     sub.add_parser('list', help='list every plugin folder, on or off, and what is wrong with it that shows without '
                                 'running it (the default); an error on import shows only in the server log')
@@ -438,7 +441,7 @@ def run_admin_plugins(argv):
     def say(line, file=sys.stdout):
         print(terminal_text(line, keep='\t'), file=file)
 
-    path = os.path.abspath(PLUGINS_DISABLED)        # every reply names the file it read or wrote
+    path = os.path.abspath(PLUGINS_DISABLED)        # named in each reply but a refusal (which names the folder)
     try:
         disabled = read_disabled(path)
     except OSError as e:
@@ -448,11 +451,14 @@ def run_admin_plugins(argv):
     plugins = {name for name in folders if is_plugin_folder(PLUGINS_DIR, name)}
 
     if args.cmd in (None, 'list'):
-        fates, _, _ = plan_plugins(PLUGINS_DIR, folders, disabled)     # what the server's log says, word for word
+        fates, _, _ = plan_plugins(PLUGINS_DIR, folders, disabled)     # the reasons the server's log gives
         for name in folders:
             state = '-' if name not in plugins else 'off' if name in disabled else 'on'
             fate = fates.get(name)
-            say('\t'.join([name, state] + ([fate] if fate not in (None, 'off') else [])))
+            if state == 'off':      # what turning it on would give: the same plan with this one turned on
+                fate = plan_plugins(PLUGINS_DIR, folders, disabled - {name})[0].get(name)
+                fate = fate and f'if turned on: {fate}'
+            say('\t'.join([name, state] + ([fate] if fate else [])))
         for name in sorted(disabled - set(folders)):
             say(f'{name}\t-\tlisted in plugins.disabled, but no such plugin folder')
         say(f"Plugin folders in {PLUGINS_DIR}, turned off in {path}. Whether each plugin loaded is in the server's "
@@ -471,7 +477,8 @@ def run_admin_plugins(argv):
     except OSError as e:
         say(f'{path} could not be written: {e}', file=sys.stderr)
         return 1
-    say(f"{name} is now {'off' if off else 'on'} in {path}; a running server picks it up at its next request.")
+    say(f"{name} is now {'off' if off else 'on'} in {path}; a running server picks it up at its next board poll, "
+        f"list or plugin request.")
     return 0
 
 
@@ -690,9 +697,10 @@ class PluginHost:
         file counts, not only .py (a plugin may read a data file at import), but those in the plugin's own top-level
         static/ and templates/, which are read fresh on every use, so they need no reload, and whose folders are not
         walked (a reader's library there may hold many files, and this runs on every poll); those in __pycache__; and
-        any file or folder whose name starts with a dot, as a plugin folder being copied in does: an editor's swap
-        file (vim writes .plugin.py.swp beside the file every few seconds of typing) would otherwise reload the
-        plugins, and move every open board's clock, while someone edits.'''
+        any file or folder whose name starts with a dot, as a plugin folder being copied in does, and any file named
+        #...#: an editor's swap or autosave file (vim writes .plugin.py.swp beside the file every few seconds of
+        typing, Emacs #plugin.py# every 300 keystrokes by default) would otherwise reload the plugins, and move every
+        open board's clock, while someone edits.'''
         def stat(path):
             st = os.stat(path)
             return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -710,7 +718,7 @@ class PluginHost:
             for root, dirs, entries in os.walk(folder):
                 dirs[:] = sorted(d for d in dirs if d[:1] != '.' and d != '__pycache__' and
                                  not (root == folder and d in ('static', 'templates')))
-                for entry in sorted(e for e in entries if e[:1] != '.'):
+                for entry in sorted(e for e in entries if e[:1] != '.' and not EDITOR_AUTOSAVE.fullmatch(e)):
                     path = os.path.join(root, entry)
                     try:
                         files.append((os.path.relpath(path, self.plugins_dir),) + stat(path))
@@ -748,7 +756,7 @@ class PluginHost:
             print(terminal_text(f'plugins: loaded (none); {PLUGINS_DISABLED} unreadable ({type(e).__name__}: {e})'))
             return Registry(load_id, signature, {})
         try:
-            names = [n for n in plugin_folders(self.plugins_dir) if PLUGIN_NAME.fullmatch(n)]
+            names = plugin_folders(self.plugins_dir)      # a bad name too: plan_plugins says so, as the listing does
         except OSError as e:
             print(terminal_text(f'plugins: loaded (none); {self.plugins_dir} unreadable ({type(e).__name__}: {e})'))
             return Registry(load_id, signature, {})
@@ -1445,8 +1453,11 @@ class Ctx:
 
     def render(self, template, /, **vars):
         '''This plugin's templates/<template>, autoescaped whatever its name. `template` is positional only, so a
-        variable may have any name (`self`, `template`).'''
-        return self._plugin.jinja.get_template(template).render(vars)     # a dict: Jinja's own render takes `self`
+        variable may be named `template`; not `self`, which Jinja keeps for the template itself (the variable would be
+        hidden, and the page show something else), so that one is refused.'''
+        if 'self' in vars:
+            raise TypeError("render(): a variable can't be named 'self', Jinja's own name for the template")
+        return self._plugin.jinja.get_template(template).render(vars)
 
     def static_url(self, path):
         return f'/p/{self.name}/static/{path}'

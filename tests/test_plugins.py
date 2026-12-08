@@ -37,12 +37,15 @@ def reload_lines(capsys):
 
 
 # --- the host: load, live reload, swap, clock ------------------------------------
-def test_only_validly_named_folders_load_in_name_order(plugin_dir):
+def test_only_validly_named_folders_load_in_name_order(plugin_dir, capsys):
     """A folder whose name is no plugin name is never loaded: one starting with . or _ (a plugin being copied in, a
-    shared helper folder) or holding a capital letter."""
+    shared helper folder) is passed over in silence, and one holding a capital letter is named in the log, as the
+    listing names it."""
     for name in ('b-c', 'a', '.new', '_lib', 'Bad'):
         plugin_dir.write(name, 'X = 1\n')
     assert list(wpaste.plugins.take().plugins) == ['a', 'b-c']
+    assert reload_lines(capsys) == [
+        f'plugins: loaded a, b-c; skipped Bad (not a plugin name ({wpaste.PLUGIN_NAME_RULE}))']
 
 
 @pytest.mark.parametrize('source, reason', [
@@ -60,6 +63,22 @@ def test_a_plugin_that_fails_to_import_is_left_out_and_the_others_load(plugin_di
     [line] = reload_lines(capsys)
     assert line.startswith('plugins: loaded good; skipped broken (')
     assert reason in line and 'plugin.py line 1' in line
+
+
+def test_an_import_error_is_one_log_line_whatever_its_message_holds(plugin_dir, capsys):
+    plugin_dir.write('broken', 'raise RuntimeError("two\\nlines\\r\\x1b[2J")\n')
+    wpaste.plugins.take()
+    assert capsys.readouterr().out == (
+        'plugins: loaded (none); skipped broken (RuntimeError: two_lines__[2J (plugin.py line 1))\n')
+
+
+def test_a_syntax_error_that_names_no_place_is_reported_without_one(plugin_dir, capsys):
+    """A NUL byte in plugin.py is a SyntaxError that names no file and no line: the log says so, with no "? line
+    None"."""
+    plugin_dir.write('nul', 'X = 1\x00\n')
+    wpaste.plugins.take()
+    assert reload_lines(capsys) == [
+        'plugins: loaded (none); skipped nul (SyntaxError: source code string cannot contain null bytes)']
 
 
 def test_an_error_in_a_helper_is_reported_at_the_helpers_line(plugin_dir, capsys):
@@ -172,7 +191,9 @@ def test_a_requires_changed_as_the_plugin_runs_leaves_it_out(plugin_dir, tmp_pat
     'REQUIRES = ["base"]\ndel REQUIRES\n',
     'REQUIRES = []\nREQUIRES = ["base"]\n',
 ])
-def test_a_requires_the_module_still_holds_loads(plugin_dir, requires):
+def test_a_requires_the_import_leaves_as_written_or_deletes_loads(plugin_dir, requires):
+    """What the module holds once imported is what the source said at the top level, or the import deleted the name:
+    the plugin loads, with the requirements the source gave."""
     plugin_dir.write('base', 'X = 1\n')
     plugin_dir.write('t', requires)
     registry = wpaste.plugins.take()
@@ -193,7 +214,7 @@ class OddSyntax(SyntaxError):
 
 @pytest.mark.parametrize('raised, reason', [
     ('Odd()', 'Odd: (its message could not be read) (plugin.py line 10)'),
-    ('SyntaxError("bad", (Unprintable(), 1, 1, "x"))', 'SyntaxError: bad (? line 1)'),
+    ('SyntaxError("bad", (Unprintable(), 1, 1, "x"))', 'SyntaxError: bad (line 1)'),
     ('SyntaxError(Unprintable())', 'an exception that could not be described'),
     ('OddSyntax("bad")', 'an exception that could not be described'),
 ])
@@ -221,12 +242,12 @@ def test_a_changed_file_reloads_and_an_unchanged_one_does_not(plugin_dir, tmp_pa
 
 def test_the_signature_holds_each_files_inode_size_mtime_and_ctime(plugin_dir):
     """Every file of a plugin counts (a data file it reads at import too), but those in its own top-level static/ and
-    templates/ (read fresh on every use), in __pycache__, and those whose name, or a folder's, starts with a dot (an
-    editor's swap file)."""
+    templates/ (read fresh on every use), in __pycache__, those whose name, or a folder's, starts with a dot (vim's
+    swap file), and those named #...# (Emacs' autosave)."""
     folder = plugin_dir.write('t', 'X = 1\n', **{
         'helper.py': 'Y = 1\n', 'data.json': '{}', 'lib/static/x.py': '', 'lib/templates/y.txt': '',
         'static/a.css': '', 'templates/t.html': '', '.git/HEAD': '', '__pycache__/x.pyc': '', 'lib/__pycache__/y': '',
-        '.plugin.py.swp': 'x', 'lib/.inner.swp': 'x'})
+        '.plugin.py.swp': 'x', 'lib/.inner.swp': 'x', '#plugin.py#': 'x', 'lib/#helper.py#': 'x'})
     plugin_dir.write('Bad', 'X = 1\n')
     disabled, files = wpaste.plugins.signature()
     assert disabled is None
@@ -251,7 +272,8 @@ def test_a_data_file_the_plugin_reads_reloads_it_and_its_static_files_do_not(plu
 
 def test_an_edit_that_keeps_size_and_mtime_still_reloads(plugin_dir, tmp_path):
     """An editor or a copy that keeps a file's size and puts its mtime back (cp -p, rsync -t, an unpacked archive) still
-    changes its ctime (a replacement by a rename changes its inode too; test_the_signature_holds_... pins the inode)."""
+    changes its ctime; a replacement by a rename changes its inode too (the signature's own test,
+    test_the_signature_holds_each_files_inode_size_mtime_and_ctime, pins that the inode counts)."""
     folder = plugin_dir.write('t', 'X = 1\n')
     path = os.path.join(folder, 'plugin.py')
     assert wpaste.plugins.take().plugins['t'].module.X == 1
@@ -857,13 +879,20 @@ def test_render_escapes_every_template_whatever_its_name(plugin_dir, client):
     assert client.get(f'/p/t/{mid}?t=missing.html').status_code == 500
 
 
-def test_render_takes_a_variable_named_like_its_own_arguments(plugin_dir, client):
+def test_render_takes_a_variable_named_like_its_own_arguments_but_not_self(plugin_dir, client, capsys):
+    """`template` and `vars` reach the template; `self` is Jinja's own name for the template, so a variable of that
+    name would be hidden behind it: render refuses it, saying why, rather than draw the wrong page."""
     plugin_dir.write('t', '''
+        from flask import request
         def page(post, ctx):
+            if 'self' in request.args:
+                return ctx.render('t.html', self='s')
             return ctx.render('t.html', template='t', vars='v')
     ''', **{'templates/t.html': '{{ template }} {{ vars }}'})
     mid = text_post(client)
     assert client.get(f'/p/t/{mid}').data == b't v'
+    assert client.get(f'/p/t/{mid}?self=1').status_code == 500
+    assert "a variable can't be named 'self'" in capsys.readouterr().out
 
 
 def test_ctx_addresses(plugin_dir, client):
@@ -924,14 +953,16 @@ def test_a_module_that_raises_on_any_attribute_costs_nothing_but_itself(plugin_d
 
 
 def test_a_function_a_plugin_adds_after_its_import_is_no_hook(plugin_dir, client):
+    """Another plugin gives buttons, so the list asks every plugin for its buttons hook: the one added late isn't."""
     plugin_dir.write('t', '''
         def page(post, ctx):
             globals()['buttons'] = lambda post, ctx: [{'label': 'Late', 'kind': 'page'}]
             return 'ok'
     ''')
+    plugin_dir.write('u', "def buttons(post, ctx):\n    return [{'label': 'U', 'kind': 'page'}]\n")
     mid = text_post(client)
     assert client.get(f'/p/t/{mid}').data == b'ok'
-    assert messages(client)[0]['buttons'] == []
+    assert messages(client)[0]['buttons'] == [{'plugin': 'u', 'label': 'U', 'kind': 'page', 'value': None}]
 
 
 def test_plugin_static_never_leaves_its_folder(plugin_dir, client, tmp_path):

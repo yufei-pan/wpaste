@@ -206,12 +206,14 @@
 - Changed: a new admin command, `python app.py admin plugins [list | enable NAME | disable NAME]`, and a new file,
   `plugins.disabled`, in the server's working folder (one plugin name per line, gitignored, written by a new file,
   flushed to disk, and a rename, mode 0644). `list` (the default) prints one line per folder under `plugins/` (but
-  those starting with `.` or `_`, which the server skips too), on or off, with why the server will leave it out when
-  that shows without importing anything, in the very words of the server's log line: a folder name that isn't a
-  plugin name, no `plugin.py`, a `plugin.py` that doesn't parse or a top-level `REQUIRES` that isn't a literal list of
-  names, a requirement that is missing, off, failed, left out or on a cycle; then one line per name the file lists
-  with no folder, and a last line naming the plugin folder and the file it read. `enable` and `disable` edit the file
-  and name it in their reply. Unlike the other admin commands, it is safe while the server runs.
+  those starting with `.` or `_`, which the server skips too): `on`, `off`, or `-` for a folder the server can't load
+  (a bad name, no `plugin.py`), with why the server will leave it out when that shows without importing anything, in
+  the words of the server's log line: a folder name that isn't a plugin name, no `plugin.py`, a `plugin.py` that
+  doesn't parse or a top-level `REQUIRES` that isn't a literal list of names, a requirement that is missing, off,
+  failed, left out or on a cycle; for a plugin that is off, what turning it on alone would give (`if turned on: ...`);
+  then one line per name the file lists with no folder, and a last line naming the plugin folder and the file it
+  read. `enable` and `disable` edit the file and name it in their reply (a refusal of a name with no plugin folder
+  names the plugin folder). Unlike the other admin commands, it is safe while the server runs.
 - Why we had to change: plugins (2026-12-07) are swapped without a restart, so an admin needs a way to turn one off
   that a running server sees, and that cannot corrupt what the server holds. The other admin commands open the indexes
   and the board registry and close them at the end; a close can rewrite a file the running server also writes, which
@@ -219,7 +221,10 @@
   requirement cycle, or one whose requirement was itself left out, "on" with no note, while the server skipped it
   (two answers to one question); the reply naming no file, so an operator who ran another copy of `app.py` (the
   command acts on the folder of the `app.py` it runs) could not tell which file changed; and no flush to disk before
-  the rename, so a crash in the writeback window could leave an empty file, turning every plugin back on.
+  the rename, so a crash in the writeback window could leave an empty file, turning every plugin back on. The
+  re-review of fix round 2 found the server's log never naming a folder with a bad name (its load passed over such
+  folders before the shared function saw them), while the listing did; and an off plugin shown only as `off`, though
+  turning it on would leave it out for a reason the listing could see (a parse error, a missing requirement).
 - Original design was wrong because: there was no plugin interface before; the point is how the new command avoids
   the old commands' rule. It is dispatched before `app.py` opens any store, writes only `plugins.disabled`, and the
   server compares that file's stat on its polls and reloads when it changes. Whether a plugin loaded is not in the
@@ -229,7 +234,7 @@
   server's load, so the two disagreed wherever one rule was missing from the other; now one function
   (`plan_plugins`) decides every reason that shows without an import, for both.
 - Lesson: a command run beside a live server changes only a file the server reads, never anything it caches, so it is
-  safe while the server runs, and names that file in every reply; what the command cannot see (whether a plugin
+  safe while the server runs, and names that file in each reply that read or wrote it; what the command cannot see (whether a plugin
   loaded) it leaves to the server's own log, since a trial import of its own would be a second answer that can
   disagree, and what both can see they decide by one shared function, so the listing and the log say the same.
 
@@ -237,8 +242,8 @@
 - Changed: wpaste loads server-side Python plugins from `plugins/<name>/plugin.py` beside `app.py`. The loaded plugins
   live in one registry. `/last-update`, `/messages` and the plugin routes compare a signature of the plugin folders
   (the stat of every file in each plugin folder, but those in its own top-level `static/` and `templates/`, in
-  `__pycache__`, and any whose name, or a folder's, starts with a dot; and the stat of `plugins.disabled`) with the
-  registry's; when it changed, one thread (the request that found the change) loads every enabled plugin into a new
+  `__pycache__`, any whose name, or a folder's, starts with a dot, and any named `#...#`, Emacs' autosave; and the stat
+  of `plugins.disabled`) with the registry's; when it changed, one thread (the request that found the change) loads every enabled plugin into a new
   registry and swaps it in. The server logs one line per reload, naming what loaded and what was skipped and why.
   After a swap every loaded board's clock moves, so open pages fetch the list again. `/messages` and `/last-update`
   gained no field from this part alone.
@@ -263,8 +268,9 @@
   replaced plugin load is freed once no request holds it", below). A helper imported inside a function is read from disk when that import first runs, so a request on an old load can
   get a newer helper than its `plugin.py`; the README asks for helpers imported at the top of `plugin.py`. The
   signature: the first build watched only `.py` files, so a data file a plugin reads at import never reloaded it
-  (final review); it watches every file now but those read fresh on use and dot-files (an editor's swap file, written
-  every few seconds of typing, would otherwise reload the plugins and move every open board's clock).
+  (final review); it watches every file now but those read fresh on use, dot-files and `#...#` files (an editor's swap
+  or autosave file, written every few seconds of typing, would otherwise reload the plugins and move every open
+  board's clock; the `#...#` rule came with the re-review of fix round 2).
 - Lesson: code swapped live is loaded whole into a new object (new module names, its own template environment, no
   bytecode) and swapped in by one assignment, and a replaced one is taken apart only once no request holds it (a
   request may hold it across any number of swaps); each request takes that object once, no other request waits for an
@@ -382,7 +388,8 @@
   answer has its whitespace folded to single spaces, so one written over several lines goes out on one and one that
   is empty or only whitespace counts as none: the core's strict default applies. `ctx.render(template, /, **vars)`
   takes its template name positionally only and hands Jinja the variables as one dict, so a viewer's extra key may
-  have any name (`template`; `self` is Jinja's own). At the first build of preview (3ae5ba5), any `str` was taken as
+  have any name (`template`; not `self`, Jinja's own name for the template, which hid a variable so named: `render`
+  refuses it since the re-review of fix round 2). At the first build of preview (3ae5ba5), any `str` was taken as
   `serve`, a `csp` beside it was ignored, `csp: ''` was sent as an empty policy header, a template that didn't exist
   was taken (and hid a later viewer that could show the post), and none of it was logged. Superseded the same day by
   "A viewer answers Open itself" (below): the dict answer, its reader and `ctx.has_template` are gone.

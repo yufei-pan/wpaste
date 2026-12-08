@@ -166,27 +166,30 @@ in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer.
 
 ### Installing, removing, turning off
 
-A plugin is a folder `plugins/<name>/` beside `app.py`, holding `plugin.py`. Its name is lower-case letters, digits,
-`-` and `_`, starting with a letter or digit, and is its address (`/p/<name>/...`). Folders starting with `.` or `_`
-are skipped, so install a plugin whole: copy it to `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by
-deleting its folder (or renaming it back to `.<name>`). Nothing needs a restart: the server notices at its next
-request, and an open board shows the change within one poll (5 s). Only plugin folders reload live: a pull or any
-other change to wpaste itself (`app.py`, its pages and scripts) needs a restart of the server, since a running server
-keeps its own code and its cached page and would serve them beside newer files.
+A plugin is a folder `plugins/<name>/` beside `app.py` (beside its real file, when `app.py` is a link), holding
+`plugin.py`. Its name is lower-case letters, digits, `-` and `_`, starting with a letter or digit, and is its address
+(`/p/<name>/...`). Folders starting with `.` or `_` are skipped, so install a plugin whole: copy it to
+`plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by deleting its folder (or renaming it back to
+`.<name>`). Nothing needs a restart: the server notices at its next board poll, list or plugin request (`/last-update`,
+`/messages`, `/p/...`), so an open board shows the change within one poll (5 s). Only plugin folders reload live: a pull
+or any other change to wpaste itself (`app.py`, its pages and scripts) needs a restart of the server, since a running
+server keeps its own code and its cached page and would serve them beside newer files.
 
 ```bash
 python app.py admin plugins                  # every plugin folder, on or off, and what is wrong (see below)
-python app.py admin plugins disable <name>   # turn one off (it is listed in plugins.disabled)
+python app.py admin plugins disable <name>   # turn one off (plugins.disabled lists it, one name per line)
 python app.py admin plugins enable <name>    # and on again (also clears a listed name whose folder is gone)
 ```
 
 Unlike the other admin commands, these are safe while the server runs: they only edit `plugins.disabled`, which the
 server watches (`python` is the server's own, as under Admin above). They act on the `plugins.disabled` beside the
-`app.py` they run as, so run the `app.py` in the server's working folder (its `WorkingDirectory` under systemd); every
-reply names the file it read or wrote. The listing reads each plugin without running it, and says why the server will
-leave one out wherever that shows without an import, in the words of the server's log: a bad name, no `plugin.py`, a
-`plugin.py` that doesn't parse or a `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or
-on a cycle. An error a plugin raises when it is imported shows only in the server's log. Whether a plugin loaded is in
+`app.py` they run as, so run the `app.py` in the server's working folder (its `WorkingDirectory` under systemd); each
+reply names the file it read or wrote, but the refusal of a name with no plugin folder, which names the plugin folder.
+The listing reads each plugin without running it, and says why the server will leave one out wherever that shows
+without an import, in the words of the server's log: a bad name, no `plugin.py`, a `plugin.py` that doesn't parse or a
+`REQUIRES` it can't read, a requirement that is missing, off, failed, left out or on a cycle; for a plugin that is
+off, what turning it on would give (`if turned on: requires preview: off`). An error a plugin raises when it is
+imported shows only in the server's log. Whether a plugin loaded is in
 that log, one line per reload, the first with the first request after the server starts (under systemd, `journalctl
 -u wpaste`):
 
@@ -194,8 +197,9 @@ that log, one line per reload, the first with the first request after the server
 plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
 ```
 
-A plugin left out because a library it imports is missing is not tried again when the library is installed, only when
-its files change: touch its `plugin.py`, or turn it off and on again.
+A plugin left out because a library it imports is missing is not tried again when the library is installed, only at
+the next reload, which any change in a plugin folder or in `plugins.disabled` starts: touch its `plugin.py`, or turn
+it off and on again.
 
 A plugin of your own lives in the deploy checkout, untracked. Name it distinctively: a later release that ships a
 plugin of the same name stops the fast-forward pull.
@@ -257,37 +261,42 @@ guard stops one that means harm.
 `None`) and `open()` (its bytes, read-only).
 
 `ctx` is your plugin for this post: `name` and `requires` (your plugin's name and `REQUIRES`), `render(template,
-**vars)` (your `templates/`, always escaped whatever the file's name; a variable may have any name),
-`static_url(path)` (your `static/`, served at
+**vars)` (your `templates/`, always escaped whatever the file's name; a variable may have any name but `self`, Jinja's
+own name for the template, which `render` refuses), `static_url(path)` (your `static/`, served at
 `/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (every loaded plugin's ctx for
 this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` held a function of that name once
 imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
-reload) and `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
-answers Open with a viewer's `preview`), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as `mime` when given, else as
-`/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts a text to the post's
-board, and returns the new post's id, or `None` for a blank text).
+reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
+answers Open with a viewer's `preview`), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
+`mime` when given, else as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
+a text to the post's board, and returns the new post's id, or `None` for a blank text).
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
 streamed `Response`) is read whole before it goes out, so what it raises while it runs is a 500 too, never a cut-off
 answer; only the file `ctx.send_post` sends goes out as a stream.
 
-Your hooks are the functions `plugin.py`
-holds once it is imported, read then and never asked for again: one you add later, or a module-level `__getattr__`,
-is not seen. Import your own helper files relatively (`from . import helper`), at the top of `plugin.py`, never inside
-a function: a helper imported later is read from disk when it is first imported, so it can be newer than the
-`plugin.py` that asks for it. Never use a plain `import helper`, which looks on Python's own path, not in your folder:
-it fails, or finds another module of that name. A helper folder is a package, with an `__init__.py`. Each reload
-imports your plugin afresh, run by the request that found the change, so keep the import itself cheap; your module's
-own variables start over, but what the import did to objects outside it (a handler added to a shared logger, say) is
-done again on top. A replaced version is freed once no request is still using it, so never keep `ctx` past the call
-(in a module variable, a thread or a callback): a kept `ctx` holds that whole version of every plugin in memory, as
-anything of yours left in an object outside your module (that logger's handler) holds your module. The server reloads when any file in your folder changes, but those in your top-level `static/`
-and `templates/` (read fresh on every use), in `__pycache__`, and any whose name, or a folder's, starts with a dot;
-so a plugin never writes into its own folder (one that did would reload on every request), and helper folders are
-real folders, not links (the server doesn't follow links when it looks for changes). Your functions run on the
-server's request threads and must not block: a hook that hangs holds a thread, and once every thread is held (4 by
-`gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see `docs/limitations.md`).
+Your hooks are the functions `plugin.py` holds once it is imported, read then and never asked for again: one you add
+later, or a module-level `__getattr__`, is not seen. Import your own helper files relatively (`from . import helper`),
+at the top of `plugin.py`, never inside a function: a helper imported later is read from disk when it is first
+imported, so it can be newer than the `plugin.py` that asks for it. Never use a plain `import helper`, which looks on
+Python's own path, not in your folder: it fails, or finds another module of that name. A helper folder is a package,
+with an `__init__.py`, and lives outside your top-level `static/` and `templates/` (the server doesn't look there for
+changes).
+
+The server reloads when any file in your folder changes, but those in your top-level `static/` and `templates/` (read
+fresh on every use), in `__pycache__`, any whose name, or a folder's, starts with a dot, and any named `#...#` (an
+editor's swap or autosave file); so a plugin never writes into its own folder (one that did would reload on every
+request), and helper folders are real folders, not links (the server doesn't follow links when it looks for changes).
+Each reload imports your plugin afresh, run by the request that found the change, so keep the import itself cheap;
+your module's own variables start over, but what the import did to objects outside it (a handler added to a shared
+logger, say) is done again on top. A replaced version is freed once no request is still using it, so never keep `ctx`
+past the call (in a module variable, a thread or a callback): a kept `ctx` holds that whole version of every plugin in
+memory, as anything of yours left in an object outside your module (that logger's handler) holds your module.
+
+Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once
+every thread is held (4 by `gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see
+`docs/limitations.md`).
 
 The whole `pdf` plugin, as an example:
 
