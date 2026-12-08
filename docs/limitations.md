@@ -63,15 +63,14 @@ don't raise these again without new evidence.
 - Revisit when: a plugin needs slow or network work.
 - Approved: 2026-12-07, the user: "Accept it (Recommended)".
 
-### A double tap across a redraw of a card's buttons can run a plugin's action twice
+### A plugin's own page takes the board's theme only when it loads
 - Kind: deferred.
-- What the operator sees: a plugin's action button ignores taps from the tap until its POST has answered and half a
-  second has passed, so a double tap runs the action once. When the list gives that card different buttons within
-  that time (a plugin changed, or a login, logout or permission change elsewhere shows or hides action buttons), the
-  card's buttons are drawn anew, and the new button takes a tap at once: a second tap on it runs the action again (an
-  options reply would be posted twice).
-- Why: it needs a change to that card's buttons to land inside the half second after a tap. No plugin shipped so far
-  gives an action button (preview's Open is a page button), so no operator can meet it yet. Keeping the hold across a
-  redraw means remembering the taps in flight per card and button, which the options-reply plugin, the first with
-  action buttons, settles with its own needs.
-- Revisit when: the options-reply plugin is built.
+- What the operator sees: a page a plugin draws of its own (`ctx.render`, the EPUB reader first) can take the board's
+  theme by loading wpaste's `theme.js`, which applies the theme (the stored choice, else the device's scheme) when the
+  page loads. A flip of the theme switch on the board in another tab, or the device turning light or dark, shows there
+  only after a reload.
+- Why: no plugin shipped so far draws a page of its own (the PDF viewer has the browser show the file itself). The
+  listeners that follow a change (the storage event, the device's change, `pageshow`) live in `scripts.js`, which only
+  the board page loads; the EPUB reader is the first shipped plugin page, and a book is read for long sessions, where a
+  theme change while reading matters, so they move into a file a plugin page can load with it.
+- Revisit when: the EPUB viewer is built, which adds them.

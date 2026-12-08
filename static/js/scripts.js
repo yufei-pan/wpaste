@@ -120,12 +120,13 @@ function stopPolling() {
 }
 
 // fetch() with a deadline and no caching, so the indicator reflects a real
-// round trip to the server.
-async function fetchFresh(url, ms) {
+// round trip to the server. `init` adds fetch's own options (a POST's method
+// and body).
+async function fetchFresh(url, ms, init) {
 	const ctrl = new AbortController();
 	const timer = setTimeout(() => ctrl.abort(), ms);
 	try {
-		return await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+		return await fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });
 	} finally {
 		clearTimeout(timer);
 	}
@@ -205,9 +206,12 @@ async function pollOnce() {
 		return;
 	}
 	setConnState('live');
+	if (!(data.last_update > lastKnownUpdate)) return;
+	// Never redrawn inside a plugin action button's hold (runPluginAction).
+	await actionHoldsEnded();
 	// Only advance once the messages actually loaded, so a failed fetch is
 	// retried on the next poll instead of leaving the list stale.
-	if (data.last_update > lastKnownUpdate && await fetchMessages()) {
+	if (await fetchMessages()) {
 		lastKnownUpdate = data.last_update;
 		pulseLive();
 	}
@@ -652,32 +656,51 @@ function drawPluginButtons(container, message) {
 	}
 }
 
-// The button ignores taps (a disabled button gets no click) while its POST is
-// in flight and for at least ACTION_HOLD_MS after the tap, so a double tap
-// runs the action once even when the answer comes back at once (a few ms on a
-// LAN). 500 ms is Windows' default double-click time; Android's double-tap
-// timeout is 300 ms.
+// An action button's hold lasts from the tap until its POST has answered and
+// at least ACTION_HOLD_MS has passed. The button ignores taps (a disabled
+// button gets no click) for that long, so a double tap runs the action once
+// even when the answer comes back at once (a few ms on a LAN). And while any
+// hold is open the board isn't redrawn (pollOnce waits for actionHoldsEnded):
+// a redraw could put another button under the second tap (the action's new
+// reply card pushes the tapped card down, or the card's row is drawn anew with
+// a button that takes taps). The action's own refresh runs when its hold ends.
+// 500 ms is Windows' default double-click time; Android's double-tap timeout
+// is 300 ms. An action not answered in ACTION_TIMEOUT, the deadline the list's
+// own fetch has, failed: a hung one ends its hold, and the board redraws again.
 const ACTION_HOLD_MS = 500;
+const ACTION_TIMEOUT = 30000;
+const actionHolds = new Set();      // the holds open now, each a promise that never rejects
+
+// Resolves once no hold is open, one that opens while it waits included.
+async function actionHoldsEnded() {
+	while (actionHolds.size) await Promise.all(actionHolds);
+}
 
 function runPluginAction(el, button, id) {
 	el.disabled = true;
-	const held = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
+	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
-	fetch(pluginUrl(button, id), { method: 'POST', body: body })
+	const hold = fetchFresh(pluginUrl(button, id), ACTION_TIMEOUT, { method: 'POST', body: body })
 		.then(response => {
 			if (response.status === 401) {
 				openLoginModal(BOARD, BOARD_DISPLAY);
-				return;
+				return false;
 			}
 			if (!response.ok) {
 				showToast('Action failed');
-				return;
+				return false;
 			}
-			checkForUpdates();
+			return true;
 		})
-		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
-		.finally(() => held.then(() => { el.disabled = false; }));
+		.catch(error => { console.error('Error:', error); showToast('Action failed'); return false; })
+		.then(done => minimum.then(() => done));
+	actionHolds.add(hold);
+	hold.then(done => {
+		actionHolds.delete(hold);
+		el.disabled = false;
+		if (done) checkForUpdates();
+	});
 }
 
 // ===========================================================================

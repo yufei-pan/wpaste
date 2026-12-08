@@ -439,19 +439,84 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
     assert scripts.count("document.getElementById('themeToggle').addEventListener('click', toggleTheme);") == 1
 
 
-def test_an_action_button_ignores_taps_until_its_post_answers_and_half_a_second_has_passed(client):
-    """A plugin's action button is disabled at the tap and enabled again only once its POST has answered and at least
-    ACTION_HOLD_MS (500: Windows' default double-click time) has passed since the tap, so a double tap posts once even
-    when the answer takes a few ms. A check of whole statements: no test runs the page's scripts."""
+def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_half_a_second_has_passed(client):
+    """A plugin's action button is disabled at the tap. Its hold ends once its POST has answered (or failed, or passed
+    ACTION_TIMEOUT, the deadline the list's own fetch has) and at least ACTION_HOLD_MS (500: Windows' default
+    double-click time) has passed since the tap; then the button takes taps again and, after a 2xx, the board
+    refreshes. While any hold is open a poll that finds the board changed waits before it redraws, and the list is
+    drawn nowhere else, so no redraw puts another button under a second tap (a new reply card pushing the tapped card
+    down, or the card's row drawn anew). A check of whole statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert 'const ACTION_HOLD_MS = 500;' in scripts
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
-    start = scripts.index('function runPluginAction(el, button, id) {')
-    assert scripts[start + 1:start + 3] == [
-        'el.disabled = true;', 'const held = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));']
-    last = scripts.index('.finally(() => held.then(() => { el.disabled = false; }));', start)
-    assert scripts[last + 1] == '}'                 # the function's last statement: after the answer, whatever it was
-    assert [line for line in scripts if 'el.disabled = false' in line] == [scripts[last]]
+    start = scripts.index('const ACTION_HOLD_MS = 500;')
+    assert scripts[start:start + 32] == [
+        'const ACTION_HOLD_MS = 500;',
+        'const ACTION_TIMEOUT = 30000;',
+        'const actionHolds = new Set();      // the holds open now, each a promise that never rejects',
+        'async function actionHoldsEnded() {',
+        'while (actionHolds.size) await Promise.all(actionHolds);',
+        '}',
+        'function runPluginAction(el, button, id) {',
+        'el.disabled = true;',
+        'const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));',
+        'const body = new FormData();',
+        "if (button.value != null) body.append('value', button.value);",
+        "const hold = fetchFresh(pluginUrl(button, id), ACTION_TIMEOUT, { method: 'POST', body: body })",
+        '.then(response => {',
+        'if (response.status === 401) {',
+        'openLoginModal(BOARD, BOARD_DISPLAY);',
+        'return false;',
+        '}',
+        'if (!response.ok) {',
+        "showToast('Action failed');",
+        'return false;',
+        '}',
+        'return true;',
+        '})',
+        ".catch(error => { console.error('Error:', error); showToast('Action failed'); return false; })",
+        '.then(done => minimum.then(() => done));',
+        'actionHolds.add(hold);',
+        'hold.then(done => {',
+        'actionHolds.delete(hold);',
+        'el.disabled = false;',
+        'if (done) checkForUpdates();',
+        '});',
+        '}',
+    ]
+    assert [line for line in scripts if 'el.disabled' in line] == ['el.disabled = true;', 'el.disabled = false;']
+    assert [line for line in scripts if 'actionHolds' in line] == [
+        'await actionHoldsEnded();', scripts[start + 2], scripts[start + 3], scripts[start + 4],
+        'actionHolds.add(hold);', 'actionHolds.delete(hold);']
+    # The deadline: fetchFresh passes a POST's own options to fetch, and aborts it at the deadline.
+    start = scripts.index('async function fetchFresh(url, ms, init) {')
+    assert scripts[start:start + 9] == [
+        'async function fetchFresh(url, ms, init) {',
+        'const ctrl = new AbortController();',
+        'const timer = setTimeout(() => ctrl.abort(), ms);',
+        'try {',
+        "return await fetch(url, { ...init, signal: ctrl.signal, cache: 'no-store' });",
+        '} finally {',
+        'clearTimeout(timer);',
+        '}',
+        '}',
+    ]
+    # A poll that finds the board changed waits for open holds before it fetches and draws the list, and the list is
+    # fetched and drawn nowhere else.
+    start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
+    assert scripts[start:start + 8] == [
+        "setConnState('live');",
+        'if (!(data.last_update > lastKnownUpdate)) return;',
+        'await actionHoldsEnded();',
+        'if (await fetchMessages()) {',
+        'lastKnownUpdate = data.last_update;',
+        'pulseLive();',
+        '}',
+        '}',
+    ]
+    assert [line for line in scripts if 'fetchMessages(' in line] == [
+        'if (await fetchMessages()) {', 'async function fetchMessages() {']
+    assert [line for line in scripts if 'renderMessages(' in line] == [
+        'renderMessages(result.messages);', 'function renderMessages(list) {']
 
 
 def page_body(client, path, **kw):
