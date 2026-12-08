@@ -463,38 +463,58 @@ def test_an_http_error_a_plugin_raises_is_its_answer(plugin_dir, client):
 
 @pytest.mark.parametrize('body', ['raise RuntimeError("x")', 'import sys; sys.exit(3)', 'return None'])
 def test_any_other_failure_answers_500_and_the_server_goes_on(plugin_dir, client, capsys, body):
-    plugin_dir.write('t', f'def page(post, ctx):\n    {body}\n')
+    plugin_dir.write('t', f'def page(post, ctx):\n    {body}\ndef action(post, ctx):\n    {body}\n')
     plugin_dir.write('u', 'def page(post, ctx):\n    return "fine"\n')
     mid = text_post(client)
-    r = client.get(f'/p/t/{mid}')
-    assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
-    assert 'Traceback' in capsys.readouterr().out
+    for _ in range(3):
+        r = client.get(f'/p/t/{mid}')
+        assert r.status_code == 500 and r.headers['X-Content-Type-Options'] == 'nosniff'
+        assert client.post(f'/p/t/{mid}').status_code == 500
+    out = capsys.readouterr().out
+    # Logged once per plugin and hook in a load, as a failing `buttons` is: any visitor can repeat the request.
+    assert out.count('Traceback') == 2
+    assert 'plugin t: page failed' in out and 'plugin t: action failed' in out
     assert client.get(f'/p/u/{mid}').data == b'fine'
+    plugin_dir.write('t', None, **{'other.py': ''})         # a reload logs the next failure again
+    assert client.get(f'/p/t/{mid}').status_code == 500
+    assert capsys.readouterr().out.count('Traceback') == 1
 
 
-def test_every_plugin_answer_has_nosniff_and_html_gets_the_strict_default(plugin_dir, client):
+def test_the_default_plugin_csp(plugin_dir):
+    """The policy itself, once: scripts only from wpaste's own files, everything else from wpaste only, no <object> or
+    <embed>, no form posts, no <base>, no framing by other sites."""
+    assert wpaste.DEFAULT_PLUGIN_CSP == ("default-src 'self'; script-src 'self'; object-src 'none'; "
+                                         "form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+
+
+def test_every_plugin_answer_has_nosniff_and_all_but_a_pdf_the_strict_default(plugin_dir, client):
     plugin_dir.write('t', '''
         from flask import Response, request
         def page(post, ctx):
-            kind = request.args['kind']
+            kind, body = request.args['kind'], '<x xmlns="http://www.w3.org/1999/xhtml"><script>1</script></x>'
             if kind == 'html':
                 return '<p>hi</p>'
             if kind == 'own':
                 return '<p>hi</p>', 200, {'Content-Security-Policy': "default-src 'none'"}
-            if kind == 'svg':
-                return Response('<svg xmlns="http://www.w3.org/2000/svg"/>', mimetype='image/svg+xml')
-            if kind == 'xhtml':
-                return Response('<html xmlns="http://www.w3.org/1999/xhtml"/>', mimetype='application/xhtml+xml')
-            return Response('hi', mimetype='text/plain')
+            if kind == 'empty':
+                return '<p>hi</p>', 200, {'Content-Security-Policy': ' '}
+            if kind == 'none':
+                response = Response('<p>hi</p>')
+                del response.headers['Content-Type']
+                return response
+            return Response(body, headers={'Content-Type': kind})
     ''')
     mid = text_post(client)
-    answers = {kind: client.get(f'/p/t/{mid}?kind={kind}') for kind in ('html', 'own', 'svg', 'xhtml', 'plain')}
-    for r in answers.values():
-        assert r.status_code == 200 and r.headers['X-Content-Type-Options'] == 'nosniff'
-    for kind in ('html', 'svg', 'xhtml'):
-        assert answers[kind].headers['Content-Security-Policy'] == wpaste.DEFAULT_PLUGIN_CSP
-    assert answers['own'].headers['Content-Security-Policy'] == "default-src 'none'"
-    assert 'Content-Security-Policy' not in answers['plain'].headers
+    defaulted = ['html', 'empty', 'none', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml',
+                 'TEXT/HTML; charset=utf-8', 'text/plain', 'application/json', 'application/octet-stream',
+                 'application/pdf-not', 'x/application/pdf']
+    kept = ['own', 'application/pdf', 'APPLICATION/PDF', ' application/pdf ; x=1']
+    for kind in defaulted + kept:
+        r = client.get(f'/p/t/{mid}', query_string={'kind': kind})
+        assert r.status_code == 200 and r.headers['X-Content-Type-Options'] == 'nosniff', kind
+        expected = (wpaste.DEFAULT_PLUGIN_CSP if kind in defaulted else
+                    "default-src 'none'" if kind == 'own' else None)
+        assert r.headers.get('Content-Security-Policy') == expected, kind
 
 
 def test_render_escapes_every_template_whatever_its_name(plugin_dir, client):
@@ -543,7 +563,7 @@ def test_plugin_static_never_leaves_its_folder(plugin_dir, client):
     plugin_dir.write('t', 'X = 1\n', **{'static/a.css': 'p { color: red }'})
     r = client.get('/p/t/static/a.css')
     assert r.status_code == 200 and r.data == b'p { color: red }'
-    assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    assert r.mimetype == 'text/css' and r.headers['X-Content-Type-Options'] == 'nosniff'
     for path in ('/p/t/static/../plugin.py', '/p/t/static/%2e%2e/plugin.py', '/p/t/static/..%2f..%2fapp.py',
                  '/p/t/static/..%2f..%2f.wpaste_secret', '/p/t/static//etc/passwd', '/p/t/static/a\\..\\plugin.py',
                  '/p/t/static/%2fetc%2fpasswd'):
@@ -578,6 +598,26 @@ def test_the_post_view(plugin_dir, client):
         assert f.read() == b'\x00\x01bytes'
     with pytest.raises(dataclasses.FrozenInstanceError):
         text.id = 'other'
+    pid = text_post(client, text='on the public board')
+    assert client.get(f'/p/t/{pid}').status_code == 200
+    public = wpaste.plugins.take().plugins['t'].module.SEEN[-1]
+    assert (public.id, public.board, public.url, public.text()) == (pid, None, f'/text/{pid}', 'on the public board')
+
+
+def test_the_door_never_reaches_a_file_outside_the_boards_folder(plugin_dir, tmp_path, client):
+    """A row whose path leads out of the board's folder (a hand-edited or damaged index) is a 404 before any page or
+    action runs, and gives no buttons."""
+    path = door_plugin(plugin_dir, tmp_path)
+    plugin_dir.write('b', "def buttons(post, ctx):\n    return [{'label': 'B', 'kind': 'page'}]\n")
+    outside = tmp_path / 'outside.txt'
+    outside.write_text('secret')
+    mid = text_post(client)
+    row = wpaste.mainIndex[mid]
+    wpaste.mainIndex[mid] = [row[1], str(outside), row[3], row[4]]
+    assert client.get(f'/p/t/{mid}').status_code == 404
+    assert client.post(f'/p/t/{mid}').status_code == 404
+    assert count(path) == 0
+    assert messages(client)[0]['buttons'] == []
 
 
 def test_post_text_from_an_action_stores_a_paste_and_moves_the_clock(plugin_dir, client):
@@ -600,6 +640,22 @@ def test_post_text_from_an_action_stores_a_paste_and_moves_the_clock(plugin_dir,
     ''')
     assert client.post(f'/p/t/{mid}', data={'value': '   '}).get_json() == {'id': None}
     assert len(messages(client)) == 2
+
+
+def test_post_text_on_a_named_board_stores_on_that_board(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def action(post, ctx):
+            return {'id': ctx.post_text(f're {post.id}')}
+    ''')
+    slug, _ = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    mid = text_post(client, prefix)
+    public_before = messages(client)
+    before = client.get(f'{prefix}/last-update').get_json()['last_update']
+    new = wpaste.app.test_client().post(f'{prefix}/p/t/{mid}').get_json()['id']     # a visitor who may post
+    assert {m['id']: m['content'] for m in messages(client, prefix)} == {mid: 'hello', new: f're {mid}'}
+    assert messages(client) == public_before
+    assert client.get(f'{prefix}/last-update').get_json()['last_update'] > before
 
 
 def test_post_text_outside_an_action_is_refused(plugin_dir, client):
@@ -656,16 +712,43 @@ def test_buttons_come_in_plugin_name_order_with_their_shape_checked(plugin_dir, 
     ]
 
 
-@pytest.mark.parametrize('returned', ['None', "{'label': 'x', 'kind': 'page'}",
-                                      "(b for b in [{'label': 'x', 'kind': 'page'}])",
-                                      "[{'label': '\\ud800', 'kind': 'page'}]", "'a string'", '42'])
-def test_the_list_answers_whatever_a_plugin_returns(plugin_dir, client, returned):
-    plugin_dir.write('t', f'def buttons(post, ctx):\n    return {returned}\n')
+ODD_RETURNS = '''
+class RaisingGet(dict):
+    def get(self, key, default=None):
+        raise RuntimeError('no get')
+
+class RaisingIter(list):
+    def __iter__(self):
+        raise RuntimeError('no iter')
+
+class RaisingEq(str):
+    def __eq__(self, other):
+        raise RuntimeError('no eq')
+    __hash__ = str.__hash__
+'''
+
+
+@pytest.mark.parametrize('returned, buttons', [
+    ('None', []),
+    ("{'label': 'x', 'kind': 'page'}", []),
+    ("(b for b in [{'label': 'x', 'kind': 'page'}])", []),
+    ("[{'label': '\\ud800', 'kind': 'page'}]", [{'plugin': 't', 'label': '\ud800', 'kind': 'page', 'value': None}]),
+    ("'a string'", []),
+    ('42', []),
+    ("[{'label': 'ok', 'kind': 'page'}, RaisingGet(label='x', kind='page')]", []),
+    ("RaisingIter([{'label': 'x', 'kind': 'page'}])", []),
+    ("[{'label': 'x', 'kind': RaisingEq('page')}]", []),
+])
+def test_the_list_answers_whatever_a_plugin_returns(plugin_dir, client, returned, buttons):
+    """Whatever comes back, /messages answers, the other plugins keep their buttons, and a return that raises while it
+    is read costs this plugin's buttons on that post, as a raising hook does."""
+    plugin_dir.write('t', ODD_RETURNS + f'def buttons(post, ctx):\n    return {returned}\n')
+    plugin_dir.write('u', "def buttons(post, ctx):\n    return [{'label': 'U', 'kind': 'page'}]\n")
     text_post(client)
     r = client.get('/messages')
     assert r.status_code == 200
     [message] = json.loads(r.data)['messages']
-    assert all(isinstance(b['label'], str) and b['label'] for b in message['buttons'])
+    assert message['buttons'] == buttons + [{'plugin': 'u', 'label': 'U', 'kind': 'page', 'value': None}]
 
 
 def test_a_plugin_whose_buttons_raise_gives_none_and_is_logged_once_per_load(plugin_dir, client, capsys):

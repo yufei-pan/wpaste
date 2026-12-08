@@ -1210,7 +1210,10 @@ def send_post_file(state, row, mime=None):
             mime = 'text/plain'     # Werkzeug adds the charset
         else:
             kind = filetype.guess(file_path)
-            mime = kind.mime if kind else (mimetypes.guess_type(download_name)[0] or 'application/octet-stream')
+            # By name: mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it
+            # holds, and gunicorn refuses a header that isn't ASCII (a 500 on every download of that post).
+            guessed = mimetypes.guess_type(download_name)[0]
+            mime = kind.mime if kind else (guessed if guessed and guessed.isascii() else 'application/octet-stream')
     essence = mime.split(';', 1)[0].strip().lower()
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
@@ -1269,10 +1272,11 @@ def delete_message(slug, message_id):
 # Routes — plugins
 #
 # A plugin never owns a route or a permission check. The core's fixed routes resolve the board (read for a page,
-# post for an action, so a locked board answers 401 as everywhere), find the post on that board only and check it is
-# live, before any plugin code runs; then they call the plugin's hook, answer an HTTP error it raises on purpose as
-# given and anything else as a 500, and add nosniff and, to HTML, a strict default CSP. Fixed routes, because Flask
-# 3.1 refuses add_url_rule once the app has answered a request.
+# post for an action, so a locked board answers 401 as everywhere) before any plugin code runs, a reload's imports
+# included; they find the post on that board only and check it is live before any plugin page or action runs; then
+# they call the plugin's hook, answer an HTTP error it raises on purpose as given and anything else as a 500, and add
+# nosniff and, unless the answer sets its own or is a PDF, a strict default CSP. Fixed routes, because Flask 3.1
+# refuses add_url_rule once the app has answered a request.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class Post:
@@ -1339,26 +1343,30 @@ def message_buttons(registry, state, row, post, can_post):
         hook = getattr(plugin.module, 'buttons', None)
         if not callable(hook):
             continue
+        # The shape check runs inside the try too: what a plugin returns is its code (a list or dict subclass runs its
+        # own methods as it is read).
         try:
             given = hook(post, Ctx(registry, plugin, post, state, row))
+            if given is None:
+                continue
+            if not isinstance(given, (list, tuple)):
+                log_plugin_failure(registry, plugin.name, 'buttons', f'it returned a {type(given).__name__}, not a list')
+                continue
+            mine = []
+            for button in given:
+                if not isinstance(button, dict):
+                    continue
+                label, kind, value = button.get('label'), button.get('kind'), button.get('value')
+                if not (isinstance(label, str) and label and isinstance(kind, str) and kind in BUTTON_KINDS and
+                        (value is None or isinstance(value, str))):
+                    continue
+                if kind == 'action' and not can_post:
+                    continue
+                mine.append({'plugin': plugin.name, 'label': label, 'kind': kind, 'value': value})
         except (Exception, SystemExit):
             log_plugin_failure(registry, plugin.name, 'buttons')
             continue
-        if given is None:
-            continue
-        if not isinstance(given, (list, tuple)):
-            log_plugin_failure(registry, plugin.name, 'buttons', f'it returned a {type(given).__name__}, not a list')
-            continue
-        for button in given:
-            if not isinstance(button, dict):
-                continue
-            label, kind, value = button.get('label'), button.get('kind'), button.get('value')
-            if not (isinstance(label, str) and label and isinstance(kind, str) and kind in BUTTON_KINDS and
-                    (value is None or isinstance(value, str))):
-                continue
-            if kind == 'action' and not can_post:
-                continue
-            out.append({'plugin': plugin.name, 'label': label, 'kind': kind, 'value': value})
+        out += mine
     return out
 
 
@@ -1412,21 +1420,24 @@ class Ctx:
         return store_paste(self._state, text)
 
 
-# The core's CSP for an HTML plugin answer that sets none (also XHTML and SVG, the other documents that run script).
-# Each directive is one rule of the design: scripts only from wpaste's own files ('self', and no upload is ever sent
-# as JavaScript: send_post_file); everything else from wpaste only, so no inline style or script; no <object> or
-# <embed>; no form posts anywhere (a form can't post to the board with the visitor's login); no <base> to redirect
-# relative URLs; no framing by other sites.
+# The core's CSP for a plugin answer that sets none. Each directive is one rule of the design: scripts only from
+# wpaste's own files ('self', and no upload is ever sent as JavaScript: send_post_file); everything else from wpaste
+# only, so no inline style or script; no <object> or <embed>; no form posts anywhere (a form can't post to the board
+# with the visitor's login); no <base> to redirect relative URLs; no framing by other sites.
 DEFAULT_PLUGIN_CSP = ("default-src 'self'; script-src 'self'; object-src 'none'; form-action 'none'; "
                       "base-uri 'none'; frame-ancestors 'self'")
-SCRIPT_DOCUMENT_TYPES = ('text/html', 'application/xhtml+xml', 'image/svg+xml')
 
 
 def finish_plugin_answer(response):
-    '''nosniff on every plugin answer; the strict default CSP on a document that runs script and sets no CSP of its
-    own. Other answers (a PDF, plain text) keep the headers their sender gave.'''
+    '''nosniff on every answer a plugin gives, and the strict default CSP on each one that sets no CSP of its own (an
+    empty one counts as none), whatever its type: HTML, XHTML and SVG are not the only types that run script (an XML
+    answer can hold XHTML), and on a style sheet, an image or a script that a page loads the policy does nothing. The
+    one exception is a PDF,
+    compared by its type's lowercased essence: browsers refuse to show a PDF under a restrictive policy, and a PDF
+    can't script this origin (send_post_file sends one with no CSP, as /file does).'''
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    if response.mimetype in SCRIPT_DOCUMENT_TYPES and 'Content-Security-Policy' not in response.headers:
+    essence = (response.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+    if essence != 'application/pdf' and not (response.headers.get('Content-Security-Policy') or '').strip():
         response.headers['Content-Security-Policy'] = DEFAULT_PLUGIN_CSP
     return response
 
@@ -1452,7 +1463,8 @@ def plugin_post(slug, name, message_id):
     except HTTPException as e:
         response = e.get_response()
     except (Exception, SystemExit):     # a None return too: make_response refuses it
-        print(f"plugin {name}: {'action' if in_action else 'page'} failed\n{traceback.format_exc().rstrip()}")
+        # Printed once per plugin and hook in a load, as a failing `buttons` is: any visitor can repeat the request.
+        log_plugin_failure(registry, name, 'action' if in_action else 'page')
         response = InternalServerError().get_response()
     return finish_plugin_answer(response)
 
