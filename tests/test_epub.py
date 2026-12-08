@@ -241,21 +241,22 @@ def foliate_source(name):
 
 def test_the_vendored_library_is_whole():
     """Every file is the one its sha256 pins: as copied from foliate-js 78914ae, byte for byte, but epub.js, whose one
-    changed line is here (LINK_LINE: an update that recomputes the digests and forgets the line fails), and
-    vendor/zip.js.LICENSE, the npm package's. Every module a shipped file names is shipped, by name: each static
-    import and export-from (a browser would fail the whole reader on one it can't load), and each import() but those
-    an EPUB never reaches (CBZ, FB2, MOBI, PDF) and search and text-to-speech, which the reader never calls. That
-    nothing else is reached is the pinned digests' and the browser check's (docs/deps.md, "Updating it")."""
+    changed line is here (LINK_LINE: an update that recomputes the digests and forgets the line fails; no other line
+    of it names `[*|href]`), and vendor/zip.js.LICENSE, the npm package's. Every module a shipped file names in its
+    code (code_lines: not in a comment) is shipped, by name: each static import and export-from (a browser would fail
+    the whole reader on one it can't load), and each import() but those an EPUB never reaches (CBZ, FB2, MOBI, PDF)
+    and search and text-to-speech, which the reader never calls. That nothing else is reached is the pinned digests'
+    and the browser check's (docs/deps.md, "Updating it")."""
     shipped_files = {os.path.relpath(os.path.join(d, f), FOLIATE) for d, _, fs in os.walk(FOLIATE) for f in fs}
     assert shipped_files == set(FOLIATE_SHA256)
     for name, digest in FOLIATE_SHA256.items():
         with open(os.path.join(FOLIATE, name), 'rb') as f:
             assert hashlib.sha256(f.read()).hexdigest() == digest, name
-    lines = foliate_source('epub.js').splitlines()
-    assert lines.count(LINK_LINE) == 1 and "querySelectorAll('[*|href]:not([href])')" not in foliate_source('epub.js')
+    epub = code_lines(foliate_source('epub.js'))
+    assert epub.count(LINK_LINE.strip()) == 1 and '\n'.join(epub).count('[*|href]') == 1
     left_out, imported = set(), set()
     for name in sorted(n for n in shipped_files if n.endswith('.js')):
-        source = foliate_source(name)
+        source = '\n'.join(code_lines(foliate_source(name)))
         for match in SPECIFIER.finditer(source):
             target = os.path.normpath(os.path.join(os.path.dirname(name), match.group(2)))
             if target in shipped_files:
@@ -273,20 +274,27 @@ def test_the_book_files_pass_the_readers_hook():
     book when the event's target is missing. That rests on epub.js: the book's `transformTarget` is its Loader's
     eventTarget, and createURL, where every file of the book becomes a blob: URL but a media overlay's audio (the
     only other blob: URL foliate-js makes, which the reader never plays: view.startMediaOverlay), dispatches `data`
-    and makes the blob of what the event's detail holds after it, data and type awaited. An update that changes any of
-    it fails here (docs/deps.md, "Updating it")."""
+    and makes the blob of what the event's detail holds after it, data and type awaited, and nothing else of it touches
+    the detail. Read as code (code_lines: no comment). An update that changes any of it fails here (docs/deps.md,
+    "Updating it")."""
     epub = foliate_source('epub.js')
-    assert 'this.transformTarget = this.#loader.eventTarget' in epub
+    lines = code_lines(epub)
+    assert lines.count('this.transformTarget = this.#loader.eventTarget') == 1
     create = re.search(r'\n    async createURL\(href, data, type, parent\) \{\n(.*?)\n    \}\n', epub, re.S).group(1)
-    statements = [line.strip() for line in create.splitlines()]
+    statements = code_lines(create)
     order = ['const detail = { data, type }', "const event = new CustomEvent('data', { detail })",
              'this.eventTarget.dispatchEvent(event)', 'const newData = await event.detail.data',
              'const newType = await event.detail.type',
              'const url = URL.createObjectURL(new Blob([newData], { type: newType }))']
     assert [line for line in statements if line in order] == order
-    made = {name: foliate_source(name).count('createObjectURL') for name in FOLIATE_SHA256 if name.endswith('.js')}
+    assert [line for line in statements if 'detail' in line] == [
+        'const detail = { data, type }', "Object.defineProperty(detail, 'name', { value: href })",
+        "const event = new CustomEvent('data', { detail })", 'const newData = await event.detail.data',
+        'const newType = await event.detail.type']
+    made = {name: '\n'.join(code_lines(foliate_source(name))).count('createObjectURL')
+            for name in FOLIATE_SHA256 if name.endswith('.js')}
     assert {name: n for name, n in made.items() if n} == {'epub.js': 2}
-    assert 'const url = URL.createObjectURL(await this.book.loadBlob(src))' in epub      # the media overlay's audio
+    assert 'const url = URL.createObjectURL(await this.book.loadBlob(src))' in lines      # the media overlay's audio
     reader = foliate_source(os.path.join('..', 'reader.js'))
     assert 'startMediaOverlay' not in reader and 'mediaOverlay' not in reader
 
@@ -315,13 +323,99 @@ XML_SUFFIXED = ['image/x+xml', 'image/svg+xml', 'audio/x+xml', 'video/x+xml', 'f
                 'application/x-font-x+xml', 'text/css+xml']
 
 
+# reader.js's part of the book's security boundary, as written (code_lines: no comment): the statements the hook rests
+# on, the lines that attach it, its two functions whole, and the types a file keeps. An edit to any of it fails here,
+# whatever it changes, and sends its writer to the browser check (docs/deps.md, "Updating it").
+BOUNDARY_LINES = [
+    "const XHTML_NS = 'http://www.w3.org/1999/xhtml';",
+    "const XML_ROOTS = { 'application/xhtml+xml': [XHTML_NS, 'html'], 'image/svg+xml': "
+    "['http://www.w3.org/2000/svg', 'svg'] };",
+    r"const FONT_TYPES = ['font/[a-z0-9.-]+', "
+    r"'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)'];",
+    "const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);",
+    "const FALLBACK = 'text/plain;charset=utf-8';",
+]
+INERT_ITEMS = ['image/[a-z0-9.-]+', 'audio/[a-z0-9.-]+', 'video/[a-z0-9.-]+', '...FONT_TYPES,', 'text/css', 'text/plain']
+# Right after the book is opened, before any file of it becomes a blob: URL (the first chapter loads later).
+HOOK_ATTACHED = [
+    'await view.open(book);',
+    "if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');",
+    "view.book.transformTarget.addEventListener('data', onBookFile);",
+]
+ON_BOOK_FILE = [
+    'function onBookFile({ detail }) {',
+    'const { data, type } = detail;',
+    "const essence = String(type ?? '').split(';')[0].trim().toLowerCase();",
+    "if (essence !== 'text/html' && !XML_ROOTS[essence]) {",
+    'if (!INERT.test(essence)) detail.type = FALLBACK;',
+    'return;',
+    '}',
+    'const file = Promise.resolve(data).then(given => withPolicy(given, essence, detail.name));',
+    'detail.data = file.then(([made]) => made);',
+    'detail.type = file.then(([, made]) => made, () => type);',
+    '}',
+]
+WITH_POLICY = [
+    'async function withPolicy(data, essence, name) {',
+    "const text = data instanceof Blob ? await data.text() : String(data ?? '');",
+    'const root = XML_ROOTS[essence];',
+    'if (root) {',
+    'const doc = new DOMParser().parseFromString(text, essence);',
+    'let top = doc.documentElement;',
+    "if (!doc.querySelector('parsererror') && top?.namespaceURI === root[0] && top.localName === root[1]) {",
+    # an SVG page of a reflowable book goes inside an XHTML page, as XHTML
+    "if (top.localName === 'svg' && !view.isFixedLayout "
+    "&& view.book.sections.some(section => section.id === name)) {",
+    'const svg = top;',
+    "top = doc.createElementNS(XHTML_NS, 'html');",
+    'doc.replaceChild(top, svg);',
+    "top.appendChild(doc.createElementNS(XHTML_NS, 'body')).appendChild(svg);",
+    "essence = 'application/xhtml+xml';",
+    '}',
+    # the policy, first in the root
+    'const first = top.firstElementChild;',
+    "const head = first?.namespaceURI === XHTML_NS && first.localName === 'head' ? first",
+    ": top.insertBefore(doc.createElementNS(XHTML_NS, 'head'), top.firstChild);",
+    "const meta = head.insertBefore(doc.createElementNS(XHTML_NS, 'meta'), head.firstChild);",
+    "meta.setAttribute('http-equiv', 'Content-Security-Policy');",
+    "meta.setAttribute('content', BOOK_POLICY);",
+    # the style sheet an xml-stylesheet instruction names, after it; nothing before the root is written back
+    'let at = meta;',
+    'for (const node of doc.childNodes) {',
+    'if (node === top) break;',
+    'const sheet = styleSheetOf(node);',
+    'if (!sheet) continue;',
+    "const link = doc.createElementNS(XHTML_NS, 'link');",
+    "link.setAttribute('rel', 'stylesheet');",
+    "link.setAttribute('href', sheet.href);",
+    "if (sheet.media) link.setAttribute('media', sheet.media);",
+    'at = head.insertBefore(link, at.nextSibling);',
+    '}',
+    'return [new XMLSerializer().serializeToString(top), essence];',
+    '}',
+    "if (essence === 'image/svg+xml') return [data, FALLBACK];",
+    '}',
+    # HTML: the policy before its text
+    'return [`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">${text}`,',
+    "'text/html;charset=utf-8'];",
+    '}',
+]
+
+
+def top_level_function(script, name):
+    """The function `name` of a script, from its header to the brace that closes it (the first in column 0)."""
+    return re.search(r'^(?:async )?function ' + name + r'\b.*?^}$', script, re.M | re.S).group(0)
+
+
 def test_the_book_policy_is_pinned(shipped, client):
     """The book's own policy, which each file of a book carries (BOOK_POLICY in reader.js, read out of it as text): no
-    script and no request but to the book's own files (no 'self': the board), each directive once, in any order; the
-    hook that writes it is attached to foliate-js's `transformTarget`; and the types a file keeps (INERT, by
-    `anyOf`, anchored): no document type, nothing ending +xml, text/plain in, and the type any other file goes as
-    (FALLBACK) one of them. The rest of reader.js is the browser check's (docs/deps.md, "Updating it")."""
-    lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
+    script and no request but to the book's own files (no 'self': the board), each directive once, in any order. The
+    rest of the boundary exactly as written (BOUNDARY_LINES, HOOK_ATTACHED, ON_BOOK_FILE, WITH_POLICY, INERT_ITEMS),
+    no other line naming the hook, its function or foliate-js's `transformTarget`; and why INERT's items are those (by
+    `anyOf`, anchored): no document type, nothing ending +xml, text/plain in, and FALLBACK one of them. The rest of
+    reader.js is the browser check's (docs/deps.md, "Updating it")."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    lines = code_lines(script)
     policy = js_list(lines, 'const BOOK_POLICY = [', "].join('; ');")
     names = [part.split()[0] for part in policy]
     assert len(names) == len(set(names))
@@ -329,17 +423,22 @@ def test_the_book_policy_is_pinned(shipped, client):
         'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
         'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'frame-src': ['blob:'],
         'form-action': ["'none'"], 'base-uri': ["'none'"]}
-    assert "view.book.transformTarget.addEventListener('data', onBookFile);" in lines
-    assert "const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);" in lines
-    line = next(line for line in lines if line.startswith('const FONT_TYPES = ['))
-    font_types = [item.replace('\\\\', '\\') for item in re.findall(r"'([^']*)'", line)]
-    listed = js_list(lines, 'const INERT = anyOf([', ']);')
-    assert listed.count('...FONT_TYPES,') == 1
-    inert = re.compile('^(?:' + '|'.join([item for item in listed if item != '...FONT_TYPES,'] + font_types) + ')$')
+    for line in BOUNDARY_LINES:
+        assert lines.count(line) == 1, line
+    at = lines.index(HOOK_ATTACHED[0])
+    assert lines[at:at + len(HOOK_ATTACHED)] == HOOK_ATTACHED
+    assert code_lines(top_level_function(script, 'onBookFile')) == ON_BOOK_FILE
+    assert code_lines(top_level_function(script, 'withPolicy')) == WITH_POLICY
+    assert [line for line in lines if 'onBookFile' in line] == [ON_BOOK_FILE[0], HOOK_ATTACHED[2]]
+    assert [line for line in lines if 'withPolicy' in line] == [WITH_POLICY[0], ON_BOOK_FILE[7]]
+    assert [line for line in lines if 'transformTarget' in line] == HOOK_ATTACHED[1:]
+    assert js_list(lines, 'const INERT = anyOf([', ']);') == INERT_ITEMS
+    font_types = [item.replace('\\\\', '\\') for item in re.findall(r"'([^']*)'", BOUNDARY_LINES[2])]
+    inert = re.compile('^(?:' + '|'.join([item for item in INERT_ITEMS if item != '...FONT_TYPES,'] + font_types)
+                       + ')$')
     assert all(inert.match(t) for t in ('text/plain', 'text/css', 'image/png', 'font/woff2', 'application/font-woff'))
     assert not [t for t in NOT_KEPT + XML_SUFFIXED if inert.match(t)]
-    line = next(line for line in lines if line.startswith('const FALLBACK = '))
-    assert inert.match(re.fullmatch(r"const FALLBACK = '([^';]*)(?:;[^']*)?';", line).group(1))
+    assert inert.match(re.fullmatch(r"const FALLBACK = '([^';]*)(?:;[^']*)?';", BOUNDARY_LINES[4]).group(1))
 
 
 def test_the_frames_sandbox_is_pinned():
