@@ -17,7 +17,7 @@ import pyotp
 import pytest
 
 import app as wpaste
-from conftest import ROOT, messages, new_board, upload
+from conftest import ROOT, WHATWG_JAVASCRIPT_TYPES, messages, new_board, upload
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
 
@@ -200,7 +200,11 @@ def uploaded_row(client, data, name):
     upload(client, 'file', data, name)
     return wpaste.mainIndex[messages(client)[0]['id']]
 
-@pytest.mark.parametrize('asked', sorted(wpaste.JAVASCRIPT_TYPES) + ['TEXT/JavaScript; charset=utf-8'])
+def test_the_javascript_types_are_the_whatwg_list():
+    assert len(WHATWG_JAVASCRIPT_TYPES) == len(set(WHATWG_JAVASCRIPT_TYPES)) == 16
+    assert wpaste.JAVASCRIPT_TYPES == frozenset(WHATWG_JAVASCRIPT_TYPES)
+
+@pytest.mark.parametrize('asked', [*WHATWG_JAVASCRIPT_TYPES, 'TEXT/JavaScript; charset=utf-8'])
 def test_send_post_file_never_sends_javascript_whatever_it_is_asked_for(client, asked):
     row = uploaded_row(client, b'alert(1)', 'x.bin')
     with wpaste.app.test_request_context():
@@ -353,6 +357,36 @@ def test_the_cookie_key_file_is_0600_whatever_the_umask_and_a_looser_one_is_refu
         os.chmod(path, mode)
         assert wpaste._load_existing_secret(path) is None, oct(mode)
         assert 'insecure permissions' in capsys.readouterr().out
+
+
+def test_resolve_secret_key_keeps_one_key_and_replaces_a_loose_one(tmp_path, monkeypatch, capsys):
+    """A configured key wins and writes nothing; with none, a key is made, written to .wpaste_secret in the working
+    folder (0600) and read back on the next start, so logins survive a restart; a file group or others may read is
+    refused with a warning and replaced by a fresh 0600 key."""
+    monkeypatch.chdir(tmp_path)
+    assert wpaste.resolve_secret_key({'SECRET_KEY': 'configured'}) == 'configured'
+    assert not os.path.exists('.wpaste_secret')
+    made = wpaste.resolve_secret_key({'SECRET_KEY': ''})
+    assert len(made) >= 64 and stat.S_IMODE(os.stat('.wpaste_secret').st_mode) == 0o600
+    assert open('.wpaste_secret').read() == made
+    assert wpaste.resolve_secret_key({}) == made
+    os.chmod('.wpaste_secret', 0o644)
+    fresh = wpaste.resolve_secret_key({})
+    assert fresh != made and 'insecure permissions' in capsys.readouterr().out
+    assert stat.S_IMODE(os.stat('.wpaste_secret').st_mode) == 0o600 and open('.wpaste_secret').read() == fresh
+
+
+def test_resolve_secret_key_still_gives_a_key_when_it_cannot_write_one(tmp_path, monkeypatch, capsys):
+    """A key that can't be written (a read-only working folder) still signs this run's logins, with a warning: they
+    end at the next restart."""
+    monkeypatch.chdir(tmp_path)
+
+    def refused(path, key):
+        raise PermissionError(13, 'Permission denied', path)
+    monkeypatch.setattr(wpaste, '_persist_secret', refused)
+    key = wpaste.resolve_secret_key({})
+    assert key and not os.path.exists('.wpaste_secret')
+    assert 'could not persist SECRET_KEY to .wpaste_secret' in capsys.readouterr().out
 
 
 # --- page ----------------------------------------------------------------------
