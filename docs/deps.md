@@ -78,8 +78,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `init({ lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
   `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
-  its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises),
-  `loadText(path)` and `resources.manifest` (META-INF/encryption.xml, and the type of each file it names),
+  its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises, and
+  `detail.name`, the file's path in the book), `sections[].id` (a page's path), `loadText(path)` and
+  `resources.manifest` (META-INF/encryption.xml, and the type of each file it names, by its path, decoded),
   `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
   (`detail.cfi`, `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
@@ -116,11 +117,16 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   read as before (Chromium and WebKit, 390 and 1280 px: real books and the test books). Its cost: each XHTML or SVG
   document is parsed and written back once more (an HTML one only gets a prefix), a fraction of a second for the
   biggest chapters. What it changes:
-  - an `xml-stylesheet` instruction naming a style sheet of the book becomes a `<link>` after the policy (left
-    before the root, the sheet loaded before the policy, and Chromium sent the board a request that sheet's `@import`
-    named); any other (an XSL transform, a sheet from elsewhere) goes. foliate-js rewrites only a document's first
-    instruction, and drops the space before its `href` when that doesn't come first (`type="text/css"href=...`),
-    which both browsers then ignore, with the reader's hook or without it (checked 2026-12-08);
+  - the file's first `xml-stylesheet` instruction becomes a `<link>` after the policy when it names a style sheet of
+    the book (left before the root, the sheet loaded before the policy, and Chromium sent the board a request that
+    sheet's `@import` named); any other instruction (an XSL transform, a sheet from elsewhere, a second one) goes.
+    foliate-js gives only the file's first such instruction a `blob:` URL (its loop ends after the one it replaces),
+    and drops the space before the `href` when that doesn't come first (`type="text/css"href="blob:..."`), which a
+    browser would ignore and the reader reads all the same (`PSEUDO`);
+  - an SVG document that is a page of a reflowable book (a section of its reading order: `sections[].id`, the data
+    event's `detail.name`) goes inside an XHTML page (`<html><body>`), as XHTML: the reflowable renderer lays a page
+    out by its `body`, which an SVG document has none of. A fixed-layout book's SVG page is left as it is: its
+    renderer shows it so (checked 2026-12-08, Chromium and WebKit);
   - a file of a type a browser could show as a document but not XHTML, SVG or HTML goes as plain text, which both
     browsers show as text, in a frame and in a tab (as a download, a chapter of such a type, text/plain too, left the
     reader waiting for it forever; checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG);

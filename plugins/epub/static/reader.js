@@ -27,11 +27,14 @@ const encryptedLine = document.getElementById('encrypted');
 // policy into each file's own bytes, where it holds however the file is opened:
 // - an XML document (XHTML whose root is XHTML's <html>, SVG whose root is an
 //   <svg>) gets a <meta> policy as the first thing in its root, in the book's
-//   own <head> when that comes first; only the root is written back, so
-//   nothing comes before it: an xml-stylesheet instruction naming a style
-//   sheet of the book (styleSheetOf) becomes a <link> after the policy (kept
-//   before the root, the sheet loads before the policy, and Chromium sent the
-//   board a request its @import named), and any other (an XSL transform) goes;
+//   own <head> when that comes first (an SVG document that is a page of a
+//   reflowable book first goes inside an XHTML page, and goes as XHTML); only
+//   the root is written back, so nothing comes before it: the file's first
+//   xml-stylesheet instruction, the one foliate-js gives a blob: URL, becomes
+//   a <link> after the policy when it names a style sheet of the book
+//   (styleSheetOf; kept before the root, the sheet loads before the policy,
+//   and Chromium sent the board a request its @import named), and any other
+//   instruction (an XSL transform, a second style sheet) goes;
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
 // - any other file keeps its type only when a browser shows no document of
@@ -72,10 +75,11 @@ const FALLBACK = 'text/plain;charset=utf-8';
 // one of the book: of a CSS type (exactly text/css, or none, as browsers have
 // it) and a blob: URL (a file of the book: foliate-js put the URL in its
 // place); else null. Its pseudo-attributes must read as XML reads attributes
-// (name="value" or name='value', apart by spaces), as browsers read them; a
-// browser ignores such an instruction otherwise (foliate-js's rewrite of one
-// whose href doesn't come first drops the space before it).
-const PSEUDO = /(?:^|\s+)([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gy;
+// (name="value" or name='value'), as browsers read them, but for the spaces
+// between them, which may be none: foliate-js's rewrite of an instruction
+// whose href doesn't come first drops the space before the href
+// (type="text/css"href="blob:...").
+const PSEUDO = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gy;
 
 function styleSheetOf(node) {
 	if (node.nodeType !== Node.PROCESSING_INSTRUCTION_NODE || node.target !== 'xml-stylesheet') return null;
@@ -89,14 +93,24 @@ function styleSheetOf(node) {
 	return css && /^blob:/.test(pseudo.href ?? '') ? pseudo : null;
 }
 
-// The file as it goes into its blob: URL, with its policy.
-async function withPolicy(data, essence) {
+// The file (its data, of the type `essence`, at `name` in the book) as it goes
+// into its blob: URL, with its policy, and the type it goes as.
+async function withPolicy(data, essence, name) {
 	const text = data instanceof Blob ? await data.text() : String(data ?? '');
 	const root = XML_ROOTS[essence];
 	if (root) {
 		const doc = new DOMParser().parseFromString(text, essence);
-		const top = doc.documentElement;
+		let top = doc.documentElement;
 		if (!doc.querySelector('parsererror') && top?.namespaceURI === root[0] && top.localName === root[1]) {
+			// An SVG document that is a page of a reflowable book goes in an XHTML page: foliate-js's paginator
+			// needs a <body> (its fixed-layout renderer shows an SVG page as it is).
+			if (top.localName === 'svg' && !view.isFixedLayout && view.book.sections.some(section => section.id === name)) {
+				const svg = top;
+				top = doc.createElementNS(XHTML_NS, 'html');
+				doc.replaceChild(top, svg);
+				top.appendChild(doc.createElementNS(XHTML_NS, 'body')).appendChild(svg);
+				essence = 'application/xhtml+xml';
+			}
 			const first = top.firstElementChild;
 			const head = first?.namespaceURI === XHTML_NS && first.localName === 'head' ? first
 				: top.insertBefore(doc.createElementNS(XHTML_NS, 'head'), top.firstChild);
@@ -130,7 +144,7 @@ function onBookFile({ detail }) {
 		if (!INERT.test(essence)) detail.type = FALLBACK;
 		return;
 	}
-	const file = Promise.resolve(data).then(given => withPolicy(given, essence));
+	const file = Promise.resolve(data).then(given => withPolicy(given, essence, detail.name));
 	detail.data = file.then(([made]) => made);
 	detail.type = file.then(([, made]) => made, () => type);  // a file that can't be read fails on its data
 }
@@ -345,7 +359,10 @@ function fail(error, line = errorLine) {
 // META-INF/encryption.xml names with any other method shows as the noise it is:
 // a font so hidden only falls back to another font, but anything else (a
 // chapter, a picture) is a book's content encrypted (DRM). A file is a font by
-// its type in the book's manifest or its name's extension.
+// its type in the book's manifest or its name's extension. encryption.xml names
+// a file by a URI, percent-encoded (My%20Font), where foliate-js has decoded
+// the manifest's paths (My Font); a URI that doesn't decode (a stray %) is
+// taken as written.
 const ENC = 'http://www.w3.org/2001/04/xmlenc#';
 const FONT_OBFUSCATIONS = ['http://www.idpf.org/2008/embedding', 'http://ns.adobe.com/pdf/enc#RC'];
 const FONT = anyOf(FONT_TYPES);
@@ -358,9 +375,10 @@ async function encrypted(epub) {
 	return [...entries].some(entry => {
 		const method = entry.getElementsByTagNameNS(ENC, 'EncryptionMethod')[0]?.getAttribute('Algorithm');
 		if (FONT_OBFUSCATIONS.includes(method)) return false;
-		const uri = entry.getElementsByTagNameNS(ENC, 'CipherReference')[0]?.getAttribute('URI') ?? '';
-		const type = epub.resources.manifest.find(item => item.href === uri)?.mediaType ?? '';
-		return !FONT.test(type.toLowerCase()) && !FONT_NAME.test(uri);
+		let path = entry.getElementsByTagNameNS(ENC, 'CipherReference')[0]?.getAttribute('URI') ?? '';
+		try { path = decodeURI(path); } catch (e) { /* taken as written */ }
+		const type = epub.resources.manifest.find(item => item.href === path)?.mediaType ?? '';
+		return !FONT.test(type.toLowerCase()) && !FONT_NAME.test(path);
 	});
 }
 
