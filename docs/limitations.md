@@ -75,11 +75,3 @@ don't raise these again without new evidence.
   a theme change while reading matters; following changes needs the board page's listeners (the storage event, the
   device's change, `pageshow`) in a file the frame page loads.
 - Revisit when: the EPUB viewer is built, which adds them, and writes its CSP to allow the frame page's own files.
-
-### A quick double tap on a plugin's action button runs the action twice
-- Kind: deferred.
-- What the operator sees: each tap on an action button sends its POST at once, so two taps before the board refreshes
-  run the action twice (an options reply would be posted twice).
-- Why: no plugin shipped so far gives an action button (preview's Open is a page button), so no operator can meet it
-  yet. The options-reply plugin is the first with action buttons.
-- Revisit when: the options-reply plugin is built: the page then holds a button disabled while its POST is in flight.

@@ -575,6 +575,8 @@ textarea#message::placeholder { color: var(--muted); }
 }
 .buttons-container button:hover,
 .buttons-container a.plugin-button:hover { background: var(--surface-sunken); }
+/* A plugin's action button while its POST is in flight (it ignores taps until the answer). */
+.buttons-container button:disabled { opacity: 0.6; cursor: progress; }
 .buttons-container .copy-button {
     border-color: var(--accent);
     color: var(--accent);

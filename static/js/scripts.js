@@ -437,8 +437,8 @@ async function fetchMessages() {
 }
 
 // Rendered messages by id: an update only adds and removes what changed, so a
-// playing video or a Show Raw toggle survives someone else posting, a login, a
-// logout and a permission change.
+// playing video or a Show Raw toggle survives someone else posting, a login or
+// logout in another tab, and a permission change.
 const renderedMessages = new Map();
 
 function clearMessages() {
@@ -464,8 +464,8 @@ function renderMessages(list) {
 			entry = buildMessage(message);
 			renderedMessages.set(message.id, entry);
 		} else {
-			// A plugin reload, a login or a permission change can change a card's buttons: redraw only its
-			// button span, so Show Raw, a playing video and the card itself stay.
+			// A plugin reload, a login or logout in another tab, or a permission change can change a card's
+			// buttons: redraw only its button span, so Show Raw, a playing video and the card itself stay.
 			const key = JSON.stringify(message.buttons || []);
 			if (key !== entry.buttonsKey) {
 				drawPluginButtons(entry.pluginButtons, message);
@@ -642,7 +642,7 @@ function drawPluginButtons(container, message) {
 		} else if (b.kind === 'action') {
 			el = document.createElement('button');
 			el.type = 'button';
-			el.onclick = function() { runPluginAction(b, message.id); };
+			el.onclick = function() { runPluginAction(el, b, message.id); };
 		} else {
 			continue;
 		}
@@ -652,7 +652,10 @@ function drawPluginButtons(container, message) {
 	}
 }
 
-function runPluginAction(button, id) {
+// The button ignores taps while its POST is in flight (a disabled button gets
+// no click), so a quick double tap runs the action once.
+function runPluginAction(el, button, id) {
+	el.disabled = true;
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
 	fetch(pluginUrl(button, id), { method: 'POST', body: body })
@@ -667,7 +670,8 @@ function runPluginAction(button, id) {
 			}
 			checkForUpdates();
 		})
-		.catch(error => { console.error('Error:', error); showToast('Action failed'); });
+		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
+		.finally(() => { el.disabled = false; });
 }
 
 // ===========================================================================

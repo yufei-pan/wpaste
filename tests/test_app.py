@@ -390,6 +390,21 @@ def test_the_theme_script_holds_the_one_theme_rule(client):
                       'applyTheme();'):
         assert scripts.count(statement) == 1, statement
     assert not [line for line in scripts if 'localStorage.getItem' in line]
+    # A click flips what shows; landing on the device's own scheme forgets the stored choice (automatic again), any
+    # other click stores it.
+    start = scripts.index('function toggleTheme() {')
+    assert scripts[start:start + 9] == [
+        'function toggleTheme() {',
+        "const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';",
+        'showTheme(theme);',
+        'try {',
+        'if (theme === deviceTheme()) localStorage.removeItem(THEME_KEY);',
+        'else localStorage.setItem(THEME_KEY, theme);',
+        '} catch (e) { /* storage blocked */ }',
+        '}',
+        "deviceDark.addEventListener('change', applyTheme);",
+    ]
+    assert "function deviceTheme() { return deviceDark.matches ? 'dark' : 'light'; }" in scripts
 
 
 def page_body(client, path, **kw):
