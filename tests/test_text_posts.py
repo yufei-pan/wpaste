@@ -1,7 +1,10 @@
 '''Text files sent in the `text` field keep their name; reserved board names.'''
 import builtins
 import io
+import os
 import re
+import time
+from datetime import datetime
 
 import app as wpaste
 from boards import canonical_slug
@@ -210,3 +213,105 @@ def test_a_text_post_name_with_a_control_character_downloads_too(client):
     r = client.get(f"/text/{m['id']}")
     assert r.status_code == 200
     assert GUNICORN_HEADER_VALUE.fullmatch(r.headers['Content-Disposition'])
+
+
+# --- a text over 64 KiB is stored as a file ----------------------------------------
+
+KIB64 = 64 * 1024
+OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
+
+
+def paste(client, text, prefix=''):
+    '''POST `text` as a pasted message; give the post it made.'''
+    before = {m['id'] for m in messages(client, prefix)}
+    r = client.post(f'{prefix}/message', data={'message': text})
+    assert r.status_code == 200, r.status_code
+    [m] = [m for m in messages(client, prefix) if m['id'] not in before]
+    return m
+
+
+def test_text_post_max_is_64k_and_the_form_still_takes_64m():
+    assert wpaste.TEXT_POST_MAX == 65536
+    assert wpaste.app.config['MAX_FORM_MEMORY_SIZE'] == min(wpaste.MAX_CONTENT_LENGTH, 64 * 1024**2)
+
+
+def test_a_paste_up_to_64k_is_text_and_one_byte_more_is_a_file(client):
+    m = paste(client, 'x' * KIB64)
+    assert (m['type'], m['filename'], m['content']) == ('text', f"{m['id']}.txt", 'x' * KIB64)
+    m = paste(client, 'x' * (KIB64 + 1))
+    assert (m['type'], m['filename'], m['content']) == ('file', f"{m['id']}.txt", f"/file/{m['id']}")
+    assert wpaste.mainIndex[m['id']][2].endswith(f"{m['id']}.txt")
+    assert client.get(f"/file/{m['id']}").data == b'x' * (KIB64 + 1)
+
+
+def test_a_paste_is_measured_in_utf8_bytes(client):
+    assert paste(client, '中' * 21845)['type'] == 'text'          # 65,535 bytes
+    m = paste(client, '中' * 21846)                                # 21,846 characters, 65,538 bytes
+    assert m['type'] == 'file' and client.get(m['content']).data == ('中' * 21846).encode()
+
+
+def test_a_text_part_up_to_64k_is_text_and_one_byte_more_is_a_file(client):
+    got = post_text(client, (b'x' * KIB64, 'fits.md'), (b'x' * (KIB64 + 1), 'big.md'))
+    assert sorted((m['filename'], m['type']) for m in got) == [('big.md', 'file'), ('fits.md', 'text')]
+
+
+def test_a_megabyte_paste_is_stored_not_refused(client):
+    r = client.post('/message', data={'message': 'z' * 1024**2})
+    assert r.status_code == 200
+    [m] = messages(client)
+    assert m['type'] == 'file' and client.get(m['content']).data == b'z' * 1024**2
+
+
+def test_a_big_paste_on_a_named_board_is_a_file_there(client):
+    slug, _ = new_board(client)
+    m = paste(client, 'q' * (KIB64 + 1), prefix=f'/b/{slug}')
+    assert (m['type'], m['filename'], m['content']) == ('file', f"{m['id']}.txt", f"/b/{slug}/file/{m['id']}")
+    state = wpaste.boards.state(slug)
+    assert state.index[m['id']][2].startswith(state.base_dir) and state.index[m['id']][2].endswith(f"{m['id']}.txt")
+    assert client.get(m['content']).data == b'q' * (KIB64 + 1)
+    assert messages(client) == []                    # nothing on the public board
+
+
+def test_a_plugin_actions_long_text_is_stored_as_a_file(plugin_dir, client):
+    plugin_dir.write('t', '''
+        def action(post, ctx):
+            return {'id': ctx.post_text('y' * 65537)}
+    ''')
+    mid = paste(client, 'a question')['id']
+    new = client.post(f'/p/t/{mid}').get_json()['id']
+    listed = {m['id']: m for m in messages(client)}
+    assert (listed[new]['type'], listed[new]['filename']) == ('file', f'{new}.txt')
+    assert client.get(f'/file/{new}').data == b'y' * 65537
+
+
+def test_text_posts_stored_before_stay_text(client):
+    '''A text post over 64 KiB stored before the bound came in keeps its type: nothing rewrites stored rows.'''
+    folder = os.path.join(wpaste.default_board.base_dir, datetime.now().strftime('%Y-%m-%d'))
+    os.makedirs(folder, exist_ok=True)
+    mid = 'oldbig01'
+    path = os.path.join(folder, f'{mid}.txt')
+    with open(path, 'wb') as f:
+        f.write(b'o' * (100 * 1024))
+    wpaste.mainIndex[mid] = [str(time.time()), path, 'text', f'{mid}.txt']
+    [m] = messages(client)
+    assert (m['id'], m['type'], m['content']) == (mid, 'text', 'o' * (100 * 1024))
+
+
+def test_the_curl_view_lists_a_big_paste_as_a_file(client):
+    m = paste(client, 'w' * (KIB64 + 1))
+    view = client.get('/', headers={'User-Agent': 'curl/8.5.0'}).get_data(as_text=True)
+    assert re.search(rf"^\[[0-9: -]+\] {m['id']} file  http://localhost/file/{m['id']}  \({m['id']}\.txt\)$", view,
+                     re.M), view
+    assert 'w' * 100 not in view
+
+
+def test_a_big_paste_gets_open_and_open_shows_it_as_text(plugin_dir, client):
+    plugin_dir.copy_shipped('preview')
+    plugin_dir.copy_shipped('text')
+    text = ('2026-12-09 started 中文 ✓\n' * 3000)
+    assert len(text.encode()) > KIB64
+    m = paste(client, text)
+    assert m['type'] == 'file' and m['buttons'] == OPEN
+    r = client.get(f"/p/preview/{m['id']}")
+    assert r.status_code == 200 and r.headers['Content-Type'] == 'text/plain; charset=utf-8'
+    assert r.data == text.encode()

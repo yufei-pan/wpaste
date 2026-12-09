@@ -245,10 +245,12 @@ def test_image_links_are_served_without_a_redirect(client):
     assert r.status_code == 200 and r.headers['Content-Type'] == 'image/png'
 
 def test_large_text_message(client):
+    '''A paste over Flask's default form limit (500 KB) is taken whole; over 64 KiB it is kept as a file.'''
     big = 'x' * 600_000
     r = client.post('/message', data={'message': big}, content_type='multipart/form-data')
     assert r.status_code == 200
-    assert messages(client)[0]['content'] == big
+    [m] = messages(client)
+    assert m['type'] == 'file' and client.get(m['content']).data == big.encode()
 
 def test_files_outside_the_board_are_never_served(client, tmp_path):
     outside = tmp_path / 'secret.txt'

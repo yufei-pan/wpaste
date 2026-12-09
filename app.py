@@ -212,9 +212,12 @@ app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 # A text message arrives as a form field, which Flask holds in memory and caps
 # at 500 KB by default — too small for a pasted log. Raise it, but keep a bound.
 app.config['MAX_FORM_MEMORY_SIZE'] = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
-# /messages inlines every text post, so a text file gets the same bound as a
-# pasted message; a bigger one is kept as a file.
-TEXT_POST_MAX = app.config['MAX_FORM_MEMORY_SIZE']
+# The most a text post may hold, in bytes of UTF-8: a pasted message or a `text` part over it is stored as a file (a
+# paste as <id>.txt), whole, which the page shows by its name with Open and Download. /messages carries every text post
+# in full on every change, so this bounds what one post adds to the list; the form limit above guards the request's
+# memory, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste command
+# (its own repo) sends a text file over the same bound as a download, so change both together.
+TEXT_POST_MAX = 64 * 1024
 # C0, DEL and C1 control characters: replaced (safe_name) in the name a download is sent under.
 CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
@@ -1116,18 +1119,21 @@ def favicon():
 # ---------------------------------------------------------------------------
 def store_paste(state, text):
     '''Store a pasted text on a board, as `<id>.txt` under today's folder, and move its clock. The one way a paste is
-    stored: /message and a plugin action's ctx.post_text both come here. Returns the new post's id, or None (and stores
+    stored: /message and a plugin action's ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is
+    stored as a file post (still named `<id>.txt`), else as a text post. Returns the new post's id, or None (and stores
     nothing) when the text is blank.'''
     if not text.strip():
         return None
+    # Text is stored and read as UTF-8 whatever the server's locale, and measured in those bytes.
+    data = text.encode('utf-8')
+    msg_type = 'text' if len(data) <= TEXT_POST_MAX else 'file'
     dir_path = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
     os.makedirs(dir_path, exist_ok=True)
     file_id = generate_random_id(state.index)
     file_path = os.path.join(dir_path, f"{file_id}.txt")
-    # Text is stored and read as UTF-8 whatever the server's locale.
-    with open(file_path, 'w', encoding='utf-8') as file:
-        file.write(text)
-    state.index[file_id] = [str(datetime.now().timestamp()), file_path, 'text', f"{file_id}.txt"]
+    with open(file_path, 'wb') as file:
+        file.write(data)
+    state.index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, f"{file_id}.txt"]
     state.bump()
     return file_id
 
@@ -1149,7 +1155,8 @@ def post_message(slug):
     # A text file sent as a `text` part keeps its name, so the page can show it
     # by its name (.md as Markdown, code as plain text). It is stored as sent:
     # one that isn't UTF-8 (a NUL byte is valid UTF-8, but means binary), or is
-    # over TEXT_POST_MAX, is kept as a file instead, never garbled.
+    # over TEXT_POST_MAX (64 KiB, a paste's bound too), is kept as a file
+    # instead, never garbled.
     for upload in request.files.getlist('text'):
         if upload.filename == '':
             continue

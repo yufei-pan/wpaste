@@ -47,7 +47,10 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
 (neither can be negative — `0`, not `-1`, means "never"). The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single text message can
-be up to 64MB. Set `RETENTION_TIME` to `0` to disable auto-deletion of
+be up to 64MB. A text over 64 KiB (a paste, or a text file sent as text) is kept
+as a file, shown by its name with Open (which shows it as plain text) and
+Download, so the board's list never carries a huge text; texts stored before keep
+showing whole. Set `RETENTION_TIME` to `0` to disable auto-deletion of
 messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
@@ -106,12 +109,12 @@ characters, which are replaced, so they show with `_` after the black flag (a kn
 
 A text file sent as a `text` part keeps its name, and the page shows it by
 that name: `.md` as Markdown, `.html` as HTML, anything else (code, logs) as
-plain text. A file that isn't UTF-8 (or holds a NUL byte), or is bigger than a
-pasted message may be, is kept as a download instead. Pasted text (`message`) is
-shown by what it looks like. The other upload parts are `image`, `video` and
-`file`. A POST that stores nothing (a blank message, a `text` value that is not
-a file, a part with no file name) answers `400 {"success": false, "error":
-"nothing to post"}`.
+plain text. A file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is
+kept as a download instead. Pasted text (`message`) is shown by what it looks
+like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
+parts are `image`, `video` and `file`. A POST that stores nothing (a blank
+message, a `text` value that is not a file, a part with no file name) answers
+`400 {"success": false, "error": "nothing to post"}`.
 
 The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be

@@ -665,3 +665,21 @@
 - Lesson: a shared script that owns a rule also owns keeping its result current, and tells each page when that result
   changes by one event, fired only on a change (an event like the storage event comes for anything any tab writes);
   a page redraws from that event and keeps no listeners of its own on what decides the rule.
+
+## 2026-12-09 A text over 64 KiB is stored as a file
+- Changed: a pasted `message` or a `text` part over 64 KiB of UTF-8 is stored as a `file` post (a paste still as
+  `<id>.txt`, named so), byte for byte; `TEXT_POST_MAX` is a constant of its own (64 KiB) instead of the form's memory
+  limit (`MAX_FORM_MEMORY_SIZE`, which stays 64 MiB, so such a paste is still taken whole); posts stored before keep
+  their type. Clients see a `file` where they saw `text`: the page shows a file card with its name, Open (the text
+  viewer) and Download, and Copy copies its link; `wpaste get` saves it as a file instead of printing it; the curl
+  view lists its link.
+- Why we had to change: `/messages` carries every text post in full, and every open page of a board fetches it again
+  on every change its poll finds, so one big text (a pasted log of megabytes) cost every open page that much on every
+  change, and the page drew it whole in its card. The user's pick for where "very large" starts: "Lower it
+  (~64 KiB)" (2026-12-07).
+- Original design was wrong because: the bound a text post could hold was the form's memory limit, which guards the
+  request (how much of a field the server holds in memory), not what the list may carry; the two jobs shared one
+  value because they happened to agree.
+- Lesson: a list that carries each item's content bounds each item by a limit of its own, where it comes in, never by
+  a limit that guards something else; an item over it is stored as the kind the list links to, whole; items stored
+  before keep their kind; and a client that sorts by the same bound names the server's beside its own.
