@@ -118,6 +118,24 @@ def test_a_clock_set_back_still_brings_every_open_page_the_change(client, monkey
     assert not page_skips_the_list(scripts, polled, drawn)
 
 
+def test_code_lines_gives_the_statements_and_none_of_the_comments():
+    """The pins of the page's scripts hold what the code says: a statement commented out, on a line of its own, by
+    `//` or by a one-line `/* ... */` (several too), is gone, and so are blank lines, a multi-line block comment and
+    a `//` comment after a statement; a one-line `/* ... */` after a statement stays, as written."""
+    script = """
+// const a = 1;
+/* const b = 2; */
+/* const c = 3; */ /* const d = 4; */
+/*
+const e = 5;
+*/
+const f = 6;     // const g = 7;
+try { f(); } catch (e) { /* as written */ }
+  const h = '/' + 8;
+"""
+    assert code_lines(script) == ['const f = 6;', 'try { f(); } catch (e) { /* as written */ }', "const h = '/' + 8;"]
+
+
 # --- rate limiter ------------------------------------------------------------
 def test_rate_limiter_allows_up_to_the_limit():
     rl = RateLimiter()

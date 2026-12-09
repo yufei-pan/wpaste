@@ -96,14 +96,15 @@ def messages(client, prefix=''):
 def code_lines(script):
     """A script's statements as written, one per line: each line stripped, blank lines and // comments dropped, a
     comment after a statement too (one after a space: no string in the page's scripts holds ' // '), so a pin holds
-    the statement, not what its comment says."""
+    the statement, not what its comment says; a line of one-line /* ... */ comments alone goes too, so a statement
+    commented out that way is gone and no pin matches it (a /* ... */ after a statement stays, as written)."""
     out, in_block = [], False
     for line in script.splitlines():
         code = re.sub(r'\s+//\s.*$', '', line).strip()
         if in_block:
             in_block = '*/' not in code
             continue
-        if code.startswith('//'):
+        if code.startswith('//') or re.fullmatch(r'(?:/\*(?:(?!\*/).)*\*/\s*)+', code):
             continue
         if '/*' in code and '*/' not in code[code.index('/*'):]:
             code = code[:code.index('/*')].strip()

@@ -42,15 +42,18 @@ const encryptedLine = document.getElementById('encrypted');
 //   goes;
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
-// - any other file keeps its type only when a browser shows no document of
+// - any other file keeps its type only when no script can run from a file of
 //   that type (INERT), else it goes as plain text (FALLBACK), which a browser
 //   shows as text in a tab of its own; in the reader a chapter of another
 //   type shows as its text, or a picture, sound or video (fillFrame).
 // In the reader fillFrame writes it into each chapter's frame too, before the
 // chapter. Nothing in the policy names this origin, so a book's document sends
 // no request to the board of its own accord (a fetch, a form, a picture, a
-// style sheet; a ping only where a browser obeys the policy, WebKit doesn't,
-// which is why fillFrame drops them). Two things are not the policy's to stop:
+// style sheet). A ping is stopped only where a browser applies the policy to
+// one, and WebKit doesn't; on the public board a ping to a delete route would
+// be obeyed (its delete routes are open to anyone). So fillFrame removes a
+// CHAPTER's pings; a page a chapter frames, or a file of the book opened on
+// its own, keeps its ping. Two things are not the policy's to stop:
 // Chromium's prerender hint (a GET that a <link> names) and a link opened in a
 // new tab by a middle click or the menu (foliate-js takes clicks only), which
 // goes to the link's own address, a relative one resolved against the reader's.
@@ -70,7 +73,7 @@ const XML_ROOTS = { 'application/xhtml+xml': [XHTML_NS, 'html'], 'image/svg+xml'
 // The types EPUB books give fonts (font/*, and EPUB 2's).
 const FONT_TYPES = ['font/[a-z0-9.-]+', 'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)'];
 const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);
-// The types a file keeps: a browser that opens one shows no document of it.
+// The types a file keeps: no script can run from a file of one, opened on its own.
 const INERT = anyOf([
 	'image/[a-z0-9.-]+',     // a picture, shown as one or not at all; not SVG (image/svg+xml, a document: no + here)
 	'audio/[a-z0-9.-]+',     // audio and video, shown in the browser's player
@@ -187,26 +190,34 @@ function onBookFile({ detail }) {
 //
 // The chapter's document has the page's address, where a blob: document had
 // its own. So a relative address foliate-js left as it was (a link, or a file
-// the book lacks) names a page of the board. The book's policy refuses to fetch
-// it, but a browser opens a link's address itself in a new tab (a middle click,
-// the menu's Open in New Tab), and Chromium's prerender hint is a request no
-// policy covers: GETs both, which change nothing (docs/deps.md). And a document
-// at that address sends the reader's whole address as its referrer when its
-// policy says so, which a book may set; BOOK_CONTROLS is what a book may not
-// choose. A blob: document sent no referrer at all.
+// the book lacks) names a path of the board's site: a link relative to the book
+// (most are) a Not Found page, a root-relative one that path of the site (such
+// as /messages, the public board's list as JSON), //host that host. The book's
+// policy refuses to fetch it, but a browser opens a link's address itself in a
+// new tab (a middle click, the menu's Open in New Tab), and Chromium's prerender
+// hint is a request no policy covers: GETs both, which change no post or
+// setting (docs/deps.md). And a document at that address sends the reader's
+// whole address as its referrer when its policy says so, which a book may set;
+// BOOK_CONTROLS is what a book may not choose. A blob: document sent no
+// referrer at all.
 const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];
 
 // Takes from a chapter's parsed tree its own referrer policy (every <meta
 // name="referrer"> and referrerpolicy attribute), its frame documents of their
-// own (srcdoc: they have the page's address too, and a policy the book set)
-// and its pings (WebKit sends one in spite of the book's policy).
+// own (srcdoc: they have the page's address too, and a policy the book set),
+// its pings (WebKit sends one in spite of the book's policy) and its refresh
+// (<meta http-equiv="refresh">: it sent the frame to the reader's page, the
+// board or another site, which the page's frame-src refuses, and Chromium put
+// its error page in the chapter and paging stopped there).
 function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
+	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();
 	for (const attribute of BOOK_CONTROLS) {
 		for (const el of root.querySelectorAll(`[${attribute}]`)) el.removeAttribute(attribute);
 	}
 }
 
+// Fills a chapter's frame: how, and why, is the comment above ("A chapter in its frame").
 async function fillFrame(frame, url) {
 	let response = null;
 	try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }

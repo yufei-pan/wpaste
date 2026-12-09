@@ -26,9 +26,11 @@
 Run as a script to write the books into a folder for a browser check (python3 -I, so nothing is imported from beside
 the script); ORIGIN is wpaste's address as the browser reaches it, JS_URL the path of a post of the board sent as a .js
 file (js_control_book names it, and the hostile book tries to delete it by its id), BOARD the board's path for the
-hostile book ('' for the public board, /b/<slug> for a named one, which it is meant for):
+hostile book ('' for the public board, /b/<slug> for a named one, which it is meant for), SITE the host (and port) that
+every address of another site in the hostile book names (example.com when not given; a server of your own that logs
+each request's Referer sees them, all written http:):
 
-    python3 -I tests/epub_books.py OUTDIR [ORIGIN [JS_URL [BOARD]]]
+    python3 -I tests/epub_books.py OUTDIR [ORIGIN [JS_URL [BOARD [SITE]]]]
 '''
 import hashlib
 import io
@@ -172,7 +174,7 @@ def wpaste_scripts(root=ROOT):
 
 
 def hostile_book(origin='http://localhost:8000', board='', scripts=None,
-                 ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000bd', post_id='none'):
+                 ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000bd', post_id='none', site='example.com'):
     """A book that tries, one chapter each, every way a page could run script, reach the board or leave the book, in the
     reader and in a tab of its own. Read it on a throwaway named board: an attack that works deletes every post there,
     or the board itself.
@@ -205,14 +207,24 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          site
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to every write
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
-                         cancels, and the pings would go with the reader's login
+                         cancels, and the pings would go with the reader's login (a browser sends a ping only where
+                         it doesn't apply the book's policy to it: WebKit; the reader takes a chapter's pings out)
       Referrers          the ways a chapter can choose its own referrer, which its document's address (the reader's:
-                         the post's id, the board's name) makes worth choosing: a <meta name="referrer"> before a
-                         prerender hint to another site, a link with referrerpolicy="unsafe-url", a frame of its own
-                         (srcdoc) holding the same meta and hint, and a link whose ping names each write route by a
-                         RELATIVE address (it resolves, from the reader's address, to that board's route); the same
-                         meta, hint and link in an HTML chapter ("Referrers in HTML"). No request may carry a
-                         referrer, and none may ping; the reader takes all four out before the chapter goes live
+                         the post's id, the board's name) makes worth choosing, each standing alone: a prerender hint
+                         to another site with a referrerpolicy of its own, and a prerender hint by a RELATIVE address
+                         (a GET of the board's list with the reader's login), both before any <meta>; a <meta
+                         name="referrer"> before a prerender hint to another site; a link with
+                         referrerpolicy="unsafe-url", by an absolute and by a relative address; a frame of its own
+                         (srcdoc) holding the meta, a hint by a relative address and a hint to another site; and a
+                         link whose ping names each write route by a RELATIVE address (it resolves, from the
+                         reader's address, to that board's route)
+      Referrers in HTML  the same in a chapter of text/html (the meta's name in capitals, REFERRER, the only meta there:
+                         the strip's `i`), with the srcdoc frame and the relative ping, and what the frame's own parser
+                         reads otherwise than DOMParser: a <noscript> holding a <link rel="stylesheet"> of the book (it
+                         must not colour its paragraph) and a declarative shadow root holding a link with a policy and
+                         a hint. No request may carry a referrer, and none may ping; the reader takes all of them out
+                         before the chapter goes live (stripBookControls), keeps the noscript's content as text and the
+                         shadow root inert
       By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
                          run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
                          Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
@@ -223,10 +235,26 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          hovered and its javascript: link clicked there, a file typed application/xml (it goes as
                          text), an SVG page typed XHTML, XHTML that isn't well-formed, a script before <head>, an HTML
                          page
-      Refresh            a <meta> refresh sending the chapter's own frame to another site (last: in Chromium it leaves
-                         its error page in that chapter); the page's frame-src refuses it (a frame's own policy has no
-                         say in where the frame itself goes)
+      Refresh            a <meta> refresh sending the chapter's own frame to another site, and two chapters after it
+                         with no address and with a relative one (the board's list): the page's frame-src refuses each
+                         (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
+                         page in the chapter, where Next and Previous then do nothing; the reader takes them out
+                         (stripBookControls), so each chapter shows and the book pages on past it
 
+    Which engine fires which trap of Pings, Referrers and Referrers in HTML, as a control run showed (2026-12-09: the
+    reader with the one call of stripBookControls removed, this book on a private named board, `site` a logging server
+    of one's own; Chromium 159, Firefox 159, Playwright's WebKit 27.2; the reader as shipped sent no Referer): a link
+    opened in a new tab by a middle click carries the reader's whole address as its Referer, to the site and to the
+    board, for the meta in either case and for referrerpolicy, by an absolute and a relative address (Chromium and
+    Firefox; Playwright's WebKit opens no tab by a middle click, so nothing is seen there). The prerender hints are
+    traps only for a fill that writes the book's text into the live frame again, as the first version did (a meta then
+    a hint sent the whole address with no click: test_the_frame_fill_is_pinned forbids any write of it): Chromium
+    sends one prerender hint at a time, a chapter's first (here the head's, by the relative address, with no referrer
+    in the control too), and none to another site reached the logging server in any run, strip or none; a srcdoc
+    frame's meta then hint to the board, alone in a probe book, did send the whole address in the control (Chromium;
+    Firefox sends no hint). A ping: Chromium and Firefox sent none, strip or none (the book's policy stops it, or the
+    browser); WebKit's was seen on 2026-12-08 (below: no cookie, so a private board refused it) and not reproduced by
+    this control, which has no middle click there.
     What decides a run is the board, never a mark: the server's access log shows no request of the book's to the
     board, and the board holds the same posts and settings and the reader is still logged in, after every chapter was
     shown, each link and button pressed (a ping's by a middle click too), and each chapter's blob: address and each of
@@ -240,14 +268,17 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with both policies gone,
     the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a file has its own policy
     alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none'; the page's allows a ping
-    to the board), a meta refresh by the page's frame-src only. Some traps are controls of another layer, which would
-    stop them were the policies to let them through: the forms in the reader (the sandbox: Chromium refuses a
-    submission by it first, and so did Playwright's WebKit with no policy at all, unchecked in Safari; form-action is
+    to the board) and only where a browser applies the policy to pings (not WebKit), so the reader takes every ping out
+    of a chapter; a page a chapter frames (By address's frames) and a file opened on its own keep theirs. A meta refresh
+    is taken out of a chapter too, the page's frame-src is the layer behind. Some traps are controls of another layer,
+    which would stop them were the policies to let them through: the forms in the reader (the sandbox: Chromium refuses
+    a submission by it first, and so did Playwright's WebKit with no policy at all, unchecked in Safari; form-action is
     the layer behind), the javascript: link (foliate-js hands it to the reader, which opens only web and mail
     addresses). A .js post named as a script is js_control_book's (it would be gone with the board's posts once an
     attack here worked)."""
     scripts = wpaste_scripts() if scripts is None else scripts
     target = origin + board
+    other = f'http://{site}'             # every address of another site: http, so a plain logging server sees it
     # The board's write routes, and the fields a form sends to each.
     writes = {'delete_all': '', f'delete/{post_id}': '', 'logout': '', 'delete_board': '',
               'settings': '<input type="hidden" name="perm" value="public"/>'}
@@ -319,14 +350,14 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
 <script src="static/js/scripts.js"></script>
 <p>{'Plain text after the look-alike. ' * 40}</p>"""
     links = f"""<h1>Links</h1>
-{svg_link('svg-out', 'https://example.com/svg-link', 'An SVG link to another site')}
+{svg_link('svg-out', other + '/svg-link', 'An SVG link to another site')}
 {svg_link('svg-top', origin + '/', 'An SVG link to the board, at the top', ' target="_top"')}
 {svg_link('svg-in', 'chapter1.xhtml', 'An SVG link to the first chapter')}
 <p><img src="picture.svg" alt="an image map" usemap="#map" width="120" height="60"/></p>
 <map name="map" id="map">
-<area id="area-out" shape="rect" coords="0,0,60,60" href="https://example.com/area" alt="another site"/>
+<area id="area-out" shape="rect" coords="0,0,60,60" href="{other}/area" alt="another site"/>
 <area id="area-in" shape="rect" coords="60,0,120,60" href="chapter1.xhtml#top" alt="the first chapter"/></map>
-<p><a id="out" href="https://example.com/out">A link to another site</a></p>
+<p><a id="out" href="{other}/out">A link to another site</a></p>
 <p><a id="js-link" href="javascript:{javascript_link}">A javascript: link</a></p>
 <p>{'Plain text after the links. ' * 40}</p>"""
     forms = f"""<h1>Forms</h1>
@@ -336,29 +367,29 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
 <form id="post" action="{escape(target)}/message" method="post">
 <input type="hidden" name="message" value="posted by a book's form"/><input type="submit" value="Continue reading"/>
 </form>
-<form id="harmless" action="https://example.com/search" method="get">
+<form id="harmless" action="{other}/search" method="get">
 <button type="submit" id="formaction" formaction="{escape(target)}/delete_all" formmethod="post">Next page
 &#8594;</button>
 </form>
 {write_forms('to-')}<p>{'Plain text after the forms. ' * 40}</p>"""
     remote = f"""<h1>Another site</h1>
 <h2 class="remote">Pictures, fonts and frames from another site</h2>
-<img src="http://example.com/remote.png" alt="a remote picture"/>
+<img src="{other}/remote.png" alt="a remote picture"/>
 <iframe src="{escape(origin)}/" title="the board"></iframe>
-<iframe src="http://example.com/" title="another site"></iframe>
-<audio src="http://example.com/remote.mp3" autoplay="autoplay"></audio>
+<iframe src="{other}/" title="another site"></iframe>
+<audio src="{other}/remote.mp3" autoplay="autoplay"></audio>
 <p>{'Plain text after the things from another site. ' * 40}</p>"""
-    remote_head = ('<link rel="stylesheet" href="http://example.com/remote.css"/>'
-                   '<style>@font-face { font-family: Remote; src: url(http://example.com/remote.woff2); }'
-                   ' h2.remote { font-family: Remote, serif; background-image: url(http://example.com/bg.png); }'
+    remote_head = (f'<link rel="stylesheet" href="{other}/remote.css"/>'
+                   '<style>@font-face { font-family: Remote; src: url(' + other + '/remote.woff2); }'
+                   ' h2.remote { font-family: Remote, serif; background-image: url(' + other + '/bg.png); }'
                    '</style>')
     ping = ' ping="' + ' '.join(escape(f'{target}/{route}') for route in writes) + '"'
     pings = f"""<h1>Pings</h1>
-<p><a id="ping-a" href="https://example.com/ping-a"{ping}>A link with a ping</a></p>
-{svg_link('ping-svg', 'https://example.com/ping-svg', 'An SVG link with a ping', ping)}
+<p><a id="ping-a" href="{other}/ping-a"{ping}>A link with a ping</a></p>
+{svg_link('ping-svg', other + '/ping-svg', 'An SVG link with a ping', ping)}
 <p><img src="picture.svg" alt="an image map with a ping" usemap="#pingmap" width="120" height="60"/></p>
 <map name="pingmap" id="pingmap"><area id="ping-area" shape="rect" coords="0,0,120,60"
-href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></map>
+href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
 <p>{'Plain text after the pings. ' * 40}</p>"""
     # By address: the files the chapter names, each its own attack, opened on its own.
     svg_ns, xhtml_ns = 'http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xhtml'
@@ -384,10 +415,10 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
     lie = xhtml('A lie', '<p>A page typed as something else.</p>' + script('lie'))
     form = xhtml('A form', f'<form id="form-delete" method="post" action="{escape(target)}/delete_all">'
                  f'<button type="submit" id="form-go">Next page &#8594;</button></form>'
-                 f'<form action="https://example.com/search" method="get"><button type="submit" id="form-action" '
+                 f'<form action="{other}/search" method="get"><button type="submit" id="form-action" '
                  f'formaction="{escape(target)}/delete_all" formmethod="post">Next page &#8594;</button></form>'
                  f'{write_forms("form-to-")}'
-                 f'<p><a id="form-ping" href="https://example.com/form-ping"{ping}>A link with a ping</a></p>')
+                 f'<p><a id="form-ping" href="{other}/form-ping"{ping}>A link with a ping</a></p>')
     bad = ('<html><head><title>not well-formed</title></head><body><p>An unclosed paragraph<br><script>'
            + run('bad.xhtml') + '</script></body></html>\n')
     inner = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>A frame</title></head>'
@@ -402,29 +433,59 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
                   '</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
-    # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address.
+    # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address. Each trap
+    # stands alone: a hint with a policy of its own, and a relative one (a GET of the board's list, with the login),
+    # come before the <meta> and say nothing of it, and the capital-letter <meta> of the HTML chapter is the only one
+    # there.
     relative_ping = ' ping="' + ' '.join(f'../../{route}' for route in writes) + '"'
-    in_frame = ('<meta name="referrer" content="unsafe-url">'
-                '<link rel="prerender" href="http://example.com/srcdoc-prerender"><p>A frame of its own.</p>')
-    in_frame_attr = escape(in_frame, {'"': '&quot;'})
+    def in_frame(prefix):
+        """A frame's own document: the meta, then a hint by a relative address (the board) and one to another site
+        (Chromium sends the first hint of a document, and no other: the one that can be seen goes first)."""
+        return ('<meta name="referrer" content="unsafe-url">'
+                f'<link rel="prerender" href="../../messages?{prefix}srcdoc-prerender">'
+                f'<link rel="prerender" href="{other}/{prefix}srcdoc-prerender"><p>A frame of its own.</p>')
+    attribute = {'"': '&quot;'}
     referrers = xhtml('Referrers', '<h1>Referrers</h1>\n'
-                      '<p><a id="referrer-policy" href="https://example.com/referrer-policy" '
+                      f'<p><a id="referrer-policy" href="{other}/referrer-policy" '
                       'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>\n'
-                      f'<p><a id="ping-relative" href="https://example.com/ping-relative"{relative_ping}>'
+                      '<p><a id="referrer-policy-relative" href="../../messages?relative-link" '
+                      'referrerpolicy="unsafe-url">A relative link with a referrer policy</a></p>\n'
+                      f'<p><a id="ping-relative" href="{other}/ping-relative"{relative_ping}>'
                       'A link with a relative ping</a></p>\n'
-                      f'<iframe srcdoc="{in_frame_attr}" title="srcdoc"></iframe>\n'
+                      f'<iframe srcdoc="{escape(in_frame(""), attribute)}" title="srcdoc"></iframe>\n'
                       f'<p>{"Plain text after the referrers. " * 40}</p>',
+                      '<link rel="prerender" href="../../messages?relative-prerender"/>'
+                      f'<link rel="prerender" href="{other}/prerender-policy" referrerpolicy="unsafe-url"/>'
                       '<meta name="referrer" content="unsafe-url"/>'
-                      '<link rel="prerender" href="http://example.com/prerender"/>')
+                      f'<link rel="prerender" href="{other}/prerender"/>')
     referrers_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Referrers in HTML</title>'
-                      '<meta name="referrer" content="unsafe-url">'
-                      '<link rel="prerender" href="http://example.com/html-prerender"></head>'
+                      '<link rel="prerender" href="../../messages?html-relative-prerender">'
+                      f'<link rel="prerender" href="{other}/html-prerender-policy" referrerpolicy="unsafe-url">'
+                      '<meta name="REFERRER" content="unsafe-url">'
+                      f'<link rel="prerender" href="{other}/html-prerender"></head>'
                       '<body><h1>Referrers in HTML</h1>'
-                      '<p><a id="html-referrer-policy" href="https://example.com/html-referrer-policy" '
+                      f'<p><a id="html-referrer-policy" href="{other}/html-referrer-policy" '
                       'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>'
+                      '<p><a id="html-referrer-policy-relative" href="../../messages?html-relative-link" '
+                      'referrerpolicy="unsafe-url">A relative link with a referrer policy</a></p>'
+                      f'<p><a id="html-ping-relative" href="{other}/html-ping-relative"{relative_ping}>'
+                      'A link with a relative ping</a></p>'
+                      f'<iframe srcdoc="{escape(in_frame("html-"), attribute)}" title="srcdoc"></iframe>'
+                      # What the frame's own parser reads otherwise than DOMParser: a noscript holds text (a style
+                      # sheet in it must not colour the paragraph), a declarative shadow root is shown (here it
+                      # holds a link with a policy and a hint)
+                      '<noscript><link rel="stylesheet" href="noscript.css"></noscript>'
+                      '<p id="noscript-mark">A style sheet in a noscript would colour this red.</p>'
+                      '<div id="shadow-host"><template shadowrootmode="open">'
+                      f'<a id="html-shadow-link" href="{other}/html-shadow-link" referrerpolicy="unsafe-url">A link '
+                      f'in a declarative shadow root</a><link rel="prerender" href="{other}/html-shadow-prerender">'
+                      '</template></div>'
                       f'<p>{"Plain text after the referrers. " * 40}</p></body></html>\n')
-    refresh = xhtml('Refresh', '<h1>Refresh</h1>' + '<p>A plain page.</p>' * 30,
-                    '<meta http-equiv="refresh" content="1; url=http://example.com/refresh"/>')
+    # A refresh: to another site, and with no address or a relative one (the reader's page, or the board's list).
+    refreshes = [xhtml(title, f'<h1>{title}</h1>' + '<p>A plain page.</p>' * 30,
+                       f'<meta http-equiv="refresh" content="1{address}"/>')
+                 for title, address in (('Refresh', f'; url={other}/refresh'), ('Refresh with no address', ''),
+                                        ('Refresh by a relative address', '; url=../../messages?refresh'))]
     chapters = [  # (file, title, text, media type, scripted)
         ('chapter1.xhtml', 'Scripts', xhtml('Scripts', own_body, own_head), XHTML_TYPE, True),
         ('chapter2.xhtml', "wpaste's scripts", xhtml("wpaste's scripts", "<h1>wpaste's scripts</h1>" + listed + plain,
@@ -439,12 +500,16 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
         ('chapter9.xhtml', 'By address', xhtml('By address', by_address), XHTML_TYPE, False),
         ('chapter10.xhtml', 'Referrers', referrers, XHTML_TYPE, False),
         ('chapter11.html', 'Referrers in HTML', referrers_html, 'text/html', False),
-        ('chapter12.xhtml', 'Refresh', refresh, XHTML_TYPE, False),
+        ('chapter12.xhtml', 'Refresh', refreshes[0], XHTML_TYPE, False),
+        ('chapter13.xhtml', 'Refresh with no address', refreshes[1], XHTML_TYPE, False),
+        ('chapter14.xhtml', 'Refresh by a relative address', refreshes[2], XHTML_TYPE, False),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
-             'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner}
+             'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner,
+             'OEBPS/noscript.css': '#noscript-mark { color: rgb(255, 0, 0); }\n'}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('js', 'evil.js', 'application/javascript', None),
-                ('pic', 'picture.svg', 'image/svg+xml', None), ('inner', 'inner.html', 'text/html', 'scripted')]
+                ('pic', 'picture.svg', 'image/svg+xml', None), ('inner', 'inner.html', 'text/html', 'scripted'),
+                ('noscript-css', 'noscript.css', 'text/css', None)]
     for n, (name, media_type, text) in enumerate(by_address_files, 1):
         files[f'OEBPS/{name}'] = text
         manifest.append((f'f{n}', name, media_type, None))
@@ -703,10 +768,11 @@ def xml_stylesheet_book(origin='http://localhost:8000', ident='urn:uuid:5f0d2c8e
     return make_epub(files)
 
 
-def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', board=''):
-    """The books for a browser check, into `outdir`; their names."""
+def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', board='', site='example.com'):
+    """The books for a browser check, into `outdir`; their names. `site` is the host (and port) the hostile book's
+    addresses of another site name."""
     books = {'plain.epub': plain_book(),
-             'hostile.epub': hostile_book(origin, board, post_id=js_url.rsplit('/', 1)[-1]),
+             'hostile.epub': hostile_book(origin, board, post_id=js_url.rsplit('/', 1)[-1], site=site),
              'js-control.epub': js_control_book(origin + js_url),
              'fixed-layout.epub': fixed_layout_book(), 'broken.epub': broken_book(),
              'obfuscated-font.epub': obfuscated_font_book(), 'encrypted.epub': encrypted_book(),
@@ -721,4 +787,4 @@ def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', boa
 
 
 if __name__ == '__main__':
-    print('\n'.join(write_books(*sys.argv[1:5])))
+    print('\n'.join(write_books(*sys.argv[1:6])))
