@@ -19,6 +19,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12.0, which the suite runs, refuses a secret
   under 112 bits once decoded; 2.12.4 (2026-12-03, the latest) refuses under 80 and warns under 128; wpaste's are 160
   (32 characters of base32), which both take. `requirements.txt` pins no version.
+- **gzip** (standard library): compresses the text answers (`compress_answer`). Flask-Compress (1.26) was read and
+  not taken: it needs brotli and backports.zstd, compresses a 206, answers gzip to `gzip;q=0`, and can't tell a post's
+  bytes from a static file.
 - **pytest** (`requirements-dev.txt`): the test runner, dev only, never shipped.
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
   or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']` (its npm

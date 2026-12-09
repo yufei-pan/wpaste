@@ -54,6 +54,12 @@ showing whole. Set `RETENTION_TIME` to `0` to disable auto-deletion of
 messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
+Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the
+board's list, plugin pages and the files of `static/` and of each plugin's `static/`. They carry `Vary:
+Accept-Encoding` and a weak ETag, and a compressed one offers no ranges (a range is sent as plain bytes). Never
+compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's Open of them), the board's
+`/access`, `/setup` and `/login` answers, and `/last-update`.
+
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
 > in front of wpaste (e.g. `1` for a single nginx). Otherwise every visitor
 > looks like the proxy's IP and shares one rate-limit/lockout bucket.
@@ -361,6 +367,12 @@ turning light or dark, the page coming back from the back/forward cache. Each ti
 frame's own document, a canvas). It fires it at its first apply too, before your page's own script has run, so draw
 once at load as well. The default CSP loads both, theme.js by its `script-src 'self'` and style.css by its
 `default-src 'self'`; a page under a policy of its own allows them in it (the EPUB reader gives theme.js its nonce).
+
+A page's or an action's answer of a text type (`text/*`, JSON, JavaScript, SVG) is gzipped for a browser that
+accepts it, from 256 bytes, as a 200 only; a body marked `direct_passthrough` (what `ctx.send_post` sends, any
+`send_file`) goes out as it is. Never put a secret in a page beside text a visitor chooses (their file name, a query
+parameter): its compressed size would tell the secret, a byte at a time (the BREACH attack). A value made new for
+every answer, as the EPUB reader's nonce is, is safe.
 
 `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a

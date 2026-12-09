@@ -683,3 +683,18 @@
 - Lesson: a list that carries each item's content bounds each item by a limit of its own, where it comes in, never by
   a limit that guards something else; an item over it is stored as the kind the list links to, whole; items stored
   before keep their kind; and a client that sorts by the same bound names the server's beside its own.
+
+## 2026-12-09 Text answers are compressed by a list of routes
+- Changed: the page, the curl view, the board's list, plugin pages and actions, and the files of both static folders
+  are gzipped when the request accepts it (from 256 bytes, level 6, only a 200 of a text type); every answer that may
+  be compressed carries `Vary: Accept-Encoding` and has its ETag made weak, and a compressed one drops
+  `Accept-Ranges`. Clients see `Content-Encoding: gzip` where they asked for it (browsers, and curl with
+  `--compressed`, decode it); a client that sends no `Accept-Encoding` sees what it saw.
+- Why we had to change: the list of the largest board was about 1 MB (Flask escapes every non-ASCII character as
+  `\uXXXX`), sent again to every open page on every change, through a tunnel that compresses nothing; gzip makes it
+  about a quarter of that.
+- Original design was wrong because: nothing was compressed. It was not a design choice; it was never considered.
+- Lesson: which answers a server compresses is a list of the routes whose answers it builds and its static files,
+  never every answer of a text type: an answer that pairs a secret with text a visitor chooses would leak the secret
+  through its size (BREACH), and a post's bytes are a stream with ranges; only a 200 is compressed, every answer that
+  may be carries `Vary: Accept-Encoding` and a weak ETag, and a compressed one offers no ranges.

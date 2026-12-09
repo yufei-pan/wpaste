@@ -16,6 +16,7 @@ import json
 import secrets
 import dataclasses
 import gc
+import gzip
 import importlib.abc
 import importlib.util
 import itertools
@@ -1645,6 +1646,83 @@ def plugin_static(name, path):
     if plugin is None:
         abort(404)
     return finish_plugin_answer(send_from_directory(os.path.join(plugin.dir, 'static'), path))
+
+
+# ---------------------------------------------------------------------------
+# Compression
+# ---------------------------------------------------------------------------
+# Level 6, zlib's own default (Python's gzip.compress defaults to 9). Measured 2026-12-09 on a list shaped like the
+# largest live board (377 text posts, median 757 B, p90 3.5 KB, and 71 media): ASCII, 687 KiB, gave 259 KiB at level 1
+# in 5.9 ms, 216 KiB at 6 in 21 ms, 215 KiB at 9 in 29 ms; mostly CJK, 1042 KiB, gave 204 KiB at 1 in 5.5 ms, 145 KiB
+# at 6 in 26 ms, 132 KiB at 9 in 200 ms. Level 6 is 29% smaller than level 1 for about 20 ms more per list; level 9
+# takes 7.6 times as long for 9% less.
+COMPRESS_LEVEL = 6
+# The smallest body compressed: above every break-even measured (2026-12-09; the size from which gzip -6 plus the
+# 24 bytes of its `Content-Encoding: gzip` line is smaller than the body: a list of ASCII text 160 B, of CJK text 96,
+# the page 176, CSS and JS 48, Markdown 160), so from here an answer saves bytes whatever its shape; below it are
+# empty lists, short JSON and error pages, which gzip would grow or barely shrink.
+COMPRESS_MIN = 256
+# Routes whose answers are made in memory: the page and the curl view (index), the list (get_messages), a plugin's
+# page or action (plugin_post; a body it sends as a stream, a post's bytes from ctx.send_post or a file from
+# send_file, stays one).
+COMPRESSED_ROUTES = frozenset({'index', 'get_messages', 'plugin_post'})
+# Routes that send the files of a static folder: wpaste's own and a plugin's.
+COMPRESSED_STATIC = frozenset({'static', 'plugin_static'})
+# Text types besides text/*: the list, a script, an SVG picture.
+COMPRESSIBLE_TYPES = frozenset({'application/json', 'application/javascript', 'image/svg+xml'})
+
+
+def compressible_type(content_type):
+    '''Whether an answer of this Content-Type is text that gzip shrinks: text/*, JSON, JavaScript or SVG.'''
+    essence = media_essence(content_type)
+    return essence.startswith('text/') or essence in COMPRESSIBLE_TYPES
+
+
+@app.after_request
+def compress_answer(response):
+    '''Gzip an answer of a listed route, for a request that accepts gzip. Which answers is a list of routes, never a
+    type alone:
+    - Compressed: the routes whose answers wpaste makes in memory, the page and the curl view (index), the list
+      (get_messages) and a plugin's page or action (plugin_post), unless its body is a stream (direct_passthrough: a
+      post's bytes from ctx.send_post, any file a plugin sends); and the files of both static folders (static,
+      plugin_static).
+    - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed, and a
+      text post is the visitor's own text), the board's auth answers (/access, /setup, /login), /last-update (a few
+      bytes, every 5 s), and every other route.
+    Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed. Every answer that may be
+    (a listed route, a text type, not a stream) carries Vary: Accept-Encoding whatever its status and whether this
+    request took gzip (a 304 sends what its 200 would, RFC 9110 15.4.5), and its strong ETag made weak: a weak tag may
+    name representations that differ only in encoding (RFC 9110 8.8.1). Werkzeug compares If-None-Match weakly, so a
+    revalidation still gets its 304. A compressed answer offers no ranges: one would be counted in the plain bytes; a
+    range asked for is sent as plain bytes (a 206), with If-Range too, since Werkzeug drops a tag's weakness there
+    (parse_if_range_header; a client may not send a weak tag in If-Range, RFC 9110 13.1.5). The quality of gzip is
+    Werkzeug's reading of Accept-Encoding (a test pins the forms); a misread costs only a plain answer.
+    BREACH (a secret's compressed size learned by adding text beside it): no compressed answer carries a secret beside
+    text a visitor chooses. The page and the list carry posts, file names and board_fields, no token or CSRF value;
+    whoever may add text to a board without its code may also read it (can: post needs append or public, both of
+    which read), and the session cookie is SameSite=Lax, so another site's page can't make a logged-in browser fetch a
+    private board's list. The EPUB reader's page carries a nonce made new for every answer, which no run of requests
+    can learn. The one answer that pairs a secret with a visitor's text is /access (a candidate secret beside the
+    display name from its query), and it is never compressed.'''
+    endpoint = request.endpoint
+    if not ((endpoint in COMPRESSED_STATIC or (endpoint in COMPRESSED_ROUTES and not response.direct_passthrough))
+            and compressible_type(response.headers.get('Content-Type'))):
+        return response
+    response.vary.add('Accept-Encoding')
+    tag, weak = response.get_etag()
+    if tag is not None and not weak:
+        response.set_etag(tag, weak=True)
+    if (response.status_code != 200 or 'Content-Encoding' in response.headers or
+            request.accept_encodings.quality('gzip') <= 0):
+        return response
+    response.direct_passthrough = False     # a static file is a stream: read it whole (it is a file of our own)
+    data = response.get_data()
+    if len(data) < COMPRESS_MIN:
+        return response
+    response.set_data(gzip.compress(data, COMPRESS_LEVEL, mtime=0))    # sets Content-Length
+    response.headers['Content-Encoding'] = 'gzip'
+    response.headers.pop('Accept-Ranges', None)
+    return response
 
 
 # ---------------------------------------------------------------------------
