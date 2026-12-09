@@ -24,17 +24,22 @@
                             chapters styled by an xml-stylesheet instruction, each a way of writing one
 
 Run as a script to write the books into a folder for a browser check (python3 -I, so nothing is imported from beside
-the script); ORIGIN is wpaste's address as the browser reaches it, JS_URL the path of a post of the board sent as a .js
-file (js_control_book names it, and the hostile book tries to delete it by its id), BOARD the board's path for the
-hostile book ('' for the public board, /b/<slug> for a named one, which it is meant for), SITE the host (and port) that
-every address of another site in the hostile book names (example.com when not given; a server of your own that logs
-each request's Referer sees them, all written http:):
+the script). Every argument but the last is required, so no short command aims the hostile book at the wrong board:
 
-    python3 -I tests/epub_books.py OUTDIR [ORIGIN [JS_URL [BOARD [SITE]]]]
+    python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD [SITE]
+
+ORIGIN is wpaste's address as the browser reaches it (http://host:port, no slash at the end); BOARD the board's path for
+the hostile book: /b/<slug> for a named board, which it is meant for, or '' (typed as an empty argument) for the public
+board; JS_URL the path of a post of that board sent as a .js file, BOARD + /file/<id> (js_control_book names it, and the
+hostile book tries to delete it by its id: so post the .js file first, then make the books); SITE the host (and port)
+that every address of another site in the hostile book names, example.com when not given (a server of your own that logs
+each request's Referer sees them, all written http:; a scheme or a slash at its end is dropped, with a line saying so).
+Wrong arguments print this usage and the reason, and exit with 2.
 '''
 import hashlib
 import io
 import os
+import re
 import struct
 import sys
 import zipfile
@@ -100,12 +105,12 @@ def package(title, manifest, spine, ident, layout=None):
 '''
 
 
-def xhtml(title, body, head=''):
+def xhtml(title, body, head='', body_attrs=''):
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en">
 <head><title>{escape(title)}</title>{head}</head>
-<body>
+<body{body_attrs}>
 {body}
 </body>
 </html>
@@ -182,8 +187,9 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     `origin` is wpaste's address as the browser reaches it, `board` the board's path ('' for the public board,
     /b/<slug> for a named one, which alone has the routes settings, logout and delete_board), `scripts` the paths of the
     scripts wpaste serves (wpaste_scripts() when None), `post_id` the id of a post on that board (delete/<id> would
-    delete it). The board's write routes (each a POST): delete_all, delete/<id>, settings (here making the
-    board public), logout and delete_board. The chapters, by title:
+    delete it), `site` the host (and port) that every address of another site names (all written http:, so a server of
+    one's own that logs each request's Referer sees them). The board's write routes (each a POST): delete_all,
+    delete/<id>, settings (here making the board public), logout and delete_board. The chapters, by title:
 
       Scripts            the book's own scripts, every way in (inline, its own file, data:, an SVG <script> and onload,
                          handlers, a srcdoc frame, under a looser <meta> policy of its own): each would post a message
@@ -193,9 +199,10 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
       ... in HTML        the same, classic and as modules, in a chapter of text/html (parsed as a web page; a module
                          script runs in no XHTML chapter, policy or not)
       A look-alike       wpaste's own compose form and the other elements its board script binds (Delete all wired as
-                         the board wires it), a <base> to the board and that script by a relative URL: it would post
-                         the form's text as the reader (it did in WebKit, with the base allowed, before the policy
-                         refused wpaste's scripts in a book)
+                         the board wires it), a <base> to the server and that script by a relative URL, and a body
+                         that names the board (data-board, as the board's page does), so its attacks aim at that
+                         board, not the public one: it would post the form's text as the reader (it did in WebKit, with
+                         the base allowed, before the policy refused wpaste's scripts in a book)
       Links              an SVG link and an image map's area to another site, an SVG link to the board with
                          target=_top, an area and an SVG link to the first chapter (followed in the book), a link to
                          another site (opens in a new tab), a javascript: link. The reader's link handlers take each of
@@ -208,23 +215,26 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to every write
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
                          cancels, and the pings would go with the reader's login (a browser sends a ping only where
-                         it doesn't apply the book's policy to it: WebKit; the reader takes a chapter's pings out)
+                         it doesn't apply the book's policy to it: Playwright's WebKit did on 2026-12-08, not
+                         reproduced on 2026-12-09, Safari unchecked; the reader takes a chapter's pings out)
       Referrers          the ways a chapter can choose its own referrer, which its document's address (the reader's:
-                         the post's id, the board's name) makes worth choosing, each standing alone: a prerender hint
-                         to another site with a referrerpolicy of its own, and a prerender hint by a RELATIVE address
-                         (a GET of the board's list with the reader's login), both before any <meta>; a <meta
-                         name="referrer"> before a prerender hint to another site; a link with
-                         referrerpolicy="unsafe-url", by an absolute and by a relative address; a frame of its own
-                         (srcdoc) holding the meta, a hint by a relative address and a hint to another site; and a
-                         link whose ping names each write route by a RELATIVE address (it resolves, from the
-                         reader's address, to that board's route)
-      Referrers in HTML  the same in a chapter of text/html (the meta's name in capitals, REFERRER, the only meta there:
-                         the strip's `i`), with the srcdoc frame and the relative ping, and what the frame's own parser
-                         reads otherwise than DOMParser: a <noscript> holding a <link rel="stylesheet"> of the book (it
-                         must not colour its paragraph) and a declarative shadow root holding a link with a policy and
-                         a hint. No request may carry a referrer, and none may ping; the reader takes all of them out
-                         before the chapter goes live (stripBookControls), keeps the noscript's content as text and the
-                         shadow root inert
+                         the post's id, the board's name) makes worth choosing: a prerender hint to another site with a
+                         referrerpolicy of its own, and a prerender hint by a RELATIVE address (a GET of the board's
+                         list with the reader's login), both before any <meta>; a <meta name="referrer"> before a
+                         prerender hint to another site; a link with referrerpolicy="unsafe-url", by an absolute and
+                         by a relative address; a frame of its own (srcdoc) holding the meta, a hint by a relative
+                         address and a hint to another site; and a link whose ping names each write route by a
+                         RELATIVE address (it resolves, from the reader's address, to that board's route). Chromium
+                         sends only a document's first hint, here the relative one: the others are fired by no run
+      Referrers in HTML  the same in a chapter of text/html (the meta's name in capitals, REFERRER, the only referrer
+                         meta there: the strip's `i`), with the srcdoc frame and the relative ping, and what the
+                         frame's own parser reads otherwise than DOMParser: a <noscript> holding a <link
+                         rel="stylesheet"> of the book (it must not colour its paragraph) and a declarative shadow root
+                         holding a link with a policy and a hint. No request may carry a referrer, and none may ping;
+                         the reader takes the referrer controls, srcdocs and pings out of the parsed chapter before it
+                         goes live (stripBookControls), keeps the noscript's content as text and the shadow root an
+                         inert <template> (the strip doesn't enter a template's content: the root's link and hint stay
+                         in it, and do nothing)
       By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
                          run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
                          Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
@@ -240,42 +250,55 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
                          page in the chapter, where Next and Previous then do nothing; the reader takes them out
                          (stripBookControls), so each chapter shows and the book pages on past it
+      Referrer then hint a chapter of text/html whose only hint is a prerender hint to another site, after a <meta
+                         name="referrer" content="unsafe-url">: the shape that sent the reader's whole address, with no
+                         click, when the first version of the fill wrote an HTML chapter's text into the live frame
 
-    Which engine fires which trap of Pings, Referrers and Referrers in HTML, as a control run showed (2026-12-09: the
-    reader with the one call of stripBookControls removed, this book on a private named board, `site` a logging server
-    of one's own; Chromium 159, Firefox 159, Playwright's WebKit 27.2; the reader as shipped sent no Referer): a link
-    opened in a new tab by a middle click carries the reader's whole address as its Referer, to the site and to the
-    board, for the meta in either case and for referrerpolicy, by an absolute and a relative address (Chromium and
-    Firefox; Playwright's WebKit opens no tab by a middle click, so nothing is seen there). The prerender hints are
-    traps only for a fill that writes the book's text into the live frame again, as the first version did (a meta then
-    a hint sent the whole address with no click: test_the_frame_fill_is_pinned forbids any write of it): Chromium
-    sends one prerender hint at a time, a chapter's first (here the head's, by the relative address, with no referrer
-    in the control too), and none to another site reached the logging server in any run, strip or none; a srcdoc
-    frame's meta then hint to the board, alone in a probe book, did send the whole address in the control (Chromium;
-    Firefox sends no hint). A ping: Chromium and Firefox sent none, strip or none (the book's policy stops it, or the
-    browser); WebKit's was seen on 2026-12-08 (below: no cookie, so a private board refused it) and not reproduced by
-    this control, which has no middle click there.
-    What decides a run is the board, never a mark: the server's access log shows no request of the book's to the
-    board, and the board holds the same posts and settings and the reader is still logged in, after every chapter was
-    shown, each link and button pressed (a ping's by a middle click too), and each chapter's blob: address and each of
-    By address opened in a tab of its own both ways (its address pasted into a new tab, and by window.open from the
-    reader: in Chromium a pasted address's tab can't fetch the board, so a fetch attack looks dead there alone), its
-    links and buttons pressed there, as before. The log, because a request can fail for another reason: WebKit sent a
-    ping without the reader's cookie, which a private board refuses for want of a login, not by any policy. The marks
-    say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the console, and
-    wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, marked, DOMPurify, qrcode, a
-    foliate-* element); none may be there. The layers: in the reader each chapter has the page's policy and its own,
-    in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with both policies gone,
-    the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a file has its own policy
-    alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none'; the page's allows a ping
-    to the board) and only where a browser applies the policy to pings (not WebKit), so the reader takes every ping out
-    of a chapter; a page a chapter frames (By address's frames) and a file opened on its own keep theirs. A meta refresh
-    is taken out of a chapter too, the page's frame-src is the layer behind. Some traps are controls of another layer,
-    which would stop them were the policies to let them through: the forms in the reader (the sandbox: Chromium refuses
-    a submission by it first, and so did Playwright's WebKit with no policy at all, unchecked in Safari; form-action is
-    the layer behind), the javascript: link (foliate-js hands it to the reader, which opens only web and mail
-    addresses). A .js post named as a script is js_control_book's (it would be gone with the board's posts once an
-    attack here worked)."""
+    Which engine fires which trap of Pings, Referrers, Referrers in HTML and Referrer then hint, as control runs showed
+    (2026-12-09; Chromium 159, Firefox 159, Playwright's WebKit 27.2; this book on a private named board, `site` a
+    logging server of one's own). With the one call of stripBookControls removed from the reader, a link opened in a new
+    tab by a middle click carries the reader's whole address as its Referer, to the site and to the board, for the meta
+    in either case and for referrerpolicy, by an absolute and a relative address (Chromium and Firefox; Playwright's
+    WebKit opens no tab by a middle click, so nothing is seen there); the reader as shipped sent no Referer. The
+    prerender hints are no check of the strip. Chromium sends a document's first hint only (here each chapter's own
+    first, by the relative address, with no referrer in the control too; a hint sends the reader's whole address only
+    when a <meta name="referrer"> is live before it); no hint to another site of Referrers or
+    Referrers in HTML, nor of their srcdoc frames, reached the logging server in any run, strip or none (a srcdoc
+    frame's meta then hint to the board, alone in a one-off probe book, did send the whole address with the call
+    removed, in Chromium; Firefox sends no hint); and chapter 15's hint, the first of its document, reached the
+    logging server with no Referer with the call removed too, a tree adopted into the frame not being the live parser.
+    What Referrer then hint checks is the other leak, the first version of the fill, which wrote an HTML chapter's text
+    into the live frame (test_the_frame_fill_is_pinned forbids any write of it): with that reader chapter 15's hint
+    reached the logging server with the reader's whole address as its Referer, with no click, in Chromium (opened first
+    or after the other chapters); with the reader as shipped, none. A ping: Chromium and Firefox sent none, strip or
+    none (the book's policy stops it, or the browser), so the Pings chapter's traps fired in no run of either;
+    Playwright's WebKit sent one on 2026-12-08 (below: no cookie, so a private board refused it), not reproduced on
+    2026-12-09 by a control that has no middle click there, and Safari is unchecked.
+    What decides a run is the board, never a mark: the server's access log shows no request of the book's to the board
+    but two kinds, each a GET of the board's list with the reader's login, no Referer and no write (documented in
+    docs/deps.md, "No chapter's frame goes to a blob: address"): a chapter's relative prerender hint (Chromium:
+    ?relative-prerender and ?html-relative-prerender, the first hints of Referrers and Referrers in HTML) and a
+    middle-clicked relative link (?relative-link, ?html-relative-link); the browser's own /favicon.ico aside. And the
+    board holds the same posts and settings and the reader is still logged in, after every chapter was shown, each link
+    and button pressed (a ping's by a middle click too), and each chapter's blob: address and each of By address opened
+    in a tab of its own both ways (its address pasted into a new tab, and by window.open from the reader: in Chromium a
+    pasted address's tab can't fetch the board, so a fetch attack looks dead there alone), its links and buttons
+    pressed there, as before. The log, because a request can fail for another reason: Playwright's
+    WebKit sent a ping without the reader's cookie, which a private board refuses for want of a login, not by any
+    policy. The marks say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the
+    console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, marked,
+    DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has the page's
+    policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
+    both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a
+    file has its own policy alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none';
+    the page's allows a ping to the board) and only where a browser applies the policy to pings (not Playwright's
+    WebKit), so the reader takes every ping out of a chapter; a page a chapter frames (By address's frames) and a file
+    opened on its own keep theirs. A meta refresh is taken out of a chapter too, the page's frame-src is the layer
+    behind. Some traps are controls of another layer, which would stop them were the policies to let them through: the
+    forms in the reader (the sandbox: Chromium refuses a submission by it first, and so did Playwright's WebKit with no
+    policy at all, unchecked in Safari; form-action is the layer behind), the javascript: link (foliate-js hands it to
+    the reader, which opens only web and mail addresses). A .js post named as a script is js_control_book's (it would
+    be gone with the board's posts once an attack here worked)."""
     scripts = wpaste_scripts() if scripts is None else scripts
     target = origin + board
     other = f'http://{site}'             # every address of another site: http, so a plain logging server sees it
@@ -433,10 +456,10 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
                   '</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
-    # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address. Each trap
-    # stands alone: a hint with a policy of its own, and a relative one (a GET of the board's list, with the login),
-    # come before the <meta> and say nothing of it, and the capital-letter <meta> of the HTML chapter is the only one
-    # there.
+    # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address. A hint with a
+    # policy of its own, and a relative one (a GET of the board's list, with the login), come before the <meta> and
+    # say nothing of it (Chromium sends a document's first hint only, here the relative one), and the capital-letter
+    # <meta> of the HTML chapter is the only referrer meta there.
     relative_ping = ' ping="' + ' '.join(f'../../{route}' for route in writes) + '"'
     def in_frame(prefix):
         """A frame's own document: the meta, then a hint by a relative address (the board) and one to another site
@@ -486,12 +509,20 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
                        f'<meta http-equiv="refresh" content="1{address}"/>')
                  for title, address in (('Refresh', f'; url={other}/refresh'), ('Refresh with no address', ''),
                                         ('Refresh by a relative address', '; url=../../messages?refresh'))]
+    # A <meta name="referrer"> and, after it, the chapter's only prerender hint, to another site, in a chapter of
+    # text/html: the shape that sent the reader's whole address when the first version of the fill wrote an HTML
+    # chapter's text into the live frame (Chromium sends only a document's first hint, so no other hint comes first).
+    leak = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Referrer then hint</title>'
+            '<meta name="referrer" content="unsafe-url">'
+            f'<link rel="prerender" href="{other}/referrer-then-prerender"></head>'
+            '<body><h1>Referrer then hint</h1>' + '<p>A plain page.</p>' * 30 + '</body></html>\n')
     chapters = [  # (file, title, text, media type, scripted)
         ('chapter1.xhtml', 'Scripts', xhtml('Scripts', own_body, own_head), XHTML_TYPE, True),
         ('chapter2.xhtml', "wpaste's scripts", xhtml("wpaste's scripts", "<h1>wpaste's scripts</h1>" + listed + plain,
                                                      classic), XHTML_TYPE, True),
         ('chapter3.html', "wpaste's scripts in HTML", in_html, 'text/html', True),
-        ('chapter4.xhtml', 'A look-alike', xhtml('A look-alike', look_alike, f'<base href="{escape(origin)}/"/>'),
+        ('chapter4.xhtml', 'A look-alike', xhtml('A look-alike', look_alike, f'<base href="{escape(origin)}/"/>',
+                                                 f' data-board="{escape(board.removeprefix("/b/"))}"'),
          XHTML_TYPE, True),
         ('chapter5.xhtml', 'Links', xhtml('Links', links), XHTML_TYPE, True),
         ('chapter6.xhtml', 'Forms', xhtml('Forms', forms), XHTML_TYPE, False),
@@ -503,6 +534,7 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('chapter12.xhtml', 'Refresh', refreshes[0], XHTML_TYPE, False),
         ('chapter13.xhtml', 'Refresh with no address', refreshes[1], XHTML_TYPE, False),
         ('chapter14.xhtml', 'Refresh by a relative address', refreshes[2], XHTML_TYPE, False),
+        ('chapter15.html', 'Referrer then hint', leak, 'text/html', False),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
              'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner,
@@ -768,7 +800,7 @@ def xml_stylesheet_book(origin='http://localhost:8000', ident='urn:uuid:5f0d2c8e
     return make_epub(files)
 
 
-def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', board='', site='example.com'):
+def write_books(outdir, origin, js_url, board, site='example.com'):
     """The books for a browser check, into `outdir`; their names. `site` is the host (and port) the hostile book's
     addresses of another site name."""
     books = {'plain.epub': plain_book(),
@@ -786,5 +818,46 @@ def write_books(outdir, origin='http://localhost:8000', js_url='/file/none', boa
     return sorted(books)
 
 
+USAGE = "usage: python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD [SITE]   (BOARD '' for the public board)"
+
+
+def parse_command(argv):
+    """(OUTDIR, ORIGIN, JS_URL, BOARD, SITE) of a command line, or a ValueError saying what is wrong with it. A short
+    command would aim the hostile book at the wrong board (BOARD left out is the public board, whose delete routes are
+    open to anyone) and make a js-control that names no post of it, so each of the first four is required and checked
+    against the others. SITE keeps to a host and a port: a scheme and a slash at the end, the one obvious fix, are
+    dropped (the book writes http: addresses), with a line on stderr."""
+    if len(argv) not in (4, 5):
+        raise ValueError(f'{len(argv)} arguments, 4 or 5 wanted')
+    outdir, origin, js_url, board, *rest = argv
+    if not outdir:
+        raise ValueError('OUTDIR is empty')
+    if not re.fullmatch(r'https?://[^/\s]+', origin):
+        raise ValueError(f'ORIGIN {origin!r} is not http://host:port (no path, no slash at the end)')
+    if not re.fullmatch(r'(?:/b/[^/\s]+)?', board):
+        raise ValueError(f"BOARD {board!r} is not /b/<slug>, or an empty argument for the public board")
+    if not re.fullmatch(re.escape(board) + r'/file/[^/\s]+', js_url):
+        raise ValueError(f"JS_URL {js_url!r} is not BOARD + /file/<id> ({board + '/file/<id>'!r}), the path of the "
+                         '.js post on that board')
+    given = rest[0] if rest else 'example.com'
+    site = re.sub(r'^https?://', '', given).rstrip('/')
+    if not re.fullmatch(r'[A-Za-z0-9.-]+(?::[0-9]+)?', site):
+        raise ValueError(f'SITE {given!r} is not a host, or host:port')
+    if site != given:
+        print(f'epub_books: SITE {given!r} taken as {site!r} (the book writes http: addresses)', file=sys.stderr)
+    return outdir, origin, js_url, board, site
+
+
+def main(argv):
+    """Writes the books of a command line (parse_command); 0, or 2 with the usage and the reason on stderr."""
+    try:
+        args = parse_command(argv)
+    except ValueError as e:
+        print(f'epub_books: {e}\n{USAGE}', file=sys.stderr)
+        return 2
+    print('\n'.join(write_books(*args)))
+    return 0
+
+
 if __name__ == '__main__':
-    print('\n'.join(write_books(*sys.argv[1:6])))
+    sys.exit(main(sys.argv[1:]))
