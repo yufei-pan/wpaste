@@ -13,17 +13,21 @@ REQUIRES = ['preview']
 
 def epub_csp(nonce):
     '''What the reader page may load and do (each line's reason beside it), for one answer: its own two scripts carry
-    `nonce`, made fresh for that answer. A chapter's frame is a blob: document the page loads in it, so it runs under
-    this same policy too (besides its own, which the reader writes into it), and no script runs in it: a book can't
-    know the nonce, so neither its own scripts nor any script wpaste serves (a book could name those by their URLs) run
-    there. Opened on its own by its blob: address, a book's file has only the policy it carries in Chromium; WebKit, as
+    `nonce`, made fresh for that answer. A chapter's frame keeps its own blank document, which the reader fills from
+    the chapter's file (reader.js, fillFrame: no frame goes to a blob: address, which Firefox for iPhone makes a
+    download), so it runs under this same policy too, as a frame's blank document takes its parent's (besides the
+    book's own, which the parser meets there first), and no script runs in it: a book can't know the nonce, so neither
+    its own scripts nor any script wpaste serves (a book could name those by their URLs) run there. Opened on its own
+    by its blob: address, a book's file has only the policy it carries in Chromium; WebKit, as
     the HTML standard has it, gives it this one too (unchecked in Safari itself: Playwright's WebKit opens no blob:
     address in a tab). Top-level navigation is the frames' sandbox's to refuse (foliate-js gives them
     `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.'''
     return '; '.join([
-        "default-src 'self'",          # anything not named below (the book's fetch): wpaste only. A ping from a book's
-                                       # link to the board would pass this: the book's own policy (default-src 'none',
-                                       # reader.js) is what stops it
+        "default-src 'self'",          # anything not named below: wpaste only
+        "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
+                                       # URL to fill its frame (reader.js, fillFrame). A ping from a book's link to the
+                                       # board would pass this: the book's own policy (default-src 'none', reader.js),
+                                       # which a chapter's frame has too, is what stops it
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
@@ -38,7 +42,8 @@ def epub_csp(nonce):
                                        # made the page fetch any board address with the reader's login
         "font-src blob: data:",        # the book's fonts, the same way (the page's own CSS loads no font or picture)
         "media-src blob: data:",       # a book's audio or video, the same way
-        "frame-src blob:",             # the chapters' frames; a book can't frame a board page or another site
+        "frame-src blob:",             # a file of the book framed in a chapter (the chapters' own frames load no
+                                       # address); a book can't frame a board page or another site
         "object-src 'none'",           # no <object> or <embed> in a book
         "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with
                                        # the reader's login); in Chromium the frames' sandbox (no allow-forms)

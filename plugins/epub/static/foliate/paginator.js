@@ -279,7 +279,7 @@ class View {
 
                 resolve()
             }, { once: true })
-            this.#iframe.src = src
+            globalThis.wpasteFillFrame(this.#iframe, src)
         })
     }
     render(layout) {

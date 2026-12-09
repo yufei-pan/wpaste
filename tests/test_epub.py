@@ -208,16 +208,17 @@ def test_static_served(shipped, client, path, mimes):
 
 
 FOLIATE = os.path.join(wpaste.PLUGINS_DIR, 'epub', 'static', 'foliate')
-# The vendored files as copied from foliate-js 78914ae (docs/deps.md), but two: epub.js differs by one line (LINK_LINE),
-# and vendor/zip.js.LICENSE is the npm package @zip.js/zip.js 2.8.22's (foliate-js ships no licence for its bundle). An
-# update changes them here, in the same commit.
+# The vendored files as copied from foliate-js 78914ae (docs/deps.md), but four: epub.js differs by one line
+# (LINK_LINE), paginator.js and fixed-layout.js by one line each (FILL_LINES), and vendor/zip.js.LICENSE is the npm
+# package @zip.js/zip.js 2.8.22's (foliate-js ships no licence for its bundle). An update changes them here, in the
+# same commit.
 FOLIATE_SHA256 = {
     'LICENSE': 'b621ffc351fe263bc9b09dd0bc1c9332fda9c462a3904c1e4f0b4d3236b9c28c',
     'epub.js': '9f52f9cc64e850be83a265b21e5389cb41bc5ec1cbdaeb5cb0a616164f6e113c',
     'epubcfi.js': 'e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645',
-    'fixed-layout.js': '7aee1d15d8e0479b8a6c59a20304b250dafc4c7dc158147a2b2c6bed9e180b4c',
+    'fixed-layout.js': '78ece2c3f1f875cdc2f7f9d36590df48493c4d827111513adc56b0445844a5e2',
     'overlayer.js': 'd3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb',
-    'paginator.js': '51cec81572d5d182e231fe68ce9c3b5489a0976b36172060516336ba893565ea',
+    'paginator.js': '96059f3c9a7ca1ac09b035633d79faea3d48edf21c6fd191a720ba63f22d1b16',
     'progress.js': '544f5e90babc0cb31c5caf971a5f06dd6249ec06600cb62f672fa7179811fde1',
     'text-walker.js': '4ad740ab6142b5be428700ef4d270253cef6649cf6e047ae7d2698a7aec65e92',
     'vendor/zip.js': '2a0d43157e4a447c6e43351225758795b75a33e8dfec10c6767248df2182949a',
@@ -233,6 +234,12 @@ SPECIFIER = re.compile(r"""(?<![\w@.$])(?:from\s*|import\s*(?:\(\s*)?)(['"])([^'
 # xlink:href) as naming a file of the book, so it leaves the link's own address in the chapter (upstream it makes the
 # target a blob: URL and puts that in its place); pictures by xlink:href (<image>, <use>) still become blob: URLs.
 LINK_LINE = "            for (const el of doc.querySelectorAll('[*|href]:not([href]):not(a)'))"
+# The two lines that differ from foliate-js 78914ae in its renderers, one each: where upstream sends a chapter's frame
+# to the chapter's blob: address (`this.#iframe.src = src`, `iframe.src = src`), which Firefox for iPhone makes a
+# download, they hand the frame and that address to the reader (reader.js, fillFrame), which fills the frame's own
+# document.
+FILL_LINES = {'paginator.js': '            globalThis.wpasteFillFrame(this.#iframe, src)',
+              'fixed-layout.js': '            globalThis.wpasteFillFrame(iframe, src)'}
 
 
 def foliate_source(name):
@@ -241,11 +248,12 @@ def foliate_source(name):
 
 
 def test_the_vendored_library_is_whole():
-    """Every file is the one its sha256 pins: as copied from foliate-js 78914ae, byte for byte, but epub.js, whose one
-    changed line is here (LINK_LINE: an update that recomputes the digests and forgets the line fails; no other line
-    of it names `[*|href]`), and vendor/zip.js.LICENSE, the npm package's. Every module a shipped file names in its
-    code (code_lines: not in a comment) is shipped, by name: each static import and export-from (a browser would fail
-    the whole reader on one it can't load), and each import() but those an EPUB never reaches (CBZ, FB2, MOBI, PDF)
+    """Every file is the one its sha256 pins: as copied from foliate-js 78914ae, byte for byte, but epub.js,
+    paginator.js and fixed-layout.js, whose changed lines are here (LINK_LINE, FILL_LINES: an update that recomputes the
+    digests and forgets a line fails; no other line of epub.js names `[*|href]`), and vendor/zip.js.LICENSE, the npm
+    package's. Every module a shipped file names in its code (code_lines: not in a comment) is shipped, by name: each
+    static import and export-from (a browser would fail the whole reader on one it can't load), and each import() but
+    those an EPUB never reaches (CBZ, FB2, MOBI, PDF)
     and search and text-to-speech, which the reader never calls. That nothing else is reached is the pinned digests'
     and the browser check's (docs/deps.md, "Updating it")."""
     shipped_files = {os.path.relpath(os.path.join(d, f), FOLIATE) for d, _, fs in os.walk(FOLIATE) for f in fs}
@@ -255,6 +263,8 @@ def test_the_vendored_library_is_whole():
             assert hashlib.sha256(f.read()).hexdigest() == digest, name
     epub = code_lines(foliate_source('epub.js'))
     assert epub.count(LINK_LINE.strip()) == 1 and '\n'.join(epub).count('[*|href]') == 1
+    for name, line in FILL_LINES.items():
+        assert code_lines(foliate_source(name)).count(line.strip()) == 1, name
     left_out, imported = set(), set()
     for name in sorted(n for n in shipped_files if n.endswith('.js')):
         source = '\n'.join(code_lines(foliate_source(name)))
@@ -403,6 +413,56 @@ WITH_POLICY = [
 ]
 
 
+# The frame a chapter shows in (reader.js, fillFrame): its own blank document, opened, whose parser meets the book's
+# policy and no-referrer before anything of the chapter; the chapter put in after it (XML adopted as parsed, HTML
+# written, anything else as a picture or text), and the document closed whatever happens (closing fires the load
+# foliate-js waits for).
+FILL_FRAME = [
+    'async function fillFrame(frame, url) {',
+    'let response = null;',
+    "try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }",
+    "const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();",
+    'const picture = /^image\\//.test(essence) && !XML_ROOTS[essence];',
+    "const text = response && !picture ? await response.text().catch(() => '') : '';",
+    'const doc = frame.contentDocument;',
+    'if (!doc) return;',
+    'doc.open();',
+    'doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`',
+    "+ '<meta name=\"referrer\" content=\"no-referrer\">');",
+    'try {',
+    "if (essence === 'text/html') doc.write(text);",
+    'else if (XML_ROOTS[essence]) {',
+    'const root = new DOMParser().parseFromString(text, essence).documentElement;',
+    'doc.replaceChild(doc.adoptNode(root), doc.documentElement);',
+    '} else if (response) {',
+    "const root = doc.createElement('html');",
+    "const body = doc.createElement('body');",
+    "root.append(doc.createElement('head'), body);",
+    "if (picture) body.appendChild(doc.createElement('img')).src = url;",
+    'else {',
+    "const pre = body.appendChild(doc.createElement('pre'));",
+    "pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';",
+    'pre.textContent = text;',
+    '}',
+    'doc.replaceChild(root, doc.documentElement);',
+    '}',
+    '} finally {',
+    'doc.close();',
+    '}',
+    '}',
+]
+
+# The first statements of onLoad (reader.js), once a chapter has loaded: the book's own referrer policy undone (its
+# referrerpolicy attributes dropped, a no-referrer <meta> put in after its own), since a chapter's document has the
+# page's address, which a link opened in a new tab would otherwise tell its site.
+REFERRER_UNDONE = [
+    'function onLoad({ detail: { doc, index } }) {',
+    "for (const el of doc.querySelectorAll('[referrerpolicy]')) el.removeAttribute('referrerpolicy');",
+    "const noReferrer = Object.assign(doc.createElement('meta'), { name: 'referrer', content: 'no-referrer' });",
+    '(doc.head ?? doc.documentElement).append(noReferrer);',
+]
+
+
 def top_level_function(script, name):
     """The function `name` of a script, from its header to the brace that closes it (the first in column 0)."""
     return re.search(r'^(?:async )?function ' + name + r'\b.*?^}$', script, re.M | re.S).group(0)
@@ -443,6 +503,23 @@ def test_the_book_policy_is_pinned(shipped, client):
     assert inert.match(re.fullmatch(r"const FALLBACK = '([^';]*)(?:;[^']*)?';", BOUNDARY_LINES[4]).group(1))
 
 
+def test_the_frame_fill_is_pinned(shipped, client):
+    """Each chapter's frame is filled by fillFrame (reader.js), part of the book's security boundary: in every chapter's
+    frame the parser meets BOOK_POLICY and no-referrer before anything of the chapter (a policy put in by script
+    doesn't hold: Chromium and WebKit let a style sheet named after it load), and once the chapter has loaded its own
+    referrer policy is undone (REFERRER_UNDONE: the chapter's document has the page's address, where a blob: document
+    sent no referrer). Pinned exactly as written (code_lines: no comment), and no other line names fillFrame but the
+    one that hands it to foliate-js, so an edit fails here and sends its writer to the browser check (docs/deps.md,
+    "Updating it")."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    lines = code_lines(script)
+    assert code_lines(top_level_function(script, 'fillFrame')) == FILL_FRAME
+    assert [line for line in lines if 'fillFrame' in line] == [FILL_FRAME[0], 'globalThis.wpasteFillFrame = fillFrame;']
+    assert code_lines(top_level_function(script, 'onLoad'))[:len(REFERRER_UNDONE)] == REFERRER_UNDONE
+    assert [line for line in lines if re.search(r"""referrerpolicy|['"]referrer['"]""", line)] == [
+        line for line in FILL_FRAME + REFERRER_UNDONE if re.search(r"""referrerpolicy|['"]referrer['"]""", line)]
+
+
 def test_the_frames_sandbox_is_pinned():
     """foliate-js makes each chapter's frame with sandbox="allow-same-origin allow-scripts", in both renderers, and
     nothing more. The reader rests on it (plugin.py, epub_csp): no CSP directive restricts top-level navigation, so a
@@ -460,6 +537,29 @@ def test_the_frames_sandbox_is_pinned():
                         source.count('sandbox'), re.findall(r"setAttribute\('sandbox', '([^']*)'\)", source))
     assert found == {'paginator.js': (1, ['allow-same-origin allow-scripts']),
                      'fixed-layout.js': (1, ['allow-same-origin allow-scripts'])}
+
+
+# A line of code that sets a frame's address: its src or srcdoc, by property or attribute, or its location.
+SETS_AN_ADDRESS = re.compile(r"""\.(?:src|srcdoc)\s*=(?!=)|setAttribute\(\s*['"](?:src|srcdoc)['"]|"""
+                             r'\blocation\s*=(?!=)|\blocation\.(?:href\s*=(?!=)|assign\(|replace\()')
+
+
+def test_no_frame_is_sent_to_a_blob_address():
+    """Firefox for iPhone makes a frame's move to a blob: address a download, so no chapter's frame moves at all: no
+    line of the shipped foliate-js sets an address (SETS_AN_ADDRESS: upstream's renderers set each chapter's frame's
+    src to the chapter's blob: URL), and each renderer hands the frame and that address to the reader by its one
+    pinned line (FILL_LINES), the only line of foliate-js naming wpasteFillFrame; reader.js gives it fillFrame, once.
+    Read as code (code_lines: no comment). What the frame then shows is the browser check's (docs/deps.md, "Updating
+    it")."""
+    for name in FOLIATE_SHA256:
+        if not name.endswith('.js'):
+            continue
+        lines = code_lines(foliate_source(name))
+        assert not [line for line in lines if SETS_AN_ADDRESS.search(line)], name
+        assert [line for line in lines if 'wpasteFillFrame' in line] == (
+            [FILL_LINES[name].strip()] if name in FILL_LINES else []), name
+    reader = code_lines(foliate_source(os.path.join('..', 'reader.js')))
+    assert [line for line in reader if 'wpasteFillFrame' in line] == ['globalThis.wpasteFillFrame = fillFrame;']
 
 
 def test_the_font_book_obfuscates_a_well_formed_font():
@@ -524,7 +624,8 @@ def directives(policy):
 def test_csp_parts(shipped, epub, client):
     """Scripts only by the answer's nonce (no 'self': a book could name any script wpaste serves; no blob:, no inline,
     no eval); the book's pictures, fonts and media only from blob: and data: (nothing of wpaste's: foliate-js copies a
-    chapter's background into the page), its styles also from wpaste's own files; its frames only blob:; no
+    chapter's background into the page), its styles also from wpaste's own files; fetches only to wpaste (the book)
+    and blob: (a chapter's file read back to fill its frame); frames only blob: (a file framed in a chapter); no
     form posts, no <object>, no <base>, no framing by other sites; no source names another host. And a value the door
     can send (not a 500)."""
     m = file_post(client, plain_book(), 'book.epub')
@@ -534,10 +635,11 @@ def test_csp_parts(shipped, epub, client):
     # Each directive once, in any order: directives() keeps the last of a repeat, a browser enforces the first.
     names = [part.split()[0] for part in policy.split(';')]
     assert len(names) == len(set(names)) and set(names) == {
-        'default-src', 'script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'frame-src', 'object-src',
-        'form-action', 'base-uri', 'frame-ancestors'}
+        'default-src', 'connect-src', 'script-src', 'style-src', 'img-src', 'font-src', 'media-src', 'frame-src',
+        'object-src', 'form-action', 'base-uri', 'frame-ancestors'}
     d = directives(policy)
     assert d['script-src'] == [f"'nonce-{nonce}'"] and d['default-src'] == ["'self'"]
+    assert d['connect-src'] == ["'self'", 'blob:']
     assert 'script-src-elem' not in d and 'script-src-attr' not in d and 'worker-src' not in d
     assert d['form-action'] == ["'none'"] and d['object-src'] == ["'none'"] and d['base-uri'] == ["'none'"]
     assert d['frame-ancestors'] == ["'self'"] and d['frame-src'] == ['blob:']
@@ -619,14 +721,19 @@ def test_reader_script_keeps_its_rules(shipped, client):
     "Updating it"): the two lines that touch storage each start with a `try`; the one window.open names only web
     and mail addresses and opens with no opener and no referrer, and external-link is handled by a function whose
     first statement cancels foliate-js's own open; and no line uses innerHTML, outerHTML, insertAdjacentHTML,
-    document.write, eval or new Function."""
+    document.write, eval or new Function, but the two writes of fillFrame into a chapter's own frame (FILL_FRAME: the
+    book's policy first, then an HTML chapter's text), never into the reader's page."""
     lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
-    opened = [line for line in lines if 'window.open(' in line or '.open(' in line and 'view.open' not in line]
+    opened = [line for line in lines
+              if 'window.open(' in line or '.open(' in line and 'view.open' not in line and line != 'doc.open();']
     assert opened == ["if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
                       "window.open(url.href, '_blank', 'noopener,noreferrer');"]
     assert "view.addEventListener('external-link', onExternalLink);" in lines
     assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
     assert not [line for line in lines if re.search(r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|'
                                                      r'new Function', line)]
+    assert [line for line in lines if re.search(r'\.write(?:ln)?\(', line)] == [
+        line for line in FILL_FRAME if '.write(' in line]
+    assert lines.count('doc.open();') == 1

@@ -4,7 +4,8 @@
 // file URL: foliate-js fetches it with the page's cookies, so a private board's
 // login carries) and the key of its place in data-key. foliate-js (./foliate/,
 // docs/deps.md) reads the book and draws it; each chapter is a frame of this
-// origin (a blob: document) under the page's policy and its own (BOOK_POLICY,
+// origin, whose own document the reader fills (fillFrame, below: no frame goes
+// to a blob: address), under the page's policy and its own (BOOK_POLICY,
 // below), in which no script runs.
 import './foliate/view.js';
 
@@ -39,10 +40,11 @@ const encryptedLine = document.getElementById('encrypted');
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
 // - any other file keeps its type only when a browser shows no document of
 //   that type (INERT), else it goes as plain text (FALLBACK), which a browser
-//   shows as text, in a frame and in a tab alike: a chapter of another type
-//   shows its text (as a download, the reader would wait for it forever).
-// Nothing in the policy names this origin, so a book's document can send no
-// request to the board of any kind (a fetch, a ping, a form, a picture).
+//   shows as text in a tab of its own; in the reader a chapter of another
+//   type shows as its text, or a picture (fillFrame).
+// In the reader fillFrame writes it into each chapter's frame too, before the
+// chapter. Nothing in the policy names this origin, so a book's document can
+// send no request to the board of any kind (a fetch, a ping, a form, a picture).
 const BOOK_POLICY = [
 	"default-src 'none'",                     // anything not named below: no script, no request, no worker, no <object>
 	"style-src blob: data: 'unsafe-inline'",  // the book's style sheets, its <style> and style="", and the reader's
@@ -148,6 +150,61 @@ function onBookFile({ detail }) {
 	detail.data = file.then(([made]) => made);
 	detail.type = file.then(([, made]) => made, () => type);  // a file that can't be read fails on its data
 }
+
+// --- A chapter in its frame. foliate-js sends each chapter's frame to the
+// chapter's blob: address, and Firefox for iPhone makes any frame's move to a
+// blob: address a download (its own navigation rule decides before WebKit
+// does), so no book showed there. Its two load sites (paginator.js,
+// fixed-layout.js: docs/deps.md) call this instead, with the frame and that
+// address: the frame keeps its own blank document, of this origin, and the
+// reader fills it from the chapter's file, read back from its blob: URL
+// (epub_csp's connect-src). The parser meets the book's policy first, so it
+// holds over everything the frame then shows (a policy put in by script
+// doesn't: Chromium and WebKit let a style sheet named after it load), and
+// no-referrer (a blob: document sent no referrer; onLoad undoes a book's own
+// choice); then the
+// chapter goes in: XHTML or SVG as the root XML parsed (its namespaced
+// attributes and empty elements as they are), HTML through the parser, a
+// picture as a picture, anything else as its text. Closing the document fires
+// the frame's load, which foliate-js waits for as after a move, once the
+// chapter's pictures and style sheets have loaded. The document is in standards
+// mode and has the page's policy too (a frame's blank document takes its
+// parent's); its address is the page's, so a relative address foliate-js left
+// as it was (a file the book lacks) names the board, which the book's policy
+// refuses. A file that can't be read leaves the frame blank.
+async function fillFrame(frame, url) {
+	let response = null;
+	try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
+	const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+	const picture = /^image\//.test(essence) && !XML_ROOTS[essence];
+	const text = response && !picture ? await response.text().catch(() => '') : '';
+	const doc = frame.contentDocument;
+	if (!doc) return;                   // the frame left the page meanwhile
+	doc.open();
+	doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`
+		+ '<meta name="referrer" content="no-referrer">');
+	try {
+		if (essence === 'text/html') doc.write(text);
+		else if (XML_ROOTS[essence]) {
+			const root = new DOMParser().parseFromString(text, essence).documentElement;
+			doc.replaceChild(doc.adoptNode(root), doc.documentElement);
+		} else if (response) {
+			const root = doc.createElement('html');
+			const body = doc.createElement('body');
+			root.append(doc.createElement('head'), body);
+			if (picture) body.appendChild(doc.createElement('img')).src = url;
+			else {
+				const pre = body.appendChild(doc.createElement('pre'));
+				pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';   // as browsers show text
+				pre.textContent = text;
+			}
+			doc.replaceChild(root, doc.documentElement);
+		}
+	} finally {
+		doc.close();
+	}
+}
+globalThis.wpasteFillFrame = fillFrame;
 
 // --- The place: in this browser's own storage, never on the server. Every
 // storage call is in try/catch: with storage blocked (a browser set to block
@@ -323,8 +380,15 @@ function onChapterLink(e, index) {
 
 // A chapter loaded: its document gets the keys, its links, the taps and (for a
 // fixed layout) the swipe; the reflowable renderer writes the book's colours
-// into it itself.
+// into it itself. And the book's own referrer policy (a <meta name="referrer">,
+// a referrerpolicy attribute) is undone, back to fillFrame's no-referrer: a
+// chapter's document has the page's address, which a link of the book opened
+// in a new tab (a middle click, the menu's Open in New Tab) would tell its
+// site (a blob: document told none).
 function onLoad({ detail: { doc, index } }) {
+	for (const el of doc.querySelectorAll('[referrerpolicy]')) el.removeAttribute('referrerpolicy');
+	const noReferrer = Object.assign(doc.createElement('meta'), { name: 'referrer', content: 'no-referrer' });
+	(doc.head ?? doc.documentElement).append(noReferrer);
 	doc.addEventListener('keydown', onKey);
 	doc.addEventListener('click', e => onChapterLink(e, index));
 	doc.addEventListener('click', onChapterTap);
