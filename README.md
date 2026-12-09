@@ -175,26 +175,29 @@ whose content is encrypted (DRM), with a line saying so. Any other file keeps on
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A link to a page of the book goes there, by a tap, a click or Enter; a link to
 an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no referrer (that page can't reach the
-reader's tab, nor learn its address); any other link does nothing (one to `//host` too). The bar has the file's name, a
-link back to the board, previous and next, how far in you are ("Opening…" until the first page shows), and Download. It
-keeps your place in that browser only, in its local storage under `wpaste-epub:<board>:<post id>` (the board's slug,
-empty for the public board); nothing goes to the server, and in a browser set to block site data a book opens at its
-start. Safari deletes what a site's scripts stored (a place, a theme choice) after 7 days with no click, tap or key
-press on the site (scrolling doesn't count; WebKit's tracking prevention, webkit.org/tracking-prevention); a web app
-added to the Home Screen is exempt for its own site. The reader follows the board's theme as it changes; the pages of a
-fixed-layout book keep their own colours (its bar follows).
+reader's tab, nor learn its address); any other link does nothing when tapped or clicked (one to `//host` too). A link
+opened in a new tab by a middle click, or the browser's menu, goes to its own address instead (the reader sees clicks
+only): a relative one is then a page of the board, shown with your login (a GET: it changes nothing). The bar has the
+file's name, a link back to the board, previous and next, how far in you are ("Opening…" until the first page shows),
+and Download. It keeps your place in that browser only, in its local storage under `wpaste-epub:<board>:<post id>` (the
+board's slug, empty for the public board); nothing goes to the server, and in a browser set to block site data a book
+opens at its start. Safari deletes what a site's scripts stored (a place, a theme choice) after 7 days with no click,
+tap or key press on the site (scrolling doesn't count; WebKit's tracking prevention, webkit.org/tracking-prevention); a
+web app added to the Home Screen is exempt for its own site. The reader follows the board's theme as it changes; the
+pages of a fixed-layout book keep their own colours (its bar follows).
 
 The book is drawn by foliate-js (vendored with three lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
-nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an
-SVG picture, a page framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and
-send no fetch, form or ping to the board or anywhere else, wherever it is opened: in the reader, or on its own by its
-`blob:` address (pasted into a tab). Any other file of the book keeps its type when a browser can't show that type as a
-page (a picture, sound, video, font, style sheet or plain text); else it goes as plain text. A book can still have the
-browser look up the name of a site it names, or open a connection to it: in Safari a preconnect hint opens a bare
-connection; in Chromium a prerender hint sends a request (a GET), and a frame the policy refuses or a meta refresh opens
-a bare connection. That site learns your address and when you opened that page, but nothing of the board, and no cookie
-of wpaste's.
+nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an SVG
+picture, a page framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and send no
+fetch, form or ping to the board or anywhere else (hints aside, below), wherever it is opened: in the reader, or on its
+own by its `blob:` address (pasted into a tab). A chapter in the reader also loses what would let it choose its own
+referrer (a `<meta name="referrer">`, a `referrerpolicy`), a frame document of its own (`srcdoc`) and any `ping`. Any
+other file of the book keeps its type when a browser can't show that type as a page (a picture, sound, video, font,
+style sheet or plain text); else it goes as plain text. A book can still have the browser look up the name of a site it
+names, or open a connection to it: in Safari a preconnect hint opens a bare connection; in Chromium a prerender hint
+sends a request (a GET), and a frame the policy refuses or a meta refresh opens a bare connection. That site learns your
+address and when you opened that page, but nothing of the board, and no cookie of wpaste's.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or

@@ -14,20 +14,25 @@ REQUIRES = ['preview']
 def epub_csp(nonce):
     '''What the reader page may load and do (each line's reason beside it), for one answer: its own two scripts carry
     `nonce`, made fresh for that answer. A chapter's frame keeps its own blank document, which the reader fills from
-    the chapter's file (reader.js, fillFrame: no frame goes to a blob: address, which Firefox for iPhone makes a
-    download), so it runs under this same policy too, as a frame's blank document takes its parent's (besides the
-    book's own, which the parser meets there first), and no script runs in it: a book can't know the nonce, so neither
-    its own scripts nor any script wpaste serves (a book could name those by their URLs) run there. Opened on its own
-    by its blob: address, a book's file has only the policy it carries in Chromium; WebKit, as
-    the HTML standard has it, gives it this one too (unchecked in Safari itself: Playwright's WebKit opens no blob:
-    address in a tab). Top-level navigation is the frames' sandbox's to refuse (foliate-js gives them
-    `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.'''
+    the chapter's file (reader.js, fillFrame: no chapter's frame goes to a blob: address, which Firefox for iPhone
+    makes a download), so it runs under this same policy too, as a frame's blank document takes its parent's (besides
+    the book's own, which the parser meets there first), and no script runs in it: a book can't know the nonce, so
+    neither its own scripts nor any script wpaste serves (a book could name those by their URLs) run there. Opened on
+    its own by its blob: address, a book's file has only the policy it carries in Chromium; WebKit, as the HTML
+    standard has it, gives it this one too (unchecked in Safari itself: Playwright's WebKit opens no blob: address in
+    a tab). A frame's own navigation to the top is the frames' sandbox's to refuse (foliate-js gives them
+    `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.
+    What no policy or sandbox refuses is what the browser does at the reader's own act: a link opened in a new tab (a
+    middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
+    reader's, so to a page of the board (a GET, with the reader's login: no GET changes a post or a setting).'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
                                        # URL to fill its frame (reader.js, fillFrame). A ping from a book's link to the
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
-                                       # which a chapter's frame has too, is what stops it
+                                       # which a chapter's frame has too, stops it where a browser applies it to
+                                       # pings (WebKit sends one in spite of it), so fillFrame takes every ping out
+                                       # of a chapter
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
