@@ -1,5 +1,8 @@
 filetype
 Flask
 TSVZ>=3.39
-gunicorn
+# 27.0.0: idle keep-alive connections no longer hold up a graceful stop (a restart under the example unit's 5 s
+# stop limit was once killed, likely so); 27.0.1: a stopping worker answers a request on a kept-alive connection
+# with Connection: close instead of dropping it.
+gunicorn>=27.0.1
 pyotp

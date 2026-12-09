@@ -127,13 +127,26 @@ don't raise these again without new evidence.
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.
-- What the operator sees: a link in a book to one of its files that the book's spine doesn't list (a picture, a PDF,
-  a page left out of the spine), or to a `tel:` or `sms:` address, does nothing, with no message; links to its pages
-  (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses work.
+- What the operator sees: a link in a book to one of its files that the book's spine doesn't list (a picture, a PDF, a
+  page left out of the spine), or to a `tel:` or `sms:` address, does nothing when tapped or clicked, with no message;
+  links to its pages (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses
+  work when tapped or clicked (a link the browser opens itself: the next entry).
 - Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
   the book's policy too; such links are rare in books.
 - Revisit when: a real book needs it.
 - Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
+
+### A link in an EPUB book that the browser opens itself goes to its own address
+- Kind: known limitation.
+- What the operator sees: a tap or click on a book's link works as the entry above says; but a middle click, or the
+  menu's Open in New Tab, opens the link's own address in a new tab: for a link within the book that is a Not Found page
+  of the board (a GET, which changes no post or setting; before 2026-12-09 it was a blank tab, nothing useful either),
+  and a link to another site opens that site.
+- Why: a chapter has no address of its own to open in a tab: it lives in the reader's frame. A middle click could be
+  turned into a page turn in the reader, but the menu's Open in New Tab can't be caught, and the turn would be a second
+  path for a rare way to open a link.
+- Revisit when: the owner wants a chapter in a tab of its own.
+- Approved: 2026-12-09, chief's decision (C636), option "Known limitation (Recommended)".
 
 ### An SVG picture's own :first-child style may change in the EPUB reader
 - Kind: known limitation.
