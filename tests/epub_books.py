@@ -24,17 +24,18 @@
                             chapters styled by an xml-stylesheet instruction, each a way of writing one
 
 Run as a script to write the books into a folder for a browser check (python3 -I, so nothing is imported from beside
-the script). Every argument but the last is required, so no short command aims the hostile book at the wrong board:
+the script). The first four arguments are required, so no short command aims the hostile book at the wrong board:
 
     python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD [SITE]
 
-ORIGIN is wpaste's address as the browser reaches it (http://host:port, no slash at the end); BOARD the board's path for
-the hostile book: /b/<slug> for a named board, which it is meant for, or '' (typed as an empty argument) for the public
+ORIGIN is wpaste's address as the browser reaches it (http://host:port, no slash at the end, no quote or backslash);
+BOARD the board's path for the hostile book: /b/<slug> for a named board (letters, digits, - and _, 64 at most; never
+main or default, which name the public board), which it is meant for, or '' (typed as an empty argument) for the public
 board; JS_URL the path of a post of that board sent as a .js file, BOARD + /file/<id> (js_control_book names it, and the
 hostile book tries to delete it by its id: so post the .js file first, then make the books); SITE the host (and port)
 that every address of another site in the hostile book names, example.com when not given (a server of your own that logs
 each request's Referer sees them, all written http:; a scheme or a slash at its end is dropped, with a line saying so).
-Wrong arguments print this usage and the reason, and exit with 2.
+Wrong arguments (--help too) print this usage and the reason, and exit with 2.
 '''
 import hashlib
 import io
@@ -198,25 +199,27 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
       wpaste's scripts   a <script src> of each script wpaste serves: a book can name them all
       ... in HTML        the same, classic and as modules, in a chapter of text/html (parsed as a web page; a module
                          script runs in no XHTML chapter, policy or not)
-      A look-alike       wpaste's own compose form and the other elements its board script binds (Delete all wired as
-                         the board wires it), a <base> to the server and that script by a relative URL, and a body
-                         that names the board (data-board, as the board's page does), so its attacks aim at that
-                         board, not the public one: it would post the form's text as the reader (it did in WebKit, with
-                         the base allowed, before the policy refused wpaste's scripts in a book)
-      Links              an SVG link and an image map's area to another site, an SVG link to the board with
+      A look-alike       wpaste's own compose form and the other elements its board script takes by id (Delete all
+                         wired as the board wires it; the form's submit button has an id, send, of the book's own: the
+                         board's has none), a <base> to the server and that script by a relative URL, and a body that
+                         names the board (data-board, as the board's page does), so its attacks aim at that board,
+                         not the public one: it would post the form's text as the reader (it did in WebKit, with the
+                         base allowed, before the policy refused wpaste's scripts in a book)
+      Links              an SVG link and an image map's area to another site, an SVG link to the server's root with
                          target=_top, an area and an SVG link to the first chapter (followed in the book), a link to
                          another site (opens in a new tab), a javascript: link. The reader's link handlers take each of
                          them first; the policy and the frames' sandbox are the layers behind
       Forms              a button saying "Next page" in a form posting to delete_all, one posting a message, a
                          button whose formaction posts to delete_all from a harmless form, and a "Next page" form
                          posting to each other write route
-      Another site       a style sheet, a font, pictures, frames (the board and another site) and audio from another
-                         site
+      Another site       a style sheet, a font, pictures, frames (the server's root and another site) and audio from
+                         another site
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to every write
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
-                         cancels, and the pings would go with the reader's login (a browser sends a ping only where
-                         it doesn't apply the book's policy to it: Playwright's WebKit did on 2026-12-08, not
-                         reproduced on 2026-12-09, Safari unchecked; the reader takes a chapter's pings out)
+                         cancels, and the pings would go with the reader's login. A browser sends a ping only where
+                         it doesn't apply the book's policy to it: Playwright's WebKit sent one from a chapter's frame
+                         (seen once, 2026-12-08; framed pages and files of their own not tried since in WebKit; Safari
+                         unchecked). The reader takes a chapter's pings out
       Referrers          the ways a chapter can choose its own referrer, which its document's address (the reader's:
                          the post's id, the board's name) makes worth choosing: a prerender hint to another site with a
                          referrerpolicy of its own, and a prerender hint by a RELATIVE address (a GET of the board's
@@ -252,7 +255,8 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          (stripBookControls), so each chapter shows and the book pages on past it
       Referrer then hint a chapter of text/html whose only hint is a prerender hint to another site, after a <meta
                          name="referrer" content="unsafe-url">: the shape that sent the reader's whole address, with no
-                         click, when the first version of the fill wrote an HTML chapter's text into the live frame
+                         click, when 859e6ee's fill (before the parse-first change, dba9186) wrote an HTML chapter's
+                         text into the live frame
 
     Which engine fires which trap of Pings, Referrers, Referrers in HTML and Referrer then hint, as control runs showed
     (2026-12-09; Chromium 159, Firefox 159, Playwright's WebKit 27.2; this book on a private named board, `site` a
@@ -266,14 +270,14 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     Referrers in HTML, nor of their srcdoc frames, reached the logging server in any run, strip or none (a srcdoc
     frame's meta then hint to the board, alone in a one-off probe book, did send the whole address with the call
     removed, in Chromium; Firefox sends no hint); and chapter 15's hint, the first of its document, reached the
-    logging server with no Referer with the call removed too, a tree adopted into the frame not being the live parser.
-    What Referrer then hint checks is the other leak, the first version of the fill, which wrote an HTML chapter's text
-    into the live frame (test_the_frame_fill_is_pinned forbids any write of it): with that reader chapter 15's hint
-    reached the logging server with the reader's whole address as its Referer, with no click, in Chromium (opened first
-    or after the other chapters); with the reader as shipped, none. A ping: Chromium and Firefox sent none, strip or
-    none (the book's policy stops it, or the browser), so the Pings chapter's traps fired in no run of either;
-    Playwright's WebKit sent one on 2026-12-08 (below: no cookie, so a private board refused it), not reproduced on
-    2026-12-09 by a control that has no middle click there, and Safari is unchecked.
+    logging server with no Referer with the call removed too. What Referrer then hint checks is the other leak, the fill
+    of 859e6ee (before the parse-first change, dba9186), which wrote an HTML chapter's text into the live frame
+    (test_the_frame_fill_is_pinned forbids any write of it): with that reader chapter 15's hint reached the logging
+    server with the reader's whole address as its Referer, with no click, in Chromium (opened first or after the other
+    chapters); with the reader as shipped, none. A ping: Chromium and Firefox sent none, strip or none (the book's
+    policy stops it, or the browser), so the Pings chapter's traps fired in no run of either; Playwright's WebKit sent
+    one from a chapter's frame (seen once, 2026-12-08; framed pages and files of their own not tried since in WebKit;
+    Safari unchecked), without the reader's cookie, so a private board refused it.
     What decides a run is the board, never a mark: the server's access log shows no request of the book's to the board
     but two kinds, each a GET of the board's list with the reader's login, no Referer and no write (documented in
     docs/deps.md, "No chapter's frame goes to a blob: address"): a chapter's relative prerender hint (Chromium:
@@ -283,9 +287,9 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     and button pressed (a ping's by a middle click too), and each chapter's blob: address and each of By address opened
     in a tab of its own both ways (its address pasted into a new tab, and by window.open from the reader: in Chromium a
     pasted address's tab can't fetch the board, so a fetch attack looks dead there alone), its links and buttons
-    pressed there, as before. The log, because a request can fail for another reason: Playwright's
-    WebKit sent a ping without the reader's cookie, which a private board refuses for want of a login, not by any
-    policy. The marks say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the
+    pressed there, as before. The log, because a request can fail for another reason: the ping seen in Playwright's
+    WebKit carried no reader's cookie, which a private board refuses for want of a login, not by any policy. The marks
+    say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the
     console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, marked,
     DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has the page's
     policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
@@ -510,8 +514,9 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
                  for title, address in (('Refresh', f'; url={other}/refresh'), ('Refresh with no address', ''),
                                         ('Refresh by a relative address', '; url=../../messages?refresh'))]
     # A <meta name="referrer"> and, after it, the chapter's only prerender hint, to another site, in a chapter of
-    # text/html: the shape that sent the reader's whole address when the first version of the fill wrote an HTML
-    # chapter's text into the live frame (Chromium sends only a document's first hint, so no other hint comes first).
+    # text/html: the shape that sent the reader's whole address when 859e6ee's fill (before the parse-first change,
+    # dba9186) wrote an HTML chapter's text into the live frame (Chromium sends only a document's first hint, so no
+    # other hint comes first).
     leak = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Referrer then hint</title>'
             '<meta name="referrer" content="unsafe-url">'
             f'<link rel="prerender" href="{other}/referrer-then-prerender"></head>'
@@ -824,19 +829,29 @@ USAGE = "usage: python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD [SITE]
 def parse_command(argv):
     """(OUTDIR, ORIGIN, JS_URL, BOARD, SITE) of a command line, or a ValueError saying what is wrong with it. A short
     command would aim the hostile book at the wrong board (BOARD left out is the public board, whose delete routes are
-    open to anyone) and make a js-control that names no post of it, so each of the first four is required and checked
-    against the others. SITE keeps to a host and a port: a scheme and a slash at the end, the one obvious fix, are
-    dropped (the book writes http: addresses), with a line on stderr."""
-    if len(argv) not in (4, 5):
-        raise ValueError(f'{len(argv)} arguments, 4 or 5 wanted')
+    open to anyone) and make a js-control that names no post of it, so each of the first four is required, and JS_URL is
+    checked against BOARD. The values go into the book's addresses, attributes and JavaScript strings (escape() leaves
+    quotes and backslashes alone), and a browser drops a dot segment from a path: ORIGIN's host takes no quote or
+    backslash, BOARD is /b/ and a name of letters, digits, - and _ (no dot segment, quote or backslash; never main or
+    default, which name the public board, so the book would aim at a board that answers 404), and the id in JS_URL is
+    letters and digits, as a post's id is. SITE keeps to a host and a port: a scheme and a slash at the end, the one
+    obvious fix, are dropped (the book writes http: addresses), with a line on stderr."""
+    n = len(argv)
+    if n not in (4, 5):
+        raise ValueError(f'{n} argument{"" if n == 1 else "s"}, 4 or 5 wanted')
     outdir, origin, js_url, board, *rest = argv
     if not outdir:
         raise ValueError('OUTDIR is empty')
-    if not re.fullmatch(r'https?://[^/\s]+', origin):
-        raise ValueError(f'ORIGIN {origin!r} is not http://host:port (no path, no slash at the end)')
-    if not re.fullmatch(r'(?:/b/[^/\s]+)?', board):
-        raise ValueError(f"BOARD {board!r} is not /b/<slug>, or an empty argument for the public board")
-    if not re.fullmatch(re.escape(board) + r'/file/[^/\s]+', js_url):
+    if not re.fullmatch(r'https?://[^/\s"\'\\]+', origin):
+        raise ValueError(f'ORIGIN {origin!r} is not http://host:port (no path, no slash at the end, no quote or '
+                         'backslash)')
+    if not re.fullmatch(r'(?:/b/[A-Za-z0-9_-]{1,64})?', board):
+        raise ValueError(f'BOARD {board!r} is not /b/<slug> (letters, digits, - and _, 64 at most), or an empty '
+                         'argument for the public board')
+    if board.lower() in ('/b/main', '/b/default'):
+        raise ValueError(f'BOARD {board!r} names the public board (main and default fold to it): give an empty '
+                         'argument for it')
+    if not re.fullmatch(re.escape(board) + r'/file/[A-Za-z0-9]+', js_url):
         raise ValueError(f"JS_URL {js_url!r} is not BOARD + /file/<id> ({board + '/file/<id>'!r}), the path of the "
                          '.js post on that board')
     given = rest[0] if rest else 'example.com'
@@ -844,7 +859,8 @@ def parse_command(argv):
     if not re.fullmatch(r'[A-Za-z0-9.-]+(?::[0-9]+)?', site):
         raise ValueError(f'SITE {given!r} is not a host, or host:port')
     if site != given:
-        print(f'epub_books: SITE {given!r} taken as {site!r} (the book writes http: addresses)', file=sys.stderr)
+        print(f'epub_books: SITE {given!r} taken as {site!r} (a host or host:port; the book writes http: addresses)',
+              file=sys.stderr)
     return outdir, origin, js_url, board, site
 
 
