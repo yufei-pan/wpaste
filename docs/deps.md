@@ -151,8 +151,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   policy and `no-referrer` first, puts the chapter in (XHTML or SVG as the root `DOMParser` made, adopted: namespaced
   attributes such as `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML written through the
   parser; a picture, sound or video in its element, as a browser shows such a file; anything else as its text), and
-  closes it, which fires the frame's `load` the
-  renderer waits for, after the chapter's pictures and style sheets have loaded. Checked 2026-12-09 in Chromium,
+  closes it, which fires the frame's `load` the renderer waits for, after the chapter's pictures and style sheets have
+  loaded. Checked 2026-12-09 in Chromium,
   WebKit and Firefox: the document is in standards mode; a policy the parser meets holds over all the frame shows,
   and still once the chapter's root has replaced the parser's, where a `<meta>` policy put in by script does not (a
   style sheet named after it loaded in Chromium, its `@import` in WebKit); a frame's blank document fires its first
@@ -165,14 +165,16 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     click) opens the board's address of that name, a "Not Found" page (a link to a place in the chapter, `#end`, the
     reader again), where it opened a blank tab before. And a `blob:` document sent no referrer at all, whatever its
     policy (a local scheme); a document at the page's address sends what its referrer policy allows, which a book
-    could set (`<meta name="referrer">`, a `referrerpolicy` attribute): a link it names, opened in a new tab, told the
-    site the reader's whole address (checked 2026-12-09, Chromium and Firefox). So the parser meets `no-referrer`
+    can set (`<meta name="referrer">`, a `referrerpolicy` attribute): a link it names, opened in a new tab, told the
+    site the board's address, and the reader's whole address when the book asked for `unsafe-url`, and Chromium's
+    prerender hint the board's (checked 2026-12-09, Chromium and Firefox). So the parser meets `no-referrer`
     with the policy, and once a chapter has loaded the reader drops its `referrerpolicy` attributes and puts in a
     `no-referrer` `<meta>` after its own (`onLoad`): no request of a book's chapter carries a referrer (a prerender
     hint, a link opened in a new tab: checked 2026-12-09, Chromium and Firefox; Playwright's WebKit opens no tab by a
     middle click);
   - a file framed in a chapter (an `<iframe>` naming a file of the book) still loads its own `blob:` address, so
-    Firefox for iPhone downloads it instead (none of 41 real books frames anything; the hostile book's By address does);
+    Firefox for iPhone downloads it instead (none of 41 real books frames anything; the hostile book's By address
+    does);
   - each chapter is parsed as many times as before (`DOMParser` or the frame's parser where the frame's move did it)
     and its text read back from its `blob:` URL once.
 - **A chapter's background is drawn in the reader page itself:** the reflowable renderer copies the computed
