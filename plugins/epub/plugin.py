@@ -26,7 +26,7 @@ def epub_csp(nonce):
     middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
     reader's: a link relative to the book (most are) opens a Not Found page, and a root-relative one opens that path of
     the site (such as /messages): each a GET of the board's own site with the reader's login, which changes no post or
-    setting beyond what any visit to the board does. `//host` opens that host, which gets none of wpaste's cookies.'''
+    setting beyond what any visit to the board does. `//host` to another host opens it, which gets none of wpaste's cookies.'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
@@ -34,7 +34,7 @@ def epub_csp(nonce):
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
                                        # which a chapter's frame has too, stops it only where a browser applies it to
                                        # pings: Playwright's WebKit sent one from a chapter's frame (seen once,
-                                       # 2026-12-08; framed pages and files of their own not tried since in WebKit;
+                                       # 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
                                        # Safari unchecked). So fillFrame takes every ping out of a chapter (not a
                                        # <template>'s content, which is inert; a page a chapter frames keeps its ping)
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static

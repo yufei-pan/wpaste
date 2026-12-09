@@ -421,8 +421,8 @@ WITH_POLICY = [
 # reader's page, the board or another site, which the page's frame-src refuses: Chromium put its error page in the
 # chapter and paging stopped) are taken out, the first three since a chapter's document has the page's address, which a
 # link opened in a new tab, or a prerender hint, would tell its site. The book's policy stops a ping only where a
-# browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; framed pages
-# and files of their own not tried since in WebKit; Safari unchecked). All of it is the rule, so it is pinned whole.
+# browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed
+# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). All of it is the rule, so it is pinned whole.
 BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];"
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
@@ -451,7 +451,8 @@ FILL_STRIP = 'if (parsed) stripBookControls(parsed);'
 FILL_ADOPT = 'if (parsed) doc.replaceChild(doc.adoptNode(parsed), doc.documentElement);'
 # fillFrame, WHOLE, as code_lines gives it: the boundary function that puts a chapter into its frame. Any edit to its
 # code lines fails test_the_frame_fill_is_pinned and sends its writer to the browser check (docs/deps.md, "Updating
-# it"); a comment, a blank line or the indentation is no code line, and passes.
+# it"); a comment on a line of its own (or after a statement, with a space before and after its //), a blank line or
+# the indentation is no code line, and passes.
 FILL_FRAME = [
     'async function fillFrame(frame, url) {',
     'let response = null;',
@@ -555,7 +556,8 @@ def test_the_frame_fill_is_pinned(shipped, client):
     statement commented out on a line of its own), as onBookFile, withPolicy, stripBookControls and onLoad are. Any
     edit to its code lines, a harmless one too (a spelling, a renamed local, a moved line), fails here and sends its
     writer to the browser check (docs/deps.md, "Updating it"); once that passes, FILL_FRAME changes to the new lines.
-    An edit to a comment, a blank line or the indentation changes no code line and passes. What the lines do, and what
+    An edit to a comment on a line of its own (or after a statement, with a space before and after its //), a blank
+    line or the indentation changes no code line and passes. What the lines do, and what
     that check must keep showing:
     - the chapter's file is fetched and its text read before the frame's document is opened, and nothing is awaited
       after the document is opened (it is open for one synchronous run); a fetch that fails (its catch) leaves a blank

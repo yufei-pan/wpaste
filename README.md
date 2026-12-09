@@ -201,11 +201,11 @@ out of a chapter, and with it what would let the chapter choose its own referrer
 or a file of the book opened on its own, keeps its own. Any other file of the book keeps its type when no script can run
 from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text. A book
 can still have the browser look up the name of a site it names, or open a connection to it: in Safari a preconnect hint
-opens a bare connection; in Chromium a prerender hint sends a request (a GET), and a frame the policy refuses opens a
-bare connection; a page a chapter frames, or a file opened on its own, may also send its ping, and such a file's meta
-refresh takes its tab to the address it names. That site learns your IP address and when you opened that page, never the
-page's address. When the site named is the board itself, Chromium's hint is a GET with your login, which changes no post
-or setting and whose answer the book can't read.
+opens a bare connection (seen in Playwright's WebKit; Safari itself unchecked); in Chromium a prerender hint sends a
+request (a GET), and a frame the policy refuses opens a bare connection; a page a chapter frames, or a file opened on
+its own, may also send its ping, and such a file's meta refresh takes its tab to the address it names. That site learns
+your IP address and when you opened that page, never the page's address. When the site named is the board itself,
+Chromium's hint is a GET with your login, which changes no post or setting and whose answer the book can't read.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
@@ -214,8 +214,9 @@ stops there, when the last is missing) and loses the place saved there; a link t
 fixed-layout book) whose own style picks elements by their place (`:first-child`) may show a part in the wrong colour;
 in Firefox on an iPhone, a frame inside a book's page shows empty and its file is offered as a download; a frame a
 chapter writes into its own page (`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing;
-in the dark theme, a fixed-layout page that declares `color-scheme: light dark` and sets no background of its own shows
-white on white; and, above, a book having the browser contact a site it names, and Safari's deletion of saved places.
+in a browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no
+background of its own shows white on white; and, above, a book having the browser contact a site it names, and Safari's
+deletion of saved places.
 
 ### Installing, removing, turning off
 

@@ -82,19 +82,20 @@ don't raise these again without new evidence.
 ### An EPUB book can make the browser contact a site it names
 - Kind: known limitation.
 - What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in Safari
-  a `preconnect` hint opens a bare connection; in Chromium a `prerender` hint sends a GET, and a frame the policy
-  refuses opens a bare connection. That site learns the reader's IP address and when the page was opened, never the
-  page's own address (no referrer goes: measured in Chromium and Firefox). When the site a book names is the board
-  itself, Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the book
-  can't read. The reader takes a chapter's pings and meta refresh out; a page a chapter frames, or a file of the book
-  opened in a tab of its own, keeps its own: a link's ping there may go out without the reader's login (Playwright's
-  WebKit sent one from a chapter on 2026-12-08, before chapters lost theirs; a framed page and a file in its own tab
-  were not tried in WebKit, and Safari is unchecked), and a meta refresh in a file opened on its own takes that tab to
-  the address it names (measured 2026-12-09 in Chromium, WebKit and Firefox).
-- Why: no CSP directive covers these hints or the connection before a refusal, WebKit doesn't apply the policy to a
-  ping, and a refresh in a tab of its own is that tab's own navigation; a filter of the book's `<link>` elements would
-  stop two of the hints, not the frame's connection or a name lookup, and the reader strips pings and refreshes only
-  from the chapters it fills.
+  a `preconnect` hint opens a bare connection (Playwright's WebKit reported it preconnected; Safari itself unchecked);
+  in Chromium a `prerender` hint sends a GET, and a frame the policy refuses opens a bare connection. That site learns
+  the reader's IP address and when the page was opened, never the page's own address (no referrer goes: measured in
+  Chromium and Firefox). When the site a book names is the board itself, Chromium's hint is a GET with the reader's
+  login, which changes no post or setting and whose answer the book can't read. The reader takes a chapter's pings and
+  meta refresh out; a page a chapter frames, or a file of the book opened in a tab of its own, keeps its own: a link's
+  ping there may go out without the reader's login (Playwright's WebKit once sent one from a chapter, on 2026-12-08,
+  before chapters lost theirs; a framed page's ping link, left-clicked in it on 2026-12-09, sent none; a middle click
+  there and a file in its own tab were not tried; Safari is unchecked), and a meta refresh in a file opened on its own
+  takes that tab to the address it names (measured 2026-12-09 in Chromium, WebKit and Firefox).
+- Why: no CSP directive covers these hints or the connection before a refusal, Playwright's WebKit once sent a ping in
+  spite of the policy, and a refresh in a tab of its own is that tab's own navigation; a filter of the book's `<link>`
+  elements would stop two of the hints, not the frame's connection or a name lookup, and the reader strips pings and
+  refreshes only from the chapters it fills.
 - Revisit when: books from strangers are read on a board.
 - Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 (the reader's IP address goes,
   never its page's address; the board's own hint carries the login; a framed page or a file opened on its own keeps its
@@ -149,7 +150,7 @@ don't raise these again without new evidence.
   empty, and Firefox offers the file as a download; the rest of the page and the book read as usual.
 - Why: Firefox for iPhone turns a navigation to a `blob:` address, a frame's included, into a download. The reader
   fills each chapter's own frame without one (`fillFrame`), but a frame a chapter holds still loads its file by its
-  `blob:` address. None of 41 real books checked (2026-12-09) holds a frame, and filling those too would add a second
+  `blob:` address. None of the real books checked (2026-12-09) holds a frame, and filling those too would add a second
   filling path.
 - Revisit when: a real book shows it, or Firefox for iPhone stops downloading a frame's `blob:` address.
 - Approved: 2026-12-09, chief's decision (C625), option "Known limitation (Recommended)".
@@ -160,7 +161,7 @@ don't raise these again without new evidence.
   written in it.
 - Why: such a frame is a document of the reader's own address whose markup the book writes, and through it a book sent
   the reader's whole address to a site it names (its own referrer choice and a hint, in Chromium). The reader takes
-  `srcdoc` out of each chapter before it goes into its frame. None of 41 real books checked (2026-12-09) has one.
+  `srcdoc` out of each chapter before it goes into its frame. None of the real books checked (2026-12-09) has one.
 - Revisit when: a real book shows one.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
@@ -170,18 +171,19 @@ don't raise these again without new evidence.
   2026-12-09 it did.
 - Why: the reader parses each chapter where nothing in it can act (`DOMParser`) and takes out what a book may not
   choose before the chapter goes into its frame; that parser leaves a declarative shadow root an inert template.
-  Showing it needs another parser and a second strip inside it. None of 41 real books checked (2026-12-09) has one.
+  Showing it needs another parser and a second strip inside it. None of the real books checked (2026-12-09) has one.
 - Revisit when: a real book shows one.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
-### In the dark theme, a dark-capable fixed-layout EPUB page with no background shows white on white
+### In a dark colour scheme, a dark-capable fixed-layout EPUB page with no background shows white on white
 - Kind: known limitation.
-- What the operator sees: in the reader's dark theme, a page of a fixed-layout book that declares it can be dark
-  (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it looks
-  blank; before 2026-12-09 it showed on the reader's dark surface.
+- What the operator sees: in a browser whose colour scheme is dark, a page of a fixed-layout book that declares it can
+  be dark (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it
+  looks blank; before 2026-12-09 it showed on the reader's surface (dark in the reader's dark theme). The reader's theme
+  doesn't reach a fixed-layout page, which keeps its own colours.
 - Why: each frame of a fixed-layout book gets a white background, so that the usual page with no background and dark
   text reads in WebKit's dark theme (Playwright's WebKit showed it black on dark; Safari unchecked); keeping a
   dark-capable page dark would mean reading each page's colour scheme, another part. None of the 15 fixed-layout books
-  among 41 real books checked (2026-12-09) declares a colour scheme in its pages.
+  among the real books checked (2026-12-09) declares a colour scheme in its pages.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".

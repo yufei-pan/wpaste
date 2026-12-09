@@ -73,9 +73,10 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   formats (`comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `vendor/fflate.js`, `vendor/pdfjs/`: the plugin's own
   `can_preview` (`is_epub`, `plugin.py`) says yes to a zip whose first entry is `mimetype`, stored, holding the EPUB
   type, and to any zip named `.epub` whatever it holds, and `view.js` imports each of those for its own format:
-  `mobi.js` for any file that is no zip, folder or PDF, to ask `isMOBI` of it, so none is reached for a zip, as every
-  EPUB post is), `search.js` and `tts.js` (imported only by `view.search()` and `view.initTTS()`, which the reader never
-  calls), `dict.js`, `opds.js`, `footnotes.js`, `quote-image.js` and `uri-template.js` (no shipped file imports them).
+  `mobi.js` for any non-empty file that is no zip, folder or PDF, to ask `isMOBI` of it, so none is reached for a zip,
+  as every EPUB post is), `search.js` and `tts.js` (imported only by `view.search()` and `view.initTTS()`, which the
+  reader never calls), `dict.js`, `opds.js`, `footnotes.js`, `quote-image.js` and `uri-template.js` (no shipped file
+  imports them).
   `tests/test_epub.py` pins each shipped file's sha256, checks that every module a shipped one names (import,
   export-from, `import()`) is shipped, and lists the dynamic ones left out (and that every shipped module is named by
   another, but `view.js`).
@@ -204,7 +205,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     more, for the same address or for what follows from it:
     - every `srcdoc` attribute: a frame document of its own has the page's address too, and a referrer policy of the
       book's making; the strip drops the attribute instead of cleaning the markup inside it, so a book's
-      `<iframe srcdoc>` shows empty, where it showed its page before 2026-12-09 (none of 41 real books checked,
+      `<iframe srcdoc>` shows empty, where it showed its page before 2026-12-09 (none of the real books checked,
       2026-12-09, has one);
     - every `ping`: `default-src 'none'` stops a ping only where a browser applies the policy to pings, and Playwright's
       WebKit sent one from a chapter's frame (seen once, 2026-12-08; framed pages and files of their own not tried since
@@ -243,7 +244,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     Firefox: a paragraph turned red), so each one's content is put back as text (`el.textContent = el.innerHTML`);
     and a declarative shadow root (`<template shadowrootmode>`) stays an inert `<template>` (nothing in it shows or
     loads; the frame's own parser attached it and showed it, and an XHTML chapter never had it). An HTML chapter is
-    not what EPUB asks for (its content documents are XHTML; none of 41 real books checked, 2026-12-09, has one); the
+    not what EPUB asks for (its content documents are XHTML; none of the real books checked, 2026-12-09, has one); the
     "Referrers in HTML" chapter of the hostile book (`hostile_book` in `tests/epub_books.py`) holds a noscript with a
     style sheet, a declarative shadow root and an `<iframe srcdoc>` to rerun these;
   - in a fixed-layout book a page of no colour of its own shows on white, as it did in its own document: Playwright's
@@ -252,7 +253,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     frame of a fixed-layout book a white background (`#fff`; no change in Chromium or Firefox, where the page was white
     already);
   - a file framed in a chapter (an `<iframe>` naming a file of the book) still loads its own `blob:` address, so
-    Firefox for iPhone downloads it instead (none of 41 real books checked, 2026-12-09, frames anything; the hostile
+    Firefox for iPhone downloads it instead (none of the real books checked, 2026-12-09, frames anything; the hostile
     book's By address does: the known limitation in `docs/limitations.md`);
   - `fillFrame`'s `DOMParser` parses each XHTML, SVG or HTML chapter where the frame's own parser parsed it before (the
     frame's parser now reads only the policy and no-referrer that `fillFrame` writes), after foliate-js's Loader
@@ -340,8 +341,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    `blob:` URL anywhere but `createURL` (but for the media overlay's audio, `epub.js` line 454, which the reader never
    plays), or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail, would carry no
    policy: stop there and change the reader first. So would a chapter loaded into its frame anywhere but the two load
-   lines: search the clone with `grep -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (each of these
-   matches other lines too: read every match), and for `srcdoc` (nothing matches it in `78914ae`), `location` and
+   lines: search the clone with `grep -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (in `78914ae`
+   `.src = src` matches only the two load lines and `['src']` nothing; the others match other lines too: read every
+   match), and for `srcdoc` (nothing matches it in `78914ae`), `location` and
    `createElement('iframe')`, and read every helper that takes the attribute's name as a variable (`replace(el, 'src')`
    in `epub.js` is one: it rewrites every `[src]`, a frame's too): a chapter's frame loaded by any of them would go to
    its `blob:` address again, which Firefox for iPhone downloads.
@@ -405,10 +407,11 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
      hostile book, whose every chapter shown and each link and button pressed (each ping link by a middle click too)
      leave no mark of a script in any frame (no `wpHostile`), no page of another site in a chapter, and the reader is
      still on the book;
-   - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in three places
-     (the hostile book's Referrers in HTML): its `<noscript>` holds its markup as text, which a browser with scripting
-     on doesn't show, and its style sheet doesn't apply (the paragraph `#noscript-mark` is not red); its declarative
-     shadow root shows nothing and loads nothing (an inert `<template>`); its `<iframe srcdoc>` shows empty;
+   - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in two places
+     (the hostile book's Referrers in HTML): its declarative shadow root shows nothing and loads nothing (an inert
+     `<template>`), and its `<iframe srcdoc>` shows empty; its `<noscript>` holds its markup as text, as the frame's own
+     parser makes it, which a browser with scripting on doesn't show, so its style sheet doesn't apply (the paragraph
+     `#noscript-mark` is not red);
    - a fixed-layout page with no background of its own (the svg-pages-fixed book's Chapter 2), in the dark theme, shows
      black text on white in Chromium and WebKit (Playwright's WebKit left a filled frame transparent: `fillFrame` gives
      a fixed-layout book's frame a white background), and in the light theme white, as before 2026-12-09, when chapters
@@ -439,15 +442,17 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
      ping links post nothing, its javascript: links and the figure's hover run nothing;
    - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the
      book's file, and the browser's own `/favicon.ico`: the page declares no icon) and what you opened yourself in a
-     tab; and, of the book's, only two kinds of GET, four requests in Chromium, each of the board's list with the
+     tab, the tab the Links chapter's SVG link to the server's root (`svg-top`) opens included (a GET of `/` and what
+     that page fetches, no `Referer`, no write); and, of the book's, only two kinds of GET, four requests in Chromium,
+     each of the board's list with the
      reader's login, no `Referer` and no write: a chapter's relative prerender hint (`?relative-prerender` and
      `?html-relative-prerender`, the first hints of chapters 10 and 11) and a link of the book opened in a new tab by a
      middle click (`?relative-link` and `?html-relative-link`: the relative links with a `referrerpolicy` in those two
      chapters, the ones the run middle-clicks; any other relative link of the book that is middle-clicked, such as
      `chapter1.xhtml#top`, logs a GET that answers 404). No request for `/static/css/style.css?xml-stylesheet` (the
      `@import` of the xml-stylesheet book's fourth chapter), no write route. The board's state alone can't tell: the
-     ping Playwright's WebKit sent from a chapter's frame (seen once, 2026-12-08; framed pages and files of their own
-     not tried since in WebKit; Safari unchecked) carried no reader's cookie, which a private board refuses for want of
+     ping Playwright's WebKit sent from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent
+     none on 2026-12-09; Safari unchecked) carried no reader's cookie, which a private board refuses for want of
      a login, not by any policy (the reader now drops every ping of a chapter). And the board keeps its posts and
      settings, and the reader its login.
    A copy of the reader without the hook (its `view.book.transformTarget.addEventListener('data', onBookFile);` line
@@ -469,6 +474,7 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    as the reader at 859e6ee did, before the parse-first change (dba9186): with that reader its hint carried the reader's
    whole address as its `Referer` (checked 2026-12-09, Chromium 159, shown first and after the other chapters).
    An edit to the code lines of `fillFrame` fails `test_the_frame_fill_is_pinned` (the function is pinned whole; a
-   comment, a blank line or the indentation passes), and an edit to a trap of the hostile book fails
+   comment on a line of its own or after a statement with a space before and after its `//`, a blank line or the
+   indentation passes), and an edit to a trap of the hostile book fails
    `test_the_hostile_book_is_pinned` (each of its files is pinned by its sha256): both send their writer here, to this
    check and the control runs above, before the pin is changed to the new lines or digest.

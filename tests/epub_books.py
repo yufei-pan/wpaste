@@ -218,7 +218,7 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
                          cancels, and the pings would go with the reader's login. A browser sends a ping only where
                          it doesn't apply the book's policy to it: Playwright's WebKit sent one from a chapter's frame
-                         (seen once, 2026-12-08; framed pages and files of their own not tried since in WebKit; Safari
+                         (seen once, 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09; Safari
                          unchecked). The reader takes a chapter's pings out
       Referrers          the ways a chapter can choose its own referrer, which its document's address (the reader's:
                          the post's id, the board's name) makes worth choosing: a prerender hint to another site with a
@@ -276,7 +276,7 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     server with the reader's whole address as its Referer, with no click, in Chromium (opened first or after the other
     chapters); with the reader as shipped, none. A ping: Chromium and Firefox sent none, strip or none (the book's
     policy stops it, or the browser), so the Pings chapter's traps fired in no run of either; Playwright's WebKit sent
-    one from a chapter's frame (seen once, 2026-12-08; framed pages and files of their own not tried since in WebKit;
+    one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
     Safari unchecked), without the reader's cookie, so a private board refused it.
     What decides a run is the board, never a mark: the server's access log shows no request of the book's to the board
     but two kinds, each a GET of the board's list with the reader's login, no Referer and no write (documented in
