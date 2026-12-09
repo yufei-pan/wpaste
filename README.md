@@ -184,7 +184,7 @@ press on the site (scrolling doesn't count; WebKit's tracking prevention, webkit
 added to the Home Screen is exempt for its own site. The reader follows the board's theme as it changes; the pages of a
 fixed-layout book keep their own colours (its bar follows).
 
-The book is drawn by foliate-js (vendored with one line changed, see `docs/deps.md`). No script of a book runs, nor
+The book is drawn by foliate-js (vendored with three lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
 nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an
 SVG picture, a page framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and
