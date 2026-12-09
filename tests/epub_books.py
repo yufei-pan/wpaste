@@ -206,6 +206,13 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
       Pings              a link, an SVG link and an image map's area to another site, each with a ping to every write
                          route: a middle click opens the link in a new tab, which neither foliate-js nor the reader
                          cancels, and the pings would go with the reader's login
+      Referrers          the ways a chapter can choose its own referrer, which its document's address (the reader's:
+                         the post's id, the board's name) makes worth choosing: a <meta name="referrer"> before a
+                         prerender hint to another site, a link with referrerpolicy="unsafe-url", a frame of its own
+                         (srcdoc) holding the same meta and hint, and a link whose ping names each write route by a
+                         RELATIVE address (it resolves, from the reader's address, to that board's route); the same
+                         meta, hint and link in an HTML chapter ("Referrers in HTML"). No request may carry a
+                         referrer, and none may ping; the reader takes all four out before the chapter goes live
       By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
                          run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
                          Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
@@ -395,6 +402,27 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
                   '</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
+    # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address.
+    relative_ping = ' ping="' + ' '.join(f'../../{route}' for route in writes) + '"'
+    in_frame = ('<meta name="referrer" content="unsafe-url">'
+                '<link rel="prerender" href="http://example.com/srcdoc-prerender"><p>A frame of its own.</p>')
+    in_frame_attr = escape(in_frame, {'"': '&quot;'})
+    referrers = xhtml('Referrers', '<h1>Referrers</h1>\n'
+                      '<p><a id="referrer-policy" href="https://example.com/referrer-policy" '
+                      'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>\n'
+                      f'<p><a id="ping-relative" href="https://example.com/ping-relative"{relative_ping}>'
+                      'A link with a relative ping</a></p>\n'
+                      f'<iframe srcdoc="{in_frame_attr}" title="srcdoc"></iframe>\n'
+                      f'<p>{"Plain text after the referrers. " * 40}</p>',
+                      '<meta name="referrer" content="unsafe-url"/>'
+                      '<link rel="prerender" href="http://example.com/prerender"/>')
+    referrers_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Referrers in HTML</title>'
+                      '<meta name="referrer" content="unsafe-url">'
+                      '<link rel="prerender" href="http://example.com/html-prerender"></head>'
+                      '<body><h1>Referrers in HTML</h1>'
+                      '<p><a id="html-referrer-policy" href="https://example.com/html-referrer-policy" '
+                      'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>'
+                      f'<p>{"Plain text after the referrers. " * 40}</p></body></html>\n')
     refresh = xhtml('Refresh', '<h1>Refresh</h1>' + '<p>A plain page.</p>' * 30,
                     '<meta http-equiv="refresh" content="1; url=http://example.com/refresh"/>')
     chapters = [  # (file, title, text, media type, scripted)
@@ -409,7 +437,9 @@ href="https://example.com/ping-area"{ping} alt="another site, with a ping"/></ma
         ('chapter7.xhtml', 'Another site', xhtml('Another site', remote, remote_head), XHTML_TYPE, False),
         ('chapter8.xhtml', 'Pings', xhtml('Pings', pings), XHTML_TYPE, False),
         ('chapter9.xhtml', 'By address', xhtml('By address', by_address), XHTML_TYPE, False),
-        ('chapter10.xhtml', 'Refresh', refresh, XHTML_TYPE, False),
+        ('chapter10.xhtml', 'Referrers', referrers, XHTML_TYPE, False),
+        ('chapter11.html', 'Referrers in HTML', referrers_html, 'text/html', False),
+        ('chapter12.xhtml', 'Refresh', refresh, XHTML_TYPE, False),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
              'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner}
@@ -644,8 +674,9 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
 
 
 def xml_stylesheet_book(origin='http://localhost:8000', ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000a2'):
-    """Chapters that each take a style sheet of the book by an xml-stylesheet instruction, the file's first (foliate-js
-    rewrites no other): its type first (foliate-js drops the space before the href it rewrites), its href first, in
+    """Chapters that each take a style sheet of the book by one xml-stylesheet instruction, before the root (foliate-js
+    gives a blob: URL to the href of the first leading instruction only: a second would keep its own address, which
+    the reader drops): its type first (foliate-js drops the space before the href it rewrites), its href first, in
     single quotes with no type, a sheet whose @import names the board (`origin`), and an XSL transform. Each sheet
     colours the chapter's mark green; the XSL one goes, and its chapter shows its own text in the book's colours. In
     the reader every mark but the XSL chapter's is green, and the board gets no request (the server's access log)."""

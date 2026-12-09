@@ -9,7 +9,8 @@ import re
 import secrets
 import struct
 import zipfile
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin
+from xml.etree import ElementTree
 
 import pytest
 
@@ -253,9 +254,8 @@ def test_the_vendored_library_is_whole():
     digests and forgets a line fails; no other line of epub.js names `[*|href]`), and vendor/zip.js.LICENSE, the npm
     package's. Every module a shipped file names in its code (code_lines: not in a comment) is shipped, by name: each
     static import and export-from (a browser would fail the whole reader on one it can't load), and each import() but
-    those an EPUB never reaches (CBZ, FB2, MOBI, PDF)
-    and search and text-to-speech, which the reader never calls. That nothing else is reached is the pinned digests'
-    and the browser check's (docs/deps.md, "Updating it")."""
+    those an EPUB never reaches (CBZ, FB2, MOBI, PDF) and search and text-to-speech, which the reader never calls.
+    That nothing else is reached is the pinned digests' and the browser check's (docs/deps.md, "Updating it")."""
     shipped_files = {os.path.relpath(os.path.join(d, f), FOLIATE) for d, _, fs in os.walk(FOLIATE) for f in fs}
     assert shipped_files == set(FOLIATE_SHA256)
     for name, digest in FOLIATE_SHA256.items():
@@ -413,57 +413,30 @@ WITH_POLICY = [
 ]
 
 
-# The frame a chapter shows in (reader.js, fillFrame): its own blank document, opened, whose parser meets the book's
-# policy and no-referrer before anything of the chapter; the chapter put in after it (XML adopted as parsed, HTML
-# written, a picture, sound or video in its element, anything else as text), and the document closed whatever happens
-# (closing fires the load foliate-js waits for).
-FILL_FRAME = [
-    'async function fillFrame(frame, url) {',
-    'let response = null;',
-    "try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }",
-    "const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();",
-    "const media = !XML_ROOTS[essence] && { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];",
-    "const text = response && !media ? await response.text().catch(() => '') : '';",
-    'const doc = frame.contentDocument;',
-    'if (!doc) return;',
-    'doc.open();',
-    'doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`',
-    "+ '<meta name=\"referrer\" content=\"no-referrer\">');",
-    'try {',
-    "if (essence === 'text/html') doc.write(text);",
-    'else if (XML_ROOTS[essence]) {',
-    'const root = new DOMParser().parseFromString(text, essence).documentElement;',
-    'doc.replaceChild(doc.adoptNode(root), doc.documentElement);',
-    '} else if (response) {',
-    "const root = doc.createElement('html');",
-    "const body = doc.createElement('body');",
-    "root.append(doc.createElement('head'), body);",
-    'if (media) {',
-    'const el = body.appendChild(doc.createElement(media));',
-    'el.src = url;',
-    "if (media !== 'img') el.controls = true;",
-    '} else {',
-    "const pre = body.appendChild(doc.createElement('pre'));",
-    "pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';",
-    'pre.textContent = text;',
-    '}',
-    'doc.replaceChild(root, doc.documentElement);',
-    '}',
-    '} finally {',
-    'doc.close();',
+# The strip (reader.js, stripBookControls, run on a chapter's parsed tree before it goes into its frame): the book's own
+# choice of referrer (a <meta name="referrer">, whatever the case of its value; a referrerpolicy attribute), a frame's
+# document of its own (srcdoc: it has the page's address too) and a ping (WebKit sends one in spite of the book's
+# policy) are taken out, since a chapter's document has the page's address, which a link opened in a new tab, or a
+# prerender hint, would tell its site. All of it is the rule, so it is pinned whole.
+BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];"
+STRIP_BOOK_CONTROLS = [
+    'function stripBookControls(root) {',
+    """for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();""",
+    'for (const attribute of BOOK_CONTROLS) {',
+    'for (const el of root.querySelectorAll(`[${attribute}]`)) el.removeAttribute(attribute);',
     '}',
     '}',
 ]
-
-# The first statements of onLoad (reader.js), once a chapter has loaded: the book's own referrer policy undone (its
-# referrerpolicy attributes dropped, a no-referrer <meta> put in after its own), since a chapter's document has the
-# page's address, which a link opened in a new tab would otherwise tell its site.
-REFERRER_UNDONE = [
-    'function onLoad({ detail: { doc, index } }) {',
-    "for (const el of doc.querySelectorAll('[referrerpolicy]')) el.removeAttribute('referrerpolicy');",
-    "const noReferrer = Object.assign(doc.createElement('meta'), { name: 'referrer', content: 'no-referrer' });",
-    '(doc.head ?? doc.documentElement).append(noReferrer);',
-]
+# An HTML chapter's noscript holds text, as the frame's own parser (scripting on) reads it, not the elements DOMParser
+# (scripting off) makes of it.
+NOSCRIPT_AS_TEXT = ("if (essence === 'text/html') for (const el of parsed.querySelectorAll('noscript')) "
+                    'el.textContent = el.innerHTML;')
+# The one write into a chapter's frame: the doctype, the book's policy and no-referrer, met by the parser first.
+# The one window.open of the reader (openOutside): a web or mail address only, no opener, no referrer.
+OPEN_OUTSIDE = ("if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
+                "window.open(url.href, '_blank', 'noopener,noreferrer');")
+POLICY_WRITE = ['doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`',
+                """+ '<meta name="referrer" content="no-referrer">');"""]
 
 
 def top_level_function(script, name):
@@ -507,20 +480,62 @@ def test_the_book_policy_is_pinned(shipped, client):
 
 
 def test_the_frame_fill_is_pinned(shipped, client):
-    """Each chapter's frame is filled by fillFrame (reader.js), part of the book's security boundary: in every chapter's
-    frame the parser meets BOOK_POLICY and no-referrer before anything of the chapter (a policy put in by script
-    doesn't hold: Chromium and WebKit let a style sheet named after it load), and once the chapter has loaded its own
-    referrer policy is undone (REFERRER_UNDONE: the chapter's document has the page's address, where a blob: document
-    sent no referrer). Pinned exactly as written (code_lines: no comment), and no other line names fillFrame but the
-    one that hands it to foliate-js, so an edit fails here and sends its writer to the browser check (docs/deps.md,
-    "Updating it")."""
+    """Each chapter's frame is filled by fillFrame (reader.js), part of the book's security boundary. Its rule is
+    pinned as statements (code_lines: no comment), not line by line, so an edit that keeps it passes and one that
+    breaks it fails, and sends its writer to the browser check (docs/deps.md, "Updating it"):
+    - the chapter's file is fetched and its text read before the frame's document is opened, and nothing is awaited
+      after (the document is open for one synchronous run);
+    - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, the strip
+      (stripBookControls: the book's referrer controls, srcdoc and ping) runs on that tree, and only then is the
+      document opened; the tree's root takes the document's place (the one adoptNode in the script: no path puts a
+      book's tree in unstripped);
+    - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
+      before anything of the book, and no other write of any spelling is anywhere in the script (a write of the book's
+      text would run its markup through the live parser, where a <meta name="referrer"> met before a prerender hint
+      sent the reader's whole address, with no click);
+    - an HTML chapter's noscript holds text, as the frame's own parser (scripting on) reads it, not the elements
+      DOMParser (scripting off) makes of it, whose <link> would apply; a fixed-layout page's frame is white;
+    - the document is closed in `finally` (closing fires the load foliate-js waits for), and the one `load` listener,
+      onLoad (the first chapter's keys, taps and links), is attached once, before the first chapter loads.
+    What the frame then shows (a picture, sound or text, the console's words) is the browser check's."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
-    assert code_lines(top_level_function(script, 'fillFrame')) == FILL_FRAME
-    assert [line for line in lines if 'fillFrame' in line] == [FILL_FRAME[0], 'globalThis.wpasteFillFrame = fillFrame;']
-    assert code_lines(top_level_function(script, 'onLoad'))[:len(REFERRER_UNDONE)] == REFERRER_UNDONE
-    assert [line for line in lines if re.search(r"""referrerpolicy|['"]referrer['"]""", line)] == [
-        line for line in FILL_FRAME + REFERRER_UNDONE if re.search(r"""referrerpolicy|['"]referrer['"]""", line)]
+    fill = code_lines(top_level_function(script, 'fillFrame'))
+
+    def at(statement):
+        found = [i for i, line in enumerate(fill) if statement in line]
+        assert len(found) == 1, (statement, found)
+        return found[0]
+    fetch, read = at('response = await fetch(url)'), at('await response.text()')
+    parse = at('new DOMParser().parseFromString(text, essence).documentElement')
+    noscript, strip = at("querySelectorAll('noscript')"), at('stripBookControls(parsed)')
+    white, opened = at("frame.style.backgroundColor = '#fff'"), at('doc.open();')
+    write, swap = at('doc.write('), at('doc.adoptNode(parsed)')
+    assert fetch < read < parse < strip < opened and noscript < opened and white < opened
+    assert not [line for line in fill[opened:] if 'await' in line]
+    assert write == opened + 1 and fill[write:write + 2] == POLICY_WRITE and opened < swap
+    assert [line for line in lines if re.search(r'\bwrite(?:ln)?\b', line)] == [POLICY_WRITE[0]]
+    assert [line for line in lines if 'adoptNode' in line] == ['if (parsed) doc.replaceChild(doc.adoptNode(parsed), '
+                                                                'doc.documentElement);']
+    assert fill[noscript] == NOSCRIPT_AS_TEXT
+    assert fill[white] == "if (view.isFixedLayout) frame.style.backgroundColor = '#fff';"
+    assert fill[-4:] == ['} finally {', 'doc.close();', '}', '}'] and fill.count('doc.close();') == 1
+    assert lines.count('doc.open();') == 1
+    assert [line for line in lines if 'fillFrame' in line] == ['async function fillFrame(frame, url) {',
+                                                               'globalThis.wpasteFillFrame = fillFrame;']
+    # The strip, whole, and where it is called.
+    assert lines.count(BOOK_CONTROLS) == 1
+    assert code_lines(top_level_function(script, 'stripBookControls')) == STRIP_BOOK_CONTROLS
+    assert [line for line in lines if 'stripBookControls' in line] == [STRIP_BOOK_CONTROLS[0],
+                                                                       'if (parsed) stripBookControls(parsed);']
+    # No other line of the script names a referrer (any case): not a policy set by property or attribute.
+    assert [line for line in lines if re.search('referrer', line, re.I)] == [
+        BOOK_CONTROLS, STRIP_BOOK_CONTROLS[1], POLICY_WRITE[1], OPEN_OUTSIDE]
+    # onLoad is attached once, before the first chapter loads (start's first init or goTo).
+    start = code_lines(top_level_function(script, 'start'))
+    assert lines.count("view.addEventListener('load', onLoad);") == 1
+    first_chapter = [i for i, line in enumerate(start) if re.search(r'\bview\.(?:init|goTo)\(', line)]
+    assert len(first_chapter) == 2 and start.index("view.addEventListener('load', onLoad);") < first_chapter[0]
 
 
 def test_the_frames_sandbox_is_pinned():
@@ -542,17 +557,23 @@ def test_the_frames_sandbox_is_pinned():
                      'fixed-layout.js': (1, ['allow-same-origin allow-scripts'])}
 
 
-# A line of code that sets a frame's address: its src or srcdoc, by property or attribute, or its location.
-SETS_AN_ADDRESS = re.compile(r"""\.(?:src|srcdoc)\s*=(?!=)|setAttribute\(\s*['"](?:src|srcdoc)['"]|"""
-                             r'\blocation\s*=(?!=)|\blocation\.(?:href\s*=(?!=)|assign\(|replace\()')
+# A line of code that sets a frame's address: its src or srcdoc, by property (with any assignment operator, `??=`
+# too), by index (`['src'] =`) or by attribute (setAttribute, setAttributeNS), or its location.
+SETS_AN_ADDRESS = re.compile(
+    r"""(?:\.\s*|\[\s*['"`])(?:src|srcdoc)(?:['"`]\s*\])?\s*(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%&|^])?=(?!=)"""
+    r"""|setAttribute(?:NS)?\([^)]*['"`](?:src|srcdoc)['"`]"""
+    r"""|\blocation\s*=(?!=)|\blocation\.(?:href\s*=(?!=)|assign\(|replace\()""")
 
 
-def test_no_frame_is_sent_to_a_blob_address():
+def test_no_chapter_frame_is_sent_to_a_blob_address():
     """Firefox for iPhone makes a frame's move to a blob: address a download, so no chapter's frame moves at all: no
     line of the shipped foliate-js sets an address (SETS_AN_ADDRESS: upstream's renderers set each chapter's frame's
     src to the chapter's blob: URL), and each renderer hands the frame and that address to the reader by its one
-    pinned line (FILL_LINES), the only line of foliate-js naming wpasteFillFrame; reader.js gives it fillFrame, once.
-    Read as code (code_lines: no comment). What the frame then shows is the browser check's (docs/deps.md, "Updating
+    pinned line (FILL_LINES), the only line of foliate-js naming wpasteFillFrame; reader.js gives it fillFrame, once,
+    and sets an address on one line only, the src of the media element fillFrame makes for a picture, sound or video.
+    Read as code (code_lines: no comment). Not covered: a frame a chapter itself holds (an <iframe> in a book's page,
+    whose src foliate-js rewrites to a blob: address of the book's file) still goes to one, and Firefox for iPhone
+    downloads that file (docs/deps.md). What the frame then shows is the browser check's (docs/deps.md, "Updating
     it")."""
     for name in FOLIATE_SHA256:
         if not name.endswith('.js'):
@@ -563,6 +584,21 @@ def test_no_frame_is_sent_to_a_blob_address():
             [FILL_LINES[name].strip()] if name in FILL_LINES else []), name
     reader = code_lines(foliate_source(os.path.join('..', 'reader.js')))
     assert [line for line in reader if 'wpasteFillFrame' in line] == ['globalThis.wpasteFillFrame = fillFrame;']
+    assert [line for line in reader if SETS_AN_ADDRESS.search(line)] == ['el.src = url;']
+
+
+def test_the_address_scan_sees_each_way_to_set_one():
+    """SETS_AN_ADDRESS finds the ways a script sets a frame's address (so a vendored update that adds one fails the
+    scan above) and leaves reads, comparisons and other attributes alone."""
+    sets = ['frame.src = url;', 'frame.src=url', 'this.#iframe.src ??= src', 'f.src ||= s', 'f.src &&= s', 'f.src += s',
+            "f['src'] = u", 'f["srcdoc"] = html', 'f.srcdoc = html', "f.setAttribute('src', u)",
+            'f.setAttribute("srcdoc", h)', "f.setAttributeNS(null, 'src', u)", 'f.setAttribute(`src`, u)',
+            'location = u', 'location.href = u', 'location.assign(u)', 'location.replace(u)']
+    leaves = ['const u = frame.src;', 'if (f.src === u) go()', 'if (f.src == u) go()', 'f.srcset = x', 'f.src.length',
+              "f.setAttribute('sandbox', 'allow-same-origin')", "f.setAttribute('part', 'filter')",
+              'const x = f.srcdoc;', 'if (f.src >= u) go()', 'lastLocation: place', "f.getAttribute('src')"]
+    assert [line for line in sets if not SETS_AN_ADDRESS.search(line)] == []
+    assert [line for line in leaves if SETS_AN_ADDRESS.search(line)] == []
 
 
 def test_the_font_book_obfuscates_a_well_formed_font():
@@ -719,24 +755,79 @@ def test_every_test_book_gets_open(shipped, client, book):
     assert file_post(client, getattr(epub_books, book)(), 'book.bin')['buttons'] == OPEN
 
 
+def book_texts(data):
+    """The text of each XHTML, HTML and package file of a book made by tests/epub_books.py."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {name: z.read(name).decode() for name in z.namelist() if name.endswith(('.xhtml', '.html', '.opf'))}
+
+
+@pytest.mark.parametrize('board', ['', '/b/slug'])
+def test_the_hostile_book_chooses_its_referrer_and_pings_by_a_relative_address(board):
+    """The hostile book's chapters "Referrers" (XHTML) and "Referrers in HTML" hold each way a chapter can choose its
+    own referrer, which its document's address (the reader's: the post's id, the board's name) makes worth choosing:
+    a <meta name="referrer"> before a prerender hint to another site, a link with referrerpolicy="unsafe-url", a frame
+    of its own (srcdoc) holding the same meta and hint, and a link whose ping names each write route by a RELATIVE
+    address, which resolves from the reader's address to that board's route. Read back through zipfile; what the
+    reader does with them (no request carries a referrer, no ping goes out) is the browser check's (docs/deps.md,
+    "Updating it")."""
+    origin = 'http://localhost:8000'
+    files = book_texts(epub_books.hostile_book(origin, board, post_id='abc'))
+    opf = files['OEBPS/content.opf']
+    assert 'href="chapter10.xhtml" media-type="application/xhtml+xml"' in opf
+    assert 'href="chapter11.html" media-type="text/html"' in opf
+
+    def other_site(url):
+        return url.startswith('http://example.com/')
+
+    def meta_then_hint(markup):
+        meta = re.search(r'<meta name="referrer" content="unsafe-url"\s*/?>', markup)
+        hint = re.search(r'<link rel="prerender" href="([^"]*)"', markup)
+        return bool(meta and hint and meta.start() < hint.start() and other_site(hint.group(1)))
+
+    xhtml_ns = '{http://www.w3.org/1999/xhtml}'
+    root = ElementTree.fromstring(files['OEBPS/chapter10.xhtml'].split('?>', 1)[1])
+    assert meta_then_hint(files['OEBPS/chapter10.xhtml'].split('<body>')[0])
+    [frame] = root.iter(xhtml_ns + 'iframe')
+    assert meta_then_hint(frame.get('srcdoc'))
+    links = {a.get('id'): a for a in root.iter(xhtml_ns + 'a')}
+    assert links['referrer-policy'].get('referrerpolicy') == 'unsafe-url'
+    reader = f'{origin}{board}/p/preview/abc'                 # where the reader's page is, as the browser has it
+    pings = links['ping-relative'].get('ping').split()
+    assert [urljoin(reader, ping) for ping in pings] == [
+        f'{origin}{board}/{route}' for route in ('delete_all', 'delete/abc', 'logout', 'delete_board', 'settings')]
+    html = files['OEBPS/chapter11.html']
+    assert meta_then_hint(html) and 'id="html-referrer-policy"' in html and 'referrerpolicy="unsafe-url"' in html
+
+
+def test_a_fixed_layout_test_book_has_pages_with_no_background_of_their_own():
+    """svg_pages_book(fixed=True)'s XHTML pages (Chapter 2 and Chapter 6) are pre-paginated and set no colour of their
+    own (no style, no colour attribute), the case in which WebKit showed a filled frame's black text on the dark
+    page (the browser check: docs/deps.md, "Updating it", dark theme)."""
+    files = book_texts(epub_books.svg_pages_book(fixed=True))
+    assert '<meta property="rendition:layout">pre-paginated</meta>' in files['OEBPS/content.opf']
+    for name in ('OEBPS/chapter2.xhtml', 'OEBPS/chapter6.xhtml'):
+        assert 'viewport' in files[name] and not re.search(r'background|<style|style=|bgcolor|color', files[name]), name
+
+
 def test_reader_script_keeps_its_rules(shipped, client):
     """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
-    "Updating it"): the two lines that touch storage each start with a `try`; the one window.open names only web
-    and mail addresses and opens with no opener and no referrer, and external-link is handled by a function whose
-    first statement cancels foliate-js's own open; and no line uses innerHTML, outerHTML, insertAdjacentHTML,
-    document.write, eval or new Function, but the two writes of fillFrame into a chapter's own frame (FILL_FRAME: the
-    book's policy first, then an HTML chapter's text), never into the reader's page."""
+    "Updating it"): the two lines that touch storage each start with a `try`; the one open() call (bare or a method:
+    window.open, globalThis.open) names only web and mail addresses and opens with no opener and no referrer, and
+    external-link is handled by a function whose first statement cancels foliate-js's own open; and no line parses
+    markup into the reader's own page (innerHTML, outerHTML, insertAdjacentHTML, createContextualFragment, setHTML,
+    setHTMLUnsafe, parseHTMLUnsafe) or runs text (eval, new Function), and none writes a document but fillFrame's one
+    write of the book's policy into a chapter's own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in
+    fillFrame, from a DOMParser tree."""
     lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
     opened = [line for line in lines
-              if 'window.open(' in line or '.open(' in line and 'view.open' not in line and line != 'doc.open();']
-    assert opened == ["if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
-                      "window.open(url.href, '_blank', 'noopener,noreferrer');"]
+              if re.search(r'\bopen\(', line) and line not in ('await view.open(book);', 'doc.open();')]
+    assert opened == [OPEN_OUTSIDE]
     assert "view.addEventListener('external-link', onExternalLink);" in lines
     assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
-    assert not [line for line in lines if re.search(r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|'
-                                                     r'new Function', line)]
-    assert [line for line in lines if re.search(r'\.write(?:ln)?\(', line)] == [
-        line for line in FILL_FRAME if '.write(' in line]
+    sinks = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|'
+             r'document\.write|eval\(|new Function')
+    assert [line for line in lines if re.search(sinks, line)] == [NOSCRIPT_AS_TEXT]
+    assert [line for line in lines if re.search(r'\bwrite(?:ln)?\b', line)] == [POLICY_WRITE[0]]
     assert lines.count('doc.open();') == 1
