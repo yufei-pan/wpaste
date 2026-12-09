@@ -211,13 +211,13 @@ Known limits of the reader (each in `docs/limitations.md`): a book with obfuscat
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
 stops there, when the last is missing) and loses the place saved there; a link to a file the book's spine doesn't list
 (a picture, a PDF), or to `tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a
-middle click, Open in New Tab) goes to its own address, a Not Found page for a link within the book; an SVG picture (or
-an SVG page of a fixed-layout book) whose own style picks elements by their place (`:first-child`) may show a part in
-the wrong colour; in Firefox on an iPhone, a frame inside a book's page shows empty and its file is offered as a
-download; a frame a chapter writes into its own page (`srcdoc`) shows empty, and a declarative shadow root in an HTML
-chapter shows nothing; in a browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light
-dark` and sets no background of its own shows white on white; and, above, a book having the browser contact a site it
-names, and Safari's deletion of saved places.
+middle click, Open in New Tab) goes to its own address: a Not Found page for a link to another page of the book, the
+reader again for one to a place in its page; an SVG picture (or an SVG page of a fixed-layout book) whose own style
+picks elements by their place (`:first-child`) may show a part in the wrong colour; in Firefox on an iPhone, a frame
+inside a book's page shows empty and its file is offered as a download; a frame a chapter writes into its own page
+(`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing; in a browser whose colour scheme
+is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background of its own shows white on
+white; and, above, a book having the browser contact a site it names, and Safari's deletion of saved places.
 
 ### Installing, removing, turning off
 

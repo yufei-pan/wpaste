@@ -139,9 +139,11 @@ don't raise these again without new evidence.
 ### A link in an EPUB book that the browser opens itself goes to its own address
 - Kind: known limitation.
 - What the operator sees: a tap or click on a book's link works as the entry above says; but a middle click, or the
-  menu's Open in New Tab, opens the link's own address in a new tab: for a link within the book that is a Not Found page
-  of the board (a GET, which changes no post or setting; before 2026-12-09 it was a blank tab, nothing useful either),
-  and a link to another site opens that site.
+  menu's Open in New Tab, opens the link's own address, resolved against the reader's page, in a new tab: a link to
+  another page of the book opens a Not Found page of the board (before 2026-12-09 a blank tab), a link to a place in the
+  same page opens the reader again (before, the chapter's own `blob:` address), a root-relative link opens that path of
+  the board's site with the reader's login (such as `/messages`, the public board's list), and a link to another site
+  opens that site; each is a GET, which changes no post or setting beyond what any visit to the board does.
 - Why: a chapter has no address of its own to open in a tab: it lives in the reader's frame. A middle click could be
   turned into a page turn in the reader, but the menu's Open in New Tab can't be caught, and the turn would be a second
   path for a rare way to open a link.
