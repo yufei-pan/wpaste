@@ -24,17 +24,19 @@ def epub_csp(nonce):
     `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.
     What no policy or sandbox refuses is what the browser does at the reader's own act: a link opened in a new tab (a
     middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
-    reader's: a link relative to the book (most are) to a Not Found page, a root-relative one to that path of the site
-    (such as /messages), `//host` to that host. Each is a GET with the reader's login, which changes no post or setting
-    beyond what any visit to the board does.'''
+    reader's: a link relative to the book (most are) opens a Not Found page, a root-relative one opens that path of the
+    site (such as /messages), and `//host` opens that host. Each to the board is a GET with the reader's login, which
+    changes no post or setting beyond what any visit to the board does (one to another host sends none of wpaste's
+    cookies).'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
                                        # URL to fill its frame (reader.js, fillFrame). A ping from a book's link to the
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
                                        # which a chapter's frame has too, stops it where a browser applies it to
-                                       # pings (WebKit sends one in spite of it), so fillFrame takes every ping out
-                                       # of a chapter (a page a chapter frames keeps its own)
+                                       # pings (Playwright's WebKit sent one in spite of it, seen 2026-12-08; Safari
+                                       # unchecked), so fillFrame takes every ping out of a chapter (a page a chapter
+                                       # frames keeps its ping)
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
@@ -49,8 +51,9 @@ def epub_csp(nonce):
                                        # made the page fetch any board address with the reader's login
         "font-src blob: data:",        # the book's fonts, the same way (the page's own CSS loads no font or picture)
         "media-src blob: data:",       # a book's audio or video, the same way
-        "frame-src blob:",             # a file of the book framed in a chapter (the chapters' own frames load no
-                                       # address); a book can't frame a board page or another site
+        "frame-src blob:",             # a file of the book framed in a chapter (the reader's frame for each chapter
+                                       # loads no address: it is filled); a book can't frame a board page or another
+                                       # site
         "object-src 'none'",           # no <object> or <embed> in a book
         "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with
                                        # the reader's login); in Chromium the frames' sandbox (no allow-forms)

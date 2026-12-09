@@ -178,15 +178,15 @@ an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and
 reader's tab, nor learn its address); any other link does nothing when tapped or clicked (one to `//host` too). A link
 opened in a new tab by a middle click, or the browser's menu, goes to its own address instead (the reader sees clicks
 only): a link relative to the book (most are) opens a Not Found page, a root-relative one (`/messages`, say, the public
-board's list as JSON) that path of the site, shown with your login, and `//host` that host; each is a GET, which changes
-no post or setting beyond what any visit to the board does. The bar has the file's name, a link back to the board,
-previous and next, how far in you are ("Opening…" until the first page shows),
-and Download. It keeps your place in that browser only, in its local storage under `wpaste-epub:<board>:<post id>` (the
-board's slug, empty for the public board); nothing goes to the server, and in a browser set to block site data a book
-opens at its start. Safari deletes what a site's scripts stored (a place, a theme choice) after 7 days with no click,
-tap or key press on the site (scrolling doesn't count; WebKit's tracking prevention, webkit.org/tracking-prevention); a
-web app added to the Home Screen is exempt for its own site. The reader follows the board's theme as it changes; the
-pages of a fixed-layout book keep their own colours (its bar follows).
+board's list as JSON) opens that path of the site, shown with your login, and `//host` opens that host; each is a GET,
+which changes no post or setting beyond what any visit to the board does. The bar has the file's name, a link back to
+the board, previous and next, how far in you are ("Opening…" until the first page shows), and Download. It keeps your
+place in that browser only, in its local storage under `wpaste-epub:<board>:<post id>` (the board's slug, empty for the
+public board); nothing goes to the server, and in a browser set to block site data a book opens at its start. Safari
+deletes what a site's scripts stored (a place, a theme choice) after 7 days with no click, tap or key press on the site
+(scrolling doesn't count; WebKit's tracking prevention, webkit.org/tracking-prevention); a web app added to the Home
+Screen is exempt for its own site. The reader follows the board's theme as it changes; the pages of a fixed-layout book
+keep their own colours (its bar follows).
 
 The book is drawn by foliate-js (vendored with three lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
@@ -194,12 +194,12 @@ nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and e
 picture, a page framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and send no
 fetch or form to the board or anywhere else (hints aside, below), wherever it is opened: in the reader, or on its own by
 its `blob:` address (pasted into a tab). A ping is stopped by that policy only where a browser applies it to pings, and
-WebKit sent one anyway (checked in Playwright's WebKit, not in Safari); on the public board, whose delete addresses are
-open to anyone, a ping to one would be obeyed. So the reader takes every ping out of a chapter, and with it what would
-let the chapter choose its own referrer (a `<meta name="referrer">`, a `referrerpolicy`), a frame document of its own
-(`srcdoc`) and a `<meta http-equiv="refresh">`; a page a chapter frames, or a file of the book opened on its own, keeps
-its ping. Any other file of the book keeps its type when no script can run from a file of that type (a picture, sound,
-video, font, style sheet or plain text); else it goes as plain text.
+Playwright's WebKit sent one anyway (seen 2026-12-08, not reproduced 2026-12-09; Safari unchecked); on the public board,
+whose delete addresses are open to anyone, a ping to one would be obeyed. So the reader takes every ping out of a
+chapter, and with it what would let the chapter choose its own referrer (a `<meta name="referrer">`, a
+`referrerpolicy`), a frame document of its own (`srcdoc`) and a `<meta http-equiv="refresh">`; a page a chapter frames,
+or a file of the book opened on its own, keeps its ping. Any other file of the book keeps its type when no script can
+run from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text.
 A book can still have the browser look up the name of a site it
 names, or open a connection to it: in Safari a preconnect hint opens a bare connection; in Chromium a prerender hint
 sends a request (a GET), and a frame the policy refuses or a meta refresh opens a bare connection. That site learns your

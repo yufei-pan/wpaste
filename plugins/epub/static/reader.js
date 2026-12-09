@@ -31,15 +31,15 @@ const encryptedLine = document.getElementById('encrypted');
 //   <svg>) gets a <meta> policy as the first thing in its root, in the book's
 //   own <head> when that comes first (an SVG document that is a page of a
 //   reflowable book first goes inside an XHTML page, and goes as XHTML); only
-//   the root is written back, so nothing comes before it: of the instructions
+//   the root is written back, so nothing comes before it. Of the instructions
 //   before the root, foliate-js gives a blob: URL to the href of the first one
-//   that has data, and to no other (its loop ends after the one it replaces:
-//   replaceWith takes it out of the document, so it has no next sibling), and
-//   each that names a style sheet of the book by such a URL (styleSheetOf)
-//   becomes a <link> after the policy, in order (kept before the root, the
-//   sheet loads before the policy, and Chromium sent the board a request its
-//   @import named); any other (an XSL transform, a sheet of another address)
-//   goes;
+//   that has data, and to no other: after it replaces that one (replaceWith
+//   takes it out of the document) its loop has no next sibling to go on to.
+//   Each that names a style sheet of the book by such a URL (styleSheetOf)
+//   becomes a <link> after the policy, in order (an instruction left before
+//   the root, its sheet loads before the policy, and Chromium sent the board a
+//   request the sheet's @import named); any other (an XSL transform, a sheet
+//   of another address) goes;
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
 // - any other file keeps its type only when no script can run from a file of
@@ -50,9 +50,10 @@ const encryptedLine = document.getElementById('encrypted');
 // chapter. Nothing in the policy names this origin, so a book's document sends
 // no request to the board of its own accord (a fetch, a form, a picture, a
 // style sheet). A ping is stopped only where a browser applies the policy to
-// one, and WebKit doesn't; on the public board a ping to a delete route would
-// be obeyed (its delete routes are open to anyone). So fillFrame removes a
-// CHAPTER's pings; a page a chapter frames, or a file of the book opened on
+// one, and Playwright's WebKit didn't (seen 2026-12-08, not reproduced
+// 2026-12-09; Safari unchecked); on the public board a ping to a delete route
+// would be obeyed (its delete routes are open to anyone). So fillFrame removes
+// a CHAPTER's pings; a page a chapter frames, or a file of the book opened on
 // its own, keeps its ping. Two things are not the policy's to stop:
 // Chromium's prerender hint (a GET that a <link> names) and a link opened in a
 // new tab by a middle click or the menu (foliate-js takes clicks only), which
@@ -175,7 +176,7 @@ function onBookFile({ detail }) {
 //
 // Nothing of the book is live until it is all in place. An XHTML, SVG or HTML
 // chapter is parsed first, by DOMParser, into a tree that loads and runs
-// nothing, and what a book may not choose is taken out of it (BOOK_CONTROLS).
+// nothing, and what a book may not choose is taken out of it (stripBookControls).
 // Then the frame's document is opened and its parser meets the book's policy
 // and no-referrer, so they hold over everything the frame then shows (a policy
 // put in by script doesn't: Chromium and WebKit let a style sheet named after
@@ -186,29 +187,33 @@ function onBookFile({ detail }) {
 // load, which foliate-js waits for as after a move, once the chapter's pictures
 // and style sheets have loaded. The document is in standards mode and has the
 // page's policy too (a frame's blank document takes its parent's). A file that
-// can't be read leaves the frame blank.
+// can't be fetched leaves the frame blank (an XHTML or SVG chapter whose text
+// can't be read shows the browser's XML error, not a blank frame).
 //
 // The chapter's document has the page's address, where a blob: document had
 // its own. So a relative address foliate-js left as it was (a link, or a file
 // the book lacks) names a path of the board's site: a link relative to the book
-// (most are) a Not Found page, a root-relative one that path of the site (such
-// as /messages, the public board's list as JSON), //host that host. The book's
-// policy refuses to fetch it, but a browser opens a link's address itself in a
-// new tab (a middle click, the menu's Open in New Tab), and Chromium's prerender
-// hint is a request no policy covers: GETs both, which change no post or
-// setting (docs/deps.md). And a document at that address sends the reader's
-// whole address as its referrer when its policy says so, which a book may set;
-// BOOK_CONTROLS is what a book may not choose. A blob: document sent no
-// referrer at all.
+// (most are) opens a Not Found page, a root-relative one opens that path of the
+// site (such as /messages, the public board's list as JSON), and //host opens
+// that host. The book's policy refuses to fetch it, but a browser opens a
+// link's address itself in a new tab (a middle click, the menu's Open in New
+// Tab), and Chromium's prerender hint is a request no policy covers: GETs both,
+// which change no post or setting (docs/deps.md). And a document at that
+// address sends the reader's whole address as its referrer when its policy says
+// so, which a book may set; stripBookControls takes out what a book may not
+// choose (BOOK_CONTROLS' three attributes, and every referrer and refresh
+// <meta>). A blob: document sent no referrer at all.
 const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];
 
 // Takes from a chapter's parsed tree its own referrer policy (every <meta
 // name="referrer"> and referrerpolicy attribute), its frame documents of their
 // own (srcdoc: they have the page's address too, and a policy the book set),
-// its pings (WebKit sends one in spite of the book's policy) and its refresh
-// (<meta http-equiv="refresh">: it sent the frame to the reader's page, the
-// board or another site, which the page's frame-src refuses, and Chromium put
-// its error page in the chapter and paging stopped there).
+// its pings (Playwright's WebKit sent one in spite of the book's policy, seen
+// 2026-12-08) and its refresh (<meta http-equiv="refresh">: it sent the frame
+// to the reader's page, the board or another site, which the page's frame-src
+// refuses, and Chromium put its error page in the chapter and paging stopped
+// there). querySelectorAll doesn't enter a <template>'s content: a declarative
+// shadow root's link and hint stay in it, inert.
 function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
 	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();
