@@ -33,12 +33,15 @@ const encryptedLine = document.getElementById('encrypted');
 //   reflowable book first goes inside an XHTML page, and goes as XHTML); only
 //   the root is written back, so nothing comes before it. Of the instructions
 //   before the root, foliate-js gives a blob: URL to the href of the first one
-//   that has data, and to no other: after it replaces that one (replaceWith
-//   takes it out of the document) its loop has no next sibling to go on to.
-//   Each that names a style sheet of the book by such a URL (styleSheetOf)
-//   becomes a <link> after the policy, in order (an instruction left before
-//   the root, its sheet loads before the policy, and Chromium sent the board a
-//   request the sheet's @import named); any other (an XSL transform, a sheet
+//   that has data, when only instructions come before it, and to no other: its
+//   loop starts at the document's first node and stops at a comment or a
+//   doctype, and after it replaces an instruction (replaceWith takes it out of
+//   the document) it has no next sibling to go on to. Any other keeps its own,
+//   relative href, which styleSheetOf (it wants a blob: URL) doesn't take.
+//   Each instruction that names a style sheet of the book by a blob: URL
+//   becomes a <link> after the policy, in order (left before the root, an
+//   instruction's sheet loads before the policy, and Chromium sent the board a
+//   request that sheet's @import named); any other (an XSL transform, a sheet
 //   of another address) goes;
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
@@ -50,10 +53,11 @@ const encryptedLine = document.getElementById('encrypted');
 // chapter. Nothing in the policy names this origin, so a book's document sends
 // no request to the board of its own accord (a fetch, a form, a picture, a
 // style sheet). A ping is stopped only where a browser applies the policy to
-// one, and Playwright's WebKit didn't (seen 2026-12-08, not reproduced
-// 2026-12-09; Safari unchecked); on the public board a ping to a delete route
-// would be obeyed (its delete routes are open to anyone). So fillFrame removes
-// a CHAPTER's pings; a page a chapter frames, or a file of the book opened on
+// one: Playwright's WebKit sent one from a chapter's frame (seen once,
+// 2026-12-08; framed pages and files of their own not tried since in WebKit;
+// Safari unchecked); on the public board a ping to a delete route would be
+// obeyed (its delete routes are open to anyone). So fillFrame removes a
+// CHAPTER's pings; a page a chapter frames, or a file of the book opened on
 // its own, keeps its ping. Two things are not the policy's to stop:
 // Chromium's prerender hint (a GET that a <link> names) and a link opened in a
 // new tab by a middle click or the menu (foliate-js takes clicks only), which
@@ -208,12 +212,14 @@ const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];
 // Takes from a chapter's parsed tree its own referrer policy (every <meta
 // name="referrer"> and referrerpolicy attribute), its frame documents of their
 // own (srcdoc: they have the page's address too, and a policy the book set),
-// its pings (Playwright's WebKit sent one in spite of the book's policy, seen
-// 2026-12-08) and its refresh (<meta http-equiv="refresh">: it sent the frame
-// to the reader's page, the board or another site, which the page's frame-src
+// its pings and its refresh (<meta http-equiv="refresh">: it sent the frame to
+// the reader's page, the board or another site, which the page's frame-src
 // refuses, and Chromium put its error page in the chapter and paging stopped
-// there). querySelectorAll doesn't enter a <template>'s content: a declarative
-// shadow root's link and hint stay in it, inert.
+// there). The book's policy stops a ping only where a browser applies it to
+// pings: Playwright's WebKit sent one from a chapter's frame (seen once,
+// 2026-12-08; framed pages and files of their own not tried since in WebKit;
+// Safari unchecked). querySelectorAll doesn't enter a <template>'s content: a
+// declarative shadow root's link and hint stay in that <template>, inert.
 function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
 	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();

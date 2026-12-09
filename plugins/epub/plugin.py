@@ -24,19 +24,19 @@ def epub_csp(nonce):
     `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.
     What no policy or sandbox refuses is what the browser does at the reader's own act: a link opened in a new tab (a
     middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
-    reader's: a link relative to the book (most are) opens a Not Found page, a root-relative one opens that path of the
-    site (such as /messages), and `//host` opens that host. Each to the board is a GET with the reader's login, which
-    changes no post or setting beyond what any visit to the board does (one to another host sends none of wpaste's
-    cookies).'''
+    reader's: a link relative to the book (most are) opens a Not Found page, and a root-relative one opens that path of
+    the site (such as /messages): each a GET of the board's own site with the reader's login, which changes no post or
+    setting beyond what any visit to the board does. `//host` opens that host, which gets none of wpaste's cookies.'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
                                        # URL to fill its frame (reader.js, fillFrame). A ping from a book's link to the
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
-                                       # which a chapter's frame has too, stops it where a browser applies it to
-                                       # pings (Playwright's WebKit sent one in spite of it, seen 2026-12-08; Safari
-                                       # unchecked), so fillFrame takes every ping out of a chapter (a page a chapter
-                                       # frames keeps its ping)
+                                       # which a chapter's frame has too, stops it only where a browser applies it to
+                                       # pings: Playwright's WebKit sent one from a chapter's frame (seen once,
+                                       # 2026-12-08; framed pages and files of their own not tried since in WebKit;
+                                       # Safari unchecked). So fillFrame takes every ping out of a chapter (not a
+                                       # <template>'s content, which is inert; a page a chapter frames keeps its ping)
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
