@@ -41,7 +41,7 @@ const encryptedLine = document.getElementById('encrypted');
 // - any other file keeps its type only when a browser shows no document of
 //   that type (INERT), else it goes as plain text (FALLBACK), which a browser
 //   shows as text in a tab of its own; in the reader a chapter of another
-//   type shows as its text, or a picture (fillFrame).
+//   type shows as its text, or a picture, sound or video (fillFrame).
 // In the reader fillFrame writes it into each chapter's frame too, before the
 // chapter. Nothing in the policy names this origin, so a book's document can
 // send no request to the board of any kind (a fetch, a ping, a form, a picture).
@@ -162,22 +162,22 @@ function onBookFile({ detail }) {
 // holds over everything the frame then shows (a policy put in by script
 // doesn't: Chromium and WebKit let a style sheet named after it load), and
 // no-referrer (a blob: document sent no referrer; onLoad undoes a book's own
-// choice); then the
-// chapter goes in: XHTML or SVG as the root XML parsed (its namespaced
-// attributes and empty elements as they are), HTML through the parser, a
-// picture as a picture, anything else as its text. Closing the document fires
-// the frame's load, which foliate-js waits for as after a move, once the
-// chapter's pictures and style sheets have loaded. The document is in standards
-// mode and has the page's policy too (a frame's blank document takes its
-// parent's); its address is the page's, so a relative address foliate-js left
-// as it was (a file the book lacks) names the board, which the book's policy
-// refuses. A file that can't be read leaves the frame blank.
+// choice); then the chapter goes in: XHTML or SVG as the root XML parsed (its
+// namespaced attributes and empty elements as they are), HTML through the
+// parser, a picture, sound or video in its element, anything else as its text.
+// Closing the document fires the frame's load, which foliate-js waits for as
+// after a move, once the chapter's pictures and style sheets have loaded. The
+// document is in standards mode and has the page's policy too (a frame's blank
+// document takes its parent's); its address is the page's, so a relative
+// address foliate-js left as it was (a file the book lacks) names the board,
+// which the book's policy refuses. A file that can't be read leaves the frame
+// blank.
 async function fillFrame(frame, url) {
 	let response = null;
 	try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
 	const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-	const picture = /^image\//.test(essence) && !XML_ROOTS[essence];
-	const text = response && !picture ? await response.text().catch(() => '') : '';
+	const media = !XML_ROOTS[essence] && { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];
+	const text = response && !media ? await response.text().catch(() => '') : '';
 	const doc = frame.contentDocument;
 	if (!doc) return;                   // the frame left the page meanwhile
 	doc.open();
@@ -192,8 +192,11 @@ async function fillFrame(frame, url) {
 			const root = doc.createElement('html');
 			const body = doc.createElement('body');
 			root.append(doc.createElement('head'), body);
-			if (picture) body.appendChild(doc.createElement('img')).src = url;
-			else {
+			if (media) {
+				const el = body.appendChild(doc.createElement(media));
+				el.src = url;
+				if (media !== 'img') el.controls = true;   // the browser's player, as when it shows such a file
+			} else {
 				const pre = body.appendChild(doc.createElement('pre'));
 				pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';   // as browsers show text
 				pre.textContent = text;

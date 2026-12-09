@@ -136,7 +136,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
     so the same file used elsewhere as a picture shows as a broken picture (rare: a page that is also a picture);
   - a file of a type a browser could show as a document but not XHTML, SVG or HTML goes as plain text, which both
     browsers show as text in a tab (checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG); in the
-    reader, a chapter of such a type, or of a type kept, shows as its text, or a picture (`fillFrame`);
+    reader, a chapter of such a type, or of a type kept, shows as its text, or a picture, sound or video
+    (`fillFrame`);
   - an HTML page of a book renders in standards mode.
 - **No chapter's frame goes to a `blob:` address (two lines changed):** upstream, each renderer loads a chapter by
   setting its frame's `src` to the chapter's `blob:` URL (`paginator.js` 282 `this.#iframe.src = src`,
@@ -149,7 +150,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   back from its `blob:` URL (the page's `connect-src blob:`), opens the document, has its parser meet the book's
   policy and `no-referrer` first, puts the chapter in (XHTML or SVG as the root `DOMParser` made, adopted: namespaced
   attributes such as `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML written through the
-  parser; a picture as a picture; anything else as its text), and closes it, which fires the frame's `load` the
+  parser; a picture, sound or video in its element, as a browser shows such a file; anything else as its text), and
+  closes it, which fires the frame's `load` the
   renderer waits for, after the chapter's pictures and style sheets have loaded. Checked 2026-12-09 in Chromium,
   WebKit and Firefox: the document is in standards mode; a policy the parser meets holds over all the frame shows,
   and still once the chapter's root has replaced the parser's, where a `<meta>` policy put in by script does not (a

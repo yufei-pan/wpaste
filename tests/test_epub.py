@@ -415,15 +415,15 @@ WITH_POLICY = [
 
 # The frame a chapter shows in (reader.js, fillFrame): its own blank document, opened, whose parser meets the book's
 # policy and no-referrer before anything of the chapter; the chapter put in after it (XML adopted as parsed, HTML
-# written, anything else as a picture or text), and the document closed whatever happens (closing fires the load
-# foliate-js waits for).
+# written, a picture, sound or video in its element, anything else as text), and the document closed whatever happens
+# (closing fires the load foliate-js waits for).
 FILL_FRAME = [
     'async function fillFrame(frame, url) {',
     'let response = null;',
     "try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }",
     "const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();",
-    'const picture = /^image\\//.test(essence) && !XML_ROOTS[essence];',
-    "const text = response && !picture ? await response.text().catch(() => '') : '';",
+    "const media = !XML_ROOTS[essence] && { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];",
+    "const text = response && !media ? await response.text().catch(() => '') : '';",
     'const doc = frame.contentDocument;',
     'if (!doc) return;',
     'doc.open();',
@@ -438,8 +438,11 @@ FILL_FRAME = [
     "const root = doc.createElement('html');",
     "const body = doc.createElement('body');",
     "root.append(doc.createElement('head'), body);",
-    "if (picture) body.appendChild(doc.createElement('img')).src = url;",
-    'else {',
+    'if (media) {',
+    'const el = body.appendChild(doc.createElement(media));',
+    'el.src = url;',
+    "if (media !== 'img') el.controls = true;",
+    '} else {',
     "const pre = body.appendChild(doc.createElement('pre'));",
     "pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';",
     'pre.textContent = text;',
