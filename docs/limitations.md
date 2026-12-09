@@ -81,21 +81,24 @@ don't raise these again without new evidence.
 
 ### An EPUB book can make the browser contact a site it names
 - Kind: known limitation.
-- What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in
-  Safari a `preconnect` hint opens a bare connection; in Chromium a `prerender` hint sends a GET, and a frame the
-  policy refuses opens a bare connection. A page a chapter frames, or a file of the book opened in a tab of its own,
-  can do more, as the reader takes these out of chapters only: a meta refresh there opens a bare connection, and a
-  link's ping there, opened by a middle click, was sent by Playwright's WebKit without the reader's login (seen
-  2026-12-08, not reproduced 2026-12-09; Safari unchecked). That site learns the reader's IP address and when the page
-  was opened, never the page's own address (no referrer goes). When the site a book names is the board itself,
-  Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the book can't
-  read; and a ping naming a delete address of the public board, which anyone may use, would be obeyed.
-- Why: no CSP directive covers these hints or the connection before a refusal; a filter of the book's `<link>`
-  elements would stop two of them, not the frame's connection or a name lookup.
+- What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in Safari
+  a `preconnect` hint opens a bare connection; in Chromium a `prerender` hint sends a GET, and a frame the policy
+  refuses opens a bare connection. That site learns the reader's IP address and when the page was opened, never the
+  page's own address (no referrer goes: measured in Chromium and Firefox). When the site a book names is the board
+  itself, Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the book
+  can't read. The reader takes a chapter's pings and meta refresh out; a page a chapter frames, or a file of the book
+  opened in a tab of its own, keeps its own: a link's ping there may go out without the reader's login (Playwright's
+  WebKit sent one from a chapter on 2026-12-08, before chapters lost theirs; a framed page and a file in its own tab
+  were not tried in WebKit, and Safari is unchecked), and a meta refresh in a file opened on its own takes that tab to
+  the address it names (measured 2026-12-09 in Chromium, WebKit and Firefox).
+- Why: no CSP directive covers these hints or the connection before a refusal, WebKit doesn't apply the policy to a
+  ping, and a refresh in a tab of its own is that tab's own navigation; a filter of the book's `<link>` elements would
+  stop two of the hints, not the frame's connection or a name lookup, and the reader strips pings and refreshes only
+  from the chapters it fills.
 - Revisit when: books from strangers are read on a board.
-- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 to the facts above (the
-  reader's IP address, not its page; the board's own hint carries the login; the ping of a framed page or a file
-  opened on its own), the user: "Correct the entry (Recommended)".
+- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 (the reader's IP address goes,
+  never its page's address; the board's own hint carries the login; a framed page or a file opened on its own keeps its
+  ping and its refresh), the user: "Correct the entry (Recommended)".
 
 ### A broken EPUB book with a chapter file missing repeats a chapter
 - Kind: known limitation.
@@ -177,8 +180,8 @@ don't raise these again without new evidence.
   (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it looks
   blank; before 2026-12-09 it showed on the reader's dark surface.
 - Why: each frame of a fixed-layout book gets a white background, so that the usual page with no background and dark
-  text reads in Safari's dark theme (it showed black on dark there); keeping a dark-capable page dark would mean reading
-  each page's colour scheme, another part. None of the 15 fixed-layout books among 41 real books checked (2026-12-09)
-  declares a colour scheme.
+  text reads in WebKit's dark theme (Playwright's WebKit showed it black on dark; Safari unchecked); keeping a
+  dark-capable page dark would mean reading each page's colour scheme, another part. None of the 15 fixed-layout books
+  among 41 real books checked (2026-12-09) declares a colour scheme in its pages.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
