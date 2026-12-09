@@ -26,7 +26,8 @@ def epub_csp(nonce):
     middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
     reader's: a link relative to the book (most are) opens a Not Found page, and a root-relative one opens that path of
     the site (such as /messages): each a GET of the board's own site with the reader's login, which changes no post or
-    setting beyond what any visit to the board does. `//host` to another host opens it, which gets none of wpaste's cookies.'''
+    setting beyond what any visit to the board does. `//host` to another host opens that host, which gets none
+    of wpaste's cookies.'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:

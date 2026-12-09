@@ -295,8 +295,8 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
     both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a
     file has its own policy alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none';
-    the page's allows a ping to the board) and only where a browser applies the policy to pings (not Playwright's
-    WebKit), so the reader takes every ping out of a chapter; a page a chapter frames (By address's frames) and a file
+    the page's allows a ping to the board) and only where a browser applies the policy to pings (Playwright's WebKit
+    once sent one from a chapter's frame, 2026-12-08), so the reader takes every ping out of a chapter; a page a chapter frames (By address's frames) and a file
     opened on its own keep theirs. A meta refresh is taken out of a chapter too, the page's frame-src is the layer
     behind. Some traps are controls of another layer, which would stop them were the policies to let them through: the
     forms in the reader (the sandbox: Chromium refuses a submission by it first, and so did Playwright's WebKit with no

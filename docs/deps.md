@@ -208,10 +208,10 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
       `<iframe srcdoc>` shows empty, where it showed its page before 2026-12-09 (none of the real books checked,
       2026-12-09, has one);
     - every `ping`: `default-src 'none'` stops a ping only where a browser applies the policy to pings, and Playwright's
-      WebKit sent one from a chapter's frame (seen once, 2026-12-08; framed pages and files of their own not tried since
-      in WebKit; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a ping
-      to another site tells it the reader's address). The one seen was cookieless, so a private board refused it, but
-      the public board's delete routes are open to anyone and a ping to one would be obeyed there: the strip is what
+      WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on
+      2026-12-09; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a
+      ping to another site tells it the reader's address). The one seen was cookieless, so a private board refused it,
+      but the public board's delete routes are open to anyone and a ping to one would be obeyed there: the strip is what
       keeps a chapter's pings off them. It takes a CHAPTER's pings only: a page a chapter frames (a file of the book,
       loaded by its `blob:` address with no strip) and a file of the book opened on its own keep theirs, which only the
       book's own policy can stop, and not where a browser sends a ping in spite of it;

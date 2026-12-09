@@ -90,8 +90,10 @@ don't raise these again without new evidence.
   meta refresh out; a page a chapter frames, or a file of the book opened in a tab of its own, keeps its own: a link's
   ping there may go out without the reader's login (Playwright's WebKit once sent one from a chapter, on 2026-12-08,
   before chapters lost theirs; a framed page's ping link, left-clicked in it on 2026-12-09, sent none; a middle click
-  there and a file in its own tab were not tried; Safari is unchecked), and a meta refresh in a file opened on its own
-  takes that tab to the address it names (measured 2026-12-09 in Chromium, WebKit and Firefox).
+  there was not tried; a file in its own tab was tried in WebKit only as its bytes served from another origin, where a
+  middle-clicked ping link sent none on 2026-12-08, since Playwright's WebKit can't open a `blob:` address in a tab;
+  Safari is unchecked), and a meta refresh in a file opened on its own takes that tab to the address it names (measured
+  2026-12-09 in Chromium, WebKit and Firefox).
 - Why: no CSP directive covers these hints or the connection before a refusal, Playwright's WebKit once sent a ping in
   spite of the policy, and a refresh in a tab of its own is that tab's own navigation; a filter of the book's `<link>`
   elements would stop two of the hints, not the frame's connection or a name lookup, and the reader strips pings and
