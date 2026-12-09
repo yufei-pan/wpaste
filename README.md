@@ -161,9 +161,9 @@ plain text, so no upload can run as a script on wpaste's pages.
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
-a restart. Three ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
+a restart. Four ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
-book in a reader page of its own.
+book in a reader page of its own; and `text` shows a text file as plain text.
 
 The EPUB reader gives Open to a file post that is an EPUB book: a zip whose first entry is the `mimetype` file,
 holding `application/epub+zip`, that the EPUB standard puts first in a book (then its name doesn't matter), or any zip
@@ -218,6 +218,11 @@ inside a book's page shows empty and its file is offered as a download; a frame 
 (`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing; in a browser whose colour scheme
 is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background of its own shows white on
 white; and, above, a book having the browser contact a site it names, and Safari's deletion of saved places.
+
+The text viewer gives Open to a file post whose first 8 KiB are UTF-8 with no NUL byte: a log, CSV or JSON file dropped
+on the page, or a text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it is, so an HTML or
+SVG file shows its source and runs nothing. Only the first 8 KiB decide, so a file that is text there and binary after
+gets Open too, and shows its bytes as text. A text in another encoding (Latin-1, UTF-16) keeps only its file link.
 
 ### Installing, removing, turning off
 
@@ -420,7 +425,7 @@ def preview(post, ctx):
 - Live updates across every open browser
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
-- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)
