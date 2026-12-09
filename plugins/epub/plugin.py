@@ -24,7 +24,9 @@ def epub_csp(nonce):
     `allow-same-origin allow-scripts` and no `allow-top-navigation`; a test pins it): no CSP directive restricts it.
     What no policy or sandbox refuses is what the browser does at the reader's own act: a link opened in a new tab (a
     middle click, the menu's Open in New Tab) goes to the link's own address, a relative one resolved against the
-    reader's, so to a page of the board (a GET, with the reader's login: no GET changes a post or a setting).'''
+    reader's: a link relative to the book (most are) to a Not Found page, a root-relative one to that path of the site
+    (such as /messages), `//host` to that host. Each is a GET with the reader's login, which changes no post or setting
+    beyond what any visit to the board does.'''
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
@@ -32,7 +34,7 @@ def epub_csp(nonce):
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
                                        # which a chapter's frame has too, stops it where a browser applies it to
                                        # pings (WebKit sends one in spite of it), so fillFrame takes every ping out
-                                       # of a chapter
+                                       # of a chapter (a page a chapter frames keeps its own)
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes

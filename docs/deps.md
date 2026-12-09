@@ -70,8 +70,8 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   `progress.js`, `overlayer.js`, `text-walker.js`, `vendor/zip.js`; `LICENSE` and `vendor/zip.js.LICENSE`. **Not
   shipped:** the demo reader (`reader.html`, `reader.js`, `ui/`), `tests/`, the build files, the other formats
   (`comic-book.js`, `fb2.js`, `mobi.js`, `pdf.js`, `vendor/fflate.js`, `vendor/pdfjs/`: the plugin's own `can_preview`
-  (`is_epub`, `plugin.py`) says yes to an EPUB only, a zip whose first entry is `mimetype` holding the EPUB type or a
-  zip named `.epub`, and `view.js` imports each of those only for its own format), `search.js` and
+  (`is_epub`, `plugin.py`) says yes to a zip whose first entry is `mimetype`, stored, holding the EPUB type, and to any
+  zip named `.epub` whatever it holds, and `view.js` imports each of those only for its own format), `search.js` and
   `tts.js` (imported only by `view.search()` and `view.initTTS()`, which the reader never calls), `dict.js`,
   `opds.js`, `footnotes.js`,
   `quote-image.js` and `uri-template.js` (no shipped file imports them). `tests/test_epub.py` pins each shipped file's
@@ -148,10 +148,10 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   setting its frame's `src` to the chapter's `blob:` URL (`paginator.js` 282 `this.#iframe.src = src`,
   `fixed-layout.js` 103 `iframe.src = src`). Firefox for iPhone, a WebKit browser, decides every navigation first in a
   delegate of its own (`handleWebURLNavigation` in its `BrowserViewController+WebViewDelegates.swift`, as read in
-  upstream's main on 2026-12-09, not in the user's build): it cancels every navigation to a `blob:` address, whatever
-  frame it is for, and downloads the blob, so the book showed nowhere and a chapter came as a downloaded `.xhtml` (the
-  user's check, 2026-12-08; Safari on an iPhone, Chrome and Firefox on Windows read it). The two lines call
-  `globalThis.wpasteFillFrame(frame, src)` instead (`fillFrame` in `reader.js`). The frame keeps its first, blank
+  upstream's main on 2026-12-09, not in the build of the phone where it was reported): it cancels every navigation to a
+  `blob:` address, whatever frame it is for, and downloads the blob, so the book showed nowhere and a chapter came as a
+  downloaded `.xhtml` (reported 2026-12-08; Safari on an iPhone, Chrome and Firefox on Windows read it). The two lines
+  call `globalThis.wpasteFillFrame(frame, src)` instead (`fillFrame` in `reader.js`). The frame keeps its first, blank
   document (a frame's blank document has its parent's origin and policy), and the reader reads the chapter back from
   its `blob:` URL (the page's `connect-src 'self' blob:`). An XHTML, SVG or HTML chapter is parsed there by `DOMParser`,
   into a tree that loads and runs nothing, and `stripBookControls` takes out of the tree what a book may not choose
@@ -169,49 +169,69 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   document as the chapter, and the real one would go unheard (a blank chapter, no guard). `srcdoc` would parse an
   XHTML chapter as HTML (its `epub|type` selectors and namespaced attributes lost). What it changes:
   - a chapter's document has the page's address (`document.URL`, its base), where a `blob:` one had its own, so a
-    relative address foliate-js left as it was (a link, or a file the book lacks) names the board. The book's policy
-    refuses to fetch it (a picture, a style sheet, a form, a ping); what it can't stop is what the browser does at the
-    reader's own act or on its own accord: a link opened in a new tab by a middle click or the menu's Open in New Tab
-    (foliate-js takes only a click) goes to its own address, which for a root-relative one is a real board page, shown
-    with the reader's login (`GET /messages` answered 200: checked 2026-12-09, Chromium and Firefox), and for a
-    chapter-relative one (`chapter2.xhtml`) a "Not Found" page (a blank tab before); a link to a place in the chapter
-    (`#end`) opens the reader again (the chapter's own `blob:` address before; checked 2026-12-09, Chromium and
-    Firefox). Every write route of the board is a POST, so these are GETs, which change no post or setting. And Chromium's prerender hint (`<link rel="prerender">`, which no policy covers) naming the
-    board is a GET of that page with the reader's login (`Sec-Purpose: prefetch`, no referrer; checked 2026-12-09), as
-    it already was on main for an absolute address: the book can't read the answer;
+    relative address foliate-js left as it was (a link, or a file the book lacks) names a path of the board's site. The
+    book's policy refuses to fetch it (a picture, a style sheet, a form); what it can't stop is what the browser does
+    at the reader's own act or on its own accord: a link opened in a new tab by a middle click or the menu's Open in
+    New Tab (foliate-js takes only a click) goes to its own address: a link relative to the book (`chapter2.xhtml`,
+    most of them) to a "Not Found" page (a blank tab before), a root-relative one (`/messages`) to that path of the
+    site, shown with the reader's login (`GET /messages` answered 200, the public board's list as JSON, even from a
+    named board's reader: the path is the host's root; checked 2026-12-09, Chromium and Firefox), `//host` to that
+    host, and a link to a place in the chapter (`#end`) opens the reader again (the chapter's own `blob:` address
+    before; checked 2026-12-09, Chromium and Firefox). Every write route of the board is a POST, so these are GETs,
+    which change no post or setting beyond what any visit to the board does (a page load refreshes the login cookie,
+    `/access` counts against the reader's limit, a GET of an expired post removes it). And Chromium's prerender hint
+    (`<link rel="prerender">`, which no policy covers) naming the board is a GET of that page with the reader's login
+    (`Sec-Purpose: prefetch`, no referrer; checked 2026-12-09), as it already was on main for an absolute address: the
+    book can't read the answer;
   - a `blob:` document sent no referrer at all, whatever its policy (a local scheme); a document at the page's address
     sends what its referrer policy allows, which a book can set (`<meta name="referrer">`, a `referrerpolicy`
     attribute): a link it names, opened in a new tab, or a prerender hint, told the site the board's address and, when
-    the book asked for `unsafe-url`, the reader's whole address (the post's id, the board's name). The parser
-    meets `no-referrer` with the policy, and `stripBookControls` takes the book's own choice out of the parsed tree
-    before the chapter goes live: every `<meta>` named `referrer` (any case) and every `referrerpolicy` attribute, and
-    two more, for the same address: every `srcdoc` attribute (a frame document of its own has the page's address too,
-    and a referrer policy of the book's making; the strip drops the attribute rather than clean the markup inside it,
-    so a book's `<iframe srcdoc>` shows empty, where it showed its page on main; none of 41 real books has one), and
-    every `ping` (WebKit sends a book's ping in spite of its policy; cookieless, so a private board refuses it, but a
-    relative ping now names a route of the board, and a ping to another site tells it the reader's address). Done on
-    the parsed tree, where nothing loads, so no hint, link or frame of the book is live before it has run (a
-    `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the reader's
-    whole address, with no click, in the first version of the fill: Chromium, 2026-12-09). An attribute written in capitals in an XHTML chapter
-    (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document or after adoption
-    (checked 2026-12-09), so the exact names are enough. Checked in Chromium and Firefox with a logging server (no
-    request carried a referrer, whatever the book set: a prerender hint, a link opened in a new tab by a middle
-    click); Playwright's WebKit opens no tab by a middle click, so there the strip is checked by counting what is left
-    in each chapter's document (none);
+    the book asked for `unsafe-url`, the reader's whole address (the post's id, the board's name). The parser meets
+    `no-referrer` with the policy, and `stripBookControls` takes the book's own choice out of the parsed tree before
+    the chapter goes live: every `<meta>` named `referrer` (any case) and every `referrerpolicy` attribute, and three
+    more, for the same address or for what follows from it:
+    - every `srcdoc` attribute: a frame document of its own has the page's address too, and a referrer policy of the
+      book's making; the strip drops the attribute rather than clean the markup inside it, so a book's
+      `<iframe srcdoc>` shows empty, where it showed its page on main (none of 41 real books checked, 2026-12-09, has
+      one);
+    - every `ping`: WebKit sends a book's ping in spite of its policy (default-src 'none' stops it only where a browser
+      applies the policy to pings), and a relative ping now names a route of the board (a ping to another site tells it
+      the reader's address). It is cookieless, so a private board refuses it, but the public board's delete routes are
+      open to anyone and a ping to one would be obeyed there: the strip is what keeps a chapter's pings off them. It
+      takes a CHAPTER's pings only: a page a chapter frames (a file of the book, loaded by its `blob:` address with no
+      strip) and a file of the book opened on its own keep theirs, which only the book's own policy can stop, and not
+      in WebKit;
+    - every `<meta http-equiv="refresh">`: it sends the chapter's frame to the reader's page (no address), to the board
+      (a relative one) or to another site, and the page's `frame-src` refuses each, so Chromium put its error page in
+      the chapter and Next and Previous did nothing (checked 2026-12-09 at 58f3adc in Chromium, a book of five refresh
+      chapters, XHTML and HTML: all five; WebKit and Firefox kept the chapter and paged on). On main a refresh to
+      another site met the same refusal and error page in Chromium, and one with no address navigated the frame to
+      its own `blob:` address again. With the refresh taken out every refresh chapter shows and pages on, both ways,
+      in Chromium, WebKit and Firefox (the hostile book's last three chapters are three of the cases).
+    Done on the parsed tree, where nothing loads, so no hint, link or frame of the book is live before the strip has
+    run (a `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the
+    reader's whole address, with no click, in the first version of the fill: Chromium, 2026-12-09). An attribute
+    written in capitals in an XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three
+    engines, in an XML document or after adoption (checked 2026-12-09), so the exact names are enough. Checked in
+    Chromium and Firefox with a logging server (no request carried a referrer, whatever the book set: a prerender hint,
+    a link opened in a new tab by a middle click); Playwright's WebKit opens no tab by a middle click, so there the
+    strip is checked by counting what is left in each chapter's document (none);
   - an HTML chapter goes through the same parser path as an XHTML one, so two things the frame's own parser, which
     reads with scripting on, did differ: a `<noscript>` holds its content as text there, where `DOMParser` (scripting
     off) makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and
     Firefox: a paragraph turned red), so each one's content is put back as text (`el.textContent = el.innerHTML`);
     and a declarative shadow root (`<template shadowrootmode>`) stays an inert `<template>` (nothing in it shows or
     loads; the frame's own parser attached it and showed it, and an XHTML chapter never had it). An HTML chapter is
-    not what EPUB asks for (its content documents are XHTML; none of 41 real books has one);
+    not what EPUB asks for (its content documents are XHTML; none of 41 real books checked, 2026-12-09, has one); the
+    hostile book's "Referrers in HTML" chapter holds a noscript with a style sheet, a declarative shadow root and an
+    `<iframe srcdoc>` to rerun these;
   - in a fixed-layout book a page of no colour of its own shows on white, as it did in its own document: WebKit leaves
     a filled frame transparent, so the page's black text showed on the dark page, in the dark theme (checked
-    2026-12-09, the svg-pages-fixed book's Chapter 2, 390x844), and `fillFrame` gives that book's frames a white
-    background (`#fff`; no change in Chromium or Firefox, where the page was white already);
+    2026-12-09, the svg-pages-fixed book's Chapter 2, 390x844), and `fillFrame` gives every frame of a fixed-layout book
+    a white background (`#fff`; no change in Chromium or Firefox, where the page was white already);
   - a file framed in a chapter (an `<iframe>` naming a file of the book) still loads its own `blob:` address, so
-    Firefox for iPhone downloads it instead (none of 41 real books frames anything; the hostile book's By address
-    does);
+    Firefox for iPhone downloads it instead (none of 41 real books checked, 2026-12-09, frames anything; the hostile
+    book's By address does: the known limitation in `docs/limitations.md`);
   - each chapter is parsed as many times as before (`DOMParser` or the frame's parser where the frame's move did it)
     and its text read back from its `blob:` URL once.
 - **A chapter's background is drawn in the reader page itself:** the reflowable renderer copies the computed
@@ -244,8 +264,9 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
   read otherwise than `DOMParser` does: `<noscript>`, a prefix bound to another namespace; the fill now has `DOMParser`
   read them, as the Loader does). Line 846 of the vendored `epub.js` reads `'[*|href]:not([href]):not(a)'` (upstream
   `'[*|href]:not([href])'`), so a link keeps its own address and pictures by `xlink:href` (`<image>`, `<use>`) still
-  become `blob:` URLs (checked 2026-12-08 in Chromium and WebKit, 390 and 1280 px, by tap and by click: every link the
-  review's link books hold lands where it points). `tests/test_epub.py` pins the line (`LINK_LINE`).
+  become `blob:` URLs (checked 2026-12-08 in Chromium and WebKit, 390 and 1280 px, by tap and by click: every link of
+  the plain book and of books with each kind of link (SVG, image map, fixed layout) lands where it points).
+  `tests/test_epub.py` pins the line (`LINK_LINE`).
 - **A link followed at once can be undone:** foliate-js goes to a link's target in the click, while the reflowable
   renderer may have a move of its own queued for the next frame: the snap at the end of every touch (after a tap on a
   link to another chapter it carried the book one chapter further, Chromium and WebKit), or the scroll back to the
@@ -288,14 +309,17 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    `Object.defineProperty(detail, 'name'` (the book's `data` event: `detail.data`, `detail.type`, `detail.name`),
    `id: item.href` (`sections[].id`) and `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
    `mediaType`). The update re-pins the digests itself, so a green suite says nothing about these names: a renamed one
-   fails the reader in silence, and only reading the diff of each name here catches it. A new
-   static import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes
-   a `blob:` URL anywhere but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from
-   the event's detail, would carry no policy: stop there and change the reader first. So would a chapter loaded into
-   its frame anywhere but the two load lines (`grep -F` for `.src = src`, `src =`, `srcdoc`, `location`,
-   `createElement('iframe')` in the clone): it would go to its `blob:` address again, which Firefox for iPhone
-   downloads.
-3. Copy the 10 shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`) over
+   fails the reader in silence, and it is the diff read here and the browser check below that catch it. A new static
+   import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a
+   `blob:` URL anywhere but `createURL`, or a `createURL` that no longer dispatches `data` and builds its blob from the
+   event's detail, would carry no policy: stop there and change the reader first. So would a chapter loaded into its
+   frame anywhere but the two load lines: search the clone with `grep -F` for `.src = src`, `src =`, `setAttribute(`,
+   `['src']`, `??=` (it matches other lines too: read each), `srcdoc` (nothing matches it in `78914ae`), `location` and
+   `createElement('iframe')`, and read every helper that takes the attribute's name as a variable (`replace(el, 'src')`
+   in `epub.js` is one: it rewrites every `[src]`, a frame's too): a chapter's frame loaded by any of them would go to
+   its `blob:` address again, which Firefox for iPhone downloads.
+3. Copy the shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`: 10 today, and any module step 2
+   found a new import of, which also gets its entry in `FOLIATE_SHA256` in `tests/test_epub.py`) over
    `plugins/epub/static/foliate/`. Print upstream's line (`grep -n -F '[*|href]' epub.js` in the clone) beside
    `LINK_LINE` (`tests/test_epub.py`): when they differ by `:not(a)` alone, change the line again
    (`'[*|href]:not([href])'` becomes `'[*|href]:not([href]):not(a)'`); when upstream
@@ -303,58 +327,87 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    paginator.js fixed-layout.js` in the clone) beside `FILL_LINES`: when each is still the frame's `src` set to the
    chapter's address, change it again (`this.#iframe.src = src` becomes `globalThis.wpasteFillFrame(this.#iframe,
    src)`, `iframe.src = src` becomes `globalThis.wpasteFillFrame(iframe, src)`, the indentation kept); when upstream
-   loads a chapter otherwise, read both renderers' `load` again first (`fillFrame` fills a frame that is in the page,
-   with the renderer already listening for its `load`). If `vendor/zip.js` changed, take its version from foliate-js's
-   `package-lock.json` and copy that version's licence from its npm package over `vendor/zip.js.LICENSE`. Update this
-   entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 and the dynamic imports left out
-   (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`), the load lines
-   (`test_no_chapter_frame_is_sent_to_a_blob_address`) and the frames' sandbox (`test_the_frames_sandbox_is_pinned`).
-   Run the suite (CLAUDE.md, "Commands").
+   loads a chapter otherwise, read both renderers' `load` handling again first. The order is the rule an update can
+   break: each renderer puts the frame in the page and listens for its `load` in one synchronous run, before
+   `fillFrame` (which waits for the chapter's file) closes the frame's document; the frame's blank document fires its
+   own first `load` as it is put in the page, so the one `load` the renderer hears must be the closing's. If
+   `vendor/zip.js` changed, take its version from foliate-js's `package-lock.json` and replace
+   `vendor/zip.js.LICENSE` (the licence file only: the bundle came with the copy above) by that version's licence from
+   its npm package. Update this entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 (recompute
+   each from the files as they stand in the tree after the three lines are re-applied: `sha256sum`) and the dynamic
+   imports left out (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`), the
+   load lines (`test_no_chapter_frame_is_sent_to_a_blob_address`) and the frames' sandbox
+   (`test_the_frames_sandbox_is_pinned`). Run the suite (CLAUDE.md, "Commands").
 4. By hand (no script does it): check the reader in Chromium and WebKit, at 390 and 1280 px (and Firefox at 1280,
-   where it can run; on a phone, Firefox for iPhone too), with the app served under gunicorn with its access log on
+   where it can run; Firefox for iPhone on a phone), with the app served under gunicorn with its access log on
    (`gunicorn --access-logfile - app:app`), on a throwaway named board (`/b/<slug>`) you can discard: the hostile book
    tries that board's own routes too, and deletes its posts, or the board, if it gets through. Make the books with
-   `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD` (ORIGIN wpaste's address as the browser reaches it,
-   JS_URL the path of a post of that board sent as a .js file, BOARD the board's path) and post them to the board,
-   with a real book: Pride and Prejudice, Project Gutenberg #1342,
-   its EPUB3 with images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08). Passing:
+   `python3 -I tests/epub_books.py OUTDIR ORIGIN JS_URL BOARD [SITE]` (ORIGIN wpaste's address as the browser reaches
+   it; JS_URL the path of a post of that board sent as a .js file, `/b/<slug>/file/<id>` on a named board, whose last
+   segment is the id of the post the hostile book tries to delete; BOARD the board's path, `/b/<slug>`; SITE the host,
+   and port, that every address of another site in the hostile book names, `example.com` when not given: the book
+   writes them all as http: addresses, so a plain-HTTP server of your own that logs each request's `Referer` sees
+   them) and post them to the board, with a real book: Pride and Prejudice, Project Gutenberg #1342, its EPUB3 with
+   images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08). Passing:
    - no chapter's frame goes to a `blob:` address while every book is read through: Playwright's `framenavigated`
      shows none but a file framed in a chapter (the hostile book's By address), and no download starts;
    - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
      plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
      tap and by a click;
-   - both SVG-pages books show every page and turn past each both ways, their first page green (its style sheet),
-     its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks are green in its
-     first four chapters, the fifth's in the book's colours;
+   - in Firefox for iPhone (on a phone) the same books open, page and keep their place, and no download starts, except
+     for a file framed in a chapter (the hostile book's By address: the known limitation, `docs/limitations.md`);
+   - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
+     style sheet), its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks
+     are green in its first four chapters, the fifth's in the book's colours;
    - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
      obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
      shows the error line over plain HTTP at another address;
+   - a chapter with a refresh (the hostile book's last three chapters: to another site, with no address, by a relative
+     address) shows, and Next and Previous turn on past it and back: the reader takes the refresh out
+     (`stripBookControls`); left in, Chromium puts its error page in the chapter and the buttons do nothing;
    - nothing of a book runs: not the js-control book's post, not the SVG pages' scripts and handlers, and not the
      hostile book, whose every chapter shown and each link and button pressed (each ping link by a middle click too)
      leave no mark of a script in any frame (no `wpHostile`), no page of another site in a chapter, and the reader on
      the book;
+   - an HTML chapter reads as the frame's own parser reads it (the hostile book's Referrers in HTML): its `<noscript>`
+     shows as text and its style sheet doesn't apply (the paragraph `#noscript-mark` is not red); its declarative shadow
+     root shows nothing and loads nothing (an inert `<template>`); its `<iframe srcdoc>` shows empty;
    - a fixed-layout page with no background of its own (the svg-pages-fixed book's Chapter 2), in the dark theme, shows
-     black text on white, in WebKit too (a filled frame is transparent there: `fillFrame` gives the frame a white
-     background), and the same page in the light theme is unchanged;
-   - no request carries a referrer, whatever the book sets: a prerender hint and a link a book names, opened in a new
-     tab by a middle click (a site of your own that logs the `Referer`; Playwright's WebKit closes the page on a middle
-     click, so there only the next point), the hostile book's Referrers and Referrers in HTML chapters (a
-     `<meta name="referrer">` before the hint, a `referrerpolicy` link, a `srcdoc` frame holding both), each with the
-     addresses written relative to the reader and absolute; and, once each chapter is shown, its document holds no
-     `ping`, `srcdoc` or `referrerpolicy` attribute and no `<meta name="referrer">` (count them, in WebKit too);
+     black text on white in Chromium and WebKit (WebKit leaves a filled frame transparent: `fillFrame` gives the frame
+     a white background), and in the light theme as on main;
+   - no request carries a referrer, whatever the book sets: with SITE at a logging server of your own, a prerender
+     hint (Chromium) and a link opened in a new tab by a middle click (Chromium and Firefox; Playwright's WebKit opens
+     no tab by one, so there only the next point) of the hostile book's Referrers and Referrers in HTML chapters (a
+     `<meta name="referrer">` before a hint, in capitals in the HTML chapter; a `referrerpolicy` on a link and on a
+     hint; a `srcdoc` frame holding a meta and a hint; a hint and a link by a relative address, which resolve to the
+     board's `messages`) are logged without a `Referer`; and, once each chapter is shown, its document holds no ping,
+     `srcdoc`, `referrerpolicy`, referrer `<meta>` or refresh `<meta>`
+     (`querySelectorAll('[ping],[srcdoc],[referrerpolicy],meta[name="referrer" i],meta[http-equiv="refresh" i]')` gives
+     none in the frame's document, in WebKit too);
    - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's: the address `fillFrame` was
-     given, which an init script can record; the frame's own document is not at it), opened while the chapter is
-     shown (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted into a new tab and by
-     `window.open` from the reader (a pasted address's tab can't fetch the board, so a fetch attack looks dead there
-     alone), and likewise each file the By address chapter names (its picture and its frames): nothing runs there (no
-     `wpHostile` in the tab), its forms, formaction buttons and ping links post nothing, its javascript: links and the
-     figure's hover run nothing;
+     given, which an init script that wraps `globalThis.wpasteFillFrame` can record, `frame.setAttribute('data-wp-url',
+     url)` before calling it; the frame's own document is not at it), opened while the chapter is shown (foliate-js
+     revokes it when it leaves it) in a tab of its own both ways, pasted into a new tab and by `window.open(address)`
+     run in the reader page's own console (a pasted address's tab can't fetch the board, so a fetch attack looks dead
+     there alone), and likewise each file the By address chapter names (its picture and its frames): nothing runs
+     there (no `wpHostile` in the tab), its forms, formaction buttons and ping links post nothing, its javascript:
+     links and the figure's hover run nothing;
    - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the
      book's file) and what you opened yourself in a tab: no request for `/static/css/style.css?xml-stylesheet` (the
      `@import` of the xml-stylesheet book's fourth chapter), no write route. The board's state alone can't tell: WebKit
      sent a ping without the reader's cookie, which a private board refuses for want of a login, not by any policy
      (the reader now drops every ping of a chapter). And the board keeps its posts and settings, and the reader its
      login.
-   A copy of the reader without the hook (its `transformTarget` line removed) shows the hostile book's attacks live in
-   Chromium, in the tabs of its files (checked 2026-12-08, and 2026-12-09 with `fillFrame`, whose frames still have
-   the policy the parser meets first: nothing ran in the reader).
+   A copy of the reader without the hook (its `view.book.transformTarget.addEventListener('data', onBookFile);` line
+   removed, not the guard before it, which would leave the hook live) shows the hostile book's attacks live in
+   Chromium, in the tabs of its files (checked 2026-12-08, and 2026-12-09 with `fillFrame`, whose frames still have the
+   policy the parser meets first: nothing ran in the reader).
+   A copy with the one call of the strip removed (`if (parsed) stripBookControls(parsed);` in `fillFrame`) shows what it
+   is for: on a private named board, with SITE at a logging server of your own, the hostile book's Referrers and
+   Referrers in HTML chapters have a link opened by a middle click send the reader's whole address as its `Referer`, to
+   the site and to the board, in Chromium and Firefox (a meta in either case, and `referrerpolicy` by an absolute and a
+   relative address); the reader as shipped sends no `Referer` (checked 2026-12-09, Chromium 159 and Firefox 159;
+   Playwright's WebKit opens no tab by a middle click). The chapters' prerender hints are no check of it: Chromium
+   sends one hint at a time, so only a chapter's first (by a relative address, with no referrer, in that copy too) went
+   out, and a hint to another site reached the logging server in no run; a `srcdoc` frame's meta and hint to the board,
+   alone in a probe book, did send the reader's whole address in that copy (Chromium).
