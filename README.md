@@ -203,8 +203,9 @@ Known limits of the reader (each in `docs/limitations.md`): a book with obfuscat
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
 stops there, when the last is missing) and loses the place saved there; a link to a file the book's spine doesn't list
 (a picture, a PDF), or to `tel:` or `sms:`, does nothing; an SVG picture (or an SVG page of a fixed-layout book) whose
-own style picks elements by their place (`:first-child`) may show a part in the wrong colour; and, above, a book
-having the browser contact a site it names, and Safari's deletion of saved places.
+own style picks elements by their place (`:first-child`) may show a part in the wrong colour; in Firefox on an
+iPhone, a frame inside a book's page shows empty and its file is offered as a download; and, above, a book having
+the browser contact a site it names, and Safari's deletion of saved places.
 
 ### Installing, removing, turning off
 

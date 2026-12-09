@@ -130,3 +130,15 @@ don't raise these again without new evidence.
   run; the picture's first child is then that element. No other place keeps the policy ahead of the picture.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
+
+### In Firefox on an iPhone, a frame inside an EPUB book's page downloads its file
+- Kind: known limitation.
+- What the operator sees: in Firefox for iPhone only, a page of a book that holds a frame showing another file of the
+  book (an `<iframe>`) shows that frame empty, and Firefox offers the file as a download; the rest of the page and the
+  book read as usual.
+- Why: Firefox for iPhone turns every load of a `blob:` address into a download, a frame's too. The reader fills each
+  chapter's own frame without one (`fillFrame`), but a frame a chapter holds still loads its file by its `blob:`
+  address. None of 41 real books (1,053 chapters) holds a frame, and filling those too would add a second filling
+  path.
+- Revisit when: a real book shows it, or Firefox for iPhone stops downloading a frame's `blob:` address.
+- Approved: 2026-12-09, chief's decision (C625), option "Known limitation (Recommended)".
