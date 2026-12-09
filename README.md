@@ -202,16 +202,20 @@ or a file of the book opened on its own, keeps its ping. Any other file of the b
 run from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text.
 A book can still have the browser look up the name of a site it
 names, or open a connection to it: in Safari a preconnect hint opens a bare connection; in Chromium a prerender hint
-sends a request (a GET), and a frame the policy refuses or a meta refresh opens a bare connection. That site learns your
-address and when you opened that page, but nothing of the board, and no cookie of wpaste's.
+sends a request (a GET), and a frame the policy refuses opens a bare connection; in a page a chapter frames, or a file
+of the book opened on its own, a meta refresh does too, and so may a ping (above). That site learns your IP address and
+when you opened that page, never the page's address. When the site named is the board itself, Chromium's hint is a GET
+with your login, which changes no post or setting and whose answer the book can't read.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
 stops there, when the last is missing) and loses the place saved there; a link to a file the book's spine doesn't list
 (a picture, a PDF), or to `tel:` or `sms:`, does nothing when tapped or clicked; an SVG picture (or an SVG page of a
 fixed-layout book) whose own style picks elements by their place (`:first-child`) may show a part in the wrong colour;
-in Firefox on an iPhone, a frame inside a book's page shows empty and its file is offered as a download; and, above, a
-book having the browser contact a site it names, and Safari's deletion of saved places.
+in Firefox on an iPhone, a frame inside a book's page shows empty and its file is offered as a download; a frame a
+book writes into its own page (`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing; in
+the dark theme, a fixed-layout page made to go dark that sets no background of its own shows white on white; and,
+above, a book having the browser contact a site it names, and Safari's deletion of saved places.
 
 ### Installing, removing, turning off
 

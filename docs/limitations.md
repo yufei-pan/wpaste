@@ -83,12 +83,19 @@ don't raise these again without new evidence.
 - Kind: known limitation.
 - What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in
   Safari a `preconnect` hint opens a bare connection; in Chromium a `prerender` hint sends a GET, and a frame the
-  policy refuses or a meta refresh opens a bare connection. That site learns the reader's address and when the page
-  was opened; nothing of the board, and no cookie of wpaste's.
+  policy refuses opens a bare connection. A page a chapter frames, or a file of the book opened in a tab of its own,
+  can do more, as the reader takes these out of chapters only: a meta refresh there opens a bare connection, and a
+  link's ping there, opened by a middle click, was sent by Playwright's WebKit without the reader's login (seen
+  2026-12-08, not reproduced 2026-12-09; Safari unchecked). That site learns the reader's IP address and when the page
+  was opened, never the page's own address (no referrer goes). When the site a book names is the board itself,
+  Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the book can't
+  read; and a ping naming a delete address of the public board, which anyone may use, would be obeyed.
 - Why: no CSP directive covers these hints or the connection before a refusal; a filter of the book's `<link>`
   elements would stop two of them, not the frame's connection or a name lookup.
 - Revisit when: books from strangers are read on a board.
-- Approved: 2026-12-08, the user: "Known limitation (Recommended)".
+- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 to the facts above (the
+  reader's IP address, not its page; the board's own hint carries the login; the ping of a framed page or a file
+  opened on its own), the user: "Correct the entry (Recommended)".
 
 ### A broken EPUB book with a chapter file missing repeats a chapter
 - Kind: known limitation.
@@ -126,8 +133,9 @@ don't raise these again without new evidence.
 - Kind: known limitation.
 - What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style picks
   elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in the wrong colour.
-- Why: each file of a book carries its policy as the first element inside its root, ahead of anything that could
-  run; the picture's first child is then that element. No other place keeps the policy ahead of the picture.
+- Why: each file of a book carries its policy ahead of anything that could run: in an SVG file the reader puts a
+  `<head>` holding the policy in as the first child of its root, so the picture's own first child is no longer the
+  first. No other place keeps the policy ahead of the picture.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
@@ -142,3 +150,35 @@ don't raise these again without new evidence.
   filling path.
 - Revisit when: a real book shows it, or Firefox for iPhone stops downloading a frame's `blob:` address.
 - Approved: 2026-12-09, chief's decision (C625), option "Known limitation (Recommended)".
+
+### A frame an EPUB book writes into its own page (`<iframe srcdoc>`) shows empty
+- Kind: known limitation.
+- What the operator sees: a chapter's `<iframe srcdoc>` shows an empty frame; before 2026-12-09 it showed the page
+  written in it.
+- Why: such a frame is a document of the reader's own address whose markup the book writes, and through it a book sent
+  the reader's whole address to a site it names (its own referrer choice and a hint, in Chromium). The reader takes
+  `srcdoc` out of each chapter before it goes into its frame. None of 41 real books checked (2026-12-09) has one.
+- Revisit when: a real book shows one.
+- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
+
+### A declarative shadow root in an EPUB book's HTML chapter shows nothing
+- Kind: known limitation.
+- What the operator sees: what an HTML chapter puts in a `<template shadowrootmode="open">` doesn't show; before
+  2026-12-09 it did.
+- Why: the reader parses each chapter where nothing in it can act (`DOMParser`) and takes out what a book may not
+  choose before the chapter goes into its frame; that parser leaves a declarative shadow root an inert template.
+  Showing it needs another parser and a second strip inside it. None of 41 real books checked (2026-12-09) has one.
+- Revisit when: a real book shows one.
+- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
+
+### In the dark theme, a dark-capable fixed-layout EPUB page with no background shows white on white
+- Kind: known limitation.
+- What the operator sees: in the reader's dark theme, a page of a fixed-layout book that declares it can be dark
+  (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it looks
+  blank; before 2026-12-09 it showed on the reader's dark surface.
+- Why: each frame of a fixed-layout book gets a white background, so that the usual page with no background and dark
+  text reads in Safari's dark theme (it showed black on dark there); keeping a dark-capable page dark would mean reading
+  each page's colour scheme, another part. None of the 15 fixed-layout books among 41 real books checked (2026-12-09)
+  declares a colour scheme.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
