@@ -544,6 +544,7 @@ function buildMessage(message) {
 			contentContainer.appendChild(imgName);
 		}
 		const img = document.createElement('img');
+		img.loading = 'lazy';	// fetched as it nears the viewport: a long board opens without fetching every picture
 		img.src = message.content;
 		img.style.maxWidth = '100%';
 		view.el = img;
@@ -555,6 +556,7 @@ function buildMessage(message) {
 			contentContainer.appendChild(videoName);
 		}
 		const video = document.createElement('video');
+		video.preload = 'metadata';	// its length and size until played, not the whole file
 		video.src = message.content;
 		video.controls = true;
 		video.style.maxWidth = '100%';
@@ -565,6 +567,7 @@ function buildMessage(message) {
 		// SVG). Shown as an image, it runs no script; the download stays.
 		if (/\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
+			svg.loading = 'lazy';
 			svg.src = message.content;
 			svg.alt = message.filename;
 			contentContainer.appendChild(svg);
