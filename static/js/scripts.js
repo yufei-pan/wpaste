@@ -584,6 +584,12 @@ function afterNextFrame() {
 	return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
+// A card's time, in the visitor's own locale and time zone. Made once:
+// toLocaleString makes such a formatter on every call (18.5 ms over 477 cards
+// on the largest board, against 0.4 ms with one, measured 2026-12-09), with
+// the same text.
+const CARD_TIME = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });
+
 // One message card. `view` is what the content area shows right now (Show Raw
 // swaps it); Copy works from the message itself, never from the rendering.
 function buildMessage(message) {
@@ -663,8 +669,7 @@ function buildMessage(message) {
 	typeTag.textContent = message.type;
 	const timeTag = document.createElement('span');
 	timeTag.classList.add('msg-time');
-	const date = new Date(message.timestamp * 1000);
-	timeTag.textContent = date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+	timeTag.textContent = CARD_TIME.format(new Date(message.timestamp * 1000));
 	meta.appendChild(typeTag);
 	meta.appendChild(timeTag);
 	messageElement.insertBefore(meta, messageElement.firstChild);
