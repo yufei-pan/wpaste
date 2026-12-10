@@ -714,3 +714,19 @@
 - Lesson: a list a page polls for carries the clock read before it was built, so the page's first draw needs no
   separate clock request before it, and a change made while the list is built moves the clock past the one it
   carries; a clock read after the build, or by a second request beside it, can name a change the list doesn't hold.
+
+## 2026-12-09 The page's static files are named by their content
+- Changed: the board page links each file of `static/` it loads (its scripts, the stylesheet, the icons) as
+  `/static/<path>?v=<the first 12 hex digits of the SHA-256 of its bytes>`, made where the URL is built
+  (`url_for`, an `url_defaults` hook). A `static` request whose `v` is the file's version now is answered with
+  `Cache-Control: public, max-age=31536000, immutable`; one with no `v`, or another, keeps `no-cache`, as every static
+  file had. Clients that link `/static/...` by path (a plugin's page, the EPUB reader) see what they saw; a plugin's
+  own `static/` files are unchanged.
+- Why we had to change: every load of the board page revalidated its six or seven static files (`no-cache` with an
+  ETag: a round trip before its scripts could run), and on a long board the page's scripts start its list.
+- Original design was wrong because: the files were named by path alone, so the only safe rule for a browser's copy
+  was to ask again on every load; nothing in the URL said which version the page needed.
+- Lesson: a file a page loads on every visit is named in the URL the page builds by a hash of its bytes, and is kept
+  for a year, immutable, only when the request's version is the file's own; any other request gets the file as it is
+  now, revalidated, so a page from before an update still works and no copy outlives a change; the hash is made from
+  the file each time, so nothing can go stale.

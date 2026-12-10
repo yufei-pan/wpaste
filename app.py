@@ -4,6 +4,7 @@ from flask import (Flask, request, jsonify, render_template, send_file, send_fro
                    session, g, make_response, Response)
 from werkzeug.exceptions import HTTPException, InternalServerError
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import safe_join
 from datetime import datetime
 import time
 import os
@@ -17,6 +18,7 @@ import secrets
 import dataclasses
 import gc
 import gzip
+import hashlib
 import importlib.abc
 import importlib.util
 import itertools
@@ -1113,6 +1115,59 @@ def index(slug):
 @app.route('/favicon.ico')
 def favicon():
     return app.send_static_file('favicon.ico')
+
+
+# ---------------------------------------------------------------------------
+# The page's static files: named by their content, kept while it holds
+# ---------------------------------------------------------------------------
+# A static file's version is the first 12 hex digits of the SHA-256 of its bytes: 48 bits, so the chance that a change
+# leaves a file its version (and browsers their old copy) is 1 in 2.8e14. Made each time a URL is built or a versioned
+# request comes, never kept: the nine files the page links take 0.15 ms together (measured 2026-12-09), and nothing
+# can go stale when a deploy changes a file.
+STATIC_VERSION_LENGTH = 12
+# A year: the bytes under a versioned URL never change, so a copy may live as long as a browser keeps anything; a year
+# is the longest HTTP/1.1 let a server ask for (RFC 2616 14.21) and what such files are commonly given.
+STATIC_MAX_AGE = 365 * 24 * 3600
+
+
+def static_version(filename):
+    '''The version of a file of wpaste's own static/ folder, from its bytes; None when the name is no file there (or
+    it can't be read), so its URL goes without one and is served as before.'''
+    path = safe_join(app.static_folder, filename)
+    if path is None or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest()[:STATIC_VERSION_LENGTH]
+    except OSError:
+        return None
+
+
+@app.url_defaults
+def version_static_urls(endpoint, values):
+    '''url_for('static', filename=...) names the file by its version (?v=): the page asks for each version once, and a
+    changed file gets a new URL. Only wpaste's own static/ (a plugin's files are named by path alone: the EPUB reader's
+    modules import each other by relative paths).'''
+    if endpoint == 'static' and 'v' not in values:
+        version = static_version(values.get('filename', ''))
+        if version:
+            values['v'] = version
+
+
+@app.after_request
+def cache_versioned_static(response):
+    '''A static file asked for by its version, which is still its content's, is kept for a year and never revalidated
+    (immutable), on its 200 and on a 304 (which sends what its 200 would, RFC 9110 15.4.5). One asked for with no
+    version, or another (a page from before a deploy), keeps send_file's no-cache: it gets the file as it is now and is
+    revalidated on every load, as every static file was before.'''
+    version = request.args.get('v')
+    if (request.endpoint == 'static' and version and response.status_code in (200, 206, 304)
+            and version == static_version(request.view_args['filename'])):
+        response.cache_control.no_cache = None
+        response.cache_control.public = True
+        response.cache_control.max_age = STATIC_MAX_AGE
+        response.cache_control.immutable = True
+    return response
 
 
 # ---------------------------------------------------------------------------

@@ -60,6 +60,12 @@ Accept-Encoding` and a weak ETag, and a compressed one offers no ranges (a range
 compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's Open of them), the board's
 `/access`, `/setup` and `/login` answers, and `/last-update`.
 
+The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
+request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`), so a page load after
+the first asks for none of them; a file changed by an update gets a new URL. A request without the version, or with
+another (a page loaded before an update), gets the file as it is now and is revalidated on every load (`no-cache`), as
+are a plugin's `static/` files.
+
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
 > in front of wpaste (e.g. `1` for a single nginx). Otherwise every visitor
 > looks like the proxy's IP and shares one rate-limit/lockout bucket.
@@ -438,7 +444,7 @@ def preview(post, ctx):
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
-- Long boards open fast: the page asks for its list as soon as its script runs and shows the first screenful of posts before it draws the rest, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
+- Long boards open fast: the page asks for its list as soon as its script runs and shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text)

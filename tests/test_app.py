@@ -392,15 +392,15 @@ def test_resolve_secret_key_still_gives_a_key_when_it_cannot_write_one(tmp_path,
 
 
 # --- page ----------------------------------------------------------------------
-THEME_SCRIPT = '<script src="/static/js/theme.js"></script>'
+THEME_SCRIPT = re.compile(r'<script src="/static/js/theme\.js\?v=[0-9a-f]{12}"></script>')     # named by its version
 
 
 def assert_theme_script_comes_first(page):
     '''The head loads the theme rule (static/js/theme.js) as a blocking script, before any stylesheet, and holds no
     inline script of its own for it (a page under a strict CSP refuses inline script).'''
     head = page[:page.index('</head>')]
-    assert head.count(THEME_SCRIPT) == 1
-    assert head.index(THEME_SCRIPT) < head.index('rel="stylesheet"')
+    [found] = list(THEME_SCRIPT.finditer(head))
+    assert found.start() < head.index('rel="stylesheet"')
     assert 'dataset.theme' not in head
 
 
