@@ -528,9 +528,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
     ]
     assert [line for line in scripts if 'el.disabled' in line] == ['el.disabled = true;', 'el.disabled = false;']
+    # The second wait is the one before each later chunk of a long list (drawRest): a draw of the list too.
     assert [line for line in scripts if 'actionHolds' in line] == [
-        'if (actionHolds.size) return;', 'await actionHoldsEnded();', scripts[start + 2], scripts[start + 3],
-        scripts[start + 4], 'actionHolds.add(hold);', 'actionHolds.delete(hold);']
+        'if (actionHolds.size) return;', 'await actionHoldsEnded();', 'await actionHoldsEnded();', scripts[start + 2],
+        scripts[start + 3], scripts[start + 4], 'actionHolds.add(hold);', 'actionHolds.delete(hold);']
     # The board's clock and its list come through fetchFresh, these two calls its only ones: an idle deadline that
     # starts again when the headers come and on each chunk of the body, which it reads whole, so a body that stalls is
     # caught (it would hold the poll) and a long list over a slow link still loads (a deadline on the whole answer

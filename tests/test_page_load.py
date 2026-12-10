@@ -60,3 +60,86 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     assert scripts[start:start + 6] == [
         'result = await response.json();', '} catch (e) {', "setConnState('error', 'bad response');", 'return;', '}',
         "setConnState('live');"]
+
+
+# --- the first screenful first, the rest in chunks ---------------------------------------------------------------
+def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chunk_at_a_time(client):
+    '''renderMessages removes the cards gone from the list, then draws the list from the top: the first FIRST_CARDS new
+    cards at once, then, after each frame the browser draws, a chunk of about CHUNK_MS, so the first cards show without
+    waiting for the rest and no chunk holds the page for long. A card already built is only put in place (with its
+    buttons and Delete as of this list), so a list that comes while another is drawn replaces it and starts again from
+    the top: what ends up drawn is what drawing it whole would draw, in its order, and no card is built twice. Like
+    any draw of the list, a chunk waits while an action button's hold is open; the board cleared for its locked panel
+    ends the drawing.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
+    assert [line for line in scripts if 'drawing' in line and 'drawing.' not in line] == [
+        'let drawing = null;', 'drawing = null;', 'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
+        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);', 'drawing = null;',
+        'if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;']
+    start = scripts.index('function renderMessages(list) {')
+    assert scripts[start:start + 13] == [
+        'function renderMessages(list) {',
+        "const messagesDiv = document.getElementById('messages');",
+        'const live = new Set(list.map((m) => m.id));',
+        'for (const [id, entry] of renderedMessages) {',
+        'if (!live.has(id)) {',
+        'entry.el.remove();',
+        'renderedMessages.delete(id);',
+        '}',
+        '}',
+        'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
+        "deleteDisplay: canDelete() ? '' : 'none' };",
+        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);',
+        '}',
+    ]
+    start = scripts.index('function drawCards(state, cards, ms) {')
+    assert scripts[start:start + 29] == [
+        'function drawCards(state, cards, ms) {',
+        "const messagesDiv = document.getElementById('messages');",
+        'const end = performance.now() + ms;',
+        'while (state.at < state.list.length) {',
+        'const message = state.list[state.at];',
+        'let entry = renderedMessages.get(message.id);',
+        'if (!entry) {',
+        'if (cards === 0 || performance.now() >= end) return false;',
+        'entry = buildMessage(message);',
+        'renderedMessages.set(message.id, entry);',
+        'cards--;',
+        '} else {',
+        'const key = JSON.stringify(message.buttons || []);',
+        'if (key !== entry.buttonsKey) {',
+        'drawPluginButtons(entry.pluginButtons, message);',
+        'entry.buttonsKey = key;',
+        '}',
+        '}',
+        'entry.deleteButton.style.display = state.deleteDisplay;',
+        'if (entry.el === state.next) {',
+        'state.next = state.next.nextSibling;',
+        '} else {',
+        'messagesDiv.insertBefore(entry.el, state.next);',
+        '}',
+        'state.at++;',
+        '}',
+        'drawing = null;',
+        'return true;',
+        '}',
+    ]
+    start = scripts.index('async function drawRest(state) {')
+    assert scripts[start:start + 11] == [
+        'async function drawRest(state) {',
+        'for (;;) {',
+        'await afterNextFrame();',
+        'await actionHoldsEnded();',
+        'if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;',
+        '}',
+        '}',
+        'function afterNextFrame() {',
+        'return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));',
+        '}',
+        'function buildMessage(message) {',
+    ]
+    start = scripts.index('function clearMessages() {')
+    assert scripts[start:start + 5] == [
+        'function clearMessages() {', 'drawing = null;', 'renderedMessages.clear();',
+        "document.getElementById('messages').innerHTML = '';", '}']

@@ -483,15 +483,40 @@ async function fetchMessages() {
 // logout in another tab, and a permission change.
 const renderedMessages = new Map();
 
+// A list is drawn from the top a part at a time, so a long board's first cards
+// show without waiting for the rest: the first FIRST_CARDS new cards at once,
+// then, after each frame the browser draws, a chunk of about CHUNK_MS, each in
+// a task of its own, so no chunk holds the page for long. A card already built
+// is only put in place, so a list that comes while another is being drawn (a
+// poll, a login in another tab) replaces it and starts again from the top: what
+// ends up drawn is what drawing it whole would draw, in its order, and no card
+// is built twice. New cards go in below every card already in place, and each
+// chunk waits, like any draw of the list, while an action button's hold is open
+// (runPluginAction).
+//
+// 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
+// a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
+// fill a screen 2,160 px tall (a 4K screen at 100%) even when every one is that
+// short; a tall phone shows 5. They took 5 ms in Chromium at 3x CPU (median
+// 0.4 ms a card).
+const FIRST_CARDS = 12;
+// 30 ms: a chunk builds no card once this has passed, so it runs over by one
+// card at most; the slowest card measured, a 16 KB paste, took 10 ms in
+// Chromium at 3x CPU (2 ms in WebKit at full speed), which keeps a chunk well
+// under 50 ms, a long task (the Long Tasks API's threshold). Smaller chunks
+// would add a frame's wait each for nothing the visitor sees: the cards they
+// add are below the screen.
+const CHUNK_MS = 30;
+let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay }; null once it is all in place
+
 function clearMessages() {
+	drawing = null;
 	renderedMessages.clear();
 	document.getElementById('messages').innerHTML = '';
 }
 
 function renderMessages(list) {
 	const messagesDiv = document.getElementById('messages');
-	// Every card has its Delete button; it shows where this visitor may delete, as of this answer.
-	const deleteDisplay = canDelete() ? '' : 'none';
 	const live = new Set(list.map((m) => m.id));
 	for (const [id, entry] of renderedMessages) {
 		if (!live.has(id)) {
@@ -499,12 +524,27 @@ function renderMessages(list) {
 			renderedMessages.delete(id);
 		}
 	}
-	let next = messagesDiv.firstChild;
-	for (const message of list) {
+	drawing = { list: list, at: 0, next: messagesDiv.firstChild,
+		// Every card has its Delete button; it shows where this visitor may delete, as of this answer.
+		deleteDisplay: canDelete() ? '' : 'none' };
+	if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);
+}
+
+// Puts the cards of the list being drawn in place, in order from where it
+// stands (`next` is the node the next card goes before), building each card not
+// built yet, until `cards` cards have been built or `ms` have passed. True once
+// the whole list is in place.
+function drawCards(state, cards, ms) {
+	const messagesDiv = document.getElementById('messages');
+	const end = performance.now() + ms;
+	while (state.at < state.list.length) {
+		const message = state.list[state.at];
 		let entry = renderedMessages.get(message.id);
 		if (!entry) {
+			if (cards === 0 || performance.now() >= end) return false;
 			entry = buildMessage(message);
 			renderedMessages.set(message.id, entry);
+			cards--;
 		} else {
 			// A plugin reload, a login or logout in another tab, or a permission change can change a card's
 			// buttons: redraw only its button span, so Show Raw, a playing video and the card itself stay.
@@ -514,13 +554,34 @@ function renderMessages(list) {
 				entry.buttonsKey = key;
 			}
 		}
-		entry.deleteButton.style.display = deleteDisplay;
-		if (entry.el === next) {
-			next = next.nextSibling;
+		entry.deleteButton.style.display = state.deleteDisplay;
+		if (entry.el === state.next) {
+			state.next = state.next.nextSibling;
 		} else {
-			messagesDiv.insertBefore(entry.el, next);
+			messagesDiv.insertBefore(entry.el, state.next);
 		}
+		state.at++;
 	}
+	drawing = null;
+	return true;
+}
+
+// The rest of a list, a chunk after each frame, until it is all in place or a
+// newer list (renderMessages) or the locked panel (clearMessages) has taken its
+// place. A page in a background tab draws no frames, so the rest waits until
+// the tab is shown.
+async function drawRest(state) {
+	for (;;) {
+		await afterNextFrame();
+		await actionHoldsEnded();
+		if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;
+	}
+}
+
+// Resolves once the browser has drawn its next frame: a timer set in a frame's
+// own callback runs after that frame is drawn.
+function afterNextFrame() {
+	return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
 // One message card. `view` is what the content area shows right now (Show Raw
