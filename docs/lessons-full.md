@@ -693,7 +693,8 @@
   and, where the answer had a strong ETag, a weak one).
 - Why we had to change: the list of the largest board was about 1 MB (Flask escapes every non-ASCII character as
   `\uXXXX`), sent again to every open page on every change, through a tunnel that compresses nothing; gzip at level 6
-  makes it 14% of that for CJK text and 31% for ASCII (a reviewer's measures, 2026-12-09).
+  makes it 14% of that for CJK text and 31% for ASCII (measured 2026-12-09 on lists shaped like the largest live
+  board; app.py's Compression comment).
 - Original design was wrong because: nothing was compressed. It was not a design choice; it was never considered.
 - Lesson: which answers a server compresses is a list of the routes whose answers it builds and its static files,
   never every answer of a text type: an answer that pairs a secret with text a visitor chooses would leak the secret

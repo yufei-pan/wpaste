@@ -1258,8 +1258,7 @@ def get_messages(slug):
     registry = plugins.take()       # once: the whole list is built with one version of the plugins
     # The board's clock as of this list, read before the list is built (after take(), whose reload moves it): a change
     # made while it is built moves the clock off this one, to any other value, so the page's next poll fetches the list
-    # again. The page
-    # takes it as the clock of the list it draws, so its first list needs no /last-update first.
+    # again. The page takes it as the clock of the list it draws, so its first list needs no /last-update first.
     clock = state.last_update
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())

@@ -118,9 +118,9 @@ def test_html_and_svg_files_open_as_their_source(shipped, client):
 
 def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch):
     """can_preview() runs for every post on every list build: the text viewer reads a file post's first 8 KiB, never
-    the whole file. The viewers are asked in name order, epub, pdf, text: the text viewer's read is the head, the
-    others' any size up to it (what they read is their own business, not pinned here)."""
-    reads = []
+    the whole file. The viewers are asked in name order, epub, pdf, text: the text viewer's last read is the head, and
+    no viewer reads past it (how many reads the others make is their own business, not pinned here)."""
+    reads, ends = [], []
     real_open = wpaste.Post.open
 
     class Counted:
@@ -131,6 +131,7 @@ def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch
             return self
 
         def __exit__(self, *exc):
+            ends.append(self.f.tell())
             self.f.close()
 
         def read(self, size=-1):
@@ -141,8 +142,10 @@ def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch
     monkeypatch.setattr(wpaste.Post, 'open', lambda post: Counted(real_open(post)))
     upload(client, 'file', b'x' * 1024**2, 'big.log')
     reads.clear()
+    ends.clear()
     assert messages(client)[0]['buttons'] == OPEN
     assert reads and reads[-1] == HEAD and all(0 < size <= HEAD for size in reads)
+    assert HEAD in ends and max(ends) <= HEAD     # what was read, not how: a viewer reading on in chunks fails
 
 
 def test_is_text(shipped, text):

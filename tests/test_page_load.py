@@ -226,7 +226,7 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     of the 420 ms to the first cards on the largest board). Nothing else in the page's script uses any of the calls
     and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read (focus() is
     called twice, neither inside the list's drawing: copyFormats gives the focus back after a copy, and openModal
-    puts it in the dialog's first field).'''
+    puts it in the dialog's first control).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function pulseLive() {')
     assert scripts[start:start + 6] == [

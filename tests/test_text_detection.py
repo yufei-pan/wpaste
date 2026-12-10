@@ -1,5 +1,5 @@
 '''The page's text detection (scripts.js: isHTML, MARKDOWN_STRONG, MARKDOWN_WEAK, looksLikeCode, looksLikeMarkdown,
-detectTextMode) runs on every post's text, on every page load and every poll that brings it, in every visitor's tab,
+detectTextMode) runs on every paste's text, on every page load and every poll that brings it, in every visitor's tab,
 and anyone may post to a public board. A pattern that backtracks on a long run of blank lines or spaces held the tab
 for seconds (a 3 KB paste of blank lines: 4 s, measured in Chromium and WebKit; 64,000 spaces: 1.5 s). No test here
 runs the page: the patterns are taken out of scripts.js and timed in Python's `re`, which backtracks as the browsers'
@@ -65,6 +65,9 @@ HOSTILE = {
     'dashes, 64,000': '-' * 64_000,
     'bars and dashes, 16,000 times': '|---' * 16_000,
     'bold marks, 16,000 times': '**a ' * 16_000,
+    'a separator row without its last bar, then 63,991 spaces and text': '|---|---' + ' ' * 63_991 + 'x',
+    'a rule, then 63,997 spaces and text': '---' + ' ' * 63_997 + 'x',
+    'a semicolon, then 63,999 spaces and text': ';' + ' ' * 63_999 + 'x',
 }
 # The slowest any pattern took on any input above (Python 3.13, in Docker on the host this was written on, best of
 # three): 2.1 ms. The patterns they replaced took from 0.48 s (`^\s*>`, 20,000 blank lines) to more than STOP on 10 of
@@ -203,9 +206,10 @@ def test_the_patterns_answer_for_the_repos_own_markdown_as_they_did_before():
 
 def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     '''A seeded sample of short texts made of what the patterns look at, each answered by every pattern alone: the
-    rewritten ones differ from the old only where a link's text is a lone `[` (not made here) or a line is indented
-    with something but spaces and tabs (a no-break space: not made here either; marked reads such a line as a
-    paragraph, not as a list).'''
+    rewritten ones differ from the old only where a link's text ends in a `[` with another `[` before it on its line
+    (not made here), where a table's separator row is split across two lines (the old `\\s` joined them; a separator
+    is one line), or where a line is indented with something but spaces and tabs (a no-break space, U+3000 or another
+    Unicode space: not made here either; marked reads such a line as a paragraph, not as a list).'''
     tokens = [' ', ' ', '\t', '\n', '\n', '|', ':', '-', '---', '*', '**', '#', '>', '`', '```', ']', '(', ')', '1', '.',
               ';', '{', '}', '=', '===', '+', '_', 'a', 'x', 'http://', '/', '|---|', ':---:', '# ', '- ', '1. ', '> ']
     patterns = list(zip(OLD[0] + OLD[1] + OLD[2], STRONG + WEAK + CODE))
