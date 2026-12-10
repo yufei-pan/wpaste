@@ -432,9 +432,9 @@ textarea#message::placeholder { color: var(--muted); }
        the real total. `auto` keeps a card's real height once it has been drawn. Height only: a card's width is its
        column's. A selection and Tab reach a skipped card in Chromium and in Playwright's WebKit 27.2, find in page
        in Chromium. In WebKit, 1.5 s after a find of 11 far strings, the match was still on screen for 4 at 390 px
-       and 8 at 1280 (11 without this; at 390 px each was on screen right after its find, and the cards drawn around
-       it moved it off), and in a separate scroll up (40 steps of 150 px from card 300) the page jumped twice at each
-       width, by up to 3,180 px and 1,718. Kept for now: the user checks it, and decides then what to do next. */
+       and 8 at 1280 (11 without this; at 390 px each was on screen right after its find), and in a separate scroll
+       up (40 steps of 150 px from card 300) the page jumped twice at each width, by up to 3,180 px and 1,718. Kept
+       for now: the user checks it, and decides then what to do next. */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 1000px;
 }

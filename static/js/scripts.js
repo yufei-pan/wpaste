@@ -358,7 +358,9 @@ function isHTML(str) {
 // lines held the tab for 4 s, 64,000 spaces for 1.5 s, measured in Chromium and WebKit). So no pattern has two optional
 // runs side by side that can match the same characters, and a link's text may not hold `[` (it would restart at each
 // of 64,000 of them: 0.5 s in WebKit). `\s` stays only where its run ends at the next character that isn't blank and
-// can't start again: a marker's `\s+\S`, an underline's `\s*$`, `;\s*$`, a key's `(\s|$)`.
+// can't start again (a marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`, a key's `(\s|$)`), in the fence's
+// `[\s\S]`, and in a link's address, `[^)\s]*`, which still restarts at each `[` of a long run of unclosed links
+// (deferred to the next version, docs/limitations.md).
 // tests/test_text_detection.py times every one of them in a backtracking engine on the long runs it lists.
 
 // Signs that rarely appear outside Markdown.

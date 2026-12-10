@@ -46,7 +46,7 @@ def test_every_pattern_of_the_detection_is_found():
     assert len(EVERY) == 15, [body for _, _, body in EVERY]
 
 
-# The longest a post can be as text is TEXT_POST_MAX, 64 KiB, so no input here is longer than 64,000 characters.
+# The longest a post can be as text is TEXT_POST_MAX, 64 KiB, so no input here is longer than 65,536 characters.
 # What a run of one kind costs the patterns is what these find: blank lines (the line anchors started again at each),
 # spaces and tabs (a pattern with two optional runs side by side split one every way), a `[` that was never closed,
 # lines of a space and a line break, and a table separator that never ends.
@@ -68,10 +68,11 @@ HOSTILE = {
     'a separator row without its last bar, then 63,991 spaces and text': '|---|---' + ' ' * 63_991 + 'x',
     'a rule, then 63,997 spaces and text': '---' + ' ' * 63_997 + 'x',
     'a semicolon, then 63,999 spaces and text': ';' + ' ' * 63_999 + 'x',
+    'a line, an underline, then 63,990 spaces and text': 'x\n---' + ' ' * 63_990 + 'x',
 }
 # The slowest any pattern took on any input above (Python 3.13, in Docker on the host this was written on, best of
 # three): 2.1 ms. The patterns they replaced took from 0.48 s (`^\s*>`, 20,000 blank lines) to more than STOP on 10 of
-# the 14 inputs. 100 ms is 48 times the slowest, for a machine that runs many tests at once, and a fifth of the
+# the first 14 inputs. 100 ms is 48 times the slowest, for a machine that runs many tests at once, and a fifth of the
 # shortest old time.
 BOUND = 0.1
 # A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test.
