@@ -139,8 +139,8 @@ def page(post, ctx):
 
 
 def test_only_a_200_is_compressed(plugin_dir, client):
-    """Each answer here is over COMPRESS_MIN (256), so only the status check keeps it plain: a 206 of 1000 bytes, a
-    404 of 400, a 304 (no body, whose headers a 200 would have)."""
+    """A 206 of 1000 bytes and a 404 of 400 are over COMPRESS_MIN (256), so only the status check keeps them plain;
+    a 304 has no body, so the floor keeps it plain (its headers are those a 200 would have)."""
     plugin_dir.write('n', BIG_404)
     client.post('/message', data={'message': 'hello'})
     mid = messages(client)[0]['id']

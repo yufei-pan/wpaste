@@ -1257,7 +1257,8 @@ def get_messages(slug):
     state, perm, authed = resolve(slug, 'read')
     registry = plugins.take()       # once: the whole list is built with one version of the plugins
     # The board's clock as of this list, read before the list is built (after take(), whose reload moves it): a change
-    # made while it is built moves the clock past this one, so the page's next poll fetches the list again. The page
+    # made while it is built moves the clock off this one, to any other value, so the page's next poll fetches the list
+    # again. The page
     # takes it as the clock of the list it draws, so its first list needs no /last-update first.
     clock = state.last_update
     can_post = can(perm, 'post', authed)
@@ -1778,7 +1779,9 @@ def cache_versioned_static(response):
     it runs first (after_request hooks run in reverse order): on the plain bytes, before the gzip. Every other answer
     keeps send_file's no-cache: a request with no version, or another (a page from before a deploy), gets the file as
     it is now and is revalidated on every load, as every static file was before; so does a 304 (no bytes to hash:
-    send_file decides it from the file's size and time) and a 206 (no browser asks a range of the page's own files).'''
+    send_file decides it from the file's size and time) and a 206 (no browser asks a range of the page's own files).
+    A browser that revalidates a copy it holds for the year anyway is answered a 304 that is no-cache, and the copy it
+    then keeps is revalidated on each load until the file changes (the page then names it by a new URL).'''
     version = request.args.get('v')
     if request.endpoint != 'static' or not version or response.status_code != 200:
         return response

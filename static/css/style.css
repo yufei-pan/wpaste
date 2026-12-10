@@ -430,10 +430,11 @@ textarea#message::placeholder { color: var(--muted); }
        counts as this tall, the mean card height measured on a board shaped like the largest live one (448 posts,
        2026-12-09: 1003 px at 390 px wide, 651 at 1280, rounded to 1000 and 650), so the skipped cards add up to about
        the real total. `auto` keeps a card's real height once it has been drawn. Height only: a card's width is its
-       column's. Find in page, a selection and Tab reach a skipped card in Chromium. In Playwright's WebKit 27.2 a
-       find of 11 far strings, judged 1.5 s on, matched 4 at 390 px and 8 at 1280 (11 without this), and twice at each
-       width the page scrolled up during it (by up to 3,180 px and 1,718). Kept for now: the user checks it on the
-       iPhone, and decides then what to do next. */
+       column's. A selection and Tab reach a skipped card in Chromium and in Playwright's WebKit 27.2, find in page
+       in Chromium. In WebKit a find of 11 far strings put each match on screen, but 1.5 s on it was still there for 4
+       at 390 px and 8 at 1280 (11 without this), and in a separate scroll up (40 steps of 150 px from card 300) the
+       page jumped twice at each width, by up to 3,180 px and 1,718. Kept for now: the user checks it on the iPhone,
+       and decides then what to do next. */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 1000px;
 }

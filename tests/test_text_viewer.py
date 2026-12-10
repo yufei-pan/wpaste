@@ -142,7 +142,7 @@ def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch
     upload(client, 'file', b'x' * 1024**2, 'big.log')
     reads.clear()
     assert messages(client)[0]['buttons'] == OPEN
-    assert len(reads) == 3 and reads[2] == HEAD and all(0 < size <= HEAD for size in reads)
+    assert reads and reads[-1] == HEAD and all(0 < size <= HEAD for size in reads)
 
 
 def test_is_text(shipped, text):

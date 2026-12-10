@@ -46,19 +46,19 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `ACCESS_RATE_WINDOW`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
 (neither can be negative — `0`, not `-1`, means "never"). The
-default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single text message can
+default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
 be up to 64 MiB. A text over 64 KiB (a paste, or a text file sent as text) is kept
-as a file, shown by its name with Open (which shows it as plain text) and
-Download, so the board's list no longer carries a new huge text; texts stored
-before keep showing whole. Set `RETENTION_TIME` to `0` to disable auto-deletion of
-messages. Retention is enforced by a background sweep every minute, so it also
+as a file, shown by its name with Download and, when its start is UTF-8 text with
+no NUL byte, Open (which shows it as plain text), so the board's list no longer
+carries a new huge text; texts stored before keep showing whole. Set `RETENTION_TIME` to `0` to disable
+auto-deletion of messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the
 board's list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
-Accept-Encoding` and a weak ETag, and a compressed one offers no ranges (a range is sent as plain bytes). Never
-compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's Open of them), the board's
-`/access`, `/setup` and `/login` answers, and `/last-update`.
+Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no
+ranges (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`,
+a viewer's Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it

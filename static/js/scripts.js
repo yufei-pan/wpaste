@@ -351,20 +351,28 @@ function isHTML(str) {
 	return elements.length > 0 && !elements.some((el) => el instanceof HTMLUnknownElement);
 }
 
+// These patterns run on every pasted text, on every page load and every poll that brings it, in the visitor's tab,
+// and anyone may post to a public board. Where a pattern means blank space on one line it says `[ \t]`, never `\s`:
+// `\s` also matches a newline, so a run of blank lines let `^\s*` start again at each of them and read on to the end
+// (quadratic), and two `\s*` side by side shared out one run every way it could be split (cubic: a 3 KB paste of blank
+// lines held the tab for 4 s, 64,000 spaces for 1.5 s, measured in Chromium and WebKit). So no pattern has two optional
+// runs side by side that can match the same characters, and a link's text may not hold `[` (it would restart at each
+// of 64,000 of them: 0.5 s in WebKit). tests/test_text_detection.py times every one of them in a backtracking engine.
+
 // Signs that rarely appear outside Markdown.
 const MARKDOWN_STRONG = [
 	/```[\s\S]*?```/,                                       // fenced code block
-	/\[[^\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)[^)\s]*\)/,    // [link](url)
-	/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/m,   // table separator row
+	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)[^)\s]*\)/,  // [link](url)
+	/^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+(?:\|[ \t]*)?$/m,   // table separator row
 	/(^|[\s(])\*\*\S(?:[^*\n]*\S)?\*\*/m,                   // **bold**
 ];
 // Signs that code and configs share ('# comment', '- item'): two are needed,
 // and none of the code hints below.
 const MARKDOWN_WEAK = [
 	/^#{1,6}\s+\S/m,
-	/^\s*[-*+]\s+\S/m,
-	/^\s*\d+\.\s+\S/m,
-	/^\s*>\s+\S/m,
+	/^[ \t]*[-*+]\s+\S/m,
+	/^[ \t]*\d+\.\s+\S/m,
+	/^[ \t]*>\s+\S/m,
 	/`[^`\n]+`/,
 	/^\S.*\n(={3,}|-{3,})\s*$/m,
 ];
@@ -372,7 +380,7 @@ const MARKDOWN_WEAK = [
 function looksLikeCode(str) {
 	return /^#!/.test(str)                                       // shebang
 		|| /[;{}]\s*$/m.test(str)                                // statement / block ends
-		|| (str.match(/^\s*[\w.-]+:(\s|$)/gm) || []).length >= 2; // YAML-style keys
+		|| (str.match(/^[ \t]*[\w.-]+:(\s|$)/gm) || []).length >= 2; // YAML-style keys
 }
 
 function looksLikeMarkdown(str) {
@@ -503,17 +511,18 @@ const renderedMessages = new Map();
 // 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
 // a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
 // fill a screen 2,160 px tall (a 4K screen at 100%) even when every one is that
-// short; at 390 px the list starts 697 px down, so a phone's first screen
-// holds one card. At the median card's cost (0.4 ms in Chromium at 3x CPU) the
-// 12 take about 5 ms; the first task as a whole, which also parses the list and
-// lays the page out, took 61 to 90 ms at 3x CPU (Chromium, 6 runs).
+// short; at 390 px the list starts 697 px down, so the first screen of a
+// 390 x 844 phone shows the top of one card. At the median card's cost
+// (0.4 ms in Chromium at 3x CPU) the 12 take about 5 ms; the first task as a
+// whole, which also parses the list and lays the page out, took 61 to 90 ms at
+// 3x CPU (Chromium, 6 runs).
 const FIRST_CARDS = 12;
 // 30 ms: a chunk builds no card once this has passed, so it runs over by one
-// card at most; the slowest card measured, a 16 KB paste, took 10 ms in
-// Chromium at 3x CPU (2 ms in WebKit at full speed), which keeps a chunk under
-// 50 ms, a long task (the Long Tasks API's threshold): no chunk after the first
-// was one, at 3x CPU on that board. Smaller chunks would add a frame's wait
-// each for nothing the visitor sees: the cards they add are below the screen.
+// card at most; the slowest card measured took 10 ms in Chromium at 3x CPU
+// (2 ms in WebKit at full speed), which keeps a chunk under 50 ms, a long task
+// (the Long Tasks API's threshold): no chunk after the first was one, at 3x CPU
+// on that board. Smaller chunks would add a frame's wait each for nothing the
+// visitor sees: the cards they add are below the screen.
 const CHUNK_MS = 30;
 let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay, time }; null once it is all in place
 let drawingLoop = false;    // whether drawRest is running: one at a time, however many lists come
@@ -633,7 +642,8 @@ function buildMessage(message, time) {
 			// Rendering can throw: marked overflows its stack on a deeply nested post (a line of `> ` repeated
 			// 20,000 times, then `**b**`, 40 KB, did in Chromium and WebKit), and anyone may post to a public
 			// board. That one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
-			// (a throw here left the whole list undrawn, and every poll fetched it again).
+			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
+			// fetched it again; a later one stopped the cards after it until the list changed).
 			console.error('Showing a post as plain text, its rendering failed:', e);
 			textMode = view.mode = 'plain';
 			view.el = buildTextElement(message.content, textMode);

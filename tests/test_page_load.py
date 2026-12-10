@@ -216,17 +216,17 @@ def test_one_date_formatter_per_list_gives_every_cards_time(client):
 LAYOUT_READS = ('offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'clientWidth', 'clientHeight',
                 'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft', 'scrollX',
                 'scrollY', 'pageXOffset', 'pageYOffset', 'innerWidth', 'innerHeight', 'visualViewport',
-                'elementFromPoint',
-                'getBoundingClientRect', 'getClientRects', 'getComputedStyle', 'innerText', 'scrollIntoView', 'scrollTo',
-                'scrollBy', 'focus()')
+                'elementFromPoint', 'elementsFromPoint', 'getBoundingClientRect', 'getClientRects', 'getComputedStyle',
+                'innerText', 'scrollIntoView', 'scrollTo', 'scrollBy', 'focus()')
 
 
 def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     '''pulseLive restarts the dot's animation by taking its class off and putting it back after the next frame, never
     by reading the layout (a read right after a long list goes in made the browser lay out the whole page then: 121 ms
     of the 420 ms to the first cards on the largest board). Nothing else in the page's script uses any of the calls
-    and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read (focus() moves
-    the focus back after a copy, never inside the list's drawing).'''
+    and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read (focus() is
+    called twice, neither inside the list's drawing: copyFormats gives the focus back after a copy, and openModal
+    puts it in the dialog's first field).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function pulseLive() {')
     assert scripts[start:start + 6] == [
@@ -291,7 +291,7 @@ def test_a_static_file_asked_for_by_its_version_is_kept_for_a_year(client):
 
 def test_a_range_and_a_revalidation_of_a_versioned_url_are_not_kept_for_a_year(client):
     """Only a 200 is judged, by the bytes it sends: a 304 has none and a 206 only some of them, so both keep
-    send_file's no-cache (a browser asks neither of the page's own files: it holds each for the year)."""
+    send_file's no-cache."""
     [link] = [link for link in static_links(client, '/') if link.startswith('/static/js/scripts.js?')]
     first = client.get(link)
     assert first.status_code == 200 and cache_control(first) == LONG
@@ -334,14 +334,15 @@ def test_a_changed_file_gets_a_new_url_and_its_old_url_still_answers(client, mon
 ONE, TWO = b'one one one ' * 500, b'two two ' * 600       # two versions of a file, of different sizes
 
 
-@pytest.mark.parametrize('name', ['swapped.js', 'swapped.png'])      # gzipped by compress_answer; sent as a stream
+# .js is gzipped by compress_answer, .png is not; the hook reads either whole
+@pytest.mark.parametrize('name', ['swapped.js', 'swapped.png'])
 @pytest.mark.parametrize('asked', ['one', 'two'])
 @pytest.mark.parametrize('when', ['before', 'after'])
 def test_a_file_replaced_while_it_is_served_is_never_kept_under_another_versions_url(client, monkeypatch, tmp_path,
                                                                                       name, asked, when):
     """Whether an answer is kept for a year is decided from the bytes it sends, which are read once and sent as read:
     a file overwritten in place (a deploy's git pull) right before or right after the answer's first use of its
-    bytes (the hash, or the gzip) is sent as it was read, and kept only under the version of those bytes. Before, the
+    bytes (the hash) is sent as it was read, and kept only under the version of those bytes. Before, the
     file was read for the answer and again, later, for the mark: a request for the second version, made while the
     file was still the first, was kept for a year with the first one's bytes, and a stream that had not been read
     yet sent the second's under the first's mark."""
@@ -387,3 +388,28 @@ def test_a_file_replaced_while_it_is_served_is_never_kept_under_another_versions
     if 'Content-Encoding' not in r.headers:
         assert int(r.headers['Content-Length']) == len(ONE)
     assert cache_control(r) == (LONG if asked == 'one' else {'no-cache'})
+
+
+def test_a_file_replaced_after_send_file_has_sized_the_answer_is_sent_with_its_own_length(client, monkeypatch,
+                                                                                         tmp_path):
+    """send_file sizes its answer (Content-Length) from the file as it stands when the answer is made; a file replaced
+    in place after that and before the hook reads it is sent as read, with the length of those bytes: the answer
+    carried the old file's size over the new file's bytes (a client reads them cut short, or waits for bytes that
+    never come), and the browser kept that answer for a year."""
+    folder = tmp_path / 'static'
+    folder.mkdir()
+    path = folder / 'swapped.png'
+    path.write_bytes(ONE)
+    monkeypatch.setattr(wpaste.app, 'static_folder', str(folder))
+    real = wpaste.app.send_static_file
+
+    def send_then_swap(filename):
+        response = real(filename)       # sized from the file as it is now (ONE)
+        path.write_bytes(TWO)           # in place: the bytes read afterwards are TWO's
+        return response
+
+    monkeypatch.setattr(wpaste.app, 'send_static_file', send_then_swap)
+    r = client.get('/static/swapped.png?v=' + hashlib.sha256(TWO).hexdigest()[:12])
+    assert r.status_code == 200 and r.data == TWO
+    assert int(r.headers['Content-Length']) == len(TWO)
+    assert cache_control(r) == LONG

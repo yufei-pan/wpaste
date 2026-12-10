@@ -670,9 +670,9 @@
 - Changed: a pasted `message` or a `text` part over 64 KiB of UTF-8 is stored as a `file` post (a paste still as
   `<id>.txt`, named so), byte for byte; `TEXT_POST_MAX` is a constant of its own (64 KiB) instead of the form's memory
   limit (`MAX_FORM_MEMORY_SIZE`, which stays 64 MiB, so such a paste is still taken whole); posts stored before keep
-  their type. Clients see a `file` where they saw `text`: the page shows a file card with its name, Open (the text
-  viewer) and Download, and Copy copies its link; `wpaste get` saves it as a file instead of printing it; the curl
-  view lists its link.
+  their type. Clients see a `file` where they saw `text`: the page shows a file card with its name, Download and, when
+  its start is UTF-8 text with no NUL byte, Open (the text viewer), and Copy copies its link; `wpaste get` saves it as
+  a file instead of printing it; the curl view lists its link.
 - Why we had to change: `/messages` carries every text post in full, and every open page of a board fetches it again
   on every change its poll finds, so one big text (a pasted log of megabytes) cost every open page that much on every
   change, and the page drew it whole in its card. The user's pick for where "very large" starts: "Lower it
@@ -687,18 +687,19 @@
 ## 2026-12-09 Text answers are compressed by a list of routes
 - Changed: the page, the curl view, the board's list, plugin pages and actions, and the files of both static folders
   are gzipped when the request accepts it (from 256 bytes, level 6, only a 200 of a text type); every answer that may
-  be compressed carries `Vary: Accept-Encoding` and has its ETag made weak, and a compressed one drops
+  be compressed carries `Vary: Accept-Encoding` and has its strong ETag made weak, and a compressed one drops
   `Accept-Ranges`. Clients see `Content-Encoding: gzip` where they asked for it (browsers, and curl with
-  `--compressed`, decode it); a client that sends no `Accept-Encoding` sees the same body (its headers gain `Vary` and a
-  weak ETag).
+  `--compressed`, decode it); a client that sends no `Accept-Encoding` sees the same body (its headers gain `Vary`
+  and, where the answer had a strong ETag, a weak one).
 - Why we had to change: the list of the largest board was about 1 MB (Flask escapes every non-ASCII character as
-  `\uXXXX`), sent again to every open page on every change, through a tunnel that compresses nothing; gzip makes it
-  about a quarter of that.
+  `\uXXXX`), sent again to every open page on every change, through a tunnel that compresses nothing; gzip at level 6
+  makes it 14% of that for CJK text and 31% for ASCII (a reviewer's measures, 2026-12-09).
 - Original design was wrong because: nothing was compressed. It was not a design choice; it was never considered.
 - Lesson: which answers a server compresses is a list of the routes whose answers it builds and its static files,
   never every answer of a text type: an answer that pairs a secret with text a visitor chooses would leak the secret
   through its size (BREACH), and a post's bytes are a stream with ranges; only a 200 is compressed, every answer that
-  may be carries `Vary: Accept-Encoding` and a weak ETag, and a compressed one offers no ranges.
+  may be carries `Vary: Accept-Encoding` and, where it had a strong ETag, a weak one, and a compressed one offers no
+  ranges.
 
 ## 2026-12-09 The list carries its own clock
 - Changed: `/messages` answers `last_update`, the board's clock as `/last-update` would answer it, read before the list
@@ -732,6 +733,6 @@
   was to ask again on every load; nothing in the URL said which version the page needed.
 - Lesson: a file a page loads on every visit is named in the URL the page builds by a hash of its bytes, and is kept
   for a year, immutable, only when the bytes the answer sends, read once, have the request's version; any other
-  request gets the file as it is now, revalidated, so a page from before an update still works and no copy outlives a
-  change; the URL's hash is made from the file each time it is built, and a request is judged by the one read of the
-  bytes it sends, so a file replaced while it is served is never kept under another version's name.
+  request gets the file as it is now, revalidated, so a page from before an update works and no revalidated copy
+  outlives a change; the URL's hash is made from the file each time it is built, and a request is judged by the one
+  read of the bytes it sends, so a file replaced while it is served is never kept under another version's name.
