@@ -501,15 +501,15 @@ const renderedMessages = new Map();
 // 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
 // a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
 // fill a screen 2,160 px tall (a 4K screen at 100%) even when every one is that
-// short; a tall phone shows 5. They took 5 ms in Chromium at 3x CPU (median
-// 0.4 ms a card).
+// short; a tall phone shows 5. At the median card's cost (0.4 ms in Chromium at
+// 3x CPU) they take about 5 ms.
 const FIRST_CARDS = 12;
 // 30 ms: a chunk builds no card once this has passed, so it runs over by one
 // card at most; the slowest card measured, a 16 KB paste, took 10 ms in
-// Chromium at 3x CPU (2 ms in WebKit at full speed), which keeps a chunk well
-// under 50 ms, a long task (the Long Tasks API's threshold). Smaller chunks
-// would add a frame's wait each for nothing the visitor sees: the cards they
-// add are below the screen.
+// Chromium at 3x CPU (2 ms in WebKit at full speed), which keeps a chunk under
+// 50 ms, a long task (the Long Tasks API's threshold): no chunk after the first
+// was one, at 3x CPU on that board. Smaller chunks would add a frame's wait
+// each for nothing the visitor sees: the cards they add are below the screen.
 const CHUNK_MS = 30;
 let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay }; null once it is all in place
 
