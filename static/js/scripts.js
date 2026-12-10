@@ -203,6 +203,13 @@ async function checkForUpdates() {
 }
 
 async function pollOnce() {
+	// The list carries the board's clock (last_update, read before it was built). So until a list has been drawn
+	// (lastKnownUpdate is 0: the page's first poll, or one after a first list that failed) a poll fetches the list
+	// itself: the first cards wait for no /last-update round trip.
+	if (lastKnownUpdate === 0) {
+		await fetchMessages();
+		return;
+	}
 	let response;
 	try {
 		response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);
@@ -233,12 +240,9 @@ async function pollOnce() {
 	// refresh its end runs (runPluginAction), which also brings what the
 	// action did: fetched now, it would be fetched again then.
 	if (actionHolds.size) return;
-	// Only advance once the messages actually loaded, so a failed fetch is
-	// retried on the next poll instead of leaving the list stale.
-	if (await fetchMessages()) {
-		lastKnownUpdate = data.last_update;
-		pulseLive();
-	}
+	// The clock moves only once a list is drawn (fetchMessages), so a failed
+	// fetch is retried on the next poll instead of leaving the list stale.
+	await fetchMessages();
 }
 
 function pulseLive() {
@@ -432,30 +436,33 @@ function detectTextMode(content, message) {
 	return 'plain';
 }
 
-// Returns true once the list has been re-rendered from the server.
+// The board's list, drawn; then its clock is the one drawn, which the poll
+// compares, and the live dot pulses. A list that fails leaves both as they
+// were, so the next poll tries again.
 async function fetchMessages() {
     let response;
     try {
         response = await fetchFresh(api('/messages'), LIST_TIMEOUT);
     } catch (e) {
         markFetchError(e);
-        return false;
+        return;
     }
     if (response.status === 401) {   // drawn at once, a hold or not, as pollOnce's
         stopPolling();
         await takeDenial(response);
         setConnState('locked');
         renderLocked();
-        return false;
+        return;
     }
-    if (!response.ok) { markHttpError(response.status); return false; }
+    if (!response.ok) { markHttpError(response.status); return; }
     let result;
     try {
         result = await response.json();
     } catch (e) {
         setConnState('error', 'bad response');
-        return false;
+        return;
     }
+    setConnState('live');   // the page's first poll fetches the list without the clock's poll, which says it too
 
     // The one place the list is drawn, and never inside a plugin action
     // button's hold (runPluginAction): a list already on its way when a tap
@@ -467,7 +474,8 @@ async function fetchMessages() {
     takeBoardState(result);
     applyPermUI();
     renderMessages(result.messages);
-    return true;
+    lastKnownUpdate = result.last_update;
+    pulseLive();
 }
 
 // Rendered messages by id: an update only adds and removes what changed, so a
@@ -1268,8 +1276,10 @@ function renderBoardContext() {
 
 // The page came drawn in the board's state (index.html), taken above: draw it
 // again now, which binds the strip's and the locked panel's buttons; the polls
-// then keep it current.
+// then keep it current. The first poll runs now, not at window.onload, which
+// waits for every file the page loads: it fetches the list (pollOnce). Not a
+// <link rel="preload" as="fetch"> in index.html, though Chromium took its
+// answer (40-60 ms sooner on an emulated 40 ms link): WebKit never did, with
+// any fetch options, and fetched the list twice (measured 2026-12-09).
 if (BOARD_LOCKED) renderLocked(); else applyPermUI();
-window.onload = function() {
-	checkForUpdates();
-};
+checkForUpdates();

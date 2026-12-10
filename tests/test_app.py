@@ -564,7 +564,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         "response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
         "response = await fetchFresh(api('/messages'), LIST_TIMEOUT);"]
     for call, failed in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);", 'return;'),
-                         ("response = await fetchFresh(api('/messages'), LIST_TIMEOUT);", 'return false;')):
+                         ("response = await fetchFresh(api('/messages'), LIST_TIMEOUT);", 'return;')):
         start = scripts.index(call)
         assert scripts[start - 2:start + 5] == [
             'let response;', 'try {', call, '} catch (e) {', 'markFetchError(e);', failed, '}'], call
@@ -573,35 +573,38 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
     # strip, the cards.
     start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages() {'))
-    assert scripts[start:start + 11] == [
+    assert scripts[start:start + 13] == [
         'result = await response.json();',
         '} catch (e) {',
         "setConnState('error', 'bad response');",
-        'return false;',
+        'return;',
         '}',
+        "setConnState('live');",
         'await actionHoldsEnded();',
         'takeBoardState(result);',
         'applyPermUI();',
         'renderMessages(result.messages);',
-        'return true;',
+        'lastKnownUpdate = result.last_update;',
+        'pulseLive();',
         '}',
     ]
     # A poll that finds the board changed fetches the list, unless a hold is open: then the refresh its end runs
     # fetches it, once. The list is fetched and drawn nowhere else: no other line calls the functions that draw the
     # list, a card or a card's buttons.
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
-    assert scripts[start:start + 8] == [
+    assert scripts[start:start + 5] == [
         "setConnState('live');",
         'if (data.last_update === lastKnownUpdate) return;',
         'if (actionHolds.size) return;',
-        'if (await fetchMessages()) {',
-        'lastKnownUpdate = data.last_update;',
-        'pulseLive();',
-        '}',
+        'await fetchMessages();',
         '}',
     ]
+    # The other call is the first poll's, before anything is drawn (no hold can be open then: no button is drawn).
     assert [line for line in scripts if 'fetchMessages(' in line] == [
-        'if (await fetchMessages()) {', 'async function fetchMessages() {']
+        'await fetchMessages();', 'await fetchMessages();', 'async function fetchMessages() {']
+    start = scripts.index('async function pollOnce() {')
+    assert scripts[start:start + 5] == [
+        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'await fetchMessages();', 'return;', '}']
     assert [line for line in scripts if 'renderMessages(' in line] == [
         'renderMessages(result.messages);', 'function renderMessages(list) {']
     assert [line for line in scripts if 'buildMessage(' in line] == [
@@ -621,7 +624,7 @@ def test_a_401_stops_the_poll_for_good(client):
     assert scripts[start:start + 3] == [
         'function stopPolling() {', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', '}']
     for function, denied in (('async function pollOnce() {', 'return;'),
-                             ('async function fetchMessages() {', 'return false;')):
+                             ('async function fetchMessages() {', 'return;')):
         start = scripts.index('if (response.status === 401) {', scripts.index(function))
         assert scripts[start:start + 7] == [
             'if (response.status === 401) {', 'stopPolling();', 'await takeDenial(response);',
@@ -639,7 +642,7 @@ def page_body(client, path, **kw):
 def board_fields_of(client, path):
     '''What /messages answers beside the messages, which the page is drawn with until it answers.'''
     answer = client.get(path + '/messages').get_json()
-    del answer['messages']
+    del answer['messages'], answer['last_update']      # the list's own clock, not the board's state
     return answer
 
 def test_page_of_the_default_board_carries_no_state(client):

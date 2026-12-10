@@ -1215,6 +1215,10 @@ def get_last_update(slug):
 def get_messages(slug):
     state, perm, authed = resolve(slug, 'read')
     registry = plugins.take()       # once: the whole list is built with one version of the plugins
+    # The board's clock as of this list, read before the list is built (after take(), whose reload moves it): a change
+    # made while it is built moves the clock past this one, so the page's next poll fetches the list again. The page
+    # takes it as the clock of the list it draws, so its first list needs no /last-update first.
+    clock = state.last_update
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
@@ -1234,7 +1238,7 @@ def get_messages(slug):
         post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
         messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
                          "buttons": message_buttons(registry, state, row, post, can_post)})
-    return jsonify({"messages": messages, **board_fields(state.slug, perm, authed)})
+    return jsonify({"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)})
 
 
 def live_row(state, message_id):

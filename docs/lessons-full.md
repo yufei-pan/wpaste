@@ -698,3 +698,19 @@
   never every answer of a text type: an answer that pairs a secret with text a visitor chooses would leak the secret
   through its size (BREACH), and a post's bytes are a stream with ranges; only a 200 is compressed, every answer that
   may be carries `Vary: Accept-Encoding` and a weak ETag, and a compressed one offers no ranges.
+
+## 2026-12-09 The list carries its own clock
+- Changed: `/messages` answers `last_update`, the board's clock as `/last-update` would answer it, read before the list
+  is built. The page's first poll fetches the list straight away (no `/last-update` first) and takes that field as the
+  clock of the list it drew; every later poll compares `/last-update` with it, as before. Other clients see one more
+  field; the `wpaste` command reads only `messages`.
+- Why we had to change: a long board's page waited for `window.onload` and then a `/last-update` round trip before it
+  asked for its list (about 95 ms of the 420 ms to the first cards on the largest board, measured 2026-12-09). The
+  list could not be fetched first on its own: the page then had no clock for it, and a clock fetched beside it could
+  be read after a change the list missed, leaving that change undrawn until the next one.
+- Original design was wrong because: the clock and the list were two answers, so a client could only order them by
+  waiting for one before asking for the other; the order that kept them safe (clock first) cost a round trip on every
+  page load.
+- Lesson: a list a page polls for carries the clock read before it was built, so the page's first draw needs no
+  separate clock request before it, and a change made while the list is built moves the clock past the one it
+  carries; a clock read after the build, or by a second request beside it, can name a change the list doesn't hold.

@@ -89,7 +89,7 @@ def page_skips_the_list(scripts, polled, drawn):
     """Whether the page's poll, finding the board's clock at `polled` with its list drawn at `drawn`, fetches no list:
     pollOnce's one statement that compares the two, read and evaluated on the two numbers as the page holds them (a
     JSON number is a double: today's clock in ns is exact only to 256 ns)."""
-    [line] = [line for line in scripts if line.startswith('if (') and 'lastKnownUpdate' in line]
+    [line] = [line for line in scripts if line.startswith('if (') and 'data.last_update' in line]
     found = re.fullmatch(r'if \((!?)\(?data\.last_update (===|!==|>=|<=|>|<) lastKnownUpdate\)?\) return;', line)
     assert found, line
     return JS_COMPARE[found.group(2)](float(polled), float(drawn)) != bool(found.group(1))
@@ -99,8 +99,8 @@ def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
     one both fetch it. A check of the page's statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
-        'let lastKnownUpdate = 0;', 'if (data.last_update === lastKnownUpdate) return;',
-        'lastKnownUpdate = data.last_update;']
+        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', 'if (data.last_update === lastKnownUpdate) return;',
+        'lastKnownUpdate = result.last_update;']
     drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
     assert page_skips_the_list(scripts, drawn, drawn)
     assert not page_skips_the_list(scripts, drawn + 1_000_000_000, drawn)               # a second later
