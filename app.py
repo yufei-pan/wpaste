@@ -1126,7 +1126,7 @@ def favicon():
 # can go stale when a deploy changes a file.
 STATIC_VERSION_LENGTH = 12
 # A year: the bytes under a versioned URL never change, so a copy may live as long as a browser keeps anything; a year
-# is the longest HTTP/1.1 let a server ask for (RFC 2616 14.21) and what such files are commonly given.
+# is the furthest ahead RFC 2616 let a server date a response's expiry (14.21), and what such files are commonly given.
 STATIC_MAX_AGE = 365 * 24 * 3600
 
 
