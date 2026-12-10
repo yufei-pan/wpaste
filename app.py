@@ -1686,9 +1686,8 @@ def compress_answer(response):
       (get_messages) and a plugin's page or action (plugin_post), unless its body is a stream (direct_passthrough: a
       post's bytes from ctx.send_post, any file a plugin sends); and the files of both static folders (static,
       plugin_static).
-    - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed, and a
-      text post is the visitor's own text), the board's auth answers (/access, /setup, /login), /last-update (a few
-      bytes, every 5 s), and every other route.
+    - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed), the
+      board's auth answers (/access, /setup, /login), /last-update (a few bytes, every 5 s), and every other route.
     Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed. Every answer that may be
     (a listed route, a text type, not a stream) carries Vary: Accept-Encoding whatever its status and whether this
     request took gzip (a 304 sends what its 200 would, RFC 9110 15.4.5), and its strong ETag made weak: a weak tag may
