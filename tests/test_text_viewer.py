@@ -118,7 +118,8 @@ def test_html_and_svg_files_open_as_their_source(shipped, client):
 
 def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch):
     """can_preview() runs for every post on every list build: the text viewer reads a file post's first 8 KiB, never
-    the whole file. The viewers are asked in name order: epub (30 bytes), pdf (5), text."""
+    the whole file. The viewers are asked in name order, epub, pdf, text: the text viewer's read is the head, the
+    others' any size up to it (what they read is their own business, not pinned here)."""
     reads = []
     real_open = wpaste.Post.open
 
@@ -141,7 +142,7 @@ def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch
     upload(client, 'file', b'x' * 1024**2, 'big.log')
     reads.clear()
     assert messages(client)[0]['buttons'] == OPEN
-    assert reads == [30, 5, HEAD]
+    assert len(reads) == 3 and reads[2] == HEAD and all(0 < size <= HEAD for size in reads)
 
 
 def test_is_text(shipped, text):
@@ -152,7 +153,8 @@ def test_is_text(shipped, text):
         assert text.is_text(io.BytesIO(data)) is False, name
     assert text.is_text(io.BytesIO(b'a' * HEAD)) is True
     assert text.is_text(io.BytesIO(b'a' * (HEAD - 2) + b'\xe4')) is False     # the file ended inside a character
-    assert text.is_text(io.BytesIO(b'a' * (HEAD - 1) + b'\xe4')) is True      # a head cut inside one passes
+    assert text.is_text(io.BytesIO(b'a' * (HEAD - 1) + b'\xe4')) is True      # a file of HEAD bytes may go on: passes
+    assert text.is_text(io.BytesIO(b'a' * (HEAD - 1) + '\u20ac'.encode())) is True     # a head that ends inside one
 
 
 def test_the_app_loads_the_text_viewer_from_its_own_folder():

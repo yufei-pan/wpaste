@@ -1,9 +1,11 @@
-'''Compression of text answers (compress_answer): the page, the curl view, the list, plugin pages and both static
-folders are gzipped for a request that accepts it, from COMPRESS_MIN bytes, only as a 200; every answer that may be
-carries Vary: Accept-Encoding and a weak ETag; the board's auth answers and a post's bytes never are.'''
+'''Compression of text answers (compress_answer): the page, the curl view, the list, the pages a plugin makes in
+memory and both static folders are gzipped for a request that accepts it, from COMPRESS_MIN bytes, only as a 200;
+every answer that may be carries Vary: Accept-Encoding, and its ETag, when it has a strong one, made weak; the board's
+auth answers, a post's bytes and a plugin's streams never are.'''
 import gzip
 import io
 import os
+import random
 
 import pyotp
 import pytest
@@ -102,14 +104,20 @@ def test_a_plugin_page_is_compressed_and_a_stream_is_not(plugin_dir, client):
 def test_auth_answers_and_post_bytes_are_never_compressed(client):
     r = client.get('/b/b-newboard01/access?display=' + 'd' * 64, headers=GZ)
     assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
+    # Setup and login answer with the display name, JSON-escaped to 6 bytes a character when it is CJK: over the floor
+    # (a 64-character ASCII one gives replies under it), so only the route list keeps them plain.
     slug = 'b-gzsetup01'
     secret = pyotp.random_base32()
-    r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': 'n' * 64},
-                    headers=GZ)
-    assert r.status_code == 200 and not gzipped(r)
+    r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
+                                              'display': '\u4e2d' * 64}, headers=GZ)
+    assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
     r = client.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}, headers=GZ)
-    assert r.status_code == 200 and not gzipped(r)
+    assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
+    # /last-update answers a few bytes, under the floor whatever is done: pinned by its name.
     assert not gzipped(client.get('/last-update', headers=GZ))
+    assert 'get_last_update' in wpaste.app.view_functions
+    assert not {'get_last_update', 'board_access', 'board_setup', 'board_login'} & (
+        wpaste.COMPRESSED_ROUTES | wpaste.COMPRESSED_STATIC)
     client.post('/message', data={'text': (io.BytesIO(b'text post ' * 500), 'notes.txt')})
     upload(client, 'file', b'a downloaded text ' * 300, 'notes.log')
     upload(client, 'image', PNG, 'p.png')
@@ -123,14 +131,27 @@ def test_auth_answers_and_post_bytes_are_never_compressed(client):
         assert 'accept-encoding' not in vary(r), url
 
 
-def test_only_a_200_is_compressed(client):
-    r = client.get('/p/preview/nope', headers=GZ)
-    assert r.status_code == 404 and not gzipped(r)
+BIG_404 = '''
+import flask
+def page(post, ctx):
+    return flask.Response('x' * 400, status=404, mimetype='text/plain')
+'''
+
+
+def test_only_a_200_is_compressed(plugin_dir, client):
+    """Each answer here is over COMPRESS_MIN (256), so only the status check keeps it plain: a 206 of 1000 bytes, a
+    404 of 400, a 304 (no body, whose headers a 200 would have)."""
+    plugin_dir.write('n', BIG_404)
+    client.post('/message', data={'message': 'hello'})
+    mid = messages(client)[0]['id']
+    r = client.get(f'/p/n/{mid}', headers=GZ)
+    assert r.status_code == 404 and len(r.data) == 400 and not gzipped(r) and 'accept-encoding' in vary(r)
     first = client.get('/static/css/style.css', headers=GZ)
     r = client.get('/static/css/style.css', headers={**GZ, 'If-None-Match': first.headers['ETag']})
     assert r.status_code == 304 and not gzipped(r)
-    r = client.get('/static/css/style.css', headers={**GZ, 'Range': 'bytes=0-99'})
-    assert r.status_code == 206 and not gzipped(r)
+    r = client.get('/static/css/style.css', headers={**GZ, 'Range': 'bytes=0-999'})
+    assert r.status_code == 206 and not gzipped(r) and r.data == file_bytes('static', 'css', 'style.css')[:1000]
+    assert 'Content-Range' in r.headers
 
 
 FLOOR = '''
@@ -196,22 +217,41 @@ def test_revalidation_and_ranges(client):
     assert r.headers['ETag'] == tag and 'accept-encoding' in vary(r)
 
 
+NOISE = random.Random(7).randbytes(1000)       # gzip leaves it about 1,000 bytes: over COMPRESS_MIN once encoded
 ENCODED = '''
 import gzip
+import random
 import flask
+NOISE = random.Random(7).randbytes(1000)
 def page(post, ctx):
     if flask.request.args.get('vary'):
         return flask.Response('v' * 1000, mimetype='text/plain', headers={'Vary': 'Cookie'})
-    return flask.Response(gzip.compress(b'x' * 1000), mimetype='text/plain', headers={'Content-Encoding': 'gzip'})
+    if flask.request.args.get('tag'):
+        return flask.Response('e' * 400, mimetype='text/plain', headers={'ETag': '"strong-tag"'})
+    return flask.Response(gzip.compress(NOISE), mimetype='text/plain', headers={'Content-Encoding': 'gzip'})
 '''
 
 
 def test_an_answer_already_encoded_is_left_alone(plugin_dir, client):
+    '''Its body is over COMPRESS_MIN as sent, so only the Content-Encoding check keeps it from being gzipped again.'''
     plugin_dir.write('e', ENCODED)
     client.post('/message', data={'message': 'hello'})
     mid = messages(client)[0]['id']
     r = client.get(f'/p/e/{mid}', headers=GZ)
-    assert r.status_code == 200 and gzip.decompress(r.data) == b'x' * 1000
+    assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN
+    assert r.headers['Content-Encoding'] == 'gzip' and gzip.decompress(r.data) == NOISE
+
+
+def test_a_strong_etag_of_a_plugin_answer_is_made_weak(plugin_dir, client):
+    '''A weak tag may name representations that differ only in encoding (RFC 9110 8.8.1); the page's own static files
+    have strong ones from send_file, and an answer a plugin makes may carry its own.'''
+    plugin_dir.write('e', ENCODED)
+    client.post('/message', data={'message': 'hello'})
+    mid = messages(client)[0]['id']
+    for headers in (GZ, {}):
+        r = client.get(f'/p/e/{mid}?tag=1', headers=headers)
+        assert r.status_code == 200 and r.headers['ETag'] == 'W/"strong-tag"' and 'accept-encoding' in vary(r)
+        assert gzipped(r) is bool(headers)
 
 
 def test_vary_keeps_what_the_answer_had(plugin_dir, client):

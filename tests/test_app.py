@@ -490,9 +490,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
     takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
     clock), unless a 401 has stopped polling (a login reloads the page). While any hold is open a poll fetches no list
-    (the refresh at its end does), and a list already on its way at the tap waits at the one place it is drawn, after
-    its answer has come and before anything of it is drawn, so no redraw puts another button under a second tap (a new
-    reply card pushing the tapped card down, or the card's row drawn anew); only a 401's locked panel is drawn at once.
+    (the refresh at its end does), and a list already on its way at the tap waits where it is handed over to be drawn
+    (fetchMessages), after its answer has come and before anything of it is drawn, and each later chunk of a long list
+    waits too (drawRest, before it draws), so no redraw puts another button under a second tap (a new reply card
+    pushing the tapped card down, or the card's row drawn anew); only a 401's locked panel is drawn at once.
     A check of whole statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
@@ -528,10 +529,13 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
     ]
     assert [line for line in scripts if 'el.disabled' in line] == ['el.disabled = true;', 'el.disabled = false;']
-    # The second wait is the one before each later chunk of a long list (drawRest): a draw of the list too.
+    # The second wait is the one before each later chunk of a long list (drawRest): a draw of the list too, and it
+    # comes before the chunk is drawn (a chunk drawn during a hold could replace the very button that was tapped).
     assert [line for line in scripts if 'actionHolds' in line] == [
         'if (actionHolds.size) return;', 'await actionHoldsEnded();', 'await actionHoldsEnded();', scripts[start + 2],
         scripts[start + 3], scripts[start + 4], 'actionHolds.add(hold);', 'actionHolds.delete(hold);']
+    loop = scripts[scripts.index('async function drawRest() {'):]
+    assert loop.index('await actionHoldsEnded();') < loop.index('if (drawing) drawCards(drawing, Infinity, CHUNK_MS);')
     # The board's clock and its list come through fetchFresh, these two calls its only ones: an idle deadline that
     # starts again when the headers come and on each chunk of the body, which it reads whole, so a body that stalls is
     # caught (it would hold the poll) and a long list over a slow link still loads (a deadline on the whole answer
@@ -590,8 +594,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
     ]
     # A poll that finds the board changed fetches the list, unless a hold is open: then the refresh its end runs
-    # fetches it, once. The list is fetched and drawn nowhere else: no other line calls the functions that draw the
-    # list, a card or a card's buttons.
+    # fetches it, once. Two calls fetch the list, this one and the first poll's (below), and nothing else hands it
+    # over to be drawn: no other line calls the functions that draw the list, a card or a card's buttons.
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
     assert scripts[start:start + 5] == [
         "setConnState('live');",
@@ -609,7 +613,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert [line for line in scripts if 'renderMessages(' in line] == [
         'renderMessages(result.messages);', 'function renderMessages(list) {']
     assert [line for line in scripts if 'buildMessage(' in line] == [
-        'entry = buildMessage(message);', 'function buildMessage(message) {']
+        'entry = buildMessage(message, state.time);', 'function buildMessage(message, time) {']
     assert [line for line in scripts if 'drawPluginButtons(' in line] == [
         'drawPluginButtons(entry.pluginButtons, message);', 'drawPluginButtons(pluginButtons, message);',
         'function drawPluginButtons(container, message) {']
@@ -641,7 +645,8 @@ def page_body(client, path, **kw):
     return board, (json.loads(html.unescape(state.group(1))) if state else None)
 
 def board_fields_of(client, path):
-    '''What /messages answers beside the messages, which the page is drawn with until it answers.'''
+    '''What /messages answers beside the messages and the list's own clock, which the page is drawn with until it
+    answers.'''
     answer = client.get(path + '/messages').get_json()
     del answer['messages'], answer['last_update']      # the list's own clock, not the board's state
     return answer
@@ -784,6 +789,7 @@ def test_curl_gets_plain_text(client):
     client.post('/message', data={'message': 'hello terminal'})
     r = client.get('/', headers={'User-Agent': 'curl/8.5'})
     assert r.mimetype == 'text/plain' and 'hello terminal' in r.get_data(as_text=True)
+    assert r.headers['Content-Type'] == 'text/plain; charset=utf-8'     # the charset once, not twice
 
 def test_curl_on_a_private_board_gets_a_hint(client):
     slug, _ = new_board(client)

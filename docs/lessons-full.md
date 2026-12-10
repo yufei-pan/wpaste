@@ -682,14 +682,15 @@
   value because they happened to agree.
 - Lesson: a list that carries each item's content bounds each item by a limit of its own, where it comes in, never by
   a limit that guards something else; an item over it is stored as the kind the list links to, whole; items stored
-  before keep their kind; and a client that sorts by the same bound names the server's beside its own.
+  before keep their kind; and a client that decides by the same bound names the server's beside its own.
 
 ## 2026-12-09 Text answers are compressed by a list of routes
 - Changed: the page, the curl view, the board's list, plugin pages and actions, and the files of both static folders
   are gzipped when the request accepts it (from 256 bytes, level 6, only a 200 of a text type); every answer that may
   be compressed carries `Vary: Accept-Encoding` and has its ETag made weak, and a compressed one drops
   `Accept-Ranges`. Clients see `Content-Encoding: gzip` where they asked for it (browsers, and curl with
-  `--compressed`, decode it); a client that sends no `Accept-Encoding` sees what it saw.
+  `--compressed`, decode it); a client that sends no `Accept-Encoding` sees the same body (its headers gain `Vary` and a
+  weak ETag).
 - Why we had to change: the list of the largest board was about 1 MB (Flask escapes every non-ASCII character as
   `\uXXXX`), sent again to every open page on every change, through a tunnel that compresses nothing; gzip makes it
   about a quarter of that.
@@ -705,28 +706,32 @@
   clock of the list it drew; every later poll compares `/last-update` with it, as before. Other clients see one more
   field; the `wpaste` command reads only `messages`.
 - Why we had to change: a long board's page waited for `window.onload` and then a `/last-update` round trip before it
-  asked for its list (about 95 ms of the 420 ms to the first cards on the largest board, measured 2026-12-09). The
+  asked for its list: taking both out brought the first cards 36 to 38 ms sooner (352 to 316 ms warm and 438 to 400 ms
+  cold, Chromium at normal CPU speed over an emulated 40 ms link, median of 5, measured 2026-12-09). The
   list could not be fetched first on its own: the page then had no clock for it, and a clock fetched beside it could
   be read after a change the list missed, leaving that change undrawn until the next one.
 - Original design was wrong because: the clock and the list were two answers, so a client could only order them by
   waiting for one before asking for the other; the order that kept them safe (clock first) cost a round trip on every
   page load.
 - Lesson: a list a page polls for carries the clock read before it was built, so the page's first draw needs no
-  separate clock request before it, and a change made while the list is built moves the clock past the one it
-  carries; a clock read after the build, or by a second request beside it, can name a change the list doesn't hold.
+  separate clock request before it, and a change made while the list is built moves the clock off the one it carries
+  (to any other value, a lower one too); a clock read after the build, or by a second request beside it, can name a
+  change the list doesn't hold.
 
 ## 2026-12-09 The page's static files are named by their content
 - Changed: the board page links each file of `static/` it loads (its scripts, the stylesheet, the icons) as
-  `/static/<path>?v=<the first 12 hex digits of the SHA-256 of its bytes>`, made where the URL is built
-  (`url_for`, an `url_defaults` hook). A `static` request whose `v` is the file's version now is answered with
-  `Cache-Control: public, max-age=31536000, immutable`; one with no `v`, or another, keeps `no-cache`, as every static
-  file had. Clients that link `/static/...` by path (a plugin's page, the EPUB reader) see what they saw; a plugin's
-  own `static/` files are unchanged.
-- Why we had to change: every load of the board page revalidated its six or seven static files (`no-cache` with an
-  ETag: a round trip before its scripts could run), and on a long board the page's scripts start its list.
+  `/static/<path>?v=<the first 12 hex digits of the SHA-256 of its bytes>`, made where the URL is built (`url_for`, an
+  `url_defaults` hook). A `static` 200 whose bytes, as it sends them, have the request's `v` is answered with
+  `Cache-Control: public, max-age=31536000, immutable`; one with no `v`, or another, a 206 and a 304 keep `no-cache`,
+  as every static file had. Clients that link `/static/...` by path (a plugin's page, the EPUB reader) see what they saw;
+  a plugin's own `static/` files are unchanged.
+- Why we had to change: every load of the board page revalidated its static files (the page links nine; a browser
+  fetched six or seven of them; `no-cache` with an ETag: a round trip before its scripts could run), and on a long
+  board the page's scripts start its list.
 - Original design was wrong because: the files were named by path alone, so the only safe rule for a browser's copy
   was to ask again on every load; nothing in the URL said which version the page needed.
 - Lesson: a file a page loads on every visit is named in the URL the page builds by a hash of its bytes, and is kept
-  for a year, immutable, only when the request's version is the file's own; any other request gets the file as it is
-  now, revalidated, so a page from before an update still works and no copy outlives a change; the hash is made from
-  the file each time, so nothing can go stale.
+  for a year, immutable, only when the bytes the answer sends, read once, have the request's version; any other
+  request gets the file as it is now, revalidated, so a page from before an update still works and no copy outlives a
+  change; the URL's hash is made from the file each time it is built, and a request is judged by the one read of the
+  bytes it sends, so a file replaced while it is served is never kept under another version's name.

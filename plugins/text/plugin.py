@@ -10,7 +10,7 @@ import codecs
 REQUIRES = ['preview']
 
 # 8 KiB: up to that the cost of a list build is opening the file, not reading it (5.6 µs per file post, measured
-# 2026-12-09, against the pdf viewer's 4.4 for 5 bytes; 64 KiB took 17), and it is what git (FIRST_FEW_BYTES, 8000,
+# 2026-12-09, against the pdf viewer's 4.4 for 5 bytes; 64 KiB took 17), and about what git (FIRST_FEW_BYTES, 8000,
 # xdiff-interface.c) and filetype (8192) read to call a file binary.
 TEXT_HEAD = 8192
 

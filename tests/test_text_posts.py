@@ -256,7 +256,9 @@ def test_a_text_part_up_to_64k_is_text_and_one_byte_more_is_a_file(client):
 
 
 def test_a_megabyte_paste_is_stored_not_refused(client):
-    r = client.post('/message', data={'message': 'z' * 1024**2})
+    '''Sent as the page sends it, multipart: Flask holds a form field in memory only up to MAX_FORM_MEMORY_SIZE (500 KB
+    by default, raised in app.py), so a megabyte is refused if that limit is lost.'''
+    r = client.post('/message', data={'message': 'z' * 1024**2}, content_type='multipart/form-data')
     assert r.status_code == 200
     [m] = messages(client)
     assert m['type'] == 'file' and client.get(m['content']).data == b'z' * 1024**2

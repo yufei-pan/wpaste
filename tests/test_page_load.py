@@ -1,12 +1,14 @@
 '''A long board's page loads fast: the page fetches its list as soon as its script runs, and the list carries its own
 clock, so the first cards wait for neither window.onload nor a /last-update round trip. The browser side is checked by
 whole statements (no test runs the page's scripts; the browser checks are by hand).'''
+import gzip
 import hashlib
 import os
 import re
 import shutil
 
 import flask
+import pytest
 
 import app as wpaste
 from conftest import ROOT, code_lines, new_board
@@ -77,15 +79,22 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
     buttons and Delete as of this list), so a list that comes while another is drawn replaces it and starts again from
     the top: what ends up drawn is what drawing it whole would draw, in its order, and no card is built twice. Like
     any draw of the list, a chunk waits while an action button's hold is open; the board cleared for its locked panel
-    ends the drawing.'''
+    ends the drawing. The chunks come from one loop (drawRest) that reads the list being drawn at each step, so a
+    list that comes while another is drawn takes its place with no wait of its own: in a tab that is hidden no frame
+    comes, and a wait kept by each list would hold every list that was replaced meanwhile.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
     assert [line for line in scripts if 'drawing' in line and 'drawing.' not in line] == [
-        'let drawing = null;', 'drawing = null;', 'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
-        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);', 'drawing = null;',
-        'if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;']
+        'let drawing = null;', 'let drawingLoop = false;', 'drawing = null;',
+        'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
+        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();', 'drawing = null;', 'if (drawingLoop) return;',
+        'drawingLoop = true;', 'while (drawing) {', 'if (drawing) drawCards(drawing, Infinity, CHUNK_MS);',
+        'drawingLoop = false;']
+    # No wait is made with a list in hand: drawRest takes none, and keeps none across a wait.
+    assert [line for line in scripts if 'drawRest' in line] == [
+        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();', 'async function drawRest() {']
     start = scripts.index('function renderMessages(list) {')
-    assert scripts[start:start + 13] == [
+    assert scripts[start:start + 14] == [
         'function renderMessages(list) {',
         "const messagesDiv = document.getElementById('messages');",
         'const live = new Set(list.map((m) => m.id));',
@@ -96,8 +105,9 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         '}',
         '}',
         'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
-        "deleteDisplay: canDelete() ? '' : 'none' };",
-        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);',
+        "deleteDisplay: canDelete() ? '' : 'none',",
+        "time: new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }) };",
+        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();',
         '}',
     ]
     start = scripts.index('function drawCards(state, cards, ms) {')
@@ -110,7 +120,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         'let entry = renderedMessages.get(message.id);',
         'if (!entry) {',
         'if (cards === 0 || performance.now() >= end) return false;',
-        'entry = buildMessage(message);',
+        'entry = buildMessage(message, state.time);',
         'renderedMessages.set(message.id, entry);',
         'cards--;',
         '} else {',
@@ -132,13 +142,20 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         'return true;',
         '}',
     ]
-    start = scripts.index('async function drawRest(state) {')
-    assert scripts[start:start + 10] == [
-        'async function drawRest(state) {',
-        'for (;;) {',
+    # The wait comes before a chunk is drawn, the frame first, then any open hold (test_app pins the hold's place too).
+    start = scripts.index('async function drawRest() {')
+    assert scripts[start:start + 16] == [
+        'async function drawRest() {',
+        'if (drawingLoop) return;',
+        'drawingLoop = true;',
+        'try {',
+        'while (drawing) {',
         'await afterNextFrame();',
         'await actionHoldsEnded();',
-        'if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;',
+        'if (drawing) drawCards(drawing, Infinity, CHUNK_MS);',
+        '}',
+        '} finally {',
+        'drawingLoop = false;',
         '}',
         '}',
         'function afterNextFrame() {',
@@ -151,21 +168,55 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         "document.getElementById('messages').innerHTML = '';", '}']
 
 
-# --- one date formatter ------------------------------------------------------------------------------------------
-def test_one_date_formatter_gives_every_cards_time(client):
-    '''A card's time comes from one Intl.DateTimeFormat made once, with the options toLocaleString was given (the same
-    text: toLocaleString makes such a formatter on every call, 18.5 ms over 477 cards on the largest board, 0.4 ms
-    with one formatter).'''
+# --- a post that can't be rendered -------------------------------------------------------------------------------
+def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
+    '''marked throws a RangeError on a deeply nested post (a line of `> ` repeated 20,000 times, then `**b**`: 40 KB,
+    which anyone may post to a public board), in Chromium and WebKit. A throw in buildMessage left the whole list
+    undrawn and every poll fetched it again, so the card falls back to plain text, as Show Raw would show it, with
+    no Show Raw button, and the draw goes on. Pinned as statements, as the page's scripts are not run here.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    mode = "let textMode = message.type === 'text' ? detectTextMode(message.content, message) : 'plain';"
+    start = scripts.index(mode)
+    assert scripts[start:start + 3] == [
+        mode,
+        'const view = { el: null, mode: textMode };',
+        "if (message.type === 'text') {"]
+    start = scripts.index('view.el = buildTextElement(message.content, textMode);')
+    assert scripts[start - 1:start + 6] == [
+        'try {',
+        'view.el = buildTextElement(message.content, textMode);',
+        '} catch (e) {',
+        "console.error('Showing a post as plain text, its rendering failed:', e);",
+        "textMode = view.mode = 'plain';",
+        'view.el = buildTextElement(message.content, textMode);',
+        '}',
+    ]
+    # The plain card has no Show Raw (which would render it again); the one that renders is the only one that has.
+    assert scripts.count("if (textMode !== 'plain') {") == 1
+    assert [line for line in scripts if 'buildTextElement(' in line] == [
+        'function buildTextElement(content, mode) {', 'view.el = buildTextElement(message.content, textMode);',
+        'view.el = buildTextElement(message.content, textMode);',
+        'const newElement = buildTextElement(message.content, newMode);']
+
+
+# --- one date formatter per list ----------------------------------------------------------------------------------
+def test_one_date_formatter_per_list_gives_every_cards_time(client):
+    '''A card's time comes from one Intl.DateTimeFormat made for each list answer (in renderMessages, with the options
+    toLocaleString was given: the same text), not one per page, which fixes the time zone when it is made: a laptop
+    that changes zone with the page open would draw its new cards in the old one. Not toLocaleString either, which
+    makes such a formatter on every call (18.5 ms over 477 cards on the largest board, 0.4 ms with one formatter).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'toLocaleString(' in line]
-    assert [line for line in scripts if 'DateTimeFormat' in line or 'CARD_TIME' in line] == [
-        "const CARD_TIME = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });",
-        'timeTag.textContent = CARD_TIME.format(new Date(message.timestamp * 1000));']
+    assert [line for line in scripts if 'DateTimeFormat' in line or 'time.format' in line or 'CARD_TIME' in line] == [
+        "time: new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }) };",
+        'timeTag.textContent = time.format(new Date(message.timestamp * 1000));']
 
 
 # --- no forced layout ---------------------------------------------------------------------------------------------
 LAYOUT_READS = ('offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'clientWidth', 'clientHeight',
-                'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft',
+                'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft', 'scrollX',
+                'scrollY', 'pageXOffset', 'pageYOffset', 'innerWidth', 'innerHeight', 'visualViewport',
+                'elementFromPoint',
                 'getBoundingClientRect', 'getClientRects', 'getComputedStyle', 'innerText', 'scrollIntoView', 'scrollTo',
                 'scrollBy', 'focus()')
 
@@ -173,8 +224,9 @@ LAYOUT_READS = ('offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offse
 def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     '''pulseLive restarts the dot's animation by taking its class off and putting it back after the next frame, never
     by reading the layout (a read right after a long list goes in made the browser lay out the whole page then: 121 ms
-    of the 420 ms to the first cards on the largest board). Nothing else in the page's script reads the layout either
-    (focus() moves the focus back after a copy, never inside the list's drawing).'''
+    of the 420 ms to the first cards on the largest board). Nothing else in the page's script uses any of the calls
+    and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read (focus() moves
+    the focus back after a copy, never inside the list's drawing).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function pulseLive() {')
     assert scripts[start:start + 6] == [
@@ -223,18 +275,30 @@ def test_the_page_names_each_of_its_static_files_by_its_content(client):
 
 
 def test_a_static_file_asked_for_by_its_version_is_kept_for_a_year(client):
-    """A request whose version is the file's gets Cache-Control: public, max-age=31536000, immutable (a year: no
-    browser keeps a copy longer), on its 200 and on a revalidation's 304 (which sends what its 200 would), and is
-    compressed as before (gzip, a weak ETag, Vary)."""
-    for link in static_links(client, '/'):
+    """A 200 whose bytes have the version it was asked by gets Cache-Control: public, max-age=31536000, immutable,
+    and is gzipped like the other static files where it is text (a weak ETag, Vary)."""
+    links = static_links(client, '/')
+    assert len(links) == len(PAGE_FILES)        # the page's links were found: the loop below checks each
+    for link in links:
         r = client.get(link, headers=GZ)
         assert r.status_code == 200 and cache_control(r) == LONG, link
         name = link.split('?')[0][len('/static/'):]
         if not name.endswith(('.ico', '.png')):
             assert r.headers['Content-Encoding'] == 'gzip' and r.headers['ETag'].startswith('W/"'), link
             assert 'Accept-Encoding' in r.headers['Vary'], link
-        again = client.get(link, headers={**GZ, 'If-None-Match': r.headers['ETag']})
-        assert again.status_code == 304 and cache_control(again) == LONG, link
+        assert int(r.headers['Content-Length']) == len(r.data), link
+
+
+def test_a_range_and_a_revalidation_of_a_versioned_url_are_not_kept_for_a_year(client):
+    """Only a 200 is judged, by the bytes it sends: a 304 has none and a 206 only some of them, so both keep
+    send_file's no-cache (a browser asks neither of the page's own files: it holds each for the year)."""
+    [link] = [link for link in static_links(client, '/') if link.startswith('/static/js/scripts.js?')]
+    first = client.get(link)
+    assert first.status_code == 200 and cache_control(first) == LONG
+    r = client.get(link, headers={'If-None-Match': first.headers['ETag']})
+    assert r.status_code == 304 and cache_control(r) == {'no-cache'}
+    r = client.get(link, headers={'Range': 'bytes=0-99'})
+    assert r.status_code == 206 and len(r.data) == 100 and cache_control(r) == {'no-cache'}
 
 
 def test_a_static_file_asked_for_without_its_version_is_revalidated_as_before(client):
@@ -265,3 +329,61 @@ def test_a_changed_file_gets_a_new_url_and_its_old_url_still_answers(client, mon
     assert r.status_code == 200 and r.data.endswith(b'// a later version\n') and cache_control(r) == {'no-cache'}
     r = client.get(new)
     assert r.status_code == 200 and cache_control(r) == LONG
+
+
+ONE, TWO = b'one one one ' * 500, b'two two ' * 600       # two versions of a file, of different sizes
+
+
+@pytest.mark.parametrize('name', ['swapped.js', 'swapped.png'])      # gzipped by compress_answer; sent as a stream
+@pytest.mark.parametrize('asked', ['one', 'two'])
+@pytest.mark.parametrize('when', ['before', 'after'])
+def test_a_file_replaced_while_it_is_served_is_never_kept_under_another_versions_url(client, monkeypatch, tmp_path,
+                                                                                      name, asked, when):
+    """Whether an answer is kept for a year is decided from the bytes it sends, which are read once and sent as read:
+    a file overwritten in place (a deploy's git pull) right before or right after the answer's first use of its
+    bytes (the hash, or the gzip) is sent as it was read, and kept only under the version of those bytes. Before, the
+    file was read for the answer and again, later, for the mark: a request for the second version, made while the
+    file was still the first, was kept for a year with the first one's bytes, and a stream that had not been read
+    yet sent the second's under the first's mark."""
+    folder = tmp_path / 'static'
+    folder.mkdir()
+    path = folder / name
+    path.write_bytes(ONE)
+    monkeypatch.setattr(wpaste.app, 'static_folder', str(folder))
+    version = {'one': hashlib.sha256(ONE).hexdigest()[:12], 'two': hashlib.sha256(TWO).hexdigest()[:12]}
+    real_sha256, real_compress = hashlib.sha256, gzip.compress
+    swapped = []
+
+    def swap_once():
+        if not swapped:
+            swapped.append(True)
+            path.write_bytes(TWO)           # in place, as a copy over the file does
+
+    def swap_around(real):
+        def wrapper(*args, **kwargs):
+            if when == 'before':
+                swap_once()
+            result = real(*args, **kwargs)
+            if when == 'after':
+                swap_once()
+            return result
+        return wrapper
+
+    def open_of_the_file(file, *args, **kwargs):          # a read of the file by app.py itself (it makes none now)
+        if when == 'before' and os.path.abspath(str(file)) == str(path):
+            swap_once()
+        return open(file, *args, **kwargs)
+
+    monkeypatch.setattr(wpaste, 'open', open_of_the_file, raising=False)
+    monkeypatch.setattr(wpaste.hashlib, 'sha256', swap_around(real_sha256))
+    monkeypatch.setattr(wpaste.gzip, 'compress', swap_around(real_compress))
+    r = client.get(f'/static/{name}?v={version[asked]}', headers=GZ)
+    monkeypatch.delattr(wpaste, 'open')
+    monkeypatch.setattr(wpaste.hashlib, 'sha256', real_sha256)
+    monkeypatch.setattr(wpaste.gzip, 'compress', real_compress)
+    assert swapped and path.read_bytes() == TWO
+    body = gzip.decompress(r.data) if r.headers.get('Content-Encoding') == 'gzip' else r.data
+    assert r.status_code == 200 and body == ONE                 # the bytes it read, whole
+    if 'Content-Encoding' not in r.headers:
+        assert int(r.headers['Content-Length']) == len(ONE)
+    assert cache_control(r) == (LONG if asked == 'one' else {'no-cache'})

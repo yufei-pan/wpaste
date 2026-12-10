@@ -47,24 +47,26 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
 (neither can be negative — `0`, not `-1`, means "never"). The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single text message can
-be up to 64MB. A text over 64 KiB (a paste, or a text file sent as text) is kept
+be up to 64 MiB. A text over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Open (which shows it as plain text) and
-Download, so the board's list never carries a huge text; texts stored before keep
-showing whole. Set `RETENTION_TIME` to `0` to disable auto-deletion of
+Download, so the board's list no longer carries a new huge text; texts stored
+before keep showing whole. Set `RETENTION_TIME` to `0` to disable auto-deletion of
 messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the
-board's list, plugin pages and the files of `static/` and of each plugin's `static/`. They carry `Vary:
+board's list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
 Accept-Encoding` and a weak ETag, and a compressed one offers no ranges (a range is sent as plain bytes). Never
 compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's Open of them), the board's
 `/access`, `/setup` and `/login` answers, and `/last-update`.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
-request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`), so a page load after
-the first asks for none of them; a file changed by an update gets a new URL. A request without the version, or with
-another (a page loaded before an update), gets the file as it is now and is revalidated on every load (`no-cache`), as
-are a plugin's `static/` files.
+request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
+sends have that version (judged from the bytes of the answer itself, so a file replaced while a request is served is
+never kept under another version's URL), so a page load after the first asks for none of them; a file changed by an
+update gets a new URL. A request without the version, or with another (a page loaded before an update), or a range or
+a revalidation of one, gets the file as it is now and is revalidated on every load (`no-cache`), as are a plugin's
+`static/` files.
 
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
 > in front of wpaste (e.g. `1` for a single nginx). Otherwise every visitor

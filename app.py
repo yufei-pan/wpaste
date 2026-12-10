@@ -219,7 +219,8 @@ app.config['MAX_FORM_MEMORY_SIZE'] = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
 # paste as <id>.txt), whole, which the page shows by its name with Open and Download. /messages carries every text post
 # in full on every change, so this bounds what one post adds to the list; the form limit above guards the request's
 # memory, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste command
-# (its own repo) sends a text file over the same bound as a download, so change both together.
+# (its own repo) has TEXT_MAX, the same bound: it sends text over it as a file, named `stdin.txt` when it came from
+# stdin. Change both together.
 TEXT_POST_MAX = 64 * 1024
 # C0, DEL and C1 control characters: replaced (safe_name) in the name a download is sent under.
 CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
@@ -1090,7 +1091,7 @@ def index(slug):
         # navigation goes out after its answer.
         session.modified = True
     if wants_plaintext(request):
-        return Response(render_plaintext(cslug), mimetype='text/plain; charset=utf-8')
+        return Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
     m = boards.meta(cslug) if cslug else None
     if cslug is None:
         perm, authed = PUBLIC_PERM, False
@@ -1121,9 +1122,10 @@ def favicon():
 # The page's static files: named by their content, kept while it holds
 # ---------------------------------------------------------------------------
 # A static file's version is the first 12 hex digits of the SHA-256 of its bytes: 48 bits, so the chance that a change
-# leaves a file its version (and browsers their old copy) is 1 in 2.8e14. Made each time a URL is built or a versioned
-# request comes, never kept: the nine files the page links take 0.15 ms together (measured 2026-12-09), and nothing
-# can go stale when a deploy changes a file.
+# leaves a file its version (and browsers their old copy) is 1 in 2.8e14. Made each time a URL is built, never kept:
+# the nine files the page links take 0.15 ms together (measured 2026-12-09), so no URL goes stale when a deploy
+# changes a file. A request is judged by the bytes it sends, in one read (cache_versioned_static, in Compression
+# below: its answer runs before the gzip).
 STATIC_VERSION_LENGTH = 12
 # A year: the bytes under a versioned URL never change, so a copy may live as long as a browser keeps anything; a year
 # is the furthest ahead RFC 2616 let a server date a response's expiry (14.21), and what such files are commonly given.
@@ -1152,22 +1154,6 @@ def version_static_urls(endpoint, values):
         version = static_version(values.get('filename', ''))
         if version:
             values['v'] = version
-
-
-@app.after_request
-def cache_versioned_static(response):
-    '''A static file asked for by its version, which is still its content's, is kept for a year and never revalidated
-    (immutable), on its 200 and on a 304 (which sends what its 200 would, RFC 9110 15.4.5). One asked for with no
-    version, or another (a page from before a deploy), keeps send_file's no-cache: it gets the file as it is now and is
-    revalidated on every load, as every static file was before.'''
-    version = request.args.get('v')
-    if (request.endpoint == 'static' and version and response.status_code in (200, 206, 304)
-            and version == static_version(request.view_args['filename'])):
-        response.cache_control.no_cache = None
-        response.cache_control.public = True
-        response.cache_control.max_age = STATIC_MAX_AGE
-        response.cache_control.immutable = True
-    return response
 
 
 # ---------------------------------------------------------------------------
@@ -1713,8 +1699,8 @@ def plugin_static(name, path):
 # Level 6, zlib's own default (Python's gzip.compress defaults to 9). Measured 2026-12-09 on a list shaped like the
 # largest live board (377 text posts, median 757 B, p90 3.5 KB, and 71 media): ASCII, 687 KiB, gave 259 KiB at level 1
 # in 5.9 ms, 216 KiB at 6 in 21 ms, 215 KiB at 9 in 29 ms; mostly CJK, 1042 KiB, gave 204 KiB at 1 in 5.5 ms, 145 KiB
-# at 6 in 26 ms, 132 KiB at 9 in 200 ms. Level 6 is 29% smaller than level 1 for about 20 ms more per list; level 9
-# takes 7.6 times as long for 9% less.
+# at 6 in 26 ms, 132 KiB at 9 in 200 ms. Level 6 is 17% (ASCII) to 29% (CJK) smaller than level 1 for 15 to 20 ms more
+# per list; level 9 takes 1.4 times as long for 0.5% less (ASCII) and 7.6 times as long for 9% less (CJK).
 COMPRESS_LEVEL = 6
 # The smallest body compressed: above every break-even measured (2026-12-09; the size from which gzip -6 plus the
 # 24 bytes of its `Content-Encoding: gzip` line is smaller than the body: a list of ASCII text 160 B, of CJK text 96,
@@ -1780,6 +1766,30 @@ def compress_answer(response):
     response.set_data(gzip.compress(data, COMPRESS_LEVEL, mtime=0))    # sets Content-Length
     response.headers['Content-Encoding'] = 'gzip'
     response.headers.pop('Accept-Ranges', None)
+    return response
+
+
+@app.after_request
+def cache_versioned_static(response):
+    '''A 200 of a static file asked for by its version, whose bytes have that version, is kept for a year and never
+    revalidated (immutable). Decided from the bytes the answer sends: read once, here, hashed, and sent as read
+    (Content-Length theirs), so a file replaced while the request is served (a deploy's git pull) is never kept under
+    a version it doesn't have, whichever of its two versions the request read. Defined after compress_answer so that
+    it runs first (after_request hooks run in reverse order): on the plain bytes, before the gzip. Every other answer
+    keeps send_file's no-cache: a request with no version, or another (a page from before a deploy), gets the file as
+    it is now and is revalidated on every load, as every static file was before; so does a 304 (no bytes to hash:
+    send_file decides it from the file's size and time) and a 206 (no browser asks a range of the page's own files).'''
+    version = request.args.get('v')
+    if request.endpoint != 'static' or not version or response.status_code != 200:
+        return response
+    response.direct_passthrough = False     # a static file is a stream: read it whole, once (a file of our own)
+    data = response.get_data()
+    response.set_data(data)                 # sets Content-Length: the bytes read, not the size stat gave earlier
+    if hashlib.sha256(data).hexdigest()[:STATIC_VERSION_LENGTH] == version:
+        response.cache_control.no_cache = None
+        response.cache_control.public = True
+        response.cache_control.max_age = STATIC_MAX_AGE
+        response.cache_control.immutable = True
     return response
 
 

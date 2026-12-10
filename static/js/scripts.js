@@ -240,16 +240,17 @@ async function pollOnce() {
 	// refresh its end runs (runPluginAction), which also brings what the
 	// action did: fetched now, it would be fetched again then.
 	if (actionHolds.size) return;
-	// The clock moves only once a list is drawn (fetchMessages), so a failed
-	// fetch is retried on the next poll instead of leaving the list stale.
+	// The clock moves only once a list has come and been handed over to be drawn
+	// (fetchMessages), so a failed fetch is retried on the next poll instead of
+	// leaving the list stale.
 	await fetchMessages();
 }
 
 // The dot's pulse starts again: its class off, and back after the next frame
 // (afterNextFrame), which drew it without. Never by reading the layout in
 // between: right after a list goes in that made the browser lay out the whole
-// page at once (121 ms of the 420 ms to the first cards on the largest board,
-// measured 2026-12-09).
+// page at once, which took 121 ms of the 420 ms to the first frame on the
+// largest live board at normal CPU speed (measured 2026-12-09, Chromium).
 function pulseLive() {
 	const el = document.getElementById('liveDot');
 	if (!el) return;
@@ -468,10 +469,11 @@ async function fetchMessages() {
     }
     setConnState('live');   // the page's first poll fetches the list without the clock's poll, which says it too
 
-    // The one place the list is drawn, and never inside a plugin action
-    // button's hold (runPluginAction): a list already on its way when a tap
-    // opens one waits for it to end (a poll that finds one open fetches
-    // none). The action's own refresh then polls again, and fetches the list
+    // The one place a list is handed over to be drawn (renderMessages draws
+    // its first cards, the rest follow a chunk at a time), and never inside a
+    // plugin action button's hold (runPluginAction): a list already on its way
+    // when a tap opens one waits for it to end (a poll that finds one open
+    // fetches none). The action's own refresh then polls again, and fetches the list
     // again when the board's clock moved after this poll read it.
     await actionHoldsEnded();
     // Refresh board state from the response and re-skin the UI accordingly.
@@ -494,15 +496,17 @@ const renderedMessages = new Map();
 // is only put in place, so a list that comes while another is being drawn (a
 // poll, a login in another tab) replaces it and starts again from the top: what
 // ends up drawn is what drawing it whole would draw, in its order, and no card
-// is built twice. New cards go in below every card already in place, and each
-// chunk waits, like any draw of the list, while an action button's hold is open
-// (runPluginAction).
+// is built twice. Cards are put in the list's order from the top, a new one in
+// front of the old card that sits at its place, and each chunk waits, like any
+// draw of the list, while an action button's hold is open (runPluginAction).
 //
 // 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
 // a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
 // fill a screen 2,160 px tall (a 4K screen at 100%) even when every one is that
-// short; a tall phone shows 5. At the median card's cost (0.4 ms in Chromium at
-// 3x CPU) they take about 5 ms.
+// short; at 390 px the list starts 697 px down, so a phone's first screen
+// holds one card. At the median card's cost (0.4 ms in Chromium at 3x CPU) the
+// 12 take about 5 ms; the first task as a whole, which also parses the list and
+// lays the page out, took 61 to 90 ms at 3x CPU (Chromium, 6 runs).
 const FIRST_CARDS = 12;
 // 30 ms: a chunk builds no card once this has passed, so it runs over by one
 // card at most; the slowest card measured, a 16 KB paste, took 10 ms in
@@ -511,7 +515,8 @@ const FIRST_CARDS = 12;
 // was one, at 3x CPU on that board. Smaller chunks would add a frame's wait
 // each for nothing the visitor sees: the cards they add are below the screen.
 const CHUNK_MS = 30;
-let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay }; null once it is all in place
+let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay, time }; null once it is all in place
+let drawingLoop = false;    // whether drawRest is running: one at a time, however many lists come
 
 function clearMessages() {
 	drawing = null;
@@ -530,8 +535,13 @@ function renderMessages(list) {
 	}
 	drawing = { list: list, at: 0, next: messagesDiv.firstChild,
 		// Every card has its Delete button; it shows where this visitor may delete, as of this answer.
-		deleteDisplay: canDelete() ? '' : 'none' };
-	if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest(drawing);
+		deleteDisplay: canDelete() ? '' : 'none',
+		// A card's time, in the visitor's own locale and time zone, as of this answer: a formatter fixes the zone
+		// when it is made, so a laptop that changes zone with the page open shows its new cards in the new one.
+		// One per list, not toLocaleString per card, which makes such a formatter on every call (18.5 ms over 477
+		// cards on the largest board, against 0.4 ms with one, measured 2026-12-09), with the same text.
+		time: new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }) };
+	if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();
 }
 
 // Puts the cards of the list being drawn in place, in order from where it
@@ -546,7 +556,7 @@ function drawCards(state, cards, ms) {
 		let entry = renderedMessages.get(message.id);
 		if (!entry) {
 			if (cards === 0 || performance.now() >= end) return false;
-			entry = buildMessage(message);
+			entry = buildMessage(message, state.time);
 			renderedMessages.set(message.id, entry);
 			cards--;
 		} else {
@@ -570,15 +580,24 @@ function drawCards(state, cards, ms) {
 	return true;
 }
 
-// The rest of a list, a chunk after each frame, until it is all in place or a
-// newer list (renderMessages) or the locked panel (clearMessages) has taken its
-// place. A page in a background tab draws no frames, so the rest waits until
-// the tab is shown.
-async function drawRest(state) {
-	for (;;) {
-		await afterNextFrame();
-		await actionHoldsEnded();
-		if (drawing !== state || drawCards(state, Infinity, CHUNK_MS)) return;
+// The rest of the list being drawn, a chunk after each frame, until it is all
+// in place. One loop, which reads `drawing` at each step: a newer list
+// (renderMessages) takes the place of the one being drawn and the loop goes on
+// with it, so at most one wait is ever pending and a list that was replaced is
+// held by nothing (a page in a background tab draws no frames, so its wait
+// lasts until the tab is shown, and a list kept by each wait would pile up
+// meanwhile). The locked panel (clearMessages) ends it.
+async function drawRest() {
+	if (drawingLoop) return;
+	drawingLoop = true;
+	try {
+		while (drawing) {
+			await afterNextFrame();
+			await actionHoldsEnded();
+			if (drawing) drawCards(drawing, Infinity, CHUNK_MS);
+		}
+	} finally {
+		drawingLoop = false;
 	}
 }
 
@@ -588,15 +607,9 @@ function afterNextFrame() {
 	return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
-// A card's time, in the visitor's own locale and time zone. Made once:
-// toLocaleString makes such a formatter on every call (18.5 ms over 477 cards
-// on the largest board, against 0.4 ms with one, measured 2026-12-09), with
-// the same text.
-const CARD_TIME = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });
-
 // One message card. `view` is what the content area shows right now (Show Raw
 // swaps it); Copy works from the message itself, never from the rendering.
-function buildMessage(message) {
+function buildMessage(message, time) {
 	const messageElement = document.createElement('div');
 	messageElement.classList.add('message');
 	messageElement.id = `message-${message.id}`;
@@ -605,7 +618,7 @@ function buildMessage(message) {
 	const contentContainer = document.createElement('div');
 	contentContainer.classList.add('content-container');
 
-	const textMode = message.type === 'text' ? detectTextMode(message.content, message) : 'plain';
+	let textMode = message.type === 'text' ? detectTextMode(message.content, message) : 'plain';
 	const view = { el: null, mode: textMode };
 
 	if (message.type === 'text') {
@@ -614,7 +627,17 @@ function buildMessage(message) {
 			textName.textContent = message.filename;
 			contentContainer.appendChild(textName);
 		}
-		view.el = buildTextElement(message.content, textMode);
+		try {
+			view.el = buildTextElement(message.content, textMode);
+		} catch (e) {
+			// Rendering can throw: marked overflows its stack on a deeply nested post (a line of `> ` repeated
+			// 20,000 times, then `**b**`, 40 KB, did in Chromium and WebKit), and anyone may post to a public
+			// board. That one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
+			// (a throw here left the whole list undrawn, and every poll fetched it again).
+			console.error('Showing a post as plain text, its rendering failed:', e);
+			textMode = view.mode = 'plain';
+			view.el = buildTextElement(message.content, textMode);
+		}
 
 	} else if (message.type === 'image') {
 		if (message.filename && message.filename !== 'image.png') {
@@ -635,7 +658,10 @@ function buildMessage(message) {
 			contentContainer.appendChild(videoName);
 		}
 		const video = document.createElement('video');
-		video.preload = 'metadata';	// its length and size until played, not the whole file
+		// Asks for its length and size until played, not the whole file. Measured 2026-12-09: Chromium fetched only
+		// that already (this changes nothing there); Playwright's WebKit 27.2 fetched the whole file (26.9 MB) with
+		// it set; real Safari not checked. Kept as asked for.
+		video.preload = 'metadata';
 		video.src = message.content;
 		video.controls = true;
 		video.style.maxWidth = '100%';
@@ -673,7 +699,7 @@ function buildMessage(message) {
 	typeTag.textContent = message.type;
 	const timeTag = document.createElement('span');
 	timeTag.classList.add('msg-time');
-	timeTag.textContent = CARD_TIME.format(new Date(message.timestamp * 1000));
+	timeTag.textContent = time.format(new Date(message.timestamp * 1000));
 	meta.appendChild(typeTag);
 	meta.appendChild(timeTag);
 	messageElement.insertBefore(meta, messageElement.firstChild);
@@ -1349,7 +1375,9 @@ function renderBoardContext() {
 // then keep it current. The first poll runs now, not at window.onload, which
 // waits for every file the page loads: it fetches the list (pollOnce). Not a
 // <link rel="preload" as="fetch"> in index.html, though Chromium took its
-// answer (40-60 ms sooner on an emulated 40 ms link): WebKit never did, with
-// any fetch options, and fetched the list twice (measured 2026-12-09).
+// answer (40-60 ms sooner on an emulated 40 ms link): Playwright's WebKit 27.2
+// never did, whatever the options (plain, no-store, no-cache, with a signal,
+// with credentials, without crossorigin), and fetched the list twice (measured
+// 2026-12-09); real Safari is not checked.
 if (BOARD_LOCKED) renderLocked(); else applyPermUI();
 checkForUpdates();
