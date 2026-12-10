@@ -245,12 +245,16 @@ async function pollOnce() {
 	await fetchMessages();
 }
 
+// The dot's pulse starts again: its class off, and back after the next frame
+// (afterNextFrame), which drew it without. Never by reading the layout in
+// between: right after a list goes in that made the browser lay out the whole
+// page at once (121 ms of the 420 ms to the first cards on the largest board,
+// measured 2026-12-09).
 function pulseLive() {
 	const el = document.getElementById('liveDot');
 	if (!el) return;
 	el.classList.remove('pulse');
-	void el.offsetWidth;
-	el.classList.add('pulse');
+	afterNextFrame().then(() => el.classList.add('pulse'));
 }
 
 pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);

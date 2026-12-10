@@ -154,3 +154,24 @@ def test_one_date_formatter_gives_every_cards_time(client):
     assert [line for line in scripts if 'DateTimeFormat' in line or 'CARD_TIME' in line] == [
         "const CARD_TIME = new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' });",
         'timeTag.textContent = CARD_TIME.format(new Date(message.timestamp * 1000));']
+
+
+# --- no forced layout ---------------------------------------------------------------------------------------------
+LAYOUT_READS = ('offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'clientWidth', 'clientHeight',
+                'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft',
+                'getBoundingClientRect', 'getClientRects', 'getComputedStyle', 'innerText', 'scrollIntoView', 'scrollTo',
+                'scrollBy', 'focus()')
+
+
+def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
+    '''pulseLive restarts the dot's animation by taking its class off and putting it back after the next frame, never
+    by reading the layout (a read right after a long list goes in made the browser lay out the whole page then: 121 ms
+    of the 420 ms to the first cards on the largest board). Nothing else in the page's script reads the layout either
+    (focus() moves the focus back after a copy, never inside the list's drawing).'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function pulseLive() {')
+    assert scripts[start:start + 6] == [
+        'function pulseLive() {', "const el = document.getElementById('liveDot');", 'if (!el) return;',
+        "el.classList.remove('pulse');", "afterNextFrame().then(() => el.classList.add('pulse'));", '}']
+    reads = [line for line in scripts if any(name in line for name in LAYOUT_READS)]
+    assert reads == ['if (previous && previous.focus) previous.focus();', 'if (focusable) focusable.focus();']
