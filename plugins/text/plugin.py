@@ -1,10 +1,13 @@
 '''text: Open shows a text file post as plain text, as it is. A viewer for the preview plugin.
 
-A file post gets Open when its first TEXT_HEAD bytes are UTF-8 with no NUL byte (is_text): a log, CSV or JSON dropped
-on the page, or a text over 64 KiB that wpaste stored as a file. Only the head is read, since can_preview is asked for
-every post on every list build, so a file that is text in its first 8 KiB and binary after gets Open too, and shows its
-bytes as text. Text posts show whole in their card and get no Open. An HTML, SVG or JavaScript file shows its source:
-the post's bytes go out as text/plain with nosniff and the sandbox policy (send_post_file), so nothing in it runs.'''
+A file post gets Open when its first TEXT_HEAD bytes are text with no NUL character (text_charset): UTF-8, or UTF-16
+after a byte-order mark (what Windows PowerShell 5.1 writes when output is redirected to a file). That covers a log,
+CSV or JSON dropped on the page, or a text over 64 KiB that wpaste stored as a file. Only the head is read, since
+can_preview is asked for every post on every list build, so a file that is text in its first 8 KiB and binary after
+gets Open too, and shows its bytes as text. Text posts show whole in their card and get no Open. An HTML, SVG or
+JavaScript file shows its source: the post's bytes go out as text/plain, in the charset its head was read in, with
+nosniff and the sandbox policy (send_post_file), so nothing in it runs. Any other encoding (Latin-1, Windows-1252,
+UTF-16 without a mark) keeps only its file link: a known limitation (docs/limitations.md).'''
 import codecs
 
 REQUIRES = ['preview']
@@ -13,27 +16,33 @@ REQUIRES = ['preview']
 # 2026-12-09, against the pdf viewer's 4.4 for 5 bytes; 64 KiB took 17), and about what git reads to call a file
 # binary (FIRST_FEW_BYTES, 8000, xdiff-interface.c) and filetype to match a signature (8192).
 TEXT_HEAD = 8192
+# The two UTF-16 byte-order marks. With one, the head is read as UTF-16 (Python's utf-16 codec takes the mark and its
+# byte order) and the answer says charset=utf-16, the label for UTF-16 with a mark (RFC 2781 4.1); a browser goes by
+# the mark whatever the label (WHATWG Encoding, "decode": the BOM sniff comes first).
+UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
-def is_text(f):
-    '''Whether the binary file `f`, at its start, is text by its head: no NUL byte, and UTF-8. A head cut inside a
-    character passes; a file that ended inside the head must end on a whole character.'''
+def text_charset(f):
+    '''The charset the binary file `f` is text in, by its head: 'utf-16' when it starts with a UTF-16 byte-order mark
+    and reads as UTF-16, else 'utf-8' when it reads as UTF-8; None when it doesn't read, or holds a NUL character. A
+    head cut inside a character passes; a file that ended inside the head must end on a whole character.'''
     head = f.read(TEXT_HEAD)
-    if b'\0' in head:
-        return False
+    charset = 'utf-16' if head[:2] in UTF16_MARKS else 'utf-8'
     try:
-        codecs.getincrementaldecoder('utf-8')().decode(head, final=len(head) < TEXT_HEAD)
+        text = codecs.getincrementaldecoder(charset)().decode(head, final=len(head) < TEXT_HEAD)
     except UnicodeDecodeError:
-        return False
-    return True
+        return None
+    return None if '\0' in text else charset
 
 
 def can_preview(post, ctx):
     if post.type != 'file':
         return False
     with post.open() as f:
-        return is_text(f)
+        return text_charset(f) is not None
 
 
 def preview(post, ctx):
-    return ctx.send_post('text/plain')      # Werkzeug adds the charset
+    with post.open() as f:
+        charset = text_charset(f)
+    return ctx.send_post(f'text/plain; charset={charset}')

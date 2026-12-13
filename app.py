@@ -1322,8 +1322,8 @@ def media_essence(content_type):
 
 
 def send_post_file(state, row, mime=None):
-    '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given,
-    else a text row as text/plain, else what filetype sniffs, then what the name says, else octet-stream. Never under a
+    '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given
+    (with its parameters as given; a bare text type gets `; charset=utf-8`), else a text row as text/plain, else what filetype sniffs, then what the name says, else octet-stream. Never under a
     JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
     file_path = confined_path(state, row)
     if file_path is None:
@@ -1348,6 +1348,10 @@ def send_post_file(state, row, mime=None):
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
     response = send_file(file_path, mimetype=mime, download_name=download_name)
+    if ';' in mime:
+        # As given: Werkzeug's mimetype adds `; charset=utf-8` to any text type, so a charset given here went out with a
+        # second one after it (`text/plain; charset=utf-16; charset=utf-8`).
+        response.content_type = mime
     response.headers['X-Content-Type-Options'] = 'nosniff'
     # An uploaded HTML/SVG page opened directly runs in a sandbox with no
     # script and its own origin, so it can never act as wpaste (read or change

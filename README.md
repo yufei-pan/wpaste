@@ -236,10 +236,12 @@ inside a book's page shows empty and its file is offered as a download; a frame 
 is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background of its own shows white on
 white; and, above, a book having the browser contact a site it names, and Safari's deletion of saved places.
 
-The text viewer gives Open to a file post whose first 8 KiB are UTF-8 with no NUL byte: a log, CSV or JSON file dropped
-on the page, or a text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it is, so an HTML or
-SVG file shows its source and runs nothing. Only the first 8 KiB decide, so a file that is text there and binary after
-gets Open too, and shows its bytes as text. A text in another encoding (Latin-1, UTF-16) keeps only its file link.
+The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
+starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or
+JSON file dropped on the page, or a text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it
+is, in its encoding, so an HTML or SVG file shows its source and runs nothing. Only the first 8 KiB decide, so a file
+that is text there and binary after gets Open too, and shows its bytes as text. A text in another encoding (Latin-1,
+Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitation).
 
 ### Installing, removing, turning off
 
@@ -363,7 +365,8 @@ this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` he
 imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
 reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
 answers Open with a viewer's `preview`), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
-`mime` when given, else as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
+`mime` when given, its parameters as given (`'text/plain; charset=utf-16'`; a bare text type gets `charset=utf-8`), else
+as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
 a text to the post's board, and returns the new post's id, or `None` for a blank text).
 
 A page of your own can take the board's theme: load `/static/js/theme.js` as a blocking script in its `<head>`, before

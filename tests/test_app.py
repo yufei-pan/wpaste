@@ -217,9 +217,13 @@ def test_send_post_file_takes_the_type_it_is_given(client):
     with wpaste.app.test_request_context():
         pdf = wpaste.send_post_file(wpaste.default_board, row, 'application/pdf')
         text = wpaste.send_post_file(wpaste.default_board, row, 'text/plain; charset=utf-8')
+        utf16 = wpaste.send_post_file(wpaste.default_board, row, 'text/plain; charset=utf-16')
+        bare = wpaste.send_post_file(wpaste.default_board, row, 'text/plain')
     assert pdf.mimetype == 'application/pdf' and 'Content-Security-Policy' not in pdf.headers
     assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == 'sandbox'
-    for response in (pdf, text):
+    assert text.headers['Content-Type'] == bare.headers['Content-Type'] == 'text/plain; charset=utf-8'   # one charset
+    assert utf16.headers['Content-Type'] == 'text/plain; charset=utf-16'
+    for response in (pdf, text, utf16, bare):
         assert response.headers['Content-Disposition'].startswith('inline')
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
 

@@ -205,6 +205,20 @@ don't raise these again without new evidence.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
+### A text file in an encoding other than UTF-8, or UTF-16 with a mark, gets no Open
+- Kind: known limitation.
+- What the operator sees: a file post in Latin-1, Windows-1252, Shift JIS, UTF-16 without a byte-order mark or any
+  other encoding shows its name with Download, but no Open; downloaded and opened in an editor, it reads. UTF-8 (a log,
+  CSV or JSON from most tools) and UTF-16 that starts with a byte-order mark (what Windows PowerShell 5.1 writes when
+  it redirects output to a file) get Open and show as text.
+- Why: those two encodings say what they are (UTF-8 by its strict form, UTF-16 by its mark); any byte sequence reads
+  as Latin-1 or Windows-1252, so telling such a text from a binary file would be a guess, and a wrong one would show a
+  binary file as garbage under Open, or a text in the wrong letters.
+- Revisit when: the owner meets a log in another encoding they want to read on the board.
+- Approved: 2026-12-09, the owner's answer, option "Also open UTF-16 with a mark (Recommended)": "A UTF-16 file that
+  starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
+  a known limitation with a README line."
+
 ### A paste built to slow the Markdown renderer holds every visitor's tab
 - Kind: deferred.
 - What the operator sees: a paste the page takes as Markdown, built from certain repeated shapes, holds the tab of
