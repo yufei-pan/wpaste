@@ -39,8 +39,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 ## Brotli 1.2.1 (2026-10-22)
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
-  quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: once per change of the board for each
-  kind of visitor that may read it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
+  quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: at most once per change of the board for
+  each kind of visitor that may read it, and once more for a request that finds its list out of date and builds it),
+  beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
   (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
   makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
   (`?limit`), the page, static files and plugin answers stay gzip.
@@ -48,7 +49,7 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   waits for. It is Google's Python binding of its own C library, which implements RFC 7932 (MIT), with no Python
   dependencies and wheels for CPython 3.13 on Linux (glibc and musl), macOS and Windows. Measured 2026-12-12 on a copy
   of the largest live board's list, in memory (UTF-8 JSON, 716 KB; the host's load average 9 to 14; medians of 5 runs
-  for brotli-9, 3 for brotli-11, 9 for gzip-6; the list-cache plan's Measured section, 2026-12-12-wpaste-list-cache.md):
+  for brotli-9, 3 for brotli-11, 9 for gzip-6):
   brotli-9 gave 215,774 bytes in 23 ms, brotli-11 199,013 in 686 ms, gzip-6 257,304 in 16 ms. So brotli-9 is 16% fewer
   bytes than the gzip of the same body, and 26% fewer than the gzip of the list as it went out before UTF-8 JSON
   replaced it (290,583 bytes: ASCII JSON; `list_json`). Quality 9 and not 11: the decisive reason is the

@@ -64,8 +64,9 @@ list, plugin pages and actions and the files of `static/` and of each plugin's `
 Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no ranges
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
-made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (logged in or not)
-that may read it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
+made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
+not) that may read it (changes made before the background rebuild runs are one build, and a request that finds its list
+out of date builds one itself), and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
 as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8
 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
 and English words (2026-12-13), so the saving depends on the text.
@@ -75,13 +76,13 @@ the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install
 environment made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without
 it the server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A
 plugin's `buttons`, and its `can_preview` when a list's build asks it, now run with no request, because a board's list
-is built once per change for each kind of visitor, by a request or in the background: `flask.request`, `flask.session`
-and `url_for` raise there (there is no request, and no `SERVER_NAME` for `url_for`), which costs that plugin's buttons
-(its Open too, for a viewer), logged once per reload; use `ctx.url()` and `ctx.static_url()` for addresses. A hook that
-decided from the time of day or an outside service shows what it decided when its list was last built: at the board's
-last change, or when its oldest post expired (Plugins, Writing one). And a unit copied from an earlier example keeps its
-old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then
-`systemctl daemon-reload` and restart.
+is built after a change for each kind of visitor, by the background rebuild or by a request that finds it out of date:
+`flask.request`, `flask.session` and `url_for` raise there (there is no request, and no `SERVER_NAME` for `url_for`),
+which costs that plugin's buttons (its Open too, for a viewer), logged once per reload; use `ctx.url()` and
+`ctx.static_url()` for addresses. A hook that decided from the time of day or an outside service shows what it decided
+when its list was last built: at the board's last change, or when its oldest post expired (Plugins, Writing one). And a
+unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in
+file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -379,9 +380,10 @@ abort`):
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
   post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built when the
-  board has changed (a post, a delete, a setting, a login, a plugin reload, an action), for each kind of visitor that
-  may read the board (logged in or not), and kept until the next change, with no request: so `buttons` runs once per
-  change for each kind of visitor that may read the board, and decides from
+  board has changed (a post, a delete, a setting, a login or a logout, a plugin reload, an action, an expired post's
+  purge), for each kind of visitor that may read the board (logged in or not), and kept until the next change, with no
+  request: so `buttons` runs at most once per change for each kind of visitor that may read the board (changes made
+  before the rebuild runs are one, and a request that finds its list out of date builds it itself), and decides from
   the post, your plugin's files and what your actions on that board store, never from who asks, the time of day or an
   outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request`,
   `flask.session` and `url_for` are not there (each raises, which costs your buttons, logged): use `ctx.url()` and
@@ -410,8 +412,8 @@ abort`):
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,
-  and, like `buttons`, with no request, once per change for each kind of visitor: decide from the post. The preview
-  plugin asks again, in the request, for the one post whose Open is opened, so the answer must be the same then.
+  and, like `buttons`, with no request, at most once per change for each kind of visitor: decide from the post. The
+  preview plugin asks again, in the request, for the one post whose Open is opened, so the answer must be the same then.
   `preview` is your answer to Open, anything a page may return: `ctx.send_post('<media type>')` to have the browser
   show the post's own bytes (inline, under wpaste's own headers), or a page of your own with headers of your own
   (`flask.Response(ctx.render(...), headers={'Content-Security-Policy': ...})`; the strict default CSP when you set

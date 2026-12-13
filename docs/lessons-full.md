@@ -759,20 +759,20 @@
 - Original design was wrong because: the list was rebuilt per request though it changes only when the board's clock
   moves, and the clock was read after the permission, the login and the plugins, so a change landing between them
   stamped an answer built from the old with the new clock (an open page then kept the old controls or buttons until
-  the next change; kept, every visitor would have); and a hook was allowed to read who asked, which an answer shared by
-  every viewer of one permission and login cannot depend on. The first kept lists (the same day) were keyed on the
+  the next change; kept, every visitor would have); and a hook could read who asked, which a shared answer cannot depend
+  on. The first kept lists (the same day) were keyed on the
   permission and login read, the keys also the memory of who asked: each review found a race that lost a key or kept
   the old permission's list.
 - Lesson: an answer kept until a change signal moves is built from what is read after the signal (here the permission,
   login, plugins and posts), so it never carries a signal newer than what it holds; it is served to a later look only
-  while the signal reads what that look read, and kept only if the signal still reads the same as its build ends; it
-  is kept in places fixed by what the signal doesn't cover (here the viewer's login), never made by who asked, and
-  every change rebuilds every place, so no memory of who asked can be lost; whatever else a hook inside it may read is
-  taken out of the hook's contract, and every build runs in the same environment, so a hook can't tell who built it;
-  what changes the answer without moving the signal (here a post expiring by time) bounds how long it is served; a
-  request waits only for the build of what it asks for; the background rebuild never reloads the plugins (a reload
-  moves the signal and would queue the next rebuild without end), and a purge it makes (the signal moves once for each
-  post it purges) queues one more round, not an endless one.
+  while the signal reads what that look read, and kept only if the signal still reads the same as its build ends; it is
+  kept in places fixed by the kinds of viewer the signal can't tell apart (here logged in or not), never made by who
+  asked, and every change rebuilds every readable place, so no memory of who asked can be lost; whatever else a hook
+  inside it may read is taken out of the hook's contract, and every build runs in the same environment, so a hook can't
+  tell who built it; what changes the answer without moving the signal (here a post expiring by time) bounds how long it
+  is served; a request waits only for the build of what it asks for; the background rebuild never reloads the plugins (a
+  reload moves the signal and would queue the next rebuild without end), and a purge it makes (the signal moves once for
+  each post it purges) queues one more round, not an endless one.
 
 ## 2026-12-13 The list is UTF-8 JSON
 - Changed: `/messages` is written as UTF-8 JSON (`list_json`): every character past ASCII as itself, where jsonify wrote
