@@ -234,9 +234,10 @@ plain text, so no upload can run as a script on wpaste's pages.
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
-a restart. Four ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
+a restart. Five ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
-book in a reader page of its own; and `text` shows a text file as plain text.
+book in a reader page of its own; `text` shows a text file as plain text; and `options` turns a text post's options
+blocks into buttons that post a reply.
 
 The EPUB reader gives Open to a file post that is an EPUB book: a zip whose first entry is the `mimetype` file,
 holding `application/epub+zip`, that the EPUB standard puts first in a book (then its name doesn't matter), or any zip
@@ -298,6 +299,36 @@ JSON file dropped on the page, or a text over 64 KiB that wpaste stored as a fil
 is, in its encoding, so an HTML or SVG file shows its source and runs nothing. Only the first 8 KiB decide, so a file
 that is text there and binary after gets Open too, and shows its bytes as text. A text in another encoding (Latin-1,
 Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitation).
+
+### Options reply
+
+A text post (a paste or a text file, up to 64 KiB; a longer text is stored as a file and gets none) may offer choices
+in options blocks. Each option becomes a button on the post for a visitor who may post on the board, and a tap posts
+`re <id>: <option>` on the same board (`<id>` is the question's post id), which shows at once. An agent can post a
+question this way, and the user answers by a tap. A block, shown here indented by four spaces so that this README,
+posted to a board, makes no buttons:
+
+        ```options
+        Deploy now
+        Wait until tomorrow
+        ```
+
+The rule: a block starts at a line that is ```` ```options ```` (the word in any case, spaces or tabs allowed before and
+after it, nothing before the backticks and nothing else on the line), and ends at the next line that is ```` ``` ````
+(spaces or tabs may follow), or at the post's end when none comes, as Markdown draws a code block left open. Each other
+line in it is an option, the blanks at both its ends dropped; a blank line is none; an option given twice is one
+button; a post gets buttons for its first 32 options, and the rest show only in its text. No block: a fence of `~~~` or
+of four backticks, an indented one, one in a list or a quote, or one with another word after `options` (the page's
+Markdown may still draw any of them as code). A block written inside another code block still is one: indent an
+example, as above. The block itself still shows in the post, as code when the post renders as Markdown.
+
+A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named board) with the option in the form field
+`value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that
+the value is one of the post's options: whoever may tap may post any text anyway.
+
+**Whose word a reply is:** anyone who may post on a board may post `re <id>: <anything>`, by a button or by hand. On
+the public board or an append board a reply is anyone's word; it is the owner's only on a board only the owner can post
+to.
 
 ### Installing, removing, turning off
 
@@ -526,7 +557,7 @@ def preview(post, ctx):
 - Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes or its oldest post expires; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
-- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)
