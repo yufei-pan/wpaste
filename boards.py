@@ -210,26 +210,18 @@ class BoardState:
         self.index = index            # TSVZ.TSVZed
         self.base_dir = base_dir      # directory files are written under
         self.last_update = time.time_ns()
-        # The board's finished /messages lists (app.py, BoardLists), keyed by (perm, authed): each is served while its
-        # clock is this one and none of its posts has expired (BoardList.fresh_until). Replaced whole by one
-        # assignment, never changed in place, so a reader takes no lock. list_lock is the board's short lock, held
-        # only to read the dict and replace it (and to make a build lock); a build holds the build lock of its own key
-        # (build_lock), so a request waits only for a build of its own list.
-        self.lists = {}
-        self.list_lock = threading.Lock()
-        self.build_locks = {}
+        # The board's finished /messages lists (app.py, BoardLists): one place for each kind of viewer the board has,
+        # logged in or not (the default board has no login), made here and never added or removed; each holds that
+        # viewer's list (a BoardList) or None. A place is read and set by one item access, so a reader takes no lock;
+        # a build holds the build lock of its own place, so a request waits only for a build of its own list.
+        self.lists = dict.fromkeys((False,) if slug is None else (True, False))
+        self.build_locks = {authed: threading.Lock() for authed in self.lists}
         self.on_bump = on_bump        # called with this state after each move of the clock (app.py: the lists' rebuild)
-
-    def build_lock(self, key):
-        '''The lock that one build of the list under `key` ((perm, authed)) holds: made on first use, kept (at most
-        one per key a board has been asked for).'''
-        with self.list_lock:
-            return self.build_locks.setdefault(key, threading.Lock())
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one
         it drew (scripts.js pollOnce), so a clock set back (the server's own stepped back, or a restart after that)
-        still brings every open page the change. Then on_bump, which queues the board's kept lists for a rebuild.'''
+        still brings every open page the change. Then on_bump, which queues the board's lists for a rebuild.'''
         self.last_update = time.time_ns()
         if self.on_bump is not None:
             self.on_bump(self)
