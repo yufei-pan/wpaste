@@ -108,7 +108,8 @@ def test_a_plugin_label_with_a_lone_surrogate_keeps_the_list(plugin_dir, client)
 # Each change is made on a named board whose list is kept (by its owner, `client`); it returns what the next answer
 # must show. The page polls /last-update first (which takes the plugins, and runs a reload), then fetches the list.
 # A change with a setup of its own that moves the clock (a login, a retention) calls `renew()` when the setup is done:
-# the list kept then is the one the change's own move must differ from.
+# the list kept then is the one the change's own move must differ from. A plugin's load is another such setup, kept by
+# the messages() call after it in change_plugin_action, not by renew().
 def change_paste(client, prefix, slug, secret, plugin_dir, renew):
     client.post(f'{prefix}/message', data={'message': 'the change'})
     return lambda a: [m['content'] for m in a['messages']][0] == 'the change'

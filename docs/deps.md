@@ -50,8 +50,8 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   of the largest live board's list, in memory (UTF-8 JSON, 716 KB; the host's load average 9 to 14; medians of 5 runs
   for brotli-9, 3 for brotli-11, 9 for gzip-6; the list-cache plan's Measured section, 2026-12-12-wpaste-list-cache.md):
   brotli-9 gave 215,774 bytes in 23 ms, brotli-11 199,013 in 686 ms, gzip-6 257,304 in 16 ms. So brotli-9 is 16% fewer
-  bytes than the gzip of the same body, and 26% fewer than the gzip of the list as it went out before this change
-  (290,583 bytes: ASCII JSON, which UTF-8 JSON replaced, `list_json`). Quality 9 and not 11: the decisive reason is the
+  bytes than the gzip of the same body, and 26% fewer than the gzip of the list as it went out before UTF-8 JSON
+  replaced it (290,583 bytes: ASCII JSON; `list_json`). Quality 9 and not 11: the decisive reason is the
   wait of a request that finds its list out of date and builds it itself (the background rebuild may not have finished):
   11 adds about 663 ms to that wait (686 ms against 23) for 8% fewer bytes, and 9 adds 23 (on that list; on the seeded
   board below, 33). And 9 is cheap enough to make in the build itself, so every kept list has its copy at once, with no
@@ -63,14 +63,14 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 - **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
   1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so brotli's own time doesn't stop the server's other threads (a
   Python loop on the main thread kept 99% of its speed while quality 11 ran on another, measured 2026-12-12; the build's
-  Python work around it does hold the GIL). A `Compressor` refuses use from two threads at once (`brotli: encoder
-  concurrent access`): never share one; `compress` doesn't. Browsers send `br` in `Accept-Encoding` over HTTPS only (as
-  of 2016: Chromium's Intent to Ship for Brotli, not rechecked; Mozilla bug 1218924, "Accept-Encoding: br only sent for
-  https requests", filed against Firefox 44 and closed WONTFIX as intentional), so a page over plain HTTP gets the gzip.
-  `brotli.compress`'s default quality is 11, 30 times as slow as 9 on the list: always pass `quality`. Where no wheel
-  fits, pip builds the sdist, which compiles the C library it carries (a C compiler needed). A plain `import brotli`: a
-  server without it stops at start (`No module named 'brotli'`); a virtual environment made without pip takes `uv pip
-  install --python <its python> Brotli`.
+  Python work around it does hold the GIL). A `Compressor` refuses use from two threads at once
+  (`brotli: encoder concurrent access`): never share one; `compress` doesn't. Browsers send `br` in `Accept-Encoding`
+  over HTTPS only (as of 2016: Chromium's Intent to Ship for Brotli, not rechecked; Mozilla bug 1218924,
+  `Accept-Encoding: "br" only sent for https requests`, filed against Firefox 44 and closed WONTFIX), so a page over
+  plain HTTP gets the gzip. `brotli.compress`'s default quality is 11, 30 times as slow as 9 on the list: always pass
+  `quality`. Where no wheel fits, pip builds the sdist, which compiles the C library it carries (a C compiler needed). A
+  plain `import brotli`: a server without it stops at start (`No module named 'brotli'`); a virtual environment made
+  without pip takes `uv pip install --python <its python> Brotli`.
 - **Updating it:** run the suite (it decodes what it sends), read `compress` and `compress_stream` in the new version's
   `python/_brotli.c` for the GIL release, and time `BROTLI_QUALITY` on a list of the long board's shape (the sizes and
   times above) before taking a version that changes the encoder.

@@ -74,13 +74,14 @@ and English words (2026-12-13), so the saving depends on the text.
 the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual
 environment made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without
 it the server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A
-plugin's `buttons` and `can_preview` now run with no request, because a board's list is built once per change for each
-kind of visitor, by a request or in the background: `flask.request`, `flask.session` and `url_for` raise there (there is
-no request, and no `SERVER_NAME` for `url_for`), which costs that plugin's buttons (its Open too, for a viewer), logged
-once per reload; use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an
-outside service shows what it decided when its list was last built: at the board's last change, or when its oldest post
-expired (Plugins, Writing one). And a unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`,
-add it under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
+plugin's `buttons`, and its `can_preview` when a list's build asks it, now run with no request, because a board's list
+is built once per change for each kind of visitor, by a request or in the background: `flask.request`, `flask.session`
+and `url_for` raise there (there is no request, and no `SERVER_NAME` for `url_for`), which costs that plugin's buttons
+(its Open too, for a viewer), logged once per reload; use `ctx.url()` and `ctx.static_url()` for addresses. A hook that
+decided from the time of day or an outside service shows what it decided when its list was last built: at the board's
+last change, or when its oldest post expired (Plugins, Writing one). And a unit copied from an earlier example keeps its
+old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then
+`systemctl daemon-reload` and restart.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -122,7 +123,7 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   last page load, so a tab left open that long without a reload must log in again
   (see `docs/limitations.md`). A settings change or a logout that lands while
   a page's list is being fetched can leave that page with the old permission's
-  controls (the compose box, Delete all, Settings) or the old login until the
+  controls (the compose box, Delete all) or the old login (Settings) until the
   board's next change, though the server's checks hold (a deferred item,
   `docs/limitations.md`).
 

@@ -742,16 +742,17 @@
 - Changed: `/messages` is built once per change of its board for each kind of viewer and kept (`BoardLists`,
   `BoardState.lists`) under the viewer's `(perm, authed)`, with its gzip and its brotli (quality 9) made in the same
   build, and served while the board's clock reads what it read when the list was built and no post in it has passed its
-  retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else plain. A change queues the board
-  for a rebuild in a background thread, which builds a list for each viewer that has a key in `BoardState.lists` (one
-  stored out of date counts: never served, its key is how the rebuild knows the viewer asked), so a fetch after it
-  usually finds its list built. A build holds the lock of its own key, so a request waits only for the build of its own
-  list; a store drops only the lists of another perm. The clock is read before the plugins, not after, and a build never
-  reloads them (a request has taken them just before). Every build runs with an app context and no request, in a
-  request's thread or in the background alike, so a plugin's `buttons` and `can_preview` run once per list built, with no request: the plugin contract narrows
-  (README), and a hook that read `flask.request` there gets no buttons (logged), where it used to see the visitor's
-  request. The preview plugin asks `can_preview` again, in its own request, for the one post whose Open is asked. For a
-  plugin that decides from the post, the answer is unchanged.
+  retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else plain. A change queues a board
+  holding lists for a rebuild in a background thread, which builds a list for each viewer that has a key in
+  `BoardState.lists` and may still read it (one stored out of date counts: served only to the request that built it; its
+  key is how the rebuild knows the viewer asked), so a fetch after it usually finds its list built. A build holds the
+  lock of its own key, so a request waits only for the build of its own list; a store drops only the lists of another
+  perm. The clock is read before the plugins, not after, and a build never reloads them (a request has taken them just
+  before). Every build runs with an app context and no request, in a request's thread or in the background alike, so a
+  plugin's `buttons` and `can_preview` run once per list built, with no request: the plugin contract narrows (README),
+  and a hook that read `flask.request` there gets no buttons (logged), where it used to see the visitor's request. The
+  preview plugin asks `can_preview` again, in its own request, for the one post whose Open is asked. For a plugin that
+  decides from the post, the answer is unchanged.
 - Why we had to change: measured by hand on the largest live board on 2026-12-12, before this change, building and
   gzipping its list took about 60 ms on a quiet host and 135 to 515 ms at load average 25, on every fetch, and every
   open page fetches the whole list again on each change: N open pages cost N builds. The user saw "Waiting for server"
@@ -762,16 +763,16 @@
   kept, every visitor would have); and a hook was allowed to read who asked, which an answer shared by every viewer of
   one permission and login cannot depend on.
 - Lesson: an answer kept until a change signal moves is keyed on everything it is built from beside what the signal
-  covers, and is served only while the signal reads the same, read before the inputs it is built from (the plugins; the
-  permission and login are read first, a deferred item); whatever else a hook inside it may read is taken out of the
-  hook's contract, and every build runs in the same environment, so a hook can't tell who built it; what changes the
-  answer without moving the signal (here a post expiring by time) bounds how long it is served; a request waits only for
-  the build of what it asks for; the background rebuild never reloads the plugins (a reload moves the signal and would
-  queue the next rebuild without end), and a purge it makes (the signal moves once for each post it purges) queues one
-  more round, not an endless one; and the keys of the kept answers are the memory of who asked, so an answer is stored
-  under its key even when already out of date (never served: every look compares the signal), and a store drops only
-  another permission's (usually the old one's; a build under the old one that finishes late drops the new one's, which
-  the next fetch builds again).
+  covers, and is served to a later look only while the signal reads the same, read before the inputs it is built from
+  (the plugins; the permission and login are read first, a deferred item); whatever else a hook inside it may read is
+  taken out of the hook's contract, and every build runs in the same environment, so a hook can't tell who built it;
+  what changes the answer without moving the signal (here a post expiring by time) bounds how long it is served; a
+  request waits only for the build of what it asks for; the background rebuild never reloads the plugins (a reload moves
+  the signal and would queue the next rebuild without end), and a purge it makes (the signal moves once for each post it
+  purges) queues one more round, not an endless one; and the keys of the kept answers are the memory of who asked, so an
+  answer is stored under its key even when already out of date (served only to its builder: later looks compare the
+  signal), and a store drops only another permission's (usually the old one's; a build under the old one that finishes
+  late drops the new one's, which the next fetch builds again).
 
 ## 2026-12-13 The list is UTF-8 JSON
 - Changed: `/messages` is written as UTF-8 JSON (`list_json`): every character past ASCII as itself, where jsonify wrote

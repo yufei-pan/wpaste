@@ -1295,7 +1295,7 @@ class BoardLists:
     asked: the rebuild builds a list for each viewer that has a key, so every list built is stored under its key, one
     out of date too (never served: the look at a list compares its clock with the board's), and a store drops only the
     lists kept under another perm than the one it stores under, so a board keeps at most one list for each viewer,
-    under one perm (the board's current one, once its rebuild has run).'''
+    under one perm (usually the board's current one; a late store under the old perm drops it: see get).'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
