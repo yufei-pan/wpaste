@@ -439,17 +439,74 @@ def test_markdown_is_rendered_by_one_markdown_it_made_at_the_first_markdown_post
     renderer that failed to load (an old browser, a blocked file) then throws inside the card's rendering, which
     shows that card as plain text (buildMessage's catch), and the rest of the page works. Its options are the ones the
     browser check of docs/deps.md runs (tests/markdown_shapes.js): raw HTML kept for DOMPurify, bare URLs and e-mail
-    addresses linked, a line break a <br>. No line of scripts.js names marked."""
+    addresses linked, a line break a <br>. What it renders to is bounded before DOMPurify reads it (RENDERED_MAX: a
+    longer one throws, so that post shows as plain text too), by the number the browser check mirrors (OUT_MAX). No
+    line of scripts.js names marked."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('let markdownRenderer = null;')
-    assert scripts[start:start + 6] == [
+    assert scripts[start:start + 9] == [
         'let markdownRenderer = null;',
+        'const RENDERED_MAX = 2 * 1024 * 1024;',
         'function renderHTML(content, mode) {',
         "if (mode !== 'markdown') return sanitize(content);",
         'if (!markdownRenderer) markdownRenderer = markdownit({ html: true, linkify: true, breaks: true });',
-        'return sanitize(markdownRenderer.render(content));',
+        'const html = markdownRenderer.render(content);',
+        'if (html.length > RENDERED_MAX) throw new RangeError(`Markdown rendered to ${html.length} characters`);',
+        'return sanitize(html);',
         '}']
-    assert [line for line in scripts if 'markdownit(' in line] == [scripts[start + 3]]
+    assert [line for line in scripts if 'markdownit(' in line] == [scripts[start + 4]]
+    assert [line for line in scripts if 'RENDERED_MAX' in line] == [scripts[start + 1], scripts[start + 6]]
     assert not [line for line in scripts if re.search(r'\bmarked\b', line)]
+    # The browser check renders as the page does: the same options and the same bound.
+    with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
+        shapes = code_lines(f.read())
+    options = re.search(r'markdownit\((\{[^}]*\})\)', scripts[start + 4]).group(1)
+    assert [re.search(r'markdownit\((\{[^}]*\})\)', line).group(1) for line in shapes if 'markdownit(' in line] == [
+        options]
+    assert [re.search(r'OUT_MAX = ([^;,]+)', line).group(1) for line in shapes if 'OUT_MAX =' in line] == [
+        '2 * 1024 * 1024']
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
+
+
+def test_the_page_loads_dompurify_then_markdown_it_before_scripts_js_none_of_them_async_or_deferred(client):
+    """A script with `async` or `defer`, or markdown-it.min.js after scripts.js, would not be there when renderHTML
+    makes its renderer or sanitizes (DOMPurify), and every Markdown post would show as plain text, silently (the card's
+    catch). So the page's script tags, in order: the head's inline one and theme.js, then the libraries and scripts.js
+    at the end of the body, each a plain blocking script."""
+    page = client.get('/').get_data(as_text=True)
+    tags = re.findall(r'<script\b[^>]*>', page)
+    assert [t for t in tags if re.search(r'\b(async|defer|type)\b', t)] == []
+    sources = [re.search(r'\bsrc="/static/([^"?]+)\?v=[0-9a-f]{12}"', t).group(1) for t in tags if ' src=' in t]
+    assert sources == ['js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js',
+                       'js/vendor/qrcode.min.js', 'js/scripts.js']
+    assert len(tags) - len(sources) <= 1       # the one inline script, in the head
+    assert page.rindex('<script src="/static/js/scripts.js') > page.rindex('<script src="/static/js/vendor/markdown-it')
+    assert page.index('<body') < page.index('<script src="/static/js/vendor/purify.min.js')
+
+
+def test_sanitize_keeps_a_posts_style_element_out_of_the_page(client):
+    """DOMPurify runs with FORBID_TAGS: ['style'], on every rendering (HTML and Markdown alike): a <style> in a post
+    would restyle the whole page (a pasted HTML document could blank it). Pinned as statements; the browser check
+    (tests/markdown_shapes.js) sanitizes the same way."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function sanitize(html) {')
+    assert scripts[start:start + 3] == [
+        'function sanitize(html) {', "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });", '}']
+    assert [line for line in scripts if 'DOMPurify.sanitize(' in line] == [scripts[start + 1]]
+
+
+def test_copy_selects_one_character_not_the_whole_text(client):
+    """copyFormats selects a hidden textarea only because Safari fires the copy event just when something is selected;
+    the copy event sets every format itself (`pendingCopy`). The textarea holds one character: Chromium's select() of
+    one that holds the text takes time that grows with the square of its lines (8,000 lines 0.36 s, 24,000 3.3 s,
+    32,000 5.6 s, and then execCommand returned false: "Copy failed"), and a real post at the 64 KiB bound (10,922
+    numbers on a line each) froze the tab 0.6 s. Pinned as statements; the browser check is by hand."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function copyFormats(formats) {')
+    assert scripts[start:start + 13] == [
+        'function copyFormats(formats) {', 'const previous = document.activeElement;',
+        "const ta = document.createElement('textarea');", "ta.value = 'x';", "ta.setAttribute('readonly', '');",
+        "ta.style.position = 'fixed';", "ta.style.opacity = '0';", 'document.body.appendChild(ta);', 'ta.select();',
+        'pendingCopy = formats;', 'let ok = false;', 'try {', "ok = document.execCommand('copy');"]
+    assert [line for line in scripts if 'ta.value' in line or '.select(' in line] == ["ta.value = 'x';", 'ta.select();']

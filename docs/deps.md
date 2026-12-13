@@ -487,9 +487,9 @@ grows with the text) has to be checked again at every update. The versions the t
   `https://registry.npmjs.org/markdown-it/-/markdown-it-15.0.3.tgz`, byte for byte. The tarball's integrity, which the
   registry gives and a download must match, is
   `sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==`; the file's sha256
-  is `391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e` (100,786 bytes, 41,283 gzipped at level 9),
-  pinned by `tests/test_page_load.py`. Its last line names a source map that is not shipped: a browser's developer tools
-  ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it after DOMPurify, as the global
+  is `391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e` (100,786 bytes, 41,260 gzipped by `gzip -9 -n`),
+  pinned by `tests/test_page_load.py`. Its last line names a source map, which npm's tarball holds and wpaste doesn't
+  ship: a browser's developer tools ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it after DOMPurify, as the global
   `markdownit`. It bundles linkify-it 6.1.0, mdurl 2.1.0, uc.micro 3.0.0, entities 8.1.0 and punycode.js 2.3.1 (the
   source map's `sources`, at the latest version each of markdown-it's `dependencies` ranges allows; its `argparse` is
   for its command line, not in the bundle) and carries no notice of its own. `markdown-it.min.js.LICENSE` beside it
@@ -500,35 +500,56 @@ grows with the text) has to be checked again at every update. The versions the t
   2026-12-12 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162 (render, DOMPurify, into a detached element;
   `tests/markdown_shapes.js`): on 75 hostile shapes its time grew 2.6 to 5.4 times from 16 to 64 KiB, and the slowest
   (lines of 32 or 49 nested `- `, the DOM work; 99 nested `>` over 32,000 lazy lines, the parse) took 1.6 to 2.75 times
-  the 64 KiB table of the same run (240 to 690 ms against 150 to 410, on a busy 32-core server). marked 12.0.2, which it
+  the `table rows` shape of the same run (a 64 KiB table of two cells a row: 240 to 690 ms against 150 to 410, on a busy
+  32-core server). marked 12.0.2, which it
   replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s on `*` and `_` ladders
   at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of the 75 shapes over the
   check's budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed
   by a long paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again, which reads to the
   paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32 times, then 32,000 lazy
-  lines, took 2.2 s in WebKit and Chromium at 64 KiB); upstream's fixes are open pull requests (#4219, #4334, #4377,
-  #4383), none in a release. On the repo's docs and five real READMEs markdown-it gives the same blocks as marked 12.0.2
-  after DOMPurify, but for the quirks below. Loading and running it takes 5 to 13 ms (marked 12.0.2: 3 to 12), its first
+  lines, took 2.2 s in WebKit and Chromium at 64 KiB, measured with a workaround of ours for the setext rule applied,
+  so that is the nesting alone); upstream's fixes are open pull requests (#4219, #4334, #4377, #4383), none in a
+  release. On 13 real documents (this repo's six docs, five large npm READMEs, marked's README and its man page)
+  markdown-it gives the same blocks as marked 12.0.2 after DOMPurify, but for the quirks below. Loading and running it takes 5 to 13 ms (marked 12.0.2: 3 to 12), its first
   render 4 to 5 ms, and 64 KiB of prose 4 to 6 ms in the page.
 - **What we use:** `markdownit({ html: true, linkify: true, breaks: true })` and its `render`, whose HTML goes through
   DOMPurify (`renderHTML` in `scripts.js`). `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links
-  bare `https://` and `http://` addresses and e-mail addresses, as marked's GFM autolinks did; `breaks` makes a line
-  break a `<br>`. No plugins; `maxNesting` and linkify-it's options stay at their defaults. The renderer is made once,
-  at the first Markdown post, not when `scripts.js` runs: one that failed to load (an old browser, a blocked file)
-  throws there, and each Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page works.
+  bare `https://`, `http://` and `ftp://` addresses, `//host.name` ones (a protocol-relative address: marked left it as
+  text) and e-mail addresses (as `mailto:`), where marked's GFM autolinks also linked a bare `www.` address and did not
+  link `//host`; a host with non-ASCII characters is linked too, punycoded in the `href`; `breaks` makes a line break a
+  `<br>`. No plugins; `maxNesting` and linkify-it's options stay at their defaults. The renderer is made once, at the
+  first Markdown post, not when `scripts.js` runs: one that failed to load (an old browser, a blocked file) throws
+  there, and each Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page works.
+- **The output bound:** `renderHTML` throws when the HTML comes to more than `RENDERED_MAX` (2 MiB of characters),
+  before DOMPurify reads it, and that card shows its text as plain text, as if the renderer were missing (Copy gives the
+  text only). markdown-it writes a link definition's address out at every use of it, so the output grows with the
+  square of the text: `[a]: /` and 32,768 `x`, then `[a] ` 8,190 times (64 KiB) came to 268 MB, which held a tab 1 to
+  5 s (Chromium 1.1 s, WebKit 1.3 s, Firefox 3.6 to 5.5 s) and crashed Firefox on Copy; marked 12.0.2 does the same.
+  Real documents come to at most 1.3 times their text (14 measured, up to 1.29). What else comes to a lot at 64 KiB:
+  13 times for a table header of 64 columns with rows of one cell (markdown-it pads each row to the header's width, up
+  to 65,536 padded cells for a table: 824 KB), 26 times for quotes nested 99 deep with a blank line between (1.7 MB),
+  both rendered in about twice the time of the `table rows` shape; 2 MiB lets both through, and the same padded table
+  with aligned columns (`|:-:|`, where each padded cell carries a `style`: 39 times, 2.6 MB) is over it. A ratio of
+  output to text would not do: the quotes' 26 times costs little, the references' 4,000 times a lot. The check
+  `tests/markdown_shapes.js` repeats the bound (`OUT_MAX`) and lists the shapes it cuts (`bounded`).
 - **Quirks and pitfalls:**
   - No task lists: `- [ ] a` and `- [x] a` show `[ ]` and `[x]` as written (marked drew disabled checkboxes).
   - Strikethrough only as `~~a~~`, which is `<s>`; `~a~` shows as written.
   - A table's alignment is a `style` attribute (`text-align:left`). DOMPurify keeps it, and `OWN_COLOURS` doesn't
     match it (it looks for `color` and `background`).
-  - A bare `www.` address isn't linked (linkify-it 6's `fuzzyLink` is off by default), and neither is `readme.md`.
+  - A bare `www.` address isn't linked (linkify-it 6's `fuzzyLink` is off by default), and neither is `readme.md` or
+    a bare domain; `//nas/share`, with no dot in its host, isn't either, but `//example.com/a` is.
   - Nesting stops at `maxNesting`, 100 levels, where a list takes two (its `ul` and its `li`): a post nested deeper
-    renders up to the limit, without a throw, and nothing after that point is rendered, not even lines nested no
-    deeper (`- ` 200 times, then a paragraph: 50 nested lists and no paragraph); Show Raw shows all of it.
+    renders up to the limit, without a throw. After a list that passes it, nothing is rendered, not even the
+    paragraphs after it (`- ` 200 times, then paragraphs: 50 nested lists and no paragraph); after a quote that passes
+    it, only the quote's own lines nested deeper are lost, up to its next blank line, and the paragraphs after that
+    show. Show Raw shows all of it.
   - A leading BOM isn't stripped (`# Title` after U+FEFF is a paragraph): `read_text` in `app.py` drops it.
   - A line indented by a no-break space or U+3000 is a paragraph, not a list item.
-  - A link to a `javascript:`, `vbscript:`, `file:` or `data:` address (but a GIF, PNG, JPEG or WebP picture's
-    `data:image/...;`) shows as text, not as a link (its `validateLink`).
+  - A link to a `javascript:`, `vbscript:`, `file:` or `data:` address shows as text, not as a link (its
+    `validateLink`), but for a link to a `data:image/...` address of a GIF, PNG, JPEG or WebP picture, which it
+    accepts and DOMPurify then strips of its `href`: an inert `<a>x</a>`. Only a picture (`![x](data:image/...)`)
+    keeps a `data:image` address.
 
 ### Updating it
 
@@ -544,7 +565,8 @@ grows with the text) has to be checked again at every update. The versions the t
    <file name> ====`, a blank line and its licence file whole. The test's list of headings follows.
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js` and `purify.min.js`, its
    `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`): `over` empty in WebKit, Chromium
-   and Firefox. A run on a busy host can meet a GC: run it again before calling a shape over. A shape still over is the
+   and Firefox, and `bounded` only the shapes it should be (a table of aligned columns padded to a long header, a link
+   definition with a long address reused). A run on a busy host can meet a GC: run it again before calling a shape over. A shape still over is the
    reason this library was taken, gone: don't ship that version.
 5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) with the old and the new version, each through
    DOMPurify as `sanitize` runs it, and read every difference: a quirk above that changed is written here and in the

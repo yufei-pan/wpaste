@@ -71,23 +71,28 @@ HOSTILE = {
     'a line, an underline, then 63,990 spaces and text': 'x\n---' + ' ' * 63_990 + 'x',
 }
 # The same shapes, made for every token the patterns name rather than listed one by one (a new pattern's token goes in
-# TOKENS): each token, then a run of one kind of blank space to the bound, then `x`; and each token repeated to the
-# bound. A pattern that backtracks on a run, or restarts at each repeat of its own opening, fails one of them.
+# TOKENS): each token, then a run of one kind of character to the bound, then `x`; and each token repeated to the
+# bound. A pattern that backtracks on a run, or restarts at each repeat of its own opening, fails one of them. The runs
+# are blanks (a pattern with two optional runs side by side splits one every way), line breaks of both kinds, and a
+# letter (a pattern with a run inside a run, `(?:[^)\s]+)*`, splits a run of letters every way, and one that does not
+# end in `)` makes every split fail: exponential).
 TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is longer, in characters, than its UTF-8 bytes
-TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](http://', '[a](#', '[a](./', '[a](../', '[a]', '[a', '[', ']', '(',
-          '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**', '**a', '*', '-', '+', '#', '# ', '#!',
-          '- ', '* ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---', ';', '{', '}', 'a:', ' a:', 'x']
-RUNS = {'spaces': ' ', 'tabs': '\t', 'blank lines': '\n', 'a space and a line break': ' \n'}
+TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http://', '[a](https://', '[a](#', '[a](./',
+          '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
+          '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
+          'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x']
+RUNS = {'spaces': ' ', 'tabs': '\t', 'blank lines': '\n', 'a space and a line break': ' \n', 'carriage returns': '\r',
+        'letters': 'a'}
 GENERATED = {}
 for token in TOKENS:
     for name, run in RUNS.items():
         GENERATED[f'{token!r}, then {name} to the bound, then x'] = (
             token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
     GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
-# The slowest any pattern took on any input above, those listed and those in GENERATED (Python 3.13, in Docker on the
-# host this was written on, best of three, 2026-12-12): 1.5 ms. The patterns they replaced took from 0.48 s (`^\s*>`,
-# 20,000 blank lines) to more than STOP on 10 of the first 14 inputs. 100 ms is 67 times the slowest, for a machine
-# that runs many tests at once, and a fifth of the shortest old time.
+# The slowest any pattern took on any input above, those listed and those in GENERATED (396 inputs, Python 3.13, in
+# Docker on the host this was written on, best of three, 2026-12-12; three runs): 1.5 to 1.6 ms. The patterns they
+# replaced took from 0.48 s (`^\s*>`, 20,000 blank lines) to more than STOP on 10 of the first 14 inputs. 100 ms is 60
+# times the slowest, for a machine that runs many tests at once, and a fifth of the shortest old time.
 BOUND = 0.1
 # A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test.
 STOP = 2.0
@@ -185,6 +190,10 @@ SAMPLES = {
     'a link': ('see [the docs](https://example.com/x) for more\n', True),
     'a relative link': ('see [the docs](./docs/x.md)\n', True),
     'a link whose address holds []': ('see [the list](/a?ids[]=1)\n', True),
+    'a link to an anchor': ('see [the top](#top) for more\n', True),
+    'a link to a page on http': ('see [the site](http://example.com/x) for more\n', True),
+    'a link to a parent folder': ('see [the parent](../x.md)\n', True),
+    'a link to the root': ('see [home](/) here\n', True),
     'brackets, not a link': ('a [note] and (parens) and arr[0](x)\n', False),
     'a fence': ('```\ncode\n```\n', True),
     'a heading and inline code': ('# Title\n\nrun `make` now\n', True),
@@ -225,10 +234,10 @@ def test_the_patterns_answer_for_the_repos_own_markdown_as_they_did_before():
 def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     '''A seeded sample of short texts made of what the patterns look at, each answered by every pattern alone: the
     rewritten ones differ from the old only where a link's text ends in a `[` with another `[` before it on its line
-    (not made here), where a table's separator row is split across two lines (the old `\\s` joined them; a separator
-    is one line), where a line is indented with something but spaces and tabs (a no-break space, U+3000 or another
-    Unicode space: not made here either; markdown-it reads such a line as a paragraph, not as a list), or where a link's
-    address holds a `[` that is not `[]` (an IPv6 host; not made here).'''
+    (not made here: no token holds a `[`), where a table's separator row is split across two lines (the old `\\s`
+    joined them; a separator is one line), where a line is indented with something but spaces and tabs (a no-break
+    space, U+3000 or another Unicode space: not made here either; markdown-it reads such a line as a paragraph, not as
+    a list), or where a link's address holds `](` (the next link's start; not made here).'''
     tokens = [' ', ' ', '\t', '\n', '\n', '|', ':', '-', '---', '*', '**', '#', '>', '`', '```', ']', '(', ')', '1', '.',
               ';', '{', '}', '=', '===', '+', '_', 'a', 'x', 'http://', '/', '|---|', ':---:', '# ', '- ', '1. ', '> ']
     patterns = list(zip(OLD[0] + OLD[1] + OLD[2], STRONG + WEAK + CODE))
@@ -242,13 +251,26 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
                 assert bool(was.search(text)) == bool(is_now.search(text)), (text, body)
 
 
-def test_a_links_address_may_hold_a_pair_of_brackets_and_no_other():
-    '''The link sign's address takes `[]` (an array in a query, `?ids[]=1`) and stops at any other `[`, so it ends at
-    the next link's text instead of reading on to the end of the post from each of 12,800 unclosed links (`[a](/`
-    repeated: 0.15 to 0.17 s in WebKit, Chromium and Firefox, 1.16 s in Python's re, before). An address holding
-    another `[` (an IPv6 host, `http://[::1]/`, or `/a[0]`) no longer makes a sign.'''
+# Addresses with brackets that real links hold: a query's array or object (`filter[name]=x`, `x[]=1&y[z]=2`, `?q=a[b]`),
+# an IPv6 host and an index in a path. Each, as the address of a link, is a sign.
+ADDRESSES_WITH_BRACKETS = ['https://example.com/a?filter[name]=x', 'https://example.com/search?q=a[b]',
+                           'https://example.com/a?x[]=1&y[z]=2', 'http://[::1]:8080/', '/a[0]', '/a?ids[]=1']
+
+
+@pytest.mark.parametrize('address', ADDRESSES_WITH_BRACKETS)
+def test_a_link_to_an_address_with_brackets_is_a_sign(address):
+    assert STRONG[1][0].search(f'see [x]({address}) here')
+
+
+def test_a_links_address_stops_at_the_next_links_start_and_no_scan_overlaps_another():
+    '''The address takes any character but a space or `)` until the next `](`, the start of the next link's address,
+    so the scans of two links never overlap (`[^)\\s]*` alone read on to the end of the post from each link of
+    `[a](/` repeated 13,107 times, 65,535 characters: about 1.2 s in Python's re, 0.15 s in the browsers). An address
+    that holds `](` ends there, so `[x](/a](/b)` is no sign. A run of letters after `[a](/` is the other hostile
+    input: an address pattern with a run inside a run splits it every way (the generated inputs above also make it).'''
     link = STRONG[1][0]
-    assert link.search('see [x](/a?ids[]=1) here')
-    assert link.search('see [the docs](https://example.com/x) for more')
-    assert not link.search('see [x](http://[::1]:8080/) here')
-    assert not link.search('see [x](/a[0]) here')
+    assert not link.search('see [x](/a](/b) here')
+    assert link.search('see [x](/a) and [y](/b) here')
+    for text in ('[a](/' * 13_107, '[a](/' + 'a' * 60_000, '[a](/' + '[a](/a](' * 8_000):
+        assert len(text) <= TEXT_MAX
+        assert timed(link, False, text) < BOUND, text[:20]

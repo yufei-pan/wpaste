@@ -359,15 +359,17 @@ function isHTML(str) {
 // runs side by side that can match the same characters, and a link's text may not hold `[` (it would restart at each
 // of 64,000 of them: 0.5 s in WebKit). `\s` stays only where its run ends at the next character that isn't blank and
 // can't start again (a marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`, a key's `(\s|$)`), in the fence's
-// `[\s\S]`, and in a link's address, which takes `[` only as `[]` (`?ids[]=1`), so it ends at the next link's text:
-// `[^)\s]*` read on to the end of the post from each of 12,800 unclosed links (0.15 s in the browsers).
+// `[\s\S]`, and in a link's address, which stops at the next `](`, the start of the next link's address, so no two
+// scans overlap and an address may still hold brackets (`?filter[name]=x`, `?ids[]=1`, `http://[::1]/`, `/a[0]`):
+// `[^)\s]*` read on to the end of the post from each of 13,107 unclosed links (`[a](/` repeated: 0.15 s in the
+// browsers, 1.2 s in Python's re).
 // tests/test_text_detection.py times every one of them in a backtracking engine on the long runs it lists and on those
 // it makes from every token the patterns name.
 
 // Signs that rarely appear outside Markdown.
 const MARKDOWN_STRONG = [
 	/```[\s\S]*?```/,                                       // fenced code block
-	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)(?:[^)\s\[]|\[\])*\)/,  // [link](url)
+	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)(?:(?!\]\()[^)\s])*\)/,  // [link](url)
 	/^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+(?:\|[ \t]*)?$/m,   // table separator row
 	/(^|[\s(])\*\*\S(?:[^*\n]*\S)?\*\*/m,                   // **bold**
 ];
@@ -406,15 +408,29 @@ function sanitize(html) {
 // Markdown is rendered by markdown-it, not marked: markdown-it's time grows with the text, and marked's grew faster
 // than the text on shapes anyone can paste to a public board (a list item's long paragraph, deep nesting; docs/deps.md,
 // markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links bare
-// `https://` and `http://` addresses and e-mail addresses, as marked's GFM autolinks did; `breaks` makes a line break
-// a <br>, as before. The renderer is made at the first Markdown post, not when this script runs, so one that failed
-// to load (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as
-// plain text), and the rest of the page works.
+// `https://`, `http://` and `ftp://` addresses, `//host.name` ones (marked left those as text) and e-mail addresses
+// (as `mailto:`), but not a bare `www.` address (marked linked it); `breaks` makes a line break a <br>, as before.
+// The renderer is made at the first Markdown post, not when this script runs, so one that failed to load (an old
+// browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain text), and
+// the rest of the page works.
 let markdownRenderer = null;
+// The most characters of HTML a Markdown post may render to. A longer one throws, and its card shows its text as plain
+// text (buildMessage's catch), as when the renderer is missing. markdown-it writes a reference definition's address
+// out at every use of it, so its output grows with the square of the text: 64 KiB (`[a]: /`, 32,768 `x`, then `[a] `
+// 8,190 times) came to 268 MB, which held a visitor's tab for 1 to 5 s and crashed Firefox on Copy. Real documents come
+// to at most 1.3 times their text (14 measured). Shapes whose output grows only with the text reach, at 64 KiB: 13
+// times for a table header of 64 columns with rows of one cell (markdown-it pads each row to the header's width: 824
+// KB) and 26 times for quotes nested 99 deep (1.7 MB), each rendered in about twice the time of a 64 KiB table
+// (tests/markdown_shapes.js); 2 MiB lets both through. The same padded table with aligned columns (`:-:`: every
+// padded cell carries a style) comes to 2.6 MB, over it, and shows as plain text. A ratio of output to text would not
+// do: the quotes' 26 times is cheap, the references' 4,000 times is not.
+const RENDERED_MAX = 2 * 1024 * 1024;
 function renderHTML(content, mode) {
 	if (mode !== 'markdown') return sanitize(content);
 	if (!markdownRenderer) markdownRenderer = markdownit({ html: true, linkify: true, breaks: true });
-	return sanitize(markdownRenderer.render(content));
+	const html = markdownRenderer.render(content);
+	if (html.length > RENDERED_MAX) throw new RangeError(`Markdown rendered to ${html.length} characters`);
+	return sanitize(html);
 }
 
 // A post that sets its own colours (an inline style, a color or bgcolor
@@ -881,6 +897,10 @@ function runPluginAction(el, button, id) {
 // Text goes through execCommand('copy') with our own copy-event data: unlike
 // navigator.clipboard it also works over plain HTTP (a LAN address), and it
 // sets plain text and HTML in one go. Only images need navigator.clipboard.
+// The hidden textarea it selects holds one character, never the text: the copy
+// event sets every format from `pendingCopy`, and Chromium's select() of a
+// textarea takes time that grows with the square of its lines (8,000 lines
+// 0.36 s, 24,000 3.3 s, 32,000 5.6 s, and then the copy failed).
 // ===========================================================================
 let pendingCopy = null;      // formats for the copy event copyFormats() fires
 
@@ -888,7 +908,7 @@ function copyFormats(formats) {
 	const previous = document.activeElement;
 	// Safari only fires the copy event when something is selected.
 	const ta = document.createElement('textarea');
-	ta.value = formats['text/plain'] || '';
+	ta.value = 'x';
 	ta.setAttribute('readonly', '');
 	ta.style.position = 'fixed';
 	ta.style.opacity = '0';
