@@ -359,14 +359,15 @@ function isHTML(str) {
 // runs side by side that can match the same characters, and a link's text may not hold `[` (it would restart at each
 // of 64,000 of them: 0.5 s in WebKit). `\s` stays only where its run ends at the next character that isn't blank and
 // can't start again (a marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`, a key's `(\s|$)`), in the fence's
-// `[\s\S]`, and in a link's address, `[^)\s]*`, which still restarts at each `[` of a long run of unclosed links
-// (deferred to the next version, docs/limitations.md).
-// tests/test_text_detection.py times every one of them in a backtracking engine on the long runs it lists.
+// `[\s\S]`, and in a link's address, which takes `[` only as `[]` (`?ids[]=1`), so it ends at the next link's text:
+// `[^)\s]*` read on to the end of the post from each of 12,800 unclosed links (0.15 s in the browsers).
+// tests/test_text_detection.py times every one of them in a backtracking engine on the long runs it lists and on those
+// it makes from every token the patterns name.
 
 // Signs that rarely appear outside Markdown.
 const MARKDOWN_STRONG = [
 	/```[\s\S]*?```/,                                       // fenced code block
-	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)[^)\s]*\)/,  // [link](url)
+	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)(?:[^)\s\[]|\[\])*\)/,  // [link](url)
 	/^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+(?:\|[ \t]*)?$/m,   // table separator row
 	/(^|[\s(])\*\*\S(?:[^*\n]*\S)?\*\*/m,                   // **bold**
 ];

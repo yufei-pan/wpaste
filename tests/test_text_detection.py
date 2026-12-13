@@ -70,10 +70,24 @@ HOSTILE = {
     'a semicolon, then 63,999 spaces and text': ';' + ' ' * 63_999 + 'x',
     'a line, an underline, then 63,990 spaces and text': 'x\n---' + ' ' * 63_990 + 'x',
 }
-# The slowest any pattern took on any input above (Python 3.13, in Docker on the host this was written on, best of
-# three): 2.1 ms. The patterns they replaced took from 0.48 s (`^\s*>`, 20,000 blank lines) to more than STOP on 10 of
-# the first 14 inputs. 100 ms is 48 times the slowest, for a machine that runs many tests at once, and a fifth of the
-# shortest old time.
+# The same shapes, made for every token the patterns name rather than listed one by one (a new pattern's token goes in
+# TOKENS): each token, then a run of one kind of blank space to the bound, then `x`; and each token repeated to the
+# bound. A pattern that backtracks on a run, or restarts at each repeat of its own opening, fails one of them.
+TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is longer, in characters, than its UTF-8 bytes
+TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](http://', '[a](#', '[a](./', '[a](../', '[a]', '[a', '[', ']', '(',
+          '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**', '**a', '*', '-', '+', '#', '# ', '#!',
+          '- ', '* ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---', ';', '{', '}', 'a:', ' a:', 'x']
+RUNS = {'spaces': ' ', 'tabs': '\t', 'blank lines': '\n', 'a space and a line break': ' \n'}
+GENERATED = {}
+for token in TOKENS:
+    for name, run in RUNS.items():
+        GENERATED[f'{token!r}, then {name} to the bound, then x'] = (
+            token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
+    GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
+# The slowest any pattern took on any input above, those listed and those in GENERATED (Python 3.13, in Docker on the
+# host this was written on, best of three, 2026-12-12): 1.5 ms. The patterns they replaced took from 0.48 s (`^\s*>`,
+# 20,000 blank lines) to more than STOP on 10 of the first 14 inputs. 100 ms is 67 times the slowest, for a machine
+# that runs many tests at once, and a fifth of the shortest old time.
 BOUND = 0.1
 # A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test.
 STOP = 2.0
@@ -102,11 +116,13 @@ def timed(regex, every, text):
     return time.perf_counter() - started
 
 
-@pytest.mark.parametrize('what', HOSTILE)
+@pytest.mark.parametrize('what', {**HOSTILE, **GENERATED})
 def test_no_pattern_of_the_detection_backtracks_on_a_long_run(what):
+    text = HOSTILE.get(what) or GENERATED[what]
+    assert len(text) <= TEXT_MAX
     slow = []
     for regex, every, body in EVERY:
-        seconds = timed(regex, every, HOSTILE[what])
+        seconds = timed(regex, every, text)
         if seconds >= BOUND:
             slow.append(f'{seconds:.2f} s: {body}')
     assert not slow, f'{what}: {slow}'
@@ -168,6 +184,7 @@ SAMPLES = {
     'bold': ('this is **bold** text\n', True),
     'a link': ('see [the docs](https://example.com/x) for more\n', True),
     'a relative link': ('see [the docs](./docs/x.md)\n', True),
+    'a link whose address holds []': ('see [the list](/a?ids[]=1)\n', True),
     'brackets, not a link': ('a [note] and (parens) and arr[0](x)\n', False),
     'a fence': ('```\ncode\n```\n', True),
     'a heading and inline code': ('# Title\n\nrun `make` now\n', True),
@@ -209,8 +226,9 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     '''A seeded sample of short texts made of what the patterns look at, each answered by every pattern alone: the
     rewritten ones differ from the old only where a link's text ends in a `[` with another `[` before it on its line
     (not made here), where a table's separator row is split across two lines (the old `\\s` joined them; a separator
-    is one line), or where a line is indented with something but spaces and tabs (a no-break space, U+3000 or another
-    Unicode space: not made here either; marked reads such a line as a paragraph, not as a list).'''
+    is one line), where a line is indented with something but spaces and tabs (a no-break space, U+3000 or another
+    Unicode space: not made here either; marked reads such a line as a paragraph, not as a list), or where a link's
+    address holds a `[` that is not `[]` (an IPv6 host; not made here).'''
     tokens = [' ', ' ', '\t', '\n', '\n', '|', ':', '-', '---', '*', '**', '#', '>', '`', '```', ']', '(', ')', '1', '.',
               ';', '{', '}', '=', '===', '+', '_', 'a', 'x', 'http://', '/', '|---|', ':---:', '# ', '- ', '1. ', '> ']
     patterns = list(zip(OLD[0] + OLD[1] + OLD[2], STRONG + WEAK + CODE))
@@ -222,3 +240,15 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
                 assert len(was.findall(text)) == len(is_now.findall(text)), (text, body)
             else:
                 assert bool(was.search(text)) == bool(is_now.search(text)), (text, body)
+
+
+def test_a_links_address_may_hold_a_pair_of_brackets_and_no_other():
+    '''The link sign's address takes `[]` (an array in a query, `?ids[]=1`) and stops at any other `[`, so it ends at
+    the next link's text instead of reading on to the end of the post from each of 12,800 unclosed links (`[a](/`
+    repeated: 0.15 to 0.17 s in WebKit, Chromium and Firefox, 1.16 s in Python's re, before). An address holding
+    another `[` (an IPv6 host, `http://[::1]/`, or `/a[0]`) no longer makes a sign.'''
+    link = STRONG[1][0]
+    assert link.search('see [x](/a?ids[]=1) here')
+    assert link.search('see [the docs](https://example.com/x) for more')
+    assert not link.search('see [x](http://[::1]:8080/) here')
+    assert not link.search('see [x](/a[0]) here')
