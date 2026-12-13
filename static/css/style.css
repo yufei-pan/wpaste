@@ -588,6 +588,11 @@ textarea#message::placeholder { color: var(--muted); }
     display: inline-block;
     text-decoration: none;
 }
+/* A plugin button's label may be any text a post holds (an option, a path):
+   one with no break in it, 200 characters long, ran 835 px past a 390 px card,
+   cut off by the card (measured 2026-12-13). `anywhere`, as the download
+   button's file name has it (break-word would not narrow the button). */
+.buttons-container .plugin-button { overflow-wrap: anywhere; }
 .buttons-container button:hover,
 .buttons-container a.plugin-button:hover { background: var(--surface-sunken); }
 /* A plugin's action button while its POST is in flight (it ignores taps until the answer). */
