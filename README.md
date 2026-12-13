@@ -61,7 +61,12 @@ Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6)
 board's list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
 Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no
 ranges (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`,
-a viewer's Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`.
+a viewer's Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole
+list is also made as brotli (quality 9), once per change of the board with its gzip, and sent to a browser that
+accepts `br` (browsers ask for it over HTTPS only): about a sixth smaller than its gzip.
+
+**Upgrading?** Brotli is a new requirement: run `pip install -r requirements.txt` in the server's environment before
+the restart; a server without it stops at start.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it

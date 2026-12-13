@@ -2,11 +2,11 @@
 
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
-entry of its own for anything else (filetype, foliate-js), and for markdown-it, whose reason for being here (a Markdown
+entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here (a Markdown
 post's time grows with its text, and none made of Markdown's own constructs costs a tab more than about three times a
 dense 64 KiB table, measured; the check's gate is four times) has to be checked again at every update. The versions the
 test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0,
-pytest 9.2.0.
+pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 
 ## One line each
 
@@ -35,6 +35,28 @@ pytest 9.2.0.
   qrcode-generator 10.8 million; `qrcode.react` had 17.0 million), with
   no dependencies (`qrcode` has three). The file is the package's `qrcode.js`, not minified whatever its name (the
   same bytes in 1.4.4 to 1.5.2, checked 2026-12-08); 2.x (2.0.4, 2025-08-07) exists and is not taken.
+
+## Brotli 1.2.1 (2026-10-22)
+
+- **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
+  quality=BROTLI_QUALITY)` once per build of a board's list (`build_list`), beside its gzip, from `COMPRESS_MIN` bytes:
+  quality 9, the default window (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no
+  shared `Compressor` (`compress` makes one per call). `list_response` sends it to a request that accepts `br`. Nothing
+  else is brotli: the short list (`?limit`), the page, static files and plugin answers stay gzip.
+- **Why:** the user's pick (2026-12-12) named it: "Then brotli, compressed once per change: -26% bytes (a new
+  dependency, the standard brotli package)". It is Google's Python binding of its own C library, the reference
+  implementation of RFC 7932 (MIT), with no Python dependencies and wheels for CPython 3.13 on Linux (glibc and musl),
+  macOS and Windows. Quality 9 and not 11: on the largest live board's list (UTF-8 JSON, 716 KB), 9 gave 215,774 bytes
+  in 23 ms and 11 gave 199,013 in 686 ms (gzip-6: 257,304 in 16 ms), measured 2026-12-12: 9 is cheap enough to make in
+  the build itself, so every kept list has its copy at once, with no second stage to keep in step with the list;
+  11's 8% fewer bytes would have needed one.
+- **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
+  1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so a build doesn't stop the server's other threads (a Python
+  loop on another thread kept 99% of its speed beside quality 11, measured 2026-12-12). A `Compressor` refuses use from
+  two threads at once (`brotli: encoder concurrent access`): never share one; `compress` doesn't. Browsers send `br` in
+  `Accept-Encoding` over HTTPS only, so a page over plain HTTP gets the gzip. `brotli.compress`'s default quality is
+  11, 30 times as slow as 9 on the list: always pass `quality`. Where no wheel fits, pip builds the sdist, which
+  compiles the C library it carries (a C compiler needed). A plain `import brotli`: a server without it stops at start.
 
 ## filetype 1.2.0 (2022-11-02)
 

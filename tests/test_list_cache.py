@@ -7,6 +7,7 @@ import os
 import threading
 import time
 
+import brotli
 import pyotp
 import pytest
 
@@ -361,6 +362,43 @@ def test_the_kept_list_is_sent_compressed_once(client):
     assert len(entry.body) < wpaste.COMPRESS_MIN and entry.gz is None
     r = client.get('/messages', headers=GZ)
     assert r.data == entry.body and 'Content-Encoding' not in r.headers
+
+
+def fill(client, prefix='', n=6):
+    for i in range(n):
+        assert client.post(f'{prefix}/message', data={'message': f'post {i}: ' + 'some text ' * 10}).status_code == 200
+
+
+def test_a_kept_list_is_served_br_at_once_to_a_request_that_accepts_it(client):
+    '''The brotli copy is made with the list, in the same build: the first fetch after a change can get it.'''
+    fill(client)
+    r = client.get('/messages', headers={'Accept-Encoding': 'br, gzip'})
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
+    assert r.headers['Content-Encoding'] == 'br' and r.data == entry.br
+    assert brotli.decompress(r.data) == entry.body
+    assert 'Accept-Encoding' in r.headers['Vary'] and int(r.headers['Content-Length']) == len(r.data)
+
+
+@pytest.mark.parametrize('header, coding', [
+    ('gzip', 'gzip'), ('br;q=0, gzip', 'gzip'), ('br', 'br'), ('gzip, br', 'br'), ('gzip;q=1, br;q=0.1', 'br'),
+    ('BR', 'br'), ('*', 'br'), ('gzip;q=0, br', 'br'), (None, None), ('', None), ('identity', None),
+    ('br;q=0, gzip;q=0', None), ('zstd', None),
+])
+def test_each_request_gets_a_coding_it_accepts(client, header, coding):
+    '''Any coding the request accepts may be sent (RFC 9110 12.5.3): brotli when it accepts br at all, else gzip when
+    it accepts gzip, else the plain JSON; q-values are not weighed against each other (Werkzeug's reading, pinned).'''
+    fill(client)
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
+    r = client.get('/messages', headers={} if header is None else {'Accept-Encoding': header})
+    assert r.headers.get('Content-Encoding') == coding
+    assert r.data == {'br': entry.br, 'gzip': entry.gz, None: entry.body}[coding]
+
+
+def test_no_brotli_under_compress_min(client):
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)      # an empty board
+    assert len(entry.body) < wpaste.COMPRESS_MIN and entry.br is None and entry.gz is None
+    r = client.get('/messages', headers={'Accept-Encoding': 'br, gzip'})
+    assert 'Content-Encoding' not in r.headers and r.data == entry.body
 
 
 def test_the_example_unit_weighs_wpaste_above_batch_jobs():

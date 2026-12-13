@@ -30,6 +30,7 @@ import threading
 import unicodedata
 import weakref
 import TSVZ
+import brotli
 import jinja2
 #import imghdr
 import filetype
@@ -1181,7 +1182,15 @@ class BoardList:
     answer: dict                  # the whole answer, as it goes out as JSON
     body: bytes                   # the answer as JSON (list_json)
     gz: bytes | None              # body gzipped (gzip_body), or None under COMPRESS_MIN
-    br: bytes | None = None
+    br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
+
+
+# Quality 9: on the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against quality
+# 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (measured 2026-12-12): 8% more than 11 for a thirtieth of the
+# time, so it is made in the build itself, beside the gzip, and every kept list has it at once; still 26% fewer bytes
+# than the list's gzip before the list went out as UTF-8 (290,583). Only the whole list: a short one (?limit) and
+# every other answer stay gzip.
+BROTLI_QUALITY = 9
 
 
 # A surrogate code point (U+D800 to U+DFFF: a Python string holds a character past U+FFFF as one code point, so a
@@ -1256,8 +1265,10 @@ def _build_list(state, perm, authed):
     # and live_rows purges (and bumps) as it always has.
     retention = board_retention(state.slug)
     fresh_until = oldest + retention if retention and oldest is not None else math.inf
+    small = len(body) < COMPRESS_MIN
     return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body,
-                     gz=gzip_body(body) if len(body) >= COMPRESS_MIN else None)
+                     gz=None if small else gzip_body(body),
+                     br=None if small else brotli.compress(body, quality=BROTLI_QUALITY))
 
 
 def list_is_current(entry, state):
@@ -1349,13 +1360,19 @@ board_lists = BoardLists()
 
 
 def list_response(entry):
-    '''A kept list as the answer: its gzip when the request accepts it and the list has one, else the plain JSON. The
+    '''A kept list as the answer: its brotli when the request accepts br, else its gzip when it accepts gzip, else the
+    plain JSON (none under COMPRESS_MIN). Any coding the request accepts may be sent (RFC 9110 12.5.3), so q-values
+    aren't weighed against each other. Browsers send br over HTTPS only, so a page over plain HTTP gets the gzip. The
     Content-Encoding set here tells compress_answer that the body is already encoded; it still adds Vary.'''
-    if entry.gz is not None and accepts_gzip():
-        response = app.response_class(entry.gz, mimetype='application/json')
-        response.headers['Content-Encoding'] = 'gzip'
-        return response
-    return app.response_class(entry.body, mimetype='application/json')
+    if entry.br is not None and request.accept_encodings.quality('br') > 0:
+        data, coding = entry.br, 'br'
+    elif entry.gz is not None and accepts_gzip():
+        data, coding = entry.gz, 'gzip'
+    else:
+        return app.response_class(entry.body, mimetype='application/json')
+    response = app.response_class(data, mimetype='application/json')
+    response.headers['Content-Encoding'] = coding
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -1896,9 +1913,9 @@ COMPRESS_LEVEL = 6
 # the page 176, CSS and JS 48, Markdown 160), so from here an answer saves bytes whatever its shape; below it are
 # empty lists, short JSON and error pages, which gzip would grow or barely shrink.
 COMPRESS_MIN = 256
-# Routes whose answers are made in memory: the page and the curl view (index), the list (get_messages), a plugin's
-# page or action (plugin_post; a body it sends as a stream, a post's bytes from ctx.send_post or a file from
-# send_file, stays one).
+# Routes whose answers are made in memory: the page and the curl view (index), the list (get_messages: the whole
+# list comes encoded from its kept copy, list_response, and gets only its Vary here), a plugin's page or action
+# (plugin_post; a body it sends as a stream, a post's bytes from ctx.send_post or a file from send_file, stays one).
 COMPRESSED_ROUTES = frozenset({'index', 'get_messages', 'plugin_post'})
 # Routes that send the files of a static folder: wpaste's own and a plugin's.
 COMPRESSED_STATIC = frozenset({'static', 'plugin_static'})
@@ -1919,7 +1936,8 @@ def compress_answer(response):
     - Compressed: the routes whose answers wpaste makes in memory, the page and the curl view (index), the list
       (get_messages) and a plugin's page or action (plugin_post), unless its body is a stream (direct_passthrough: a
       post's bytes from ctx.send_post, any file a plugin sends); and the files of both static folders (static,
-      plugin_static).
+      plugin_static). The board's whole list comes already encoded from its kept copy (list_response: brotli or
+      gzip, made once per change), so it only gets its Vary here.
     - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed), the
       board's auth answers (/access, /setup, /login), /last-update (a few bytes, every 5 s), and every other route.
     Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed. Every answer that may be

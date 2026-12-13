@@ -1,3 +1,7 @@
+# The board's list is also sent as brotli (app.py, BROTLI_QUALITY; docs/deps.md). 1.2.1: the version whose source was
+# read and that the tests run (cp313 wheels for Linux, macOS and Windows). A plain import: without it the server stops
+# at start, as without filetype or pyotp.
+Brotli>=1.2.1
 filetype
 Flask
 TSVZ>=3.39
