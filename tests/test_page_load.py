@@ -50,22 +50,36 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     '''The page polls as soon as its script runs, not at window.onload (which waits for every file the page loads),
     and while nothing has been drawn (lastKnownUpdate is 0: the first poll, or one after a first list that failed) a
     poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries, set where the
-    list is drawn; the live dot pulses there too.'''
+    list is drawn; the live dot pulses there too.
+
+    The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
+    the short one first: the short list is drawn only while no whole list has been handed over (renderMessages takes
+    away every card a list doesn't hold, and a whole list drawn first holds them all), and the clock and the pulse are
+    the whole list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a
+    whole list.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'window.onload' in line]
     assert scripts[-2:] == ['if (BOARD_LOCKED) renderLocked(); else applyPermUI();', 'checkForUpdates();']
     start = scripts.index('async function pollOnce() {')
-    assert scripts[start:start + 6] == [
-        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'await fetchMessages();', 'return;', '}',
-        'let response;']
+    assert scripts[start:start + 8] == [
+        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {',
+        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;',
+        'await fetchMessages();', 'await first;', 'return;', '}', 'let response;']
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', 'if (data.last_update === lastKnownUpdate) return;',
-        'lastKnownUpdate = result.last_update;']
-    start = scripts.index('renderMessages(result.messages);')
-    assert scripts[start:start + 4] == [
-        'renderMessages(result.messages);', 'lastKnownUpdate = result.last_update;', 'pulseLive();', '}']
+        'if (limit && lastKnownUpdate !== 0) return;', 'lastKnownUpdate = result.last_update;']
+    start = scripts.index('async function fetchMessages(limit) {')
+    assert "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);" in \
+        scripts[start:start + 4]
+    start = scripts.index('await actionHoldsEnded();', start)
+    assert scripts[start:start + 9] == [
+        'await actionHoldsEnded();', 'if (limit && lastKnownUpdate !== 0) return;', 'takeBoardState(result);',
+        'applyPermUI();', 'renderMessages(result.messages);', 'if (limit) return;',
+        'lastKnownUpdate = result.last_update;', 'pulseLive();', '}']
+    assert [line for line in scripts if 'fetchMessages(' in line and 'FIRST_CARDS' in line] == [
+        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;']
     # A first list that answers says the server is live, as a poll of the clock does.
-    start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages() {'))
+    start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages(limit) {'))
     assert scripts[start:start + 6] == [
         'result = await response.json();', '} catch (e) {', "setConnState('error', 'bad response');", 'return;', '}',
         "setConnState('live');"]

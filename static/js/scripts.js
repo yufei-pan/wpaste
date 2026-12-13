@@ -206,8 +206,15 @@ async function pollOnce() {
 	// The list carries the board's clock (last_update, read before it was built). So until a list has been drawn
 	// (lastKnownUpdate is 0: the page's first poll, or one after a first list that failed) a poll fetches the list
 	// itself: the first cards wait for no /last-update round trip.
+	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
+	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
+	// (about 150 ms sooner from 55 ms away), and the whole list comes as soon as it would alone (one after the other
+	// would add a round trip to it). Every later fetch is a whole list; a failed or refused short one changes nothing
+	// the whole one doesn't (both 401s draw the locked panel, which is idempotent).
 	if (lastKnownUpdate === 0) {
+		const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;
 		await fetchMessages();
+		await first;
 		return;
 	}
 	let response;
@@ -455,11 +462,13 @@ function detectTextMode(content, message) {
 
 // The board's list, drawn; then its clock is the one drawn, which the poll
 // compares, and the live dot pulses. A list that fails leaves both as they
-// were, so the next poll tries again.
-async function fetchMessages() {
+// were, so the next poll tries again. With `limit`, the newest posts only
+// (?limit=), the first poll's short list: drawn only while no whole list has
+// been handed over, and it sets neither the clock nor the pulse.
+async function fetchMessages(limit) {
     let response;
     try {
-        response = await fetchFresh(api('/messages'), LIST_TIMEOUT);
+        response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
     } catch (e) {
         markFetchError(e);
         return;
@@ -488,10 +497,16 @@ async function fetchMessages() {
     // fetches none). The action's own refresh then polls again, and fetches the list
     // again when the board's clock moved after this poll read it.
     await actionHoldsEnded();
+    // A short list that comes after a whole one is dropped: renderMessages takes
+    // away every card a list doesn't hold, and the whole list holds them all.
+    if (limit && lastKnownUpdate !== 0) return;
     // Refresh board state from the response and re-skin the UI accordingly.
     takeBoardState(result);
     applyPermUI();
     renderMessages(result.messages);
+    // The clock is the whole list's alone: a poll after a short list alone
+    // still fetches the whole one.
+    if (limit) return;
     lastKnownUpdate = result.last_update;
     pulseLive();
 }

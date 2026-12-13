@@ -574,9 +574,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert [line for line in scripts if 'fetchFresh(' in line] == [
         'async function fetchFresh(url, ms) {',
         "response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
-        "response = await fetchFresh(api('/messages'), LIST_TIMEOUT);"]
+        "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"]
     for call, failed in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);", 'return;'),
-                         ("response = await fetchFresh(api('/messages'), LIST_TIMEOUT);", 'return;')):
+                         ("response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), "
+                          "LIST_TIMEOUT);", 'return;')):
         start = scripts.index(call)
         assert scripts[start - 2:start + 5] == [
             'let response;', 'try {', call, '} catch (e) {', 'markFetchError(e);', failed, '}'], call
@@ -584,8 +585,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
     # strip, the cards.
-    start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages() {'))
-    assert scripts[start:start + 13] == [
+    start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages(limit) {'))
+    assert scripts[start:start + 15] == [
         'result = await response.json();',
         '} catch (e) {',
         "setConnState('error', 'bad response');",
@@ -593,9 +594,11 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
         "setConnState('live');",
         'await actionHoldsEnded();',
+        'if (limit && lastKnownUpdate !== 0) return;',
         'takeBoardState(result);',
         'applyPermUI();',
         'renderMessages(result.messages);',
+        'if (limit) return;',
         'lastKnownUpdate = result.last_update;',
         'pulseLive();',
         '}',
@@ -611,12 +614,16 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'await fetchMessages();',
         '}',
     ]
-    # The other call is the first poll's, before anything is drawn (no hold can be open then: no button is drawn).
+    # The other calls are the first poll's, before anything is drawn (no hold can be open then: no button is drawn):
+    # the newest posts and the whole list together.
     assert [line for line in scripts if 'fetchMessages(' in line] == [
-        'await fetchMessages();', 'await fetchMessages();', 'async function fetchMessages() {']
+        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;', 'await fetchMessages();',
+        'await fetchMessages();', 'async function fetchMessages(limit) {']
     start = scripts.index('async function pollOnce() {')
-    assert scripts[start:start + 5] == [
-        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'await fetchMessages();', 'return;', '}']
+    assert scripts[start:start + 7] == [
+        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {',
+        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;', 'await fetchMessages();',
+        'await first;', 'return;', '}']
     assert [line for line in scripts if 'renderMessages(' in line] == [
         'renderMessages(result.messages);', 'function renderMessages(list) {']
     assert [line for line in scripts if 'buildMessage(' in line] == [
@@ -636,7 +643,7 @@ def test_a_401_stops_the_poll_for_good(client):
     assert scripts[start:start + 3] == [
         'function stopPolling() {', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', '}']
     for function, denied in (('async function pollOnce() {', 'return;'),
-                             ('async function fetchMessages() {', 'return;')):
+                             ('async function fetchMessages(limit) {', 'return;')):
         start = scripts.index('if (response.status === 401) {', scripts.index(function))
         assert scripts[start:start + 7] == [
             'if (response.status === 401) {', 'stopPolling();', 'await takeDenial(response);',
