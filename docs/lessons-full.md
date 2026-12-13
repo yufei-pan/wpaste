@@ -774,3 +774,19 @@
   escaping those alone, as the ASCII form does, keeps that list whole and every other one small.
 - Lesson: JSON sent as UTF-8 writes what UTF-8 cannot hold, a lone surrogate, as the ASCII form would, so one odd
   string never fails the whole answer, and the JSON value stays what the ASCII form gave.
+
+## 2026-12-12 /messages takes ?limit=N
+- Changed: `GET /messages?limit=N` (and `/b/<slug>/messages?limit=N`) answers the board's list with `messages` cut to
+  the newest N posts and one more key, `truncated`, true when posts were left out; every other field, `last_update`
+  too, is the whole list's. N is a whole number from 1 (ASCII digits, blanks around them trimmed); anything else is
+  `400 {"success": false, "error": "limit must be a whole number, 1 or more"}`, after the board's own refusals. Without
+  `limit` the answer is as before. The page asks for `?limit=12` and the whole list together on its first poll.
+- Why we had to change: a far-away visitor waits for the whole list (about 200 KB compressed on the largest live
+  board) before the page can draw its first cards; the newest 12 posts are about 6.5 KB gzipped, and drawn from them
+  the first screen comes about 150 ms sooner from 55 ms away (the user's pick, 2026-12-12: "The page first asks for the
+  newest ~20 posts (one optional ?limit= on /messages; without it the answer stays exactly as today)").
+- Original design was wrong because: the list had one form, the whole, so the first screen waited for every post
+  below it.
+- Lesson: a short form of a polled list is cut from the same build at the same clock and says it is cut; the client
+  takes the clock only from the whole list, so a short list never stands for the whole; and without the parameter the
+  answer is unchanged.

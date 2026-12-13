@@ -120,7 +120,15 @@ curl https://host/b/myboard                          # a readable board
 curl -H 'X-TOTP: 123456' https://host/b/myboard      # private board, headless
 curl -H 'X-TOTP: 123456' -d 'message=hi' https://host/b/myboard/message
 curl -H 'X-TOTP: 123456' -F 'text=@notes.md' https://host/b/myboard/message
+curl -H 'X-TOTP: 123456' https://host/b/myboard/messages            # the posts as JSON, newest first
+curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' # the newest 20 only
 ```
+
+`/messages` answers the board's live posts as JSON (UTF-8), newest first: `messages` (each with `id`, `type`, `content`
+(a text post's text, else its file's address), `filename`, `timestamp` and `buttons`), `last_update` (the board's
+clock as of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and
+`retention`. With `?limit=N` (a whole number, 1 or more; anything else is a `400`) `messages` holds only the newest N
+posts, and `truncated` says whether posts were left out; every other field is the whole list's.
 
 The plain-text view is for a terminal, so it replaces what a terminal acts on with `_`, in names and in text bodies
 alike: control characters (ESC, BEL and the rest), format characters such as U+202E (which flips the text after it)

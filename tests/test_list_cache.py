@@ -1,6 +1,7 @@
 '''The board's list, kept until it changes (BoardLists): a list is built once per change of its board, kept under the
 viewer's (perm, authed) while the board's clock reads the same and none of its posts has expired, and sent with the
 compressed copies made with it; every change moves the clock, so it brings a new list.'''
+import gzip
 import io
 import json
 import os
@@ -530,3 +531,76 @@ def test_the_lists_thread_starts_with_the_sweep(monkeypatch):
     wpaste.start_background()
     wpaste.start_background()
     assert started == [('wpaste-sweep', True), ('wpaste-lists', True)]
+
+
+# --- ?limit=N: the newest posts of the kept list ---------------------------------------------------------------------
+BAD_LIMIT = {'success': False, 'error': 'limit must be a whole number, 1 or more'}
+
+
+@pytest.mark.parametrize('value, n', [('2', 2), (' 2 ', 2), ('5', 5), ('50', 50), ('007', 7),
+                                      ('1' + '0' * 30, 10 ** 30)])
+def test_parse_limit_takes_a_whole_number(value, n):
+    assert wpaste.parse_limit(value) == n
+
+
+@pytest.mark.parametrize('value', ['', ' ', '0', '00', '-1', '+3', '1.5', '1e3', 'abc', '2 3', '١٢',
+                                   '9' * 5000])
+def test_a_bad_limit_is_a_400(client, value):
+    r = client.get('/messages', query_string={'limit': value})
+    assert r.status_code == 400
+    assert r.get_json() == BAD_LIMIT
+
+
+def test_a_limit_gives_the_newest_posts_of_the_whole_list(client):
+    for i in range(5):
+        client.post('/message', data={'message': f'post {i}'})
+    whole = client.get('/messages').get_json()
+    short = client.get('/messages?limit=2').get_json()
+    assert short['messages'] == whole['messages'][:2] and short['truncated'] is True
+    assert {k: v for k, v in short.items() if k not in ('messages', 'truncated')} == \
+        {k: v for k, v in whole.items() if k != 'messages'}
+    for n in (5, 50):
+        answer = client.get(f'/messages?limit={n}').get_json()
+        assert answer['messages'] == whole['messages'] and answer['truncated'] is False
+
+
+def test_without_a_limit_the_answer_is_as_before(client):
+    client.post('/message', data={'message': 'hi'})
+    answer = client.get('/messages').get_json()
+    assert sorted(answer) == ['authed', 'board', 'display', 'last_update', 'messages', 'perm', 'retention']
+
+
+def test_a_limit_is_cut_from_the_kept_list(client, builds):
+    for i in range(5):
+        client.post('/message', data={'message': f'post {i}'})
+    short = client.get('/messages?limit=2').get_json()
+    whole = client.get('/messages').get_json()
+    assert client.get('/messages?limit=3').get_json()['messages'] == whole['messages'][:3]
+    assert short['last_update'] == whole['last_update'] and len(builds) == 1
+
+
+def test_a_refused_visitor_gets_the_refusal_before_the_limit(client):
+    slug, _ = new_board(client)                     # private
+    anon = wpaste.app.test_client()
+    assert anon.get(f'/b/{slug}/messages?limit=abc').status_code == 401
+    assert anon.get('/b/no-such-board/messages?limit=abc').status_code == 404
+    assert client.get(f'/b/{slug}/messages?limit=abc').status_code == 400
+
+
+def test_a_limited_answer_is_gzipped_never_brotli(client):
+    fill(client, n=20)
+    r = client.get('/messages?limit=12', headers={'Accept-Encoding': 'br, gzip'})
+    assert r.headers['Content-Encoding'] == 'gzip' and 'Accept-Encoding' in r.headers['Vary']
+    assert len(json.loads(gzip.decompress(r.data))['messages']) == 12
+    assert 'Content-Encoding' not in client.get('/messages?limit=12', headers={'Accept-Encoding': 'br'}).headers
+
+
+def test_a_limited_answer_is_utf8_json(client):
+    client.post('/message', data={'message': '漢字'})
+    r = client.get('/messages?limit=1')
+    assert '漢字'.encode() in r.data and r.headers['Content-Type'] == 'application/json'
+
+
+def test_an_empty_board_with_a_limit(client):
+    answer = client.get('/messages?limit=12').get_json()
+    assert answer['messages'] == [] and answer['truncated'] is False

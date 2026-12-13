@@ -1470,17 +1470,47 @@ def get_last_update(slug):
     return jsonify({"last_update": state.last_update})
 
 
+LIMIT_DIGITS = re.compile('[0-9]+')       # fullmatch: ASCII digits only (str.isdigit takes other scripts' digits)
+BAD_LIMIT = 'limit must be a whole number, 1 or more'
+
+
+def parse_limit(value):
+    '''?limit=N: ASCII digits, the blanks around them trimmed, 1 or more; else ValueError (int() raises one past its
+    4,300 digits too).'''
+    digits = value.strip()
+    if not LIMIT_DIGITS.fullmatch(digits):
+        raise ValueError(BAD_LIMIT)
+    n = int(digits)
+    if n < 1:
+        raise ValueError(BAD_LIMIT)
+    return n
+
+
 @app.route('/messages', methods=['GET'], defaults={'slug': None})
 @app.route('/b/<slug>/messages', methods=['GET'])
 def get_messages(slug):
     '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
-    its last_update as the clock of the list it draws, so its first list needs no /last-update first.'''
+    its last_update as the clock of the list it draws, so its first list needs no /last-update first. With ?limit=N,
+    the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), made per
+    request from the kept answer (12 posts: about 0.2 ms with its gzip, measured 2026-12-12), never kept: a copy per
+    N would grow with every N anyone asks for. compress_answer gzips it; brotli is the whole list's alone.'''
     state, perm, authed = resolve(slug, 'read')
+    limit = request.args.get('limit')
+    if limit is not None:
+        try:
+            limit = parse_limit(limit)
+        except ValueError:
+            return jsonify({"success": False, "error": BAD_LIMIT}), 400
     # A plugin change reaches a list asked for on its own (a page's first list, the wpaste command) as it reaches a
     # poll: the check reloads and moves the clock, so the kept list is out of date. On a hit this is all the plugin
     # work a list costs (/last-update pays the same on every poll).
     plugins.take()
-    return list_response(board_lists.get(state, perm, authed))
+    entry = board_lists.get(state, perm, authed)
+    if limit is None:
+        return list_response(entry)
+    posts = entry.answer['messages']
+    return app.response_class(list_json({**entry.answer, 'messages': posts[:limit], 'truncated': limit < len(posts)}),
+                              mimetype='application/json')
 
 
 def live_row(state, message_id):
