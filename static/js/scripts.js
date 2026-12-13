@@ -208,11 +208,12 @@ async function pollOnce() {
 	// list itself: the first cards wait for no /last-update round trip.
 	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
 	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
-	// (an estimate: about 150 ms sooner from 55 ms away; not measured on the live board yet), and the whole list
-	// comes as soon as it would alone (one after the other would add a round trip to it). The poll does not wait for
-	// the short one: a short request that stalls would otherwise hold every poll for up to LIST_TIMEOUT, though the
-	// whole list is drawn. Every later fetch is a whole list. A short list's answer, drawn or not, changes nothing once
-	// a whole list was handed over, and no list's does once a 401 has locked the page (fetchMessages).
+	// (the option the user picked estimated about 150 ms sooner from far away, the plan a 55 ms round trip to a far
+	// host; not measured on the live board yet), and the whole list comes as soon as it would alone (one after the
+	// other would add a round trip to it). The poll does not wait for the short one: a short request that stalls would
+	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. Every later fetch is a whole
+	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over, and no list's does
+	// once a 401 has locked the page (fetchMessages).
 	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {

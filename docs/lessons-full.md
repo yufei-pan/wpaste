@@ -743,18 +743,20 @@
   `BoardState.lists`) under the viewer's `(perm, authed)`, with its gzip and its brotli (quality 9) made in the same
   build (from 256 bytes), and served while the board's clock reads what it read when the list was built and no post in
   it has passed its retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else plain. A change
-  queues the board's kept lists for a rebuild in a background thread, so a fetch after it usually finds its list built.
-  A build holds the lock of its own key, so a request waits only for the build of its own list. The clock is read before
+  queues the board's kept lists for a rebuild in a background thread, which builds a list for each viewer that has a key
+  in `BoardState.lists` (one stored out of date counts: it is never served, and its key is how the rebuild knows the
+  viewer asked), so a fetch after it usually finds its list built. A build holds the lock of its own key, so a request
+  waits only for the build of its own list; a store drops only the lists of another perm. The clock is read before
   the plugins are read, no longer after, and a build never reloads them (a request has taken them just before). Every
   build runs with an app context and no request, in a request's thread or in the background alike, so a plugin's
   `buttons` and `can_preview` run once per list built (once per change for each kind of viewer that has looked at the
   board) with no request: the plugin contract narrows (README), and a hook that read `flask.request` there gets no
   buttons (logged), where it used to see the visitor's request. For a plugin that decides from the post, the answer is
   unchanged.
-- Why we had to change: a measurement of the largest live board on 2026-12-12, before this change, put the time to
-  build and gzip its list at about 60 ms on a quiet host and 135 to 515 ms at load 25, on every fetch, and every open
-  page fetches the whole list again on each change: N open pages cost N builds. The user saw it as "Waiting for
-  server" in the browser's devtools, about 400-500 ms.
+- Why we had to change: a hand measurement of the largest live board on 2026-12-12, before this change, put the time
+  to build and gzip its list at about 60 ms on a quiet host and 135 to 515 ms at load average 25, on every fetch, and
+  every open page fetches the whole list again on each change: N open pages cost N builds. The user saw it as "Waiting
+  for server" in the browser's devtools, about 400-500 ms.
 - Original design was wrong because: the list was rebuilt per request though it changes only when the board's clock
   moves, and the clock was read after the plugins were taken, so another thread's reload between the two could stamp
   a list built with the old plugins with the new clock (an open page then kept the old buttons until the next change;
@@ -764,8 +766,11 @@
   covers, and is served only while the signal reads the same, read before every input it is built from, the plugins
   included; whatever else a hook inside it may read is taken out of the hook's contract, and every build runs in the
   same environment, so a hook can't tell who built it; what changes the answer without moving the signal (here a post
-  expiring by time) bounds how long it is served; a request waits only for the build of what it asks for; and a
-  background rebuild only builds, it never runs what can change the signal.
+  expiring by time) bounds how long it is served; a request waits only for the build of what it asks for; the
+  background rebuild never reloads the plugins (a reload moves the signal and would queue the next rebuild without
+  end), and a purge it makes queues one more round, not an endless one; and the keys of the kept answers are the memory
+  of who asked, so an answer is stored under its key even when already out of date (never served: every look compares
+  the signal), and a store drops only another permission's.
 
 ## 2026-12-13 The list is UTF-8 JSON
 - Changed: `/messages` is written as UTF-8 JSON (`list_json`): every character past ASCII as itself, where jsonify wrote
@@ -786,17 +791,20 @@
 ## 2026-12-13 /messages takes ?limit=N
 - Changed: `GET /messages?limit=N` (and `/b/<slug>/messages?limit=N`) answers the board's list with `messages` cut to
   the newest N posts and one more key, `truncated`, true when posts were left out; every other field, `last_update`
-  too, is the whole list's. N is a whole number from 1 (ASCII digits, blanks around them trimmed); anything else is
+  too, is the whole list's. N is a whole number from 1 (ASCII digits, at most 4,300, `int()`'s own bound; the
+  whitespace around them trimmed, as `str.strip` reads it); anything else is
   `400 {"success": false, "error": "limit must be a whole number, 1 or more"}`, after the board's own refusals. Without
   `limit` the answer is as before. The page asks for `?limit=12` and the whole list together on its first poll, waits
   only for the whole one, and drops an answer that can no longer change the page (a short one once a whole list is
   drawn, any once a 401 has locked the page).
 - Why we had to change: a far-away visitor waits for the whole list (257,304 B gzipped, 215,774 as brotli, on the
   largest live board: 2026-12-12) before the page can draw its first cards; the newest 12 posts are 6,534 B gzipped on
-  the same board. An estimate, not yet measured on the live board: the first screen from 12 posts comes about 150 ms
-  sooner from 55 ms away (the user's pick, 2026-12-12: "The page first asks for the newest ~20 posts (one optional
-  ?limit= on /messages; without it the answer stays exactly as today)"). The page asks for 12, the cards it draws
-  first (CLAUDE.md, Live updates), where the pick said about 20, an estimate of the first screenful.
+  the same board. Not measured on the live board yet: the option the user picked estimated the first screen "about 150
+  ms sooner from far away" (their pick, 2026-12-12: "The page first asks for the newest ~20 posts (one optional ?limit=
+  on /messages; without it the answer stays exactly as today)"), and the plan behind it took 55 ms of round trip to a
+  far host (measured 2026-12-12). The page asks for 12, the cards it draws at once (scripts.js, `FIRST_CARDS`: the
+  shortest card measured is 164 px tall with a 16 px gap, so 12 fill a 2,160 px screen, a 4K screen at 100%), where the
+  pick said about 20.
 - Original design was wrong because: the list had one form, the whole, so the first screen waited for every post
   below it.
 - Lesson: a short form of a polled list is cut from the same build at the same clock and says it is cut; the client

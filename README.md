@@ -66,15 +66,21 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (its permission and
 whether logged in) that has looked at it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only):
-smaller than its gzip by 16% on the largest live board's list (538 posts, mostly CJK text) and by 5% on a seeded board
-of that shape whose text is random, so the saving depends on the text.
+smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and
+by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters and English words (2026-12-13),
+so the saving depends on the text.
 
 **Upgrading?** Three things change. Brotli is a new requirement: install it into the Python the server runs in before
-the restart (`pip install -r requirements.txt`; a virtual environment made without pip takes `uv pip install --python
-<that python> -r requirements.txt`); without it the server stops at start (`No module named 'brotli'`). A plugin whose
-`buttons` or `can_preview` reads `flask.request` loses those buttons (its Open too): a board's list is now built once
-per change with no request (Plugins, Writing one). And an example unit installed before keeps its old lines: add
-`CPUWeight=1000` to yours (a drop-in file does) and reload systemd, if you want it.
+the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual
+environment made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without
+it the server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A
+plugin's `buttons` and `can_preview` now run with no request, because a board's list is built once per change for each
+kind of visitor, by a request or in the background: `flask.request`, `flask.session` and `url_for` raise there (there is
+no request, and no `SERVER_NAME` for `url_for`), which costs that plugin's buttons (its Open too, for a viewer), logged
+once per reload; use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an
+outside service shows what it decided at the board's last change (Plugins, Writing one). And a unit copied from an
+earlier example keeps its old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in file does:
+`systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -130,16 +136,18 @@ curl -H 'X-TOTP: 123456' -d 'message=hi' https://host/b/myboard/message
 curl -H 'X-TOTP: 123456' -F 'text=@notes.md' https://host/b/myboard/message
 ```
 
-`/messages` answers the board's live posts as JSON (UTF-8), newest first, for programs, not for a terminal: texts are
-exactly as posted, so a control or format character in one reaches your terminal if you print it raw, where the board's
-own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content` (a text post's text,
-else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's clock as of this list;
-`/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and `retention`. With `?limit=N`
-(a whole number, 1 or more, with blanks around it ignored; anything else is a `400`) `messages` holds only the newest N
-posts, and `truncated` says whether posts were left out; every other field is the whole list's.
+`/messages` answers the board's live posts as JSON (UTF-8), newest first, for programs, not for a terminal: texts are as
+posted (line breaks come back as LF, one leading byte-order mark is dropped, a byte that isn't UTF-8 shows as U+FFFD;
+`/text/<id>` sends the stored bytes), so a control or format character in one reaches your terminal if you print it
+raw, where the board's own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content`
+(a text post's text, else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's
+clock as of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and
+`retention`. With `?limit=N` (a whole number, 1 or more, with whitespace around it ignored; anything else is a `400`)
+`messages` holds only the newest N posts, and `truncated` says whether posts were left out; every other field is the
+whole list's.
 
 ```bash
-curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages[].content'
+curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages | length'
 curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' | jq '.truncated'
 ```
 
@@ -374,9 +382,12 @@ abort`):
   that kind of visitor (the board's permission and whether they are logged in), and kept until the next change, with
   no request: so `buttons` runs once per change for each kind of visitor that has looked at the board, and decides from
   the post, your plugin's files and what your actions on that board store, never from who asks, the time of day or an
-  outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request` is not
-  there (reading it costs your buttons, logged). Action buttons go only to a visitor who may post, whatever you
-  return. A malformed button is dropped; an exception costs your buttons on that post and is logged once per reload.
+  outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request`,
+  `flask.session` and `url_for` are not there (each raises, which costs your buttons, logged): use `ctx.url()` and
+  `ctx.static_url()` for addresses. Action buttons go only to a visitor who may post, whatever you return. A plugin
+  keeps no data in its own folder: a write there (a `buttons` hook's too) changes the plugin, which reloads at the next
+  poll, so a hook that writes there reloads the plugins at every poll. A malformed button is dropped; an exception
+  costs your buttons on that post and is logged once per reload.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
@@ -470,8 +481,11 @@ memory, as anything of yours left in an object outside your module (that logger'
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once
 every thread is held (4 by `gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see
-`docs/limitations.md`). Your import runs there too: one that never returns holds the reload, so no later plugin
-change loads until you take the plugin out and restart.
+`docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
+every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
+any more, and each request for the list it was building waits for it, holding its own thread. Your import runs on a
+request's thread: one that never returns holds the reload, so no later plugin change loads until you take the plugin
+out and restart.
 
 The whole `pdf` plugin, as an example:
 

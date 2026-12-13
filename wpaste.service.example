@@ -27,8 +27,8 @@ PrivateTmp=true
 # CPUWeight=1000: ten times the default weight (100) among this unit's siblings under the same slice (cgroup v2: the
 # other services and containers there share a contended CPU by weight; an idle CPU is shared as before). Jobs in
 # another slice, such as a login shell's in user.slice, are not outranked. What this weight does was not measured.
-# What was, on the largest live board on 2026-12-12 (before the lists were kept): building and gzipping its list took
-# about 60 ms on a quiet host and 135 to 515 ms at load 25.
+# What was, on the largest live board on 2026-12-12 (measured by hand, before the lists were kept): building and
+# gzipping its list took about 60 ms on a quiet host and 135 to 515 ms at load average 25.
 CPUWeight=1000
 
 [Install]
