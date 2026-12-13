@@ -220,3 +220,36 @@ don't raise these again without new evidence.
 - Approved: 2026-12-09, the owner's answer, option "Also open UTF-16 with a mark (Recommended)": "A UTF-16 file that
   starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
   a known limitation with a README line."
+
+### A 64 KiB post of deeply nested lists or quotes takes about as long to draw as the densest ordinary post
+- Kind: known limitation.
+- What the operator sees: a Markdown post of lines of 49 nested `- `, or quotes 99 deep, at the 64 KiB bound (about
+  64,000 elements) takes the page 1.6 to 2.7 times as long to draw as a dense table of the same 64 KiB (two cells a
+  row, 32,800 elements), the densest ordinary post. Measured 2026-12-12 in the real page, the post alone on a board,
+  390 px wide, from navigation until the card is laid out, medians of three: Chromium 160 0.68 to 0.77 s (the table
+  0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s), Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s); the worst post the
+  caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and 1.59 s in
+  Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse, render,
+  DOMPurify and insert, no layout) the slowest shape takes 2.1 to 2.9 times the table. A board of such posts costs
+  that for each of them (an earlier measurement on this branch: about ten hostile posts on one board added 7 to 9 s in
+  Chromium).
+- Why: the browser's own layout of that many elements, and DOMPurify's walk of them: linear in the elements, and
+  capped by the 64 KiB text bound.
+- Revisit when: such a post is seen on a board, or Safari shows a long list slowly (real Safari was not measured, only
+  Playwright's WebKit).
+- Approved: chief's decision C667, 2026-12-12 (option 1 of the question, not the user's words; undo: "bound a post's
+  element count").
+
+### markdown-it and linkify-it amplify some posts; our caps and one removed schema are the workaround
+- Kind: deferred.
+- What the operator sees: nothing while the caps hold. A post past a cap shows as plain text: more than 150,000 parse
+  tokens (`TOKENS_MAX`, the padded table of a wide header), or more than 1 MiB of link attributes (`ATTRS_MAX`, a link
+  definition's long address used again and again); a bare `//host` address shows as text, not a link.
+- Why: the faults are upstream. markdown-it copies a reference definition's address and title into every use of it and
+  limits a table's padding per table only (reported upstream as markdown-it issue #1244,
+  https://github.com/markdown-it/markdown-it/issues/1244); linkify-it's `//` schema reads up to 10,000 characters at
+  every `//` before it rejects one that follows `:` or `/` (a report is drafted, not posted). Per RULES, one
+  workaround in one place each, `static/js/render.js`: the two caps, the token rule, and `linkify.add('//', null)`.
+  The proper fixes are upstream's.
+- Revisit when: markdown-it or linkify-it ship fixes: the caps or the `//` removal can go (run
+  `tests/markdown_shapes.js` without them, `docs/deps.md`, markdown-it, "Updating it").

@@ -126,14 +126,17 @@ that name: `.md` as Markdown, `.html` as HTML, anything else (code, logs) as
 plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
 a line break kept as a line break (markdown-it); a task list's `[ ]` and `[x]`
 show as written. A bare address is a link when it starts with `https://`,
-`http://`, `ftp://` or `//` (`//example.com/a`; marked, which rendered Markdown
-before, left that as text), and an e-mail address is a link (`mailto:`); a bare
-`www.` address or domain is not. A Markdown post that makes more than 150,000
-parse tokens (a table with a wide header and many short rows does: markdown-it
-pads each row to the header's width) or renders to more than 2 MiB of HTML
-(counted in UTF-16 code units; a link definition with a long address, used
-thousands of times, does) is shown as plain text. A file that isn't UTF-8 (or
-holds a NUL byte), or is over 64 KiB, is kept as a file instead: a download, with
+`http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
+link (`mailto:`); a bare `www.` address or domain is not. A Markdown post that is
+too much for a visitor's tab to draw is shown as plain text: one that makes more
+than 150,000 parse tokens (a table with a wide header and many short rows does,
+from 1.6 KB with 256 columns to 9 KB with 16: markdown-it pads each row to the
+header's width) or more than 1 MiB of link attributes (a link definition with a
+long address, used thousands of times, does). A post of lines of 49 nested `- ` or
+quotes 99 deep still renders, and takes two to three times as long to draw as a
+dense table of the same 64 KiB (a known limitation, `docs/limitations.md`). A
+file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is kept as a file
+instead: a download, with
 Open when the text viewer reads it. Pasted text (`message`) is shown by what it
 looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
 parts are `image`, `video` and `file`. A POST that stores nothing (a blank
