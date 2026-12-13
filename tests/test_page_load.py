@@ -240,8 +240,8 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
 # --- the page's static files under versioned URLs -----------------------------------------------------------------
 GZ = {'Accept-Encoding': 'gzip'}
 LONG = {'public', 'max-age=31536000', 'immutable'}
-PAGE_FILES = ['css/style.css', 'favicon.ico', 'js/scripts.js', 'js/theme.js', 'js/vendor/markdown-it.min.js',
-              'js/vendor/purify.min.js', 'js/vendor/qrcode.min.js', 'logo.png', 'logo.svg']
+PAGE_FILES = ['css/style.css', 'favicon.ico', 'js/render.js', 'js/scripts.js', 'js/theme.js',
+              'js/vendor/markdown-it.min.js', 'js/vendor/purify.min.js', 'js/vendor/qrcode.min.js', 'logo.png', 'logo.svg']
 
 
 def static_links(client, path):
@@ -434,112 +434,132 @@ def test_the_markdown_renderer_is_markdown_it_15_0_3_as_npm_ships_it():
                      'punycode.js 2.3.1']
 
 
-def test_markdown_is_rendered_by_one_markdown_it_made_at_the_first_markdown_post(client):
-    """renderHTML makes the markdown-it renderer when the first Markdown post is drawn, not when scripts.js runs: a
-    renderer that failed to load (an old browser, a blocked file) then throws inside the card's rendering, which
-    shows that card as plain text (buildMessage's catch), and the rest of the page works. Its options are the ones the
-    browser check of docs/deps.md runs (tests/markdown_shapes.js): raw HTML kept for DOMPurify, bare URLs and e-mail
-    addresses linked, a line break a <br>. Two bounds make a post plain text too, each a number the browser check
-    mirrors: TOKENS_MAX (a rule of ours, tried first at every block so a post of many tables stops at the second or
-    third, and a check after `parse`, because one table's tokens come all at once; then the renderer's own `render` from
-    those tokens and the same env) and RENDERED_MAX (checked before DOMPurify reads the HTML). No line of scripts.js
-    names marked."""
+RENDER_CODE = [
+    'function sanitize(html) {',
+    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });",
+    '}',
+    'let markdownRenderer = null;',
+    'const TOKENS_MAX = 150000;',
+    'const ATTRS_MAX = 1024 * 1024;',
+    'function checkTokens(tokens) {',
+    'if (tokens.length > TOKENS_MAX) throw new RangeError(`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);',
+    '}',
+    'function attrChars(tokens) {',
+    'let sum = 0;',
+    'for (const token of tokens) {',
+    'for (const [, value] of token.attrs || []) sum += String(value).length;',
+    'if (token.children) sum += attrChars(token.children);',
+    '}',
+    'return sum;',
+    '}',
+    'function makeMarkdownRenderer() {',
+    'const md = markdownit({ html: true, linkify: true, breaks: true });',
+    "md.linkify.add('//', null);",
+    "md.block.ruler.before('table', 'tokens_max', (state) => {",
+    'checkTokens(state.tokens);',
+    'return false;',
+    '});',
+    'return md;',
+    '}',
+    'function renderHTML(content, mode) {',
+    "if (mode !== 'markdown') return sanitize(content);",
+    'if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();',
+    'const env = {};',
+    'const tokens = markdownRenderer.parse(content, env);',
+    'checkTokens(tokens);',
+    'const attrs = attrChars(tokens);',
+    'if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);',
+    'return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));',
+    '}']
+
+
+def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
+    """static/js/render.js holds `sanitize`, the Markdown renderer and its two caps, and `renderHTML`; scripts.js has
+    none of them and only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every
+    line is a decision: the renderer is made at the first Markdown post, not when the script runs, so one that failed
+    to load (an old browser, a blocked file) throws inside the card's rendering, which shows that card as plain text
+    (buildMessage's catch), and the rest of the page works; `html` keeps raw HTML for DOMPurify, bare https://, http://
+    and ftp:// addresses and e-mail addresses are linked and a `//host` one is not (linkify-it's `//` schema re-read up
+    to 10,000 characters at every `//`: docs/deps.md, markdown-it), a line break is a <br>; TOKENS_MAX is a rule of
+    ours, tried first at every block so a post of many tables stops at the second or third, and a check after `parse`,
+    because one table's tokens come all at once; ATTRS_MAX is counted over the parsed tokens and their children before
+    anything is rendered (an ordered list's `start` is a number, hence `String`), so a link definition's address,
+    copied into every use, never reaches the renderer; then the renderer's own `render` from those tokens and the same
+    env, then DOMPurify. No line of scripts.js names marked."""
+    render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
+    assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    start = scripts.index('let markdownRenderer = null;')
-    pinned = [
-        'let markdownRenderer = null;',
-        'const TOKENS_MAX = 150000;',
-        'function checkTokens(tokens) {',
-        'if (tokens.length > TOKENS_MAX) throw new RangeError('
-        '`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);',
-        '}',
-        'function makeMarkdownRenderer() {',
-        'const md = markdownit({ html: true, linkify: true, breaks: true });',
-        "md.block.ruler.before('table', 'tokens_max', (state) => {",
-        'checkTokens(state.tokens);',
-        'return false;',
-        '});',
-        'return md;',
-        '}',
-        'const RENDERED_MAX = 2 * 1024 * 1024;',
-        'function renderHTML(content, mode) {',
-        "if (mode !== 'markdown') return sanitize(content);",
-        'if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();',
-        'const env = {};',
-        'const tokens = markdownRenderer.parse(content, env);',
-        'checkTokens(tokens);',
-        'const html = markdownRenderer.renderer.render(tokens, markdownRenderer.options, env);',
-        'if (html.length > RENDERED_MAX) throw new RangeError(`Markdown rendered to ${html.length} characters`);',
-        'return sanitize(html);',
-        '}']
-    assert scripts[start:start + len(pinned)] == pinned
-    assert [line for line in scripts if 'markdownit(' in line] == [pinned[6]]
-    assert [line for line in scripts if 'RENDERED_MAX' in line] == [pinned[13], pinned[21]]
-    assert [line for line in scripts if 'TOKENS_MAX' in line] == [pinned[1], pinned[3]]
-    assert [line for line in scripts if 'checkTokens(' in line] == [pinned[2], pinned[8], pinned[19]]
-    assert not [line for line in scripts if re.search(r'\bmarked\b', line)]
-    # The browser check renders as the page does: the same options, the same caps, the same steps in the same order.
-    with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
-        shapes = code_lines(f.read())
-    options = re.search(r'markdownit\((\{[^}]*\})\)', pinned[6]).group(1)
-    assert [re.search(r'markdownit\((\{[^}]*\})\)', line).group(1) for line in shapes if 'markdownit(' in line] == [
-        options]
-    assert [re.search(r'OUT_MAX = ([^;,]+)', line).group(1) for line in shapes if 'OUT_MAX =' in line] == [
-        '2 * 1024 * 1024']
-    assert [re.search(r'TOKENS_MAX = ([^;,]+)', line).group(1) for line in shapes if 'TOKENS_MAX =' in line] == [
-        '150000']
-    cap = shapes.index('const checkTokens = (tokens) => {')
-    assert shapes[cap + 1] == pinned[3] and shapes[cap + 2] == '};'
-    rule = shapes.index(pinned[7])
-    assert shapes[rule:rule + 4] == pinned[7:11]
-    run = shapes.index('const tokens = md.parse(s, env);')
-    assert shapes[run - 1] == pinned[17] and shapes[run + 1] == pinned[19]
-    assert shapes[run + 2] == 'const html = md.renderer.render(tokens, md.options, env);'
-    assert "if (html.length > OUT_MAX) cut = 'output';" in shapes[run + 3:run + 6]
-    assert [line for line in shapes if 'checkTokens(' in line] == [pinned[8], pinned[19]]
+    names = r'\b(sanitize|markdownRenderer|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX|DOMPurify)\b'
+    assert not [line for line in scripts if re.search(names, line)]
+    assert [line for line in scripts if 'renderHTML(' in line] == [
+        'div.innerHTML = renderHTML(content, mode);',
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode);"]
+    assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
 
 
-def test_the_page_loads_dompurify_then_markdown_it_before_scripts_js_none_of_them_async_or_deferred(client):
-    """A script with `async` or `defer`, or markdown-it.min.js after scripts.js, would not be there when renderHTML
-    makes its renderer or sanitizes (DOMPurify), and every Markdown post would show as plain text, silently (the card's
-    catch). So the page's script tags, in order: the head's inline one (only when secure cookies are preferred: it hops
-    a plain-HTTP visitor to HTTPS) and theme.js, then the libraries and scripts.js at the end of the body, each a
-    plain blocking script."""
+def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):
+    """A script with `async` or `defer`, or markdown-it.min.js, DOMPurify or render.js after scripts.js, would not be
+    there when buildTextElement calls renderHTML, and every Markdown and HTML post would show as plain text, silently
+    (the card's catch). render.js needs DOMPurify and markdown-it only when renderHTML runs, but a reader of the page
+    expects its libraries first. So the page's script tags, in order: the head's inline one (only when secure cookies
+    are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries, render.js and scripts.js at
+    the end of the body, each a plain blocking script."""
     page = client.get('/').get_data(as_text=True)
     tags = re.findall(r'<script\b[^>]*>', page)
     assert [t for t in tags if re.search(r'\b(async|defer|type)\b', t)] == []
     sources = [re.search(r'\bsrc="/static/([^"?]+)\?v=[0-9a-f]{12}"', t).group(1) for t in tags if ' src=' in t]
-    assert sources == ['js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js',
+    assert sources == ['js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js', 'js/render.js',
                        'js/vendor/qrcode.min.js', 'js/scripts.js']
     assert len(tags) - len(sources) <= 1       # the head's inline script, there only under secure_cookies
-    assert page.rindex('<script src="/static/js/scripts.js') > page.rindex('<script src="/static/js/vendor/markdown-it')
+    assert page.rindex('<script src="/static/js/scripts.js') > page.rindex('<script src="/static/js/render.js')
+    assert page.rindex('<script src="/static/js/render.js') > page.rindex('<script src="/static/js/vendor/markdown-it')
     assert page.index('<body') < page.index('<script src="/static/js/vendor/purify.min.js')
 
 
-def test_sanitize_keeps_a_posts_style_element_out_of_the_page(client):
-    """DOMPurify runs with FORBID_TAGS: ['style'], on every rendering (HTML and Markdown alike): a <style> in a post
-    would restyle the whole page (a pasted HTML document could blank it). Pinned as statements; the browser check
-    (tests/markdown_shapes.js) sanitizes with the same options, pinned there too."""
-    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    start = scripts.index('function sanitize(html) {')
-    assert scripts[start:start + 3] == [
-        'function sanitize(html) {', "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });", '}']
-    assert [line for line in scripts if 'DOMPurify.sanitize(' in line] == [scripts[start + 1]]
+def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
+    """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
+    through the page's own `renderHTML`, so it has no copy of the renderer, the caps or `sanitize` that could drift
+    (it once had, and pins to keep them the same). Its budget is one line, pinned here (a RATIO of 40 would pass
+    everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`), so a shape
+    renamed keeps its expectation, and the three groups are there."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
-    assert [line for line in shapes if 'DOMPurify.sanitize(' in line] == [
-        "el.innerHTML = DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
+    assert [line for line in shapes if 'addScriptTag(' in line] == [
+        'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
+        'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
+        'await p.addScriptTag({ path: `${DIR}/render.js` });']
+    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown');"]
+    assert not [line for line in shapes if re.search(r'markdownit\(|DOMPurify|TOKENS_MAX|ATTRS_MAX|checkTokens', line)]
+    assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
+    assert [line for line in shapes if line in ('renders: {', 'tokens: {', 'attrs: {')] == [
+        'renders: {', 'tokens: {', 'attrs: {']
+    assert "const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };" in shapes
+    assert any(line.startswith('r.cut !== WANT[r.expect] && `expected ') for line in shapes)
+    assert any(line.startswith('r.big > RATIO * ref && `over ${RATIO} times ${REF}`') for line in shapes)
+
+
+def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_rendering_goes_through_it(client):
+    """DOMPurify runs with FORBID_TAGS: ['style'], on every rendering (HTML and Markdown alike): a <style> in a post
+    would restyle the whole page (a pasted HTML document could blank it). renderHTML returns only what `sanitize`
+    gave, in both of its returns, and render.js calls DOMPurify nowhere else."""
+    render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
+    assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
+        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
+    start = render.index('function renderHTML(content, mode) {')
+    assert [line for line in render[start:] if 'return ' in line] == [
+        "if (mode !== 'markdown') return sanitize(content);",
+        'return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));']
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
-    """copyFormats selects a hidden textarea only because Safari is said to fire the copy event just when something is
-    selected (real Safari was not checked); the copy event sets every format itself (`pendingCopy`). The textarea holds
-    one character: Chromium's select() of one that holds the text takes time that grows with the square of its lines
-    (measured in the board page, 2026-12-12: 8,000 lines 0.36 s, 24,000 3.2 s, 32,000 5.8 s, and then execCommand
-    returned false: "Copy failed"; a bare page selects 32,000 lines in 73 ms), and a post of 64 KiB of numbers or words,
-    one on each line, took 0.6 to 0.7 s. Pinned as statements; the browser check is by hand."""
+    """copyFormats selects a hidden textarea that holds one character: the copy event sets every format itself
+    (`pendingCopy`), so the text is never copied from it, and a textarea that holds the whole text has the browser lay
+    out its lines at each Copy (32,000 lines of `a`, the post alone on a board, 2026-12-12: 82 ms in Chromium 160, 109
+    in Playwright's WebKit 27.2, 38 in Firefox 162, against 0). The selection stays because WebKit's
+    execCommand('copy') returns false with nothing selected (real Safari was not checked). Pinned as statements; the
+    browser check is by hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function copyFormats(formats) {')
     assert scripts[start:start + 13] == [
@@ -552,10 +572,11 @@ def test_copy_selects_one_character_not_the_whole_text(client):
 
 def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copyformats_resets_it(client):
     """Copy's correctness rests on the copy listener's first branch and on `pendingCopy = null` after the copy: the
-    textarea holds 'x', so a listener that doesn't setData for each format (or doesn't call preventDefault, which
-    stops the browser putting the selection, 'x', on the clipboard) leaves 'x' under a "copied" toast, and a
-    `pendingCopy` that stays set gives every later Ctrl+C (nothing selected) the old post. Pinned as statements, the
-    whole of copyFormats and the listener's first branch; the browser check is by hand."""
+    textarea holds 'x', so a listener that doesn't call preventDefault leaves the browser to copy the selection, 'x',
+    under a "copied" toast (Chromium, 2026-12-12), one that sets no data for the formats leaves the clipboard as it
+    was under the same toast, and a `pendingCopy` that stays set gives every later Ctrl+C (nothing selected) the old
+    post. Pinned as statements, the whole of copyFormats and the listener's first branch; the browser check is by
+    hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function copyFormats(formats) {')
     assert scripts[start + 12:start + 21] == [

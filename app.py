@@ -1123,7 +1123,7 @@ def favicon():
 # ---------------------------------------------------------------------------
 # A static file's version is the first 12 hex digits of the SHA-256 of its bytes: 48 bits, so the chance that a change
 # leaves a file its version (and browsers their old copy) is 1 in 2.8e14. Made each time a URL is built, never kept:
-# the nine files the page links take 0.15 ms together (measured 2026-12-09), so no URL goes stale when a deploy
+# the ten files the page links take 0.16 ms together (measured 2026-12-12), so no URL goes stale when a deploy
 # changes a file. A request is judged by the bytes it sends, in one read (cache_versioned_static, in Compression
 # below: its answer runs before the gzip).
 STATIC_VERSION_LENGTH = 12

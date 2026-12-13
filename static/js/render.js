@@ -1,0 +1,94 @@
+// How the page turns a post's text into the HTML it shows: `renderHTML` and what it needs (DOMPurify's `sanitize`,
+// markdown-it's renderer, the two caps a Markdown post must pass). A file of its own, loaded after DOMPurify and
+// markdown-it and before scripts.js (templates/index.html), so that tests/markdown_shapes.js runs this very file with
+// addScriptTag and what it times is what the page runs; scripts.js can't be loaded on a bare page (it reads the
+// board's page at once).
+
+// <style> would restyle the whole page (a pasted HTML document could blank it).
+function sanitize(html) {
+	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });
+}
+
+// Markdown is rendered by markdown-it, not marked: markdown-it's time grows with the text, and marked's grew faster
+// than the text on shapes anyone can paste to a public board (a list item's long paragraph, deep nesting; docs/deps.md,
+// markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links bare
+// `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
+// (marked linked it); `breaks` makes a line break a <br>, as before. A `//host` address stays text, as marked left it:
+// linkify-it's `//` schema reads up to 10,000 characters at every `//` before it rejects one that follows `:` or `/`,
+// so `a` and `://a.b/` repeated held a tab (markdown-it's parse, 2026-12-12) 1.2 s at 64 KiB in Chromium, 0.3 s in
+// Firefox, and 32 s at 16 KiB in WebKit, where without the schema it takes 0 to 3 ms in all three; the schema linked 7
+// addresses in 1 of 3,200 real Markdown files, all pieces of one configuration example. Removing it is a workaround
+// (docs/limitations.md): the fix belongs in linkify-it.
+// The renderer is made at the first Markdown post, not when this script runs, so one that failed to load (an old
+// browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain text), and
+// the rest of the page works.
+let markdownRenderer = null;
+// The most tokens a Markdown post may make: the length of markdown-it's `parse` list (a paragraph is three tokens, a
+// table cell three; the inline parts inside them are not counted). It bounds the elements a post makes, and
+// DOMPurify's time follows its elements (a dense 64 KiB table, 32,766 elements: 5.4 microseconds each, 83% of its 215
+// ms in Chromium). It is checked as the blocks are read, so that a post of many tables stops at the block after the
+// first padded one (19 of them in 64 KiB, 3.8 million tokens: markdown-it's parse alone took 0.9 s in Chromium, and
+// with the rule `renderHTML` cuts the post in 26 ms), and again when `parse` is done, as one table's tokens come all
+// at once. A post over it throws, and its card shows its text as plain text (buildMessage's catch), as when the
+// renderer is missing. markdown-it pads every row of a table to the width of its header, and ends the table (the rows
+// after it are text) once the cells it has padded, net of the cells that wider rows have over the header, pass
+// 65,536: a header of 64 columns with rows of one cell is full at 3.4 KB with 201,963 tokens (59.7 a character) and
+// 67,700 elements, passes this cap at 2.6 KB, and with 256 columns at 1.6 KB (16 columns: 9.1 KB), so no limit on the
+// text's size could stop it. Real posts make far fewer: 3,200 Markdown files of 2 to 64 KB came to at most 5,060
+// tokens (0.22 a character). Nesting can't pass 2 tokens a character, 131,072 at the 64 KiB bound (lines of 49 nested
+// `- ` and 99 nested `>` make 129,037 and 129,042), and a dense table of two cells a row (`table rows` of
+// tests/markdown_shapes.js) makes 87,374: they render. A table of 64 columns of empty cells, with no padding, makes
+// 2.9 tokens a character and is cut past 50 KiB or so too; nobody posts one. 150,000 is under 201,963 and over
+// 131,072. 196,608 (3 a character) was weighed and not taken: the costliest post under it (nested lists, then padded
+// cells) took 533 ms in Chromium, against 452 ms at 150,000, and the `table rows` shape 215.
+const TOKENS_MAX = 150000;
+// The most characters (UTF-16 code units: `.length`) of attributes a Markdown post may make, summed over the parsed
+// tokens and their children, before anything is rendered. markdown-it copies a link definition's address and title
+// into every use of it, and the renderer then writes them out and escapes them each time, so a post's output grows
+// with the square of its text from few tokens: `[a]: /` and an address of 32,768 `x`, then `[a] ` 8,190 times (64 KiB)
+// is 3 tokens and came to 268 million characters of attributes and of HTML, which held a tab 0.7 to 1.1 s in Chromium
+// and WebKit and 0.9 to 7.2 s in Firefox when only a bound on the HTML stood in the way (the post alone on a board at
+// 390 px, three runs, measured before this cap) and crashed Firefox on Copy. An `&` or a `"` in the address or the
+// title is worse, as each is escaped to five or six characters at every use (Chromium: 1.4 s of rendering, then
+// `Invalid string length`), and so are reference images. Counting the attributes before the render stops all of them
+// in 3 to 8 ms in the three engines (the walk takes 0.1 to 0.3 ms for a 64 KiB post in Chromium). A post that reuses no
+// definition can't reach 850,000: 17 characters of `text-align:center` on each of the 50,000 cells that TOKENS_MAX
+// allows, and the most that tests/markdown_shapes.js makes is 720,868 (a table of 42,408 aligned cells with no text);
+// real documents come to at most 19,156 (99th percentile 1,590: the 3,200 files). So 1 MiB lets all of those through.
+// The costliest post just under it (a definition with a title of 100 `"`, used 10,000 times: 1,020,000 characters of
+// attributes, 6.3 million code units of HTML) took 320 ms in Chromium, 1.5 times the `table rows` shape. A number, not
+// a ratio to the text: the references' 4,000 times the text is what held the tab, and quotes nested 99 deep with a
+// blank line between (26 times their text) are only slow.
+const ATTRS_MAX = 1024 * 1024;
+function checkTokens(tokens) {
+	if (tokens.length > TOKENS_MAX) throw new RangeError(`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);
+}
+// `String`, as an ordered list's `start` is a number.
+function attrChars(tokens) {
+	let sum = 0;
+	for (const token of tokens) {
+		for (const [, value] of token.attrs || []) sum += String(value).length;
+		if (token.children) sum += attrChars(token.children);
+	}
+	return sum;
+}
+function makeMarkdownRenderer() {
+	const md = markdownit({ html: true, linkify: true, breaks: true });
+	md.linkify.add('//', null);
+	// The first rule tried at every block, so a post of many tables stops at the block after the first padded one.
+	md.block.ruler.before('table', 'tokens_max', (state) => {
+		checkTokens(state.tokens);
+		return false;
+	});
+	return md;
+}
+function renderHTML(content, mode) {
+	if (mode !== 'markdown') return sanitize(content);
+	if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();
+	const env = {};
+	const tokens = markdownRenderer.parse(content, env);
+	checkTokens(tokens);
+	const attrs = attrChars(tokens);
+	if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);
+	return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));
+}
