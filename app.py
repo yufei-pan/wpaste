@@ -559,11 +559,14 @@ def read_text(path):
 
 def delete_file_on_disk(index, message_id):
     '''Remove a message's file from disk. Delete (and retention expiry) means
-    the content is gone and the space is back; there is no undo.'''
-    if message_id not in index:
+    the content is gone and the space is back; there is no undo. The row is read once: the sweep, a list's build and
+    a delete can each remove the same expired row, and a membership check followed by a read let the second one raise
+    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.'''
+    row = index.get(message_id)
+    if row is None:
         print(f"Message {message_id} not found in index.")
         return
-    file_path = index[message_id][2]
+    file_path = row[2]
     try:
         os.remove(file_path)
     except FileNotFoundError:
@@ -1103,6 +1106,12 @@ def index(slug):
         session.modified = True
     if wants_plaintext(request):
         return Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
+    # The page's first two /messages go out together and a server that has just started has loaded no plugins: the one
+    # that lost the reload's try-lock built its list with the empty registry, at the clock the load then moved, and the
+    # first whole list showed no plugin buttons until the next poll. A page load loads them first, and the load's
+    # clock moves before the page's fetches are asked for. For every visitor, a refused one too (plugin_static does
+    # the same): the page renders for a locked or missing board, and the check is one signature compare.
+    plugins.take()
     m = boards.meta(cslug) if cslug else None
     if cslug is None:
         perm, authed = PUBLIC_PERM, False
@@ -1170,10 +1179,11 @@ def version_static_urls(endpoint, values):
 # ---------------------------------------------------------------------------
 # The board's list, kept until it changes
 #
-# A board's /messages answer is built once per change of the board and kept, with its compressed copies, in
-# state.lists, one for each kind of viewer the board has (logged in or not): beside the board, the answer depends only
-# on the viewer's login and the board's permission (board_fields; action buttons by can(perm, 'post', authed)), and the
-# permission is the board's, which the clock covers.
+# A board's /messages answer is built after a change of the board (changes made before the rebuild runs are one build;
+# a request that finds its list out of date builds its own) and kept, with its compressed copies, in state.lists, one
+# for each kind of viewer the board has (logged in or not): beside the board, the answer depends only on the viewer's
+# login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post', authed)), and
+# those are the board's, which the clock covers (a settings change moves it).
 #
 # One rule holds a list together: the clock is read first. Whoever asks for a list (a request, the background rebuild)
 # reads the board's clock, then everything the list depends on: the permission and, a request, its login (resolve),
@@ -1201,11 +1211,11 @@ class BoardList:
 
 
 # Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
-# quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (in memory, host load average 9 to 14, 2026-12-12; the
-# plan's Measured section, 2026-12-12-wpaste-list-cache.md): 8% more bytes than 11 for a thirtieth of the time, which a
-# request that builds its list itself would wait for, so it is made in the build, beside the gzip, and every kept list
-# has it at once. It is 16% fewer bytes than the gzip of the same list, and 26% fewer than the gzip of the ASCII JSON
-# the list went out as before (290,583). Only the whole list: a short one (?limit) and every other answer stay gzip.
+# quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (in memory, host load average 9 to 14, 2026-12-12):
+# 8% more bytes than 11 for a thirtieth of the time, which a request that builds its list itself would wait for, so it
+# is made in the build, beside the gzip, and every kept list has it at once. It is 16% fewer bytes than the gzip of the
+# same list, and 26% fewer than the gzip of the ASCII JSON the list went out as before (290,583). Only the whole list:
+# a short one (?limit) and every other answer stay gzip.
 BROTLI_QUALITY = 9
 
 
@@ -1219,8 +1229,8 @@ LONE_SURROGATE = re.compile('[\ud800-\udfff]')
 def list_json(answer):
     '''The list's JSON as UTF-8: jsonify's JSON value (sorted keys, compact, a newline at the end), with every
     character past ASCII written as itself, not as an escape, but a lone surrogate (LONE_SURROGATE). The largest live
-    board's list was 43% smaller so, and its gzip 11% smaller and 10 ms faster to make (the plan's Measured section,
-    2026-12-12-wpaste-list-cache.md: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
+    board's list was 43% smaller so, and its gzip 11% smaller and 10 ms faster to make (measured 2026-12-12 on a copy of
+    that list: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return LONE_SURROGATE.sub(lambda m: f'\\u{ord(m.group()):04x}', text).encode('utf-8')
 
@@ -1530,9 +1540,8 @@ def get_messages(slug):
     '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
     its last_update as the clock of the list it draws, so its first list needs no /last-update first. With ?limit=N,
     the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), made per
-    request from the kept answer (12 posts: 0.04 ms to make, 0.16 ms to gzip: the plan's Measured section,
-    2026-12-12-wpaste-list-cache.md), never kept: a copy per N would grow with every N anyone asks for. compress_answer
-    gzips it; brotli is the whole list's alone.'''
+    request from the kept answer (12 posts: 0.04 ms to make, 0.16 ms to gzip, measured 2026-12-12), never kept: a copy
+    per N would grow with every N anyone asks for. compress_answer gzips it; brotli is the whole list's alone.'''
     # The clock first, before the permission and the login are read (resolve): a settings change or a logout that
     # lands after resolve read them has not moved the clock yet when it is read here, so this answer carries the
     # clock from before it and the page fetches again.
@@ -2187,19 +2196,26 @@ def board_logout(slug):
 def board_settings(slug):
     state, perm, authed = resolve(slug, 'admin')
     cslug = state.slug
+    # Both fields are checked before either is written: a refused change writes nothing and moves no clock. (A valid
+    # perm written before an invalid retention was refused left the new perm in the registry under the old clock, and
+    # the kept lists, which carry the board's perm under that clock, then showed the old perm's controls and buttons
+    # to every request until the board's next change.)
+    newperm = retention = None
     if 'perm' in request.form:
         newperm = request.form['perm'].strip()
         if newperm not in PERMS:
             return jsonify({"success": False, "message": "Invalid permission."}), 400
-        boards.set_perm(cslug, newperm)
     if 'retention' in request.form:
-        rv = request.form['retention'].strip()
-        if rv != '':
+        retention = request.form['retention'].strip()
+        if retention != '':
             try:
-                parse_duration(rv)
+                parse_duration(retention)
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Invalid retention — use e.g. 4h or 7d, or 0 for never."}), 400
-        boards.set_retention(cslug, rv)
+    if newperm is not None:
+        boards.set_perm(cslug, newperm)
+    if retention is not None:
+        boards.set_retention(cslug, retention)
     state.bump()
     m = boards.meta(cslug)
     return jsonify({"success": True, "perm": m['perm'], "retention": m['retention']})

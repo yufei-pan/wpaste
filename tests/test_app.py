@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import time
+import types
 import unicodedata
 import uuid
 
@@ -306,6 +307,51 @@ def test_expired_messages_disappear(client, monkeypatch):
     assert messages(client) == []
     assert glob.glob(f'messages/*/{mid}*') == []
 
+class IndexSeenWhileAnotherThreadPurges:
+    '''A board's index as one thread of a purge reads it, with another thread's purge of the same row landing right
+    after this thread's `after`-th read of the index (a membership check, a get or an item read): the real purge of the
+    row, files and clock included, runs there, as the sweep's, a list's build or a delete would at that moment.'''
+    def __init__(self, real, after, lands):
+        self.real, self.after, self.lands, self.reads = real, after, lands, 0
+
+    def _read(self):
+        self.reads += 1
+        if self.reads == self.after:
+            self.lands()
+
+    def __contains__(self, key):
+        found = key in self.real
+        self._read()
+        return found
+
+    def get(self, key, default=None):
+        row = self.real.get(key, default)
+        self._read()
+        return row
+
+    def __getitem__(self, key):
+        row = self.real[key]
+        self._read()
+        return row
+
+    def __delitem__(self, key):
+        del self.real[key]
+
+@pytest.mark.parametrize('after', [1, 2])
+def test_a_row_purged_by_another_thread_meanwhile_is_not_an_error(client, after):
+    '''The sweep, a list's build (live_rows) and a delete can each purge the same expired row: whichever comes second
+    finds it gone, wherever the first one landed among its reads of the index (after the membership check of _purge,
+    after the read of the row in delete_file_on_disk). A row already gone is not an error: a check of the row followed
+    by a read of it let the second raise KeyError, a 500 for a request and a failed sweep of the board.'''
+    client.post('/message', data={'message': 'expired'})
+    mid = messages(client)[0]['id']
+    state, landed = wpaste.default_board, []
+    path = state.index[mid][2]
+    index = IndexSeenWhileAnotherThreadPurges(state.index, after, lambda: landed.append(wpaste._purge(state, mid)))
+    wpaste._purge(types.SimpleNamespace(index=index, bump=state.bump), mid)
+    assert landed and index.reads >= after
+    assert mid not in state.index and not os.path.exists(path)
+
 def test_board_retention_overrides_the_site_default(client, monkeypatch):
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     slug, _ = new_board(client)
@@ -344,6 +390,27 @@ def test_settings_accept_good_retention(client, value):
 def test_settings_reject_unknown_permission(client):
     slug, _ = new_board(client)
     assert client.post(f'/b/{slug}/settings', data={'perm': 'everyone'}).status_code == 400
+
+@pytest.mark.parametrize('form', [{'perm': 'read', 'retention': 'soon'}, {'retention': '7d', 'perm': 'everyone'},
+                                  {'perm': 'read', 'retention': '-1'}])
+def test_a_refused_settings_change_writes_nothing_and_moves_no_clock(client, form):
+    '''Both fields are checked before either is written: a valid permission beside an invalid retention (or the other
+    way round) is refused whole. (The permission was written first and the clock never moved, so the board's kept lists
+    went on showing the old permission's controls and buttons to every request until its next change.)'''
+    slug, _ = new_board(client, 'append')
+    state = wpaste.boards.state(slug)
+    before, clock = wpaste.boards.meta(slug), state.last_update
+    wpaste.board_lists._pending.clear()
+    assert client.post(f'/b/{slug}/settings', data=form).status_code == 400
+    assert wpaste.boards.meta(slug) == before
+    assert state.last_update == clock and not wpaste.board_lists._pending
+    assert client.get(f'/b/{slug}/messages').get_json()['perm'] == 'append'
+
+def test_both_settings_fields_are_written_by_one_change(client):
+    slug, _ = new_board(client, 'append')
+    r = client.post(f'/b/{slug}/settings', data={'perm': 'read', 'retention': '7d'})
+    assert r.status_code == 200 and r.get_json() == {'success': True, 'perm': 'read', 'retention': '7d'}
+    assert {k: wpaste.boards.meta(slug)[k] for k in ('perm', 'retention')} == {'perm': 'read', 'retention': '7d'}
 
 def test_delete_board(client):
     slug, _ = new_board(client)

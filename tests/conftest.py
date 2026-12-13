@@ -61,8 +61,9 @@ def fresh_state(monkeypatch):
     '''Each test starts with an empty default board, no kept lists on any loaded board, no rate-limit history and the
     default retention settings.'''
     wpaste.default_board.index.clear()
+    # The boards of earlier tests stay loaded: none keeps a list across tests.
     for state in [wpaste.default_board, *wpaste.boards.loaded_states()]:
-        state.lists = dict.fromkeys(state.lists)    # the boards of earlier tests stay loaded: none keeps a list across tests
+        state.lists = dict.fromkeys(state.lists)
     monkeypatch.setattr(wpaste, 'board_lists', wpaste.BoardLists())     # nothing queued outlives a test
     monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)
