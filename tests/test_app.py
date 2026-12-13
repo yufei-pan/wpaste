@@ -643,12 +643,13 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
 def test_a_401_stops_the_poll_for_good(client):
     """A 401 to the board's clock or its whole list (the session ended, or the board was made private elsewhere) stops
     the poll before it draws the locked panel, and stopping clears pollTimer, which `fetchMessages`'s `dropped` and the
-    page's other readers of it check (a hold's end, the tab shown again, the network back), so none of those polls a
-    board the page can't read until a login reloads the page. Five callers do not read it: an upload's end (two), a
-    delete, Delete all and saved settings each ask for one poll, whose own 401 stops again. A short list's 401 after a
-    whole list was handed over is dropped (`fetchMessages`'s `dropped`), and the next poll's own stops it. The panel is
-    drawn under a strip in the perm the 401 carries (`takeDenial`: a private board shown as "public" otherwise) and over
-    no cards (`renderLocked` clears the list first). A check of whole statements: no test runs the page's scripts."""
+    page's other readers of it check (a hold's end, the tab shown again, the network back or gone), so none of those
+    polls a board the page can't read until a login reloads the page. Five callers do not read it: an upload's end
+    (two), a delete, Delete all and saved settings each ask for one poll, whose own 401 stops again. A short list's 401
+    after a whole list was handed over is dropped (`fetchMessages`'s `dropped`), and the next poll's own stops it. The
+    panel is drawn under a strip in the perm the 401 carries (`takeDenial`: a private board shown as "public" otherwise)
+    and over no cards (`renderLocked` clears the list first). A check of whole statements: no test runs the page's
+    scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function stopPolling() {')
     assert scripts[start:start + 3] == [
