@@ -83,7 +83,8 @@ don't raise these again without new evidence.
 - Approved: 2026-12-07, the user: "Accept it (Recommended)" (a hook). Widened to an import 2026-12-08 by chief's
   decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit"). Corrected 2026-12-13 by
   chief's decision C682 (the kept lists: a hung hook holds a list's build; undo words: "give a plugin's hooks a time
-  limit").
+  limit"). The page-load clause (a browser's page load may start the load and then draws nothing until reloaded)
+  accepted 2026-12-13 by chief's decision C685 (undo words: "revert the page-load plugin load").
 
 ### An EPUB book with obfuscated fonts doesn't open over plain HTTP
 - Kind: known limitation.
