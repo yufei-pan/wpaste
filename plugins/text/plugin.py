@@ -17,8 +17,9 @@ REQUIRES = ['preview']
 # binary (FIRST_FEW_BYTES, 8000, xdiff-interface.c) and filetype to match a signature (8192).
 TEXT_HEAD = 8192
 # The two UTF-16 byte-order marks. With one, the head is read as UTF-16 (Python's utf-16 codec takes the mark and its
-# byte order) and the answer says charset=utf-16, the label for UTF-16 with a mark (RFC 2781 4.1); a browser goes by
-# the mark whatever the label (WHATWG Encoding, "decode": the BOM sniff comes first).
+# byte order) and the answer says charset=utf-16, the label for UTF-16 with a mark (RFC 2781 3.3: a text labelled
+# UTF-16LE or UTF-16BE carries none); a browser goes by the mark whatever the label (WHATWG Encoding, "decode": the BOM
+# sniff comes first).
 UTF16_MARKS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 

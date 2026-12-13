@@ -48,9 +48,9 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 (neither can be negative — `0`, not `-1`, means "never"). The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
 be up to 64 MiB. A text over 64 KiB (a paste, or a text file sent as text) is kept
-as a file, shown by its name with Download and, when its start is UTF-8 text with
-no NUL byte, Open (which shows it as plain text), so the board's list no longer
-carries a new huge text; texts stored before keep showing whole. Set `RETENTION_TIME` to `0` to disable
+as a file, shown by its name with Download and, when the text viewer reads its start
+(UTF-8, or UTF-16 with a byte-order mark: Plugins), Open (which shows it as plain
+text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. Set `RETENTION_TIME` to `0` to disable
 auto-deletion of messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
@@ -124,7 +124,7 @@ characters, which are replaced, so they show with `_` after the black flag (a kn
 A text file sent as a `text` part keeps its name, and the page shows it by
 that name: `.md` as Markdown, `.html` as HTML, anything else (code, logs) as
 plain text. A file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is
-kept as a download instead. Pasted text (`message`) is shown by what it looks
+kept as a file instead: a download, with Open when the text viewer reads it. Pasted text (`message`) is shown by what it looks
 like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
 parts are `image`, `video` and `file`. A POST that stores nothing (a blank
 message, a `text` value that is not a file, a part with no file name) answers
@@ -187,7 +187,7 @@ holding `application/epub+zip`, that the EPUB standard puts first in a book (the
 whose name ends in `.epub`, in any case. Some books put that file later in the zip, or compress it: such a book gets
 Open only under a `.epub` name, so rename it before you upload it if it has another. A zip named `.epub` that holds no
 book opens to a line, below the reader's bar, saying it can't be shown, and the bar keeps Download; so does a book
-whose content is encrypted (DRM), with a line saying so. Any other file keeps only its file link.
+whose content is encrypted (DRM), with a line saying so. Any other file is not opened in the reader.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A link to a page of the book goes there, by a tap, a click or Enter; a link to

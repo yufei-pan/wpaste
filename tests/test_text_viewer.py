@@ -66,7 +66,7 @@ def shipped(plugin_dir, capsys):
 
 @pytest.fixture
 def text():
-    '''The loaded text plugin's module (its is_text and TEXT_HEAD).'''
+    '''The loaded text plugin's module (its text_charset and TEXT_HEAD).'''
     return wpaste.plugins.take().plugins['text'].module
 
 
