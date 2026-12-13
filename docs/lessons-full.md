@@ -739,30 +739,29 @@
   read of the bytes it sends, so a file replaced while it is served is never kept under another version's name.
 
 ## 2026-12-13 The list is kept until its board's clock moves
-- Changed: `/messages` is built once per change of its board for each kind of viewer and kept (`BoardLists`; one
-  place in `BoardState.lists` per kind of viewer, logged in or not), with its gzip and its brotli (quality 9) made in
-  the same build, and served while the board's clock reads what both the build and the request read and no post in it
-  has passed its retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else plain. Whoever
-  asks for a list reads the clock first, then all it is built from; a list is kept only when its clock is still the
-  board's as its build ends. Every change queues its board for a background rebuild of the list of every kind of
-  viewer that may read it, asked or not, so a fetch after it usually finds its list built. A build holds the lock of
-  its own place, so a request waits only for the build of its own list. A build never reloads the plugins (a request
-  has taken them just before). Every build runs with an app context and no request, in a request's thread or in the
+- Changed: `/messages` is built at most once per change of its board for each kind of viewer that may read it, and kept
+  (`BoardLists`; one place in `BoardState.lists` per kind of viewer, logged in or not), with its gzip and its brotli
+  (quality 9) made in the same build, and served while the board's clock reads what both the build and the request read
+  and no post in it has passed its retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else
+  plain. Whoever asks for a list reads the clock first, then all it is built from; a list is kept only when its clock is
+  still the board's as its build ends. Every change queues its board for a background rebuild of the list of every kind
+  of viewer that may read it, asked or not, so a fetch after it usually finds its list built. A build holds the lock of
+  its own place, so a request waits only for the build of its own list. A build never reloads the plugins (a request has
+  taken them just before). Every build runs with an app context and no request, in a request's thread or in the
   background alike, so a plugin's `buttons` and `can_preview` run once per list built, with no request: the plugin
   contract narrows (README), and a hook that read `flask.request` there gets no buttons (logged), where it used to see
-  the visitor's request. The preview plugin asks `can_preview` again, in its own request, for the one post whose Open
-  is asked. For a plugin that decides from the post, the answer is unchanged.
+  the visitor's request. The preview plugin asks `can_preview` again, in its own request, for the one post whose Open is
+  asked. For a plugin that decides from the post, the answer is unchanged.
 - Why we had to change: measured by hand on the largest live board on 2026-12-12, before this change, building and
   gzipping its list took about 60 ms on a quiet host and 135 to 515 ms at load average 25, on every fetch, and every
   open page fetches the whole list again on each change: N open pages cost N builds. The user saw "Waiting for server"
   in the browser's devtools, about 500 ms.
 - Original design was wrong because: the list was rebuilt per request though it changes only when the board's clock
   moves, and the clock was read after the permission, the login and the plugins, so a change landing between them
-  stamped an answer built from the old with the new clock (an open page then kept the old controls or buttons until
-  the next change; kept, every visitor would have); and a hook could read who asked, which a shared answer cannot depend
-  on. The first kept lists (the same day) were keyed on the
-  permission and login read, the keys also the memory of who asked: each review found a race that lost a key or kept
-  the old permission's list.
+  stamped an answer built from the old with the new clock (an open page then kept the old controls or buttons until the
+  next change; kept, every visitor would have); and a hook could read who asked, which a shared answer cannot depend on.
+  The first kept lists (the same day) were keyed on the permission and login read, the keys also the memory of who
+  asked: each review found a race that lost a key or kept the old permission's list.
 - Lesson: an answer kept until a change signal moves is built from what is read after the signal (here the permission,
   login, plugins and posts), so it never carries a signal newer than what it holds; it is served to a later look only
   while the signal reads what that look read, and kept only if the signal still reads the same as its build ends; it is

@@ -40,11 +40,11 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
   quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: at most once per change of the board for
-  each kind of visitor that may read it, and once more for a request that finds its list out of date and builds it),
-  beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
-  (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
-  makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
-  (`?limit`), the page, static files and plugin answers stay gzip.
+  each kind of visitor that may read it, and once more for a request that finds its list missing or out of date and
+  builds it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window (`lgwin` 22) and mode (generic:
+  text mode gave the same sizes on the list), and no shared `Compressor` (`compress` makes one per call).
+  `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list (`?limit`), the page,
+  static files and plugin answers stay gzip.
 - **Why:** brotli is the standard encoder browsers ask for beside gzip, and the list's bytes are what a far-away visitor
   waits for. It is Google's Python binding of its own C library, which implements RFC 7932 (MIT), with no Python
   dependencies and wheels for CPython 3.13 on Linux (glibc and musl), macOS and Windows. Measured 2026-12-12 on a copy
@@ -53,14 +53,14 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   brotli-9 gave 215,774 bytes in 23 ms, brotli-11 199,013 in 686 ms, gzip-6 257,304 in 16 ms. So brotli-9 is 16% fewer
   bytes than the gzip of the same body, and 26% fewer than the gzip of the list as it went out before UTF-8 JSON
   replaced it (290,583 bytes: ASCII JSON; `list_json`). Quality 9 and not 11: the decisive reason is the
-  wait of a request that finds its list out of date and builds it itself (the background rebuild may not have finished):
-  11 adds about 663 ms to that wait (686 ms against 23) for 8% fewer bytes, and 9 adds 23 (on that list; on the seeded
-  board below, 33). And 9 is cheap enough to make in the build itself, so every kept list has its copy at once, with no
-  second stage to keep in step with the list; 11 would have needed one. A whole build of a seeded board of 538 posts
-  (733,122 bytes of JSON, text drawn at random from CJK characters and English words) took a median of 72.5 and 74.1 ms
-  in two runs of 15 builds (2026-12-13, host load average about 13, `build_list` called directly): brotli-9 33 ms of it
-  (median 33.2 and 33.5), gzip-6 23, the JSON 2, and the rest, reading the posts' files and asking the plugins for
-  buttons, about 13.5. A fetch that finds its list kept is in CLAUDE.md, List cache.
+  wait of a request that finds its list missing or out of date and builds it itself (the background rebuild may not have
+  finished): 11 adds about 663 ms to that wait (686 ms against 23) for 8% fewer bytes, and 9 adds 23 (on that list; on
+  the seeded board below, 33). And 9 is cheap enough to make in the build itself, so every kept list has its copy at
+  once, with no second stage to keep in step with the list; 11 would have needed one. A whole build of a seeded board of
+  538 posts (733,122 bytes of JSON, text drawn at random from CJK characters and English words) took a median of 72.5
+  and 74.1 ms in two runs of 15 builds (2026-12-13, host load average about 13, `build_list` called directly): brotli-9
+  33 ms of it (median 33.2 and 33.5), gzip-6 23, the JSON 2, and the rest, reading the posts' files and asking the
+  plugins for buttons, about 13.5. A fetch that finds its list kept is in CLAUDE.md, List cache.
 - **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
   1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so brotli's own time doesn't stop the server's other threads (a
   Python loop on the main thread kept 99% of its speed while quality 11 ran on another, measured 2026-12-12; the build's

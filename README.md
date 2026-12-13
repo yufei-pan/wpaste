@@ -66,7 +66,7 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
 not) that may read it (changes made before the background rebuild runs are one build, and a request that finds its list
-out of date builds one itself), and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
+missing or out of date builds one itself), and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
 as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8
 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
 and English words (2026-12-13), so the saving depends on the text.
@@ -76,13 +76,13 @@ the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install
 environment made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without
 it the server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A
 plugin's `buttons`, and its `can_preview` when a list's build asks it, now run with no request, because a board's list
-is built after a change for each kind of visitor, by the background rebuild or by a request that finds it out of date:
-`flask.request`, `flask.session` and `url_for` raise there (there is no request, and no `SERVER_NAME` for `url_for`),
-which costs that plugin's buttons (its Open too, for a viewer), logged once per reload; use `ctx.url()` and
-`ctx.static_url()` for addresses. A hook that decided from the time of day or an outside service shows what it decided
-when its list was last built: at the board's last change, or when its oldest post expired (Plugins, Writing one). And a
-unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in
-file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
+is built after a change for each kind of visitor that may read it, by the background rebuild or by a request that finds
+it missing or out of date: `flask.request`, `flask.session` and `url_for` raise there (there is no request, and no
+`SERVER_NAME` for `url_for`), which costs that plugin's buttons (its Open too, for a viewer), logged once per reload;
+use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an outside service
+shows what it decided when its list was last built: at the board's last change, or when its oldest post expired
+(Plugins, Writing one). And a unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
+under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -305,11 +305,11 @@ A plugin is a folder `plugins/<name>/` beside `app.py` (beside its real file, wh
 `plugin.py`. Its name is lower-case letters, digits, `-` and `_`, starting with a letter or digit, and is its address
 (`/p/<name>/...`). Folders starting with `.` or `_` are skipped, so install a plugin whole: copy it to
 `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by deleting its folder (or renaming it back to
-`.<name>`). Nothing needs a restart: the server notices at its next board poll, list or plugin request (`/last-update`,
-`/messages`, `/p/...`), so an open board shows the change within one poll (5 s). Only plugin folders and
-`plugins.disabled` reload live: a pull or any other change to wpaste itself (`app.py`, its pages and scripts) needs a
-restart of the server, since a running server keeps its own code and its cached page and would serve them beside newer
-files.
+`.<name>`). Nothing needs a restart: the server notices at its next board poll, list, page load or plugin request
+(`/last-update`, `/messages`, the page, `/p/...`), so an open board shows the change within one poll (5 s). Only plugin
+folders and `plugins.disabled` reload live: a pull or any other change to wpaste itself (`app.py`, its pages and
+scripts) needs a restart of the server, since a running server keeps its own code and its cached page and would serve
+them beside newer files.
 
 ```bash
 python app.py admin plugins                  # every plugin folder, on or off, and what is wrong (see below)
@@ -326,9 +326,9 @@ without an import, in the words of the server's log: a bad name, no `plugin.py`,
 `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or on a cycle; for a plugin that is
 off, what turning it on would give (`if turned on: requires preview: off`). An error a plugin raises when it is
 imported shows only in the server's log. Whether a plugin loaded is in that log, one line per reload, the first at the
-first board poll, list or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A plugin
-folder dropped in or renamed reloads too, so a bad name shows there at once (not a folder whose name starts with `.`
-or `_`, which is no plugin folder: one copied in as `.<name>` reloads when it is renamed to `<name>`):
+first board poll, list, page load or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A
+plugin folder dropped in or renamed reloads too, so a bad name shows there at once (not a folder whose name starts with
+`.` or `_`, which is no plugin folder: one copied in as `.<name>` reloads when it is renamed to `<name>`):
 
 ```
 plugins: loaded pdf, preview; skipped mine (SyntaxError: invalid syntax (plugin.py line 3))
@@ -380,17 +380,17 @@ abort`):
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
   post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built when the
-  board has changed (a post, a delete, a setting, a login or a logout, a plugin reload, an action, an expired post's
-  purge), for each kind of visitor that may read the board (logged in or not), and kept until the next change, with no
-  request: so `buttons` runs at most once per change for each kind of visitor that may read the board (changes made
-  before the rebuild runs are one, and a request that finds its list out of date builds it itself), and decides from
-  the post, your plugin's files and what your actions on that board store, never from who asks, the time of day or an
-  outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request`,
-  `flask.session` and `url_for` are not there (each raises, which costs your buttons, logged): use `ctx.url()` and
-  `ctx.static_url()` for addresses. Action buttons go only to a visitor who may post, whatever you return. A plugin
-  keeps no data in its own folder: a write there (a `buttons` hook's too) changes the plugin, which reloads at the next
-  poll, so a hook that writes there reloads the plugins at every poll. A malformed button is dropped; an exception
-  costs your buttons on that post and is logged once per reload.
+  board has changed (a post, a delete, a setting, a login, the logout of a live session, a plugin reload, an action,
+  an expired post's purge), for each kind of visitor that may read the board (logged in or not), and kept until the next
+  change, with no request: so `buttons` runs at most once per change for each kind of visitor that may read the board
+  (changes made before the rebuild runs are one, and a request that finds its list missing or out of date builds it
+  itself), and decides from the post, your plugin's files and what your actions on that board store, never from who
+  asks, the time of day or an outside service (a list keeps its answer until the board changes or its oldest post
+  expires). `flask.request`, `flask.session` and `url_for` are not there (each raises, which costs your buttons,
+  logged): use `ctx.url()` and `ctx.static_url()` for addresses. Action buttons go only to a visitor who may post,
+  whatever you return. A plugin keeps no data in its own folder: a write there (a `buttons` hook's too) changes the
+  plugin, which reloads at the next poll, so a hook that writes there reloads the plugins at every poll. A malformed
+  button is dropped; an exception costs your buttons on that post and is logged once per reload.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
@@ -487,9 +487,11 @@ Your functions run on the server's request threads and must not block: a hook th
 every thread is held (4 by `gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see
 `docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
 every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
-any more, and each request for the list it was building waits for it, holding its own thread. Your import runs on a
-request's thread: one that never returns holds the reload, so no later plugin change loads until you take the plugin
-out and restart.
+any more, and each request for the list it was building waits for it, holding its own thread; a hook that hangs while
+a request builds a list holds that request's thread, and the background thread too once its round reaches that list
+(both wait for that list's build). Your import runs on the thread of the request that found the change (a page load, a
+board poll, a list, or a plugin's page, action or file): one that never returns holds the reload, so no later plugin
+change loads until you take the plugin out and restart.
 
 The whole `pdf` plugin, as an example:
 
