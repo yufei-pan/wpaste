@@ -211,11 +211,20 @@ class BoardState:
         self.base_dir = base_dir      # directory files are written under
         self.last_update = time.time_ns()
         # The board's finished /messages lists (app.py, BoardLists), keyed by (perm, authed): each is served while its
-        # clock is this one. Replaced whole by one assignment, never changed in place, so a reader takes no lock;
-        # list_lock is held while one is built, so a board's list is built once at a time.
+        # clock is this one and none of its posts has expired (BoardList.fresh_until). Replaced whole by one
+        # assignment, never changed in place, so a reader takes no lock. list_lock is the board's short lock, held
+        # only to read the dict and replace it (and to make a build lock); a build holds the build lock of its own key
+        # (build_lock), so a request waits only for a build of its own list.
         self.lists = {}
         self.list_lock = threading.Lock()
+        self.build_locks = {}
         self.on_bump = on_bump        # called with this state after each move of the clock (app.py: the lists' rebuild)
+
+    def build_lock(self, key):
+        '''The lock that one build of the list under `key` ((perm, authed)) holds: made on first use, kept (at most
+        one per key a board has been asked for).'''
+        with self.list_lock:
+            return self.build_locks.setdefault(key, threading.Lock())
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one

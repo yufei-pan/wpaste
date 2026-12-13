@@ -208,13 +208,17 @@ async function pollOnce() {
 	// itself: the first cards wait for no /last-update round trip.
 	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
 	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
-	// (about 150 ms sooner from 55 ms away), and the whole list comes as soon as it would alone (one after the other
-	// would add a round trip to it). Every later fetch is a whole list; a failed or refused short one changes nothing
-	// the whole one doesn't (both 401s draw the locked panel, which is idempotent).
+	// (an estimate: about 150 ms sooner from 55 ms away; not measured on the live board yet), and the whole list
+	// comes as soon as it would alone (one after the other would add a round trip to it). The poll does not wait for
+	// the short one: a short request that stalls would otherwise hold every poll for up to LIST_TIMEOUT, though the
+	// whole list is drawn. Every later fetch is a whole list. A short list's answer, drawn or not, changes nothing once
+	// a whole list was handed over, and no list's does once a 401 has locked the page (fetchMessages).
+	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
+	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
-		const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;
+		if (actionHolds.size) return;
+		if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);
 		await fetchMessages();
-		await first;
 		return;
 	}
 	let response;
@@ -463,16 +467,25 @@ function detectTextMode(content, message) {
 // The board's list, drawn; then its clock is the one drawn, which the poll
 // compares, and the live dot pulses. A list that fails leaves both as they
 // were, so the next poll tries again. With `limit`, the newest posts only
-// (?limit=), the first poll's short list: drawn only while no whole list has
-// been handed over, and it sets neither the clock nor the pulse.
+// (?limit=), the first poll's short list: it sets neither the clock nor the
+// pulse. Two fetches of the first poll are in flight together, so each answer
+// is dropped, whatever it is (a list, an error), once it can no longer change
+// the page: a short list once a whole one was handed over (the whole list
+// holds every card it would draw, and a failure of the short one tells nothing
+// the whole one hasn't), and any list once a 401 has locked the page
+// (stopPolling: pollTimer is null from then until a login reloads the page).
+// The check comes after every wait.
 async function fetchMessages(limit) {
+    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);
     let response;
     try {
         response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
     } catch (e) {
+        if (dropped()) return;
         markFetchError(e);
         return;
     }
+    if (dropped()) return;
     if (response.status === 401) {   // drawn at once, a hold or not, as pollOnce's
         stopPolling();
         await takeDenial(response);
@@ -485,9 +498,11 @@ async function fetchMessages(limit) {
     try {
         result = await response.json();
     } catch (e) {
+        if (dropped()) return;
         setConnState('error', 'bad response');
         return;
     }
+    if (dropped()) return;
     setConnState('live');   // the page's first poll fetches the list without the clock's poll, which says it too
 
     // The one place a list is handed over to be drawn (renderMessages draws
@@ -497,9 +512,7 @@ async function fetchMessages(limit) {
     // fetches none). The action's own refresh then polls again, and fetches the list
     // again when the board's clock moved after this poll read it.
     await actionHoldsEnded();
-    // A short list that comes after a whole one is dropped: renderMessages takes
-    // away every card a list doesn't hold, and the whole list holds them all.
-    if (limit && lastKnownUpdate !== 0) return;
+    if (dropped()) return;
     // Refresh board state from the response and re-skin the UI accordingly.
     takeBoardState(result);
     applyPermUI();

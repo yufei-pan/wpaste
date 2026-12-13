@@ -58,10 +58,11 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
-    '''Each test starts with an empty default board (no kept list either), no rate-limit history and the default
-    retention settings.'''
+    '''Each test starts with an empty default board, no kept lists on any loaded board, no rate-limit history and the
+    default retention settings.'''
     wpaste.default_board.index.clear()
-    wpaste.default_board.lists = {}
+    for state in [wpaste.default_board, *wpaste.boards.loaded_states()]:
+        state.lists = {}                    # the boards of earlier tests stay loaded: none keeps a list across tests
     monkeypatch.setattr(wpaste, 'board_lists', wpaste.BoardLists())     # nothing queued outlives a test
     monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)

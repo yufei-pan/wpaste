@@ -30,12 +30,15 @@ def terminal_safe(text, keep=''):
                for c in text)
 
 
-def backdate(state, message_id, seconds):
-    '''Makes a post older by hand, then moves its board's clock, as every writer of an index does (the kept list is
-    served while the clock reads the same).'''
+def backdate(state, message_id, seconds, bump=True):
+    '''Makes a post older by hand, as the passing of time does. A kept list is served while its board's clock reads
+    the same, and a write to an index moves it, so by default so does this (a test that rewrites a row by hand stands
+    in for the writer); `bump=False` is time passing alone, which moves no clock: the purge that finds the post
+    expired moves it (a test that has the purge to prove uses it).'''
     row = state.index[message_id]
     state.index[message_id] = [str(float(row[1]) - seconds)] + list(row[2:])
-    state.bump()
+    if bump:
+        state.bump()
 
 
 # --- permissions ---------------------------------------------------------------
@@ -297,7 +300,7 @@ def test_delete_all_needs_permission(client):
 def test_expired_messages_disappear(client, monkeypatch):
     client.post('/message', data={'message': 'old news'})
     mid = messages(client)[0]['id']
-    backdate(wpaste.default_board, mid, 7200)
+    backdate(wpaste.default_board, mid, 7200, bump=False)       # no writer: the purge below moves the clock
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     assert client.get(f'/text/{mid}').status_code == 404
     assert messages(client) == []
@@ -539,8 +542,9 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     # The second wait is the one before each later chunk of a long list (drawRest): a draw of the list too, and it
     # comes before the chunk is drawn (a chunk drawn during a hold could replace the very button that was tapped).
     assert [line for line in scripts if 'actionHolds' in line] == [
-        'if (actionHolds.size) return;', 'await actionHoldsEnded();', 'await actionHoldsEnded();', scripts[start + 2],
-        scripts[start + 3], scripts[start + 4], 'actionHolds.add(hold);', 'actionHolds.delete(hold);']
+        'if (actionHolds.size) return;', 'if (actionHolds.size) return;', 'await actionHoldsEnded();',
+        'await actionHoldsEnded();', scripts[start + 2], scripts[start + 3], scripts[start + 4],
+        'actionHolds.add(hold);', 'actionHolds.delete(hold);']
     loop = scripts[scripts.index('async function drawRest() {'):]
     assert loop.index('await actionHoldsEnded();') < loop.index('if (drawing) drawCards(drawing, Infinity, CHUNK_MS);')
     # The board's clock and its list come through fetchFresh, these two calls its only ones: an idle deadline that
@@ -575,26 +579,29 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'async function fetchFresh(url, ms) {',
         "response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
         "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"]
-    for call, failed in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);", 'return;'),
+    for call, caught in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
+                          ['markFetchError(e);', 'return;']),
                          ("response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), "
-                          "LIST_TIMEOUT);", 'return;')):
+                          "LIST_TIMEOUT);", ['if (dropped()) return;', 'markFetchError(e);', 'return;'])):
         start = scripts.index(call)
-        assert scripts[start - 2:start + 5] == [
-            'let response;', 'try {', call, '} catch (e) {', 'markFetchError(e);', failed, '}'], call
+        assert scripts[start - 2:start + 3 + len(caught)] == [
+            'let response;', 'try {', call, '} catch (e) {', *caught, '}'], call
     assert "setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');" in scripts
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
-    # strip, the cards.
+    # strip, the cards. Each wait of an answer is followed by the check that drops it (dropped), a failure's too.
     start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages(limit) {'))
-    assert scripts[start:start + 15] == [
+    assert scripts[start:start + 17] == [
         'result = await response.json();',
         '} catch (e) {',
+        'if (dropped()) return;',
         "setConnState('error', 'bad response');",
         'return;',
         '}',
+        'if (dropped()) return;',
         "setConnState('live');",
         'await actionHoldsEnded();',
-        'if (limit && lastKnownUpdate !== 0) return;',
+        'if (dropped()) return;',
         'takeBoardState(result);',
         'applyPermUI();',
         'renderMessages(result.messages);',
@@ -604,8 +611,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
     ]
     # A poll that finds the board changed fetches the list, unless a hold is open: then the refresh its end runs
-    # fetches it, once. Two calls fetch the list, this one and the first poll's (below), and nothing else hands it
-    # over to be drawn: no other line calls the functions that draw the list, a card or a card's buttons.
+    # fetches it, once. Three calls fetch the list, this one and the first poll's two (below), and nothing else hands
+    # it over to be drawn: no other line calls the functions that draw the list, a card or a card's buttons.
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
     assert scripts[start:start + 5] == [
         "setConnState('live');",
@@ -614,16 +621,16 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'await fetchMessages();',
         '}',
     ]
-    # The other calls are the first poll's, before anything is drawn (no hold can be open then: no button is drawn):
-    # the newest posts and the whole list together.
+    # The other calls are the first poll's (no list drawn yet, or only a short one, whose cards may carry a button:
+    # it too fetches none while a hold is open): the newest posts and the whole list together.
     assert [line for line in scripts if 'fetchMessages(' in line] == [
-        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;', 'await fetchMessages();',
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();',
         'await fetchMessages();', 'async function fetchMessages(limit) {']
     start = scripts.index('async function pollOnce() {')
-    assert scripts[start:start + 7] == [
-        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {',
-        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;', 'await fetchMessages();',
-        'await first;', 'return;', '}']
+    assert scripts[start:start + 8] == [
+        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', 'return;', '}',
+        'let response;']
     assert [line for line in scripts if 'renderMessages(' in line] == [
         'renderMessages(result.messages);', 'function renderMessages(list) {']
     assert [line for line in scripts if 'buildMessage(' in line] == [

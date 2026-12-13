@@ -53,36 +53,102 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     list is drawn; the live dot pulses there too.
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
-    the short one first: the short list is drawn only while no whole list has been handed over (renderMessages takes
-    away every card a list doesn't hold, and a whole list drawn first holds them all), and the clock and the pulse are
-    the whole list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a
-    whole list.'''
+    the short one first and not waited for (test_the_two_lists_of_the_first_poll): the clock and the pulse are the whole
+    list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a whole list.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'window.onload' in line]
     assert scripts[-2:] == ['if (BOARD_LOCKED) renderLocked(); else applyPermUI();', 'checkForUpdates();']
     start = scripts.index('async function pollOnce() {')
     assert scripts[start:start + 8] == [
-        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {',
-        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;',
-        'await fetchMessages();', 'await first;', 'return;', '}', 'let response;']
+        'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', 'return;', '}',
+        'let response;']
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', 'if (data.last_update === lastKnownUpdate) return;',
-        'if (limit && lastKnownUpdate !== 0) return;', 'lastKnownUpdate = result.last_update;']
+        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'lastKnownUpdate = result.last_update;']
     start = scripts.index('async function fetchMessages(limit) {')
     assert "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);" in \
-        scripts[start:start + 4]
+        scripts[start:start + 5]
     start = scripts.index('await actionHoldsEnded();', start)
     assert scripts[start:start + 9] == [
-        'await actionHoldsEnded();', 'if (limit && lastKnownUpdate !== 0) return;', 'takeBoardState(result);',
+        'await actionHoldsEnded();', 'if (dropped()) return;', 'takeBoardState(result);',
         'applyPermUI();', 'renderMessages(result.messages);', 'if (limit) return;',
         'lastKnownUpdate = result.last_update;', 'pulseLive();', '}']
     assert [line for line in scripts if 'fetchMessages(' in line and 'FIRST_CARDS' in line] == [
-        'const first = renderedMessages.size === 0 ? fetchMessages(FIRST_CARDS) : null;']
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);']
     # A first list that answers says the server is live, as a poll of the clock does.
     start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages(limit) {'))
-    assert scripts[start:start + 6] == [
-        'result = await response.json();', '} catch (e) {', "setConnState('error', 'bad response');", 'return;', '}',
-        "setConnState('live');"]
+    assert scripts[start:start + 8] == [
+        'result = await response.json();', '} catch (e) {', 'if (dropped()) return;',
+        "setConnState('error', 'bad response');", 'return;', '}', 'if (dropped()) return;', "setConnState('live');"]
+
+
+def test_the_two_lists_of_the_first_poll(client):
+    '''The first poll's short and whole lists are in flight together, and what either answer does is decided where it
+    lands (no test runs the page's scripts: whole statements, and the browser checks by hand):
+
+    - The poll waits only for the whole list (no `await` of the short one): a short request that stalls would hold
+      every poll for up to LIST_TIMEOUT, though the whole list is drawn.
+    - Each answer of fetchMessages is dropped (`dropped`: nothing drawn, taken into the page's state or said by the
+      live dot) once it can no longer change the page: a short list's once a whole list was handed over (a failure of
+      the short one then changes nothing the whole one doesn't), any list's once a 401 has locked the page
+      (stopPolling, which nothing but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would
+      otherwise draw cards and unlock the page (takeBoardState) while no poll runs. The check follows every wait of
+      an answer (the fetch, its body, the holds), a failure of each too, so the function is pinned whole.
+    - The first poll fetches no list during an action button's hold, as no later poll does (the cards of a short list
+      may carry a button; the hold's end polls again).'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert not [line for line in scripts if 'await first' in line or 'const first' in line]
+    assert [line for line in scripts if 'stopPolling()' in line] == [
+        'function stopPolling() {', 'stopPolling();', 'stopPolling();']
+    assert [line for line in scripts if 'pollTimer' in line] == [
+        'let pollTimer = null;', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }',
+        'pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);',
+        'if (!document.hidden && pollTimer) checkForUpdates();',
+        "window.addEventListener('online', function() { if (pollTimer) checkForUpdates(); });",
+        "window.addEventListener('offline', function() { if (pollTimer) setConnState('offline', 'browser is offline'); });",
+        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'if (pollTimer) checkForUpdates();']
+    start = scripts.index('async function fetchMessages(limit) {')
+    assert scripts[start:start + 38] == [
+        'async function fetchMessages(limit) {',
+        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        'let response;',
+        'try {',
+        "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);",
+        '} catch (e) {',
+        'if (dropped()) return;',
+        'markFetchError(e);',
+        'return;',
+        '}',
+        'if (dropped()) return;',
+        'if (response.status === 401) {',
+        'stopPolling();',
+        'await takeDenial(response);',
+        "setConnState('locked');",
+        'renderLocked();',
+        'return;',
+        '}',
+        'if (!response.ok) { markHttpError(response.status); return; }',
+        'let result;',
+        'try {',
+        'result = await response.json();',
+        '} catch (e) {',
+        'if (dropped()) return;',
+        "setConnState('error', 'bad response');",
+        'return;',
+        '}',
+        'if (dropped()) return;',
+        "setConnState('live');",
+        'await actionHoldsEnded();',
+        'if (dropped()) return;',
+        'takeBoardState(result);',
+        'applyPermUI();',
+        'renderMessages(result.messages);',
+        'if (limit) return;',
+        'lastKnownUpdate = result.last_update;',
+        'pulseLive();',
+        '}',
+    ]
 
 
 # --- the first screenful first, the rest in chunks ---------------------------------------------------------------
