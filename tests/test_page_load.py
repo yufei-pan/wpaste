@@ -95,7 +95,8 @@ def test_the_two_lists_of_the_first_poll(client):
       but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would otherwise draw cards and unlock
       the page (takeBoardState) while no poll runs. The check follows each wait of a list answer that can still
       change the page (the fetch, its body, the holds), a failure of each too; the 401's takeDenial has none after
-      it, as a 401 locks the page whatever came before it.
+      it, as a 401 that is not dropped locks the page whatever came before it (a short list's after a whole list was
+      handed over is dropped, and the next poll's own 401 stops the poll).
     - The short list sets neither the clock nor the pulse (`if (limit) return;`).
 
     The poll's own window, where the two lists start (the short one with no `await`, so that a short request that

@@ -65,10 +65,10 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (its permission and
-whether logged in) that has looked at it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only):
-smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and
-by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters and English words (2026-12-13),
-so the saving depends on the text.
+whether logged in) that has looked at it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
+as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8
+JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
+and English words (2026-12-13), so the saving depends on the text.
 
 **Upgrading?** Three things change. Brotli is a new requirement: install it into the Python the server runs in before
 the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual
@@ -78,9 +78,9 @@ plugin's `buttons` and `can_preview` now run with no request, because a board's 
 kind of visitor, by a request or in the background: `flask.request`, `flask.session` and `url_for` raise there (there is
 no request, and no `SERVER_NAME` for `url_for`), which costs that plugin's buttons (its Open too, for a viewer), logged
 once per reload; use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an
-outside service shows what it decided at the board's last change (Plugins, Writing one). And a unit copied from an
-earlier example keeps its old lines: to have `CPUWeight=1000`, add it under `[Service]` (a drop-in file does:
-`systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
+outside service shows what it decided when its list was last built: at the board's last change, or when its oldest post
+expired (Plugins, Writing one). And a unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`,
+add it under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -120,7 +120,11 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   Sessions: the last `MAX_SESSIONS` (default 7) logins per board stay valid; a
   newer login silently evicts the oldest device. A login lasts 31 days from the
   last page load, so a tab left open that long without a reload must log in again
-  (see `docs/limitations.md`).
+  (see `docs/limitations.md`). A settings change or a logout that lands while
+  a page's list is being fetched can leave that page with the old permission's
+  controls (the compose box, Delete all, Settings) or the old login until the
+  board's next change, though the server's checks hold (a deferred item,
+  `docs/limitations.md`).
 
 ### curl / headless
 
@@ -138,13 +142,13 @@ curl -H 'X-TOTP: 123456' -F 'text=@notes.md' https://host/b/myboard/message
 
 `/messages` answers the board's live posts as JSON (UTF-8), newest first, for programs, not for a terminal: texts are as
 posted (line breaks come back as LF, one leading byte-order mark is dropped, a byte that isn't UTF-8 shows as U+FFFD;
-`/text/<id>` sends the stored bytes), so a control or format character in one reaches your terminal if you print it
-raw, where the board's own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content`
-(a text post's text, else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's
-clock as of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and
-`retention`. With `?limit=N` (a whole number, 1 or more, with whitespace around it ignored; anything else is a `400`)
-`messages` holds only the newest N posts, and `truncated` says whether posts were left out; every other field is the
-whole list's.
+`/text/<id>` sends the stored bytes), so a control or format character in one reaches your terminal if you print it raw,
+where the board's own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content` (a text
+post's text, else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's clock as
+of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and `retention`.
+With `?limit=N` (a whole number of 1 or more, at most 4,300 digits, with whitespace around it ignored; anything else is
+a `400`) `messages` holds only the newest N posts, and `truncated` says whether posts were left out; every other field
+is the whole list's.
 
 ```bash
 curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages | length'
@@ -450,16 +454,17 @@ accepts it, from 256 bytes, as a 200 only; a body marked `direct_passthrough` (w
 parameter): its compressed size would tell the secret, a byte at a time (the BREACH attack). A value made new for
 every answer, as the EPUB reader's nonce is, is safe.
 
-In a page, an action or `preview`, `flask.request` works as usual (not in `buttons` or `can_preview`, which run with no
-request). An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise (`sys.exit()` too) is a
-500, logged once per reload, and the server goes on. A body you generate (a generator, a streamed `Response`) is read
-whole before it goes out, so what it raises while it runs is your answer or a 500 the same way, and an item in it that
-is neither text nor bytes is a 500, never a cut-off answer. A body marked `direct_passthrough` goes out as it is, as a
-stream, after your function has returned: the file `ctx.send_post` sends, any Flask `send_file`, or a `Response` you
-mark so yourself, whose own code then runs outside the server's guard. A status or a header the server can't send is a
-500 too, logged under your plugin, checked as gunicorn checks them: a status that isn't three digits, a header name
-holding a space, a colon or another character a name can't hold, or a header value holding a character other than space,
-tab, printable ASCII and U+0080 to U+00FF (an en dash or a curly quote pasted into a policy, an escape character).
+In a page, an action or `preview`, `flask.request` works as usual (not in `buttons`, nor in a `can_preview` that a
+list's build asks: those run with no request). An HTTP error you raise (`flask.abort(404)`) is your answer; anything
+else you raise (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a
+generator, a streamed `Response`) is read whole before it goes out, so what it raises while it runs is your answer or a
+500 the same way, and an item in it that is neither text nor bytes is a 500, never a cut-off answer. A body marked
+`direct_passthrough` goes out as it is, as a stream, after your function has returned: the file `ctx.send_post` sends,
+any Flask `send_file`, or a `Response` you mark so yourself, whose own code then runs outside the server's guard. A
+status or a header the server can't send is a 500 too, logged under your plugin, checked as gunicorn checks them: a
+status that isn't three digits, a header name holding a space, a colon or another character a name can't hold, or a
+header value holding a character other than space, tab, printable ASCII and U+0080 to U+00FF (an en dash or a curly
+quote pasted into a policy, an escape character).
 
 Your hooks are the functions `plugin.py` holds once it is imported, read then and never asked for again: one you add
 later, or a module-level `__getattr__`, is not seen. Import your own helper files relatively (`from . import helper`),

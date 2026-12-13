@@ -107,8 +107,8 @@ def test_a_plugin_label_with_a_lone_surrogate_keeps_the_list(plugin_dir, client)
 # --- every change brings a new list -----------------------------------------------------------------------------------
 # Each change is made on a named board whose list is kept (by its owner, `client`); it returns what the next answer
 # must show. The page polls /last-update first (which takes the plugins, and runs a reload), then fetches the list.
-# A change with a setup of its own that moves the clock (a login, a plugin's load, a retention) calls `renew()` when the
-# setup is done: the list kept then is the one the change's own move must differ from.
+# A change with a setup of its own that moves the clock (a login, a retention) calls `renew()` when the setup is done:
+# the list kept then is the one the change's own move must differ from.
 def change_paste(client, prefix, slug, secret, plugin_dir, renew):
     client.post(f'{prefix}/message', data={'message': 'the change'})
     return lambda a: [m['content'] for m in a['messages']][0] == 'the change'
@@ -167,9 +167,9 @@ def change_plugin_file(client, prefix, slug, secret, plugin_dir, renew):
 def change_plugin_action(client, prefix, slug, secret, plugin_dir, renew):
     plugin_dir.write('t', ACTION_BUTTON)
     wpaste.plugins.take()
-    mid = messages(client, prefix)[0]['id']
-    renew()                     # the list as the plugin's load left it: the post the action stores must differ from it
+    mid = messages(client, prefix)[0]['id']             # also keeps the list as the plugin's load left it
     assert client.post(f'{prefix}/p/t/{mid}').status_code == 204
+    # The stored post shows only if the clock moved off that kept list's.
     return lambda a: a['messages'][0]['content'] == 'stored by the action'
 
 
@@ -336,11 +336,11 @@ def test_the_lists_clock_is_read_before_the_plugins_are_read(client, monkeypatch
     assert not wpaste.list_is_current(entry, state)
 
 
-def test_a_list_built_across_a_change_is_stored_but_never_served(client, builds, monkeypatch):
+def test_a_list_built_across_a_change_is_served_only_to_the_request_that_built_it(client, builds, monkeypatch):
     '''A change lands while a list is built: it is out of date as it is made (its clock is the one before the change),
     so it goes to the request that built it alone and the page fetches again. It is stored, as the memory that this
-    viewer asked (test_a_viewer_is_still_rebuilt_after_a_change_landed_during_its_first_build), and never served: the
-    next request builds the list anew.'''
+    viewer asked (test_a_viewer_is_still_rebuilt_after_a_change_landed_during_its_first_build), but no later request is
+    served it: the next one builds the list anew.'''
     client.post('/message', data={'message': 'before'})
     counting = wpaste.live_rows          # the builds fixture's wrapper
     landed = []
@@ -438,7 +438,9 @@ def test_two_builds_that_finish_together_keep_both_lists(client, monkeypatch):
     '''The owner's build is under way when the anonymous one stores, holding the board's lock between its read of
     state.lists and its replacement of it: the owner's store must find that lock held and wait. Without the lock the
     owner's store lands in that window, and the anonymous store then writes over it. Events, not times: the owner sets
-    `blocked` when it finds the lock held, which only a store that takes the lock does.'''
+    `blocked` when it finds the lock held. The owner's other use of that lock, `build_lock()` at the start of its
+    request, comes before the anonymous request starts and finds it free, so only the owner's store can set
+    `blocked`.'''
     slug, _ = new_board(client, 'append')
     prefix = f'/b/{slug}'
     client.post(f'{prefix}/message', data={'message': 'hi'})

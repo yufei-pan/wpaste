@@ -1195,11 +1195,11 @@ class BoardList:
 
 
 # Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
-# quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (measured 2026-12-12): 8% more bytes than 11 for a
-# thirtieth of the time, which a request that builds its list itself would wait for, so it is made in the build, beside
-# the gzip, and every kept list has it at once. It is 16% fewer bytes than the gzip of the same list, and 26% fewer than
-# the gzip of the ASCII JSON the list went out as before (290,583). Only the whole list: a short one (?limit) and every
-# other answer stay gzip.
+# quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (in memory, host load average 9 to 14, 2026-12-12; the
+# plan's Measured section, 2026-12-12-wpaste-list-cache.md): 8% more bytes than 11 for a thirtieth of the time, which a
+# request that builds its list itself would wait for, so it is made in the build, beside the gzip, and every kept list
+# has it at once. It is 16% fewer bytes than the gzip of the same list, and 26% fewer than the gzip of the ASCII JSON
+# the list went out as before (290,583). Only the whole list: a short one (?limit) and every other answer stay gzip.
 BROTLI_QUALITY = 9
 
 
@@ -1213,7 +1213,8 @@ LONE_SURROGATE = re.compile('[\ud800-\udfff]')
 def list_json(answer):
     '''The list's JSON as UTF-8: jsonify's JSON value (sorted keys, compact, a newline at the end), with every
     character past ASCII written as itself, not as an escape, but a lone surrogate (LONE_SURROGATE). The largest live
-    board's list was 43% smaller so, and its gzip 11% smaller and 10 ms faster to make (measured 2026-12-12).'''
+    board's list was 43% smaller so, and its gzip 11% smaller and 10 ms faster to make (the plan's Measured section,
+    2026-12-12-wpaste-list-cache.md: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return LONE_SURROGATE.sub(lambda m: f'\\u{ord(m.group()):04x}', text).encode('utf-8')
 
@@ -1240,11 +1241,12 @@ def build_list(state, perm, authed):
 
 
 def _build_list(state, perm, authed):
-    # The board's clock as of this list, read before anything it is built from, the plugins too: a change made while
-    # it is built moves the clock off this one (each bump sets it to the server's time in nanoseconds), so the list is
-    # not kept and the page's next poll fetches it again; the page takes it as the clock of the list it draws. Before
-    # the registry is read: a reload's bump follows its swap, so a clock read first names a list at least as new as
-    # itself; read after, another thread's reload between the two would stamp a list built with the old plugins with
+    # The board's clock as of this list, read before the posts and the plugins it is built from (not before the perm
+    # and login resolve read: docs/limitations.md, deferred): a change made while it is built moves the clock off this
+    # one (each bump sets it to the server's time in nanoseconds), so the list is never served again (BoardLists.get
+    # still stores it) and the page's next poll fetches it again; the page takes it as the clock of the list it draws.
+    # Before the registry is read: a reload's bump follows its swap, so a clock read first names a list at least as new
+    # as itself; read after, another thread's reload between the two would stamp a list built with the old plugins with
     # the new clock, kept until the next change.
     clock = state.last_update
     registry = plugins.current()    # once: the whole list is built with one version of the plugins
@@ -1292,7 +1294,8 @@ class BoardLists:
     itself, or waits for the build of its own list in flight). The keys of state.lists are also the memory of who has
     asked: the rebuild builds a list for each viewer that has a key, so every list built is stored under its key, one
     out of date too (never served: the look at a list compares its clock with the board's), and a store drops only the
-    lists of another perm, so a board keeps at most one list for each viewer, under its perm now.'''
+    lists kept under another perm than the one it stores under, so a board keeps at most one list for each viewer,
+    under one perm (the board's current one, once its rebuild has run).'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
@@ -1310,10 +1313,11 @@ class BoardLists:
             # Stored under its key whether or not its clock is still the board's: one that is out of date (a change
             # landed while it was built) is served to this request alone and never again, but its key stays, so the
             # next change queues the board and the rebuild builds this viewer's list too. Storing drops the lists of
-            # another perm (the old perm's, after a settings change), not of another clock. Replaced whole, so a
-            # request that reads state.lists without the lock sees the old dict or the new one; the board's lock
-            # makes the read and the replacement one step (two builds of other keys keep their lists beside each
-            # other).
+            # another perm, not of another clock: usually the old perm's, after a settings change; but a request that
+            # resolved under the old perm and builds after the worker stored the new perm's lists drops those, and the
+            # next fetch of each builds it again (a delay only). Replaced whole, so a request that reads state.lists
+            # without the lock sees the old dict or the new one; the board's lock makes the read and the replacement
+            # one step (two builds of other keys keep their lists beside each other).
             with state.list_lock:
                 state.lists = {k: e for k, e in state.lists.items() if k[0] == perm} | {key: entry}
             return entry
@@ -1347,8 +1351,8 @@ class BoardLists:
         first one stored drops the lists of another perm, so the old perm's go (resolve gives every later request the
         new perm), and with no viewer left that may read, none are kept. A board deleted, or deleted and set up again
         under its name (another state), is left: a build would make its folder again, or answer for the new board.
-        The lists are not emptied before the build: a change that lands during it must still find lists to queue the
-        board for.'''
+        Unless no viewer may read, the lists are not emptied before the build: a change that lands during it finds them
+        and queues the board again (a board whose lists are empty is not queued).'''
         if state.slug is None:
             perm = PUBLIC_PERM
         else:
@@ -1517,8 +1521,9 @@ def get_messages(slug):
     '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
     its last_update as the clock of the list it draws, so its first list needs no /last-update first. With ?limit=N,
     the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), made per
-    request from the kept answer (12 posts: about 0.2 ms with its gzip, measured 2026-12-12), never kept: a copy per
-    N would grow with every N anyone asks for. compress_answer gzips it; brotli is the whole list's alone.'''
+    request from the kept answer (12 posts: 0.04 ms to make, 0.16 ms to gzip: the plan's Measured section,
+    2026-12-12-wpaste-list-cache.md), never kept: a copy per N would grow with every N anyone asks for. compress_answer
+    gzips it; brotli is the whole list's alone.'''
     state, perm, authed = resolve(slug, 'read')
     limit = request.args.get('limit')
     if limit is not None:
