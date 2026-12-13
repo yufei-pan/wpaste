@@ -24,6 +24,10 @@ Restart=always
 KillMode=mixed
 TimeoutStopSec=5
 PrivateTmp=true
+# wpaste's share of a contended CPU: ten times a unit left at the default 100 (cgroup v2), so batch jobs on the same
+# host can't starve it; an idle CPU is shared as before. A busy host (load 25) stretched the largest live board's
+# list from about 60 ms to 135-515 ms (measured 2026-12-12).
+CPUWeight=1000
 
 [Install]
 WantedBy=multi-user.target

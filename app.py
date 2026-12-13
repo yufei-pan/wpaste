@@ -15,6 +15,7 @@ import math
 import random
 import json
 import secrets
+import contextvars
 import dataclasses
 import gc
 import gzip
@@ -1157,6 +1158,134 @@ def version_static_urls(endpoint, values):
 
 
 # ---------------------------------------------------------------------------
+# The board's list, kept until it changes
+#
+# A board's /messages answer is built once per change of the board and kept, with its compressed copy, in
+# state.lists under the viewer's (perm, authed): beside the board, the answer depends only on those two (board_fields;
+# action buttons by can(perm, 'post', authed)). perm is in the key, not taken from the clock: resolve reads it before
+# the clock, so a settings change landing between them would otherwise serve the old permission's buttons under the
+# new clock. A kept list is served while its clock is the board's and none of its posts has expired (fresh_until):
+# every change moves the clock (a post, a delete, settings, a login or the logout of a live session, a plugin reload,
+# a plugin action, a purge), so nothing is ever invalidated by hand. One build of a board at a time (state.list_lock):
+# a request that misses waits for the build in flight and looks again. A list is built with an app context and no
+# request, wherever it is built, so a plugin's buttons can't depend on who asked (README, the plugin contract).
+# ---------------------------------------------------------------------------
+@dataclasses.dataclass(frozen=True)
+class BoardList:
+    '''One finished /messages answer of a board, for one (perm, authed), as built: never changed.'''
+    clock: int                    # the board's clock read before the list was built (its last_update)
+    fresh_until: float            # time.time() past which a post in it may have expired (math.inf: none can)
+    answer: dict                  # the whole answer, as it goes out as JSON
+    body: bytes                   # the answer as JSON (list_json)
+    gz: bytes | None              # body gzipped (gzip_body), or None under COMPRESS_MIN
+    br: bytes | None = None
+
+
+def list_json(answer):
+    '''The list's JSON, as jsonify writes it (sorted keys, compact, a newline at the end).'''
+    return (json.dumps(answer, ensure_ascii=True, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def gzip_body(data):
+    '''data gzipped as every compressed answer is: COMPRESS_LEVEL, and no time in the header (the same bytes for the
+    same data).'''
+    return gzip.compress(data, COMPRESS_LEVEL, mtime=0)
+
+
+def accepts_gzip():
+    '''Whether this request accepts gzip, as Werkzeug reads Accept-Encoding (a test pins the forms).'''
+    return request.accept_encodings.quality('gzip') > 0
+
+
+def build_list(state, perm, authed):
+    '''The board's list for a viewer of (perm, authed), built now. In a context of its own with an app context and no
+    request, the same in a request's thread and in the background: a plugin hook that reads flask.request fails (no
+    buttons, logged once per load) whoever built the list, and never gives buttons that depend on who asked.'''
+    def build():
+        with app.app_context():
+            return _build_list(state, perm, authed)
+    return contextvars.Context().run(build)
+
+
+def _build_list(state, perm, authed):
+    # The board's clock as of this list, read before anything it is built from, the plugins too: a change made while
+    # it is built moves the clock off this one, to any other value, so the list is not kept and the page's next poll
+    # fetches it again; the page takes it as the clock of the list it draws. Before take(): a reload's bump follows
+    # its swap, so a clock read first names a list at least as new as itself; read after, another thread's reload
+    # between take() and the read would stamp a list built with the old plugins with the new clock, kept until the
+    # next change. (A reload this take() runs itself leaves the list with the clock before it: the page fetches the
+    # list once more.)
+    clock = state.last_update
+    registry = plugins.take()       # once: the whole list is built with one version of the plugins
+    can_post = can(perm, 'post', authed)
+    with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
+    prefix = f'/b/{state.slug}' if state.slug else ''
+    messages, oldest = [], None
+    for unix_time, id, row in live_rows(state):
+        file_path, msg_type = row[2], row[3]
+        if msg_type == 'text':
+            try:
+                content = read_text(file_path)
+            except OSError:               # purged since live_rows() looked
+                continue
+        elif msg_type in ('image', 'video', 'file'):
+            content = f'{prefix}/{msg_type}/{id}'
+        else:
+            content = "Content type not supported."
+        # A text post's Post carries the text already read, so a plugin's post.text() reads nothing again.
+        post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
+        messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
+                         "buttons": message_buttons(registry, state, row, post, can_post)})
+        oldest = unix_time              # newest first: the last listed is the oldest
+    answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
+    body = list_json(answer)
+    # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
+    # and live_rows purges (and bumps) as it always has.
+    retention = board_retention(state.slug)
+    fresh_until = oldest + retention if retention and oldest is not None else math.inf
+    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body,
+                     gz=gzip_body(body) if len(body) >= COMPRESS_MIN else None)
+
+
+def list_is_current(entry, state):
+    '''Whether a kept list may be served: no change of its board since it was built, and none of its posts expired.'''
+    return entry is not None and entry.clock == state.last_update and time.time() <= entry.fresh_until
+
+
+class BoardLists:
+    '''Serves each board's kept lists, building one when it is missing or out of date.'''
+    def get(self, state, perm, authed):
+        key = (perm, authed)
+        entry = state.lists.get(key)
+        if list_is_current(entry, state):
+            return entry
+        with state.list_lock:           # one build of a board at a time: wait for the one in flight, look again
+            entry = state.lists.get(key)
+            if list_is_current(entry, state):
+                return entry
+            entry = build_list(state, perm, authed)
+            # Kept only while its clock is still the board's (else it is already out of date: served to this request
+            # alone, and the page fetches again); keeping it drops every list of another clock. Replaced whole, so a
+            # request that reads state.lists without the lock sees the old dict or the new one.
+            if entry.clock == state.last_update:
+                state.lists = {k: e for k, e in state.lists.items() if e.clock == entry.clock} | {key: entry}
+            return entry
+
+
+board_lists = BoardLists()
+
+
+def list_response(entry):
+    '''A kept list as the answer: its gzip when the request accepts it and the list has one, else the plain JSON. The
+    Content-Encoding set here tells compress_answer that the body is already encoded; it still adds Vary.'''
+    if entry.gz is not None and accepts_gzip():
+        response = app.response_class(entry.gz, mimetype='application/json')
+        response.headers['Content-Encoding'] = 'gzip'
+        return response
+    return app.response_class(entry.body, mimetype='application/json')
+
+
+# ---------------------------------------------------------------------------
 # Routes — messages (default board: bare paths; named boards: /b/<slug>/...)
 # ---------------------------------------------------------------------------
 def store_paste(state, text):
@@ -1254,32 +1383,14 @@ def get_last_update(slug):
 @app.route('/messages', methods=['GET'], defaults={'slug': None})
 @app.route('/b/<slug>/messages', methods=['GET'])
 def get_messages(slug):
+    '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
+    its last_update as the clock of the list it draws, so its first list needs no /last-update first.'''
     state, perm, authed = resolve(slug, 'read')
-    registry = plugins.take()       # once: the whole list is built with one version of the plugins
-    # The board's clock as of this list, read before the list is built (after take(), whose reload moves it): a change
-    # made while it is built moves the clock off this one, to any other value, so the page's next poll fetches the list
-    # again. The page takes it as the clock of the list it draws, so its first list needs no /last-update first.
-    clock = state.last_update
-    can_post = can(perm, 'post', authed)
-    with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
-    prefix = f'/b/{state.slug}' if state.slug else ''
-    messages = []
-    for unix_time, id, row in live_rows(state):
-        file_path, msg_type = row[2], row[3]
-        if msg_type == 'text':
-            try:
-                content = read_text(file_path)
-            except OSError:               # purged since live_rows() looked
-                continue
-        elif msg_type in ('image', 'video', 'file'):
-            content = f'{prefix}/{msg_type}/{id}'
-        else:
-            content = "Content type not supported."
-        # A text post's Post carries the text already read, so a plugin's post.text() reads nothing again.
-        post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
-        messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
-                         "buttons": message_buttons(registry, state, row, post, can_post)})
-    return jsonify({"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)})
+    # A plugin change reaches a list asked for on its own (a page's first list, the wpaste command) as it reaches a
+    # poll: the check reloads and moves the clock, so the kept list is out of date. On a hit this is all the plugin
+    # work a list costs (/last-update pays the same on every poll).
+    plugins.take()
+    return list_response(board_lists.get(state, perm, authed))
 
 
 def live_row(state, message_id):
@@ -1761,14 +1872,13 @@ def compress_answer(response):
     tag, weak = response.get_etag()
     if tag is not None and not weak:
         response.set_etag(tag, weak=True)
-    if (response.status_code != 200 or 'Content-Encoding' in response.headers or
-            request.accept_encodings.quality('gzip') <= 0):
+    if response.status_code != 200 or 'Content-Encoding' in response.headers or not accepts_gzip():
         return response
     response.direct_passthrough = False     # a static file is a stream: read it whole (it is a file of our own)
     data = response.get_data()
     if len(data) < COMPRESS_MIN:
         return response
-    response.set_data(gzip.compress(data, COMPRESS_LEVEL, mtime=0))    # sets Content-Length
+    response.set_data(gzip_body(data))      # sets Content-Length
     response.headers['Content-Encoding'] = 'gzip'
     response.headers.pop('Accept-Ranges', None)
     return response

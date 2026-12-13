@@ -737,3 +737,26 @@
   request gets the file as it is now, revalidated, so a page from before an update works and no revalidated copy
   outlives a change; the URL's hash is made from the file each time it is built, and a request is judged by the one
   read of the bytes it sends, so a file replaced while it is served is never kept under another version's name.
+
+## 2026-12-12 The list is kept until its board's clock moves
+- Changed: `/messages` is built once per change of its board and kept (`BoardLists`, `BoardState.lists`) under the
+  viewer's `(perm, authed)`, with its gzip made once, and served while the board's clock reads what it read when the
+  list was built and no post in it has passed its retention (`fresh_until`). The clock is read before the plugins are
+  taken, no longer after. Every build runs with an app context and no request, in a request's thread or in the
+  background alike, so a plugin's `buttons` and `can_preview` run once per change with no request: the plugin contract
+  narrows (README), and a hook that read `flask.request` there gets no buttons (logged), where it used to see the
+  visitor's request. The answer itself is unchanged.
+- Why we had to change: the largest live board's list took the server about 60 ms to build and gzip on a quiet host,
+  and 135 to 515 ms when the host was busy (load 25, 2026-12-12), on every fetch, and every open page fetches the whole
+  list again on each change: N open pages cost N builds. The user saw it as "Waiting for server" in the browser's
+  devtools, about 400-500 ms.
+- Original design was wrong because: the list was rebuilt per request though it changes only when the board's clock
+  moves, and the clock was read after the plugins were taken, so another thread's reload between the two could stamp
+  a list built with the old plugins with the new clock (an open page then kept the old buttons until the next change;
+  with a kept list, every visitor would have); and a hook was allowed to read who asked, which an answer shared by
+  every viewer of one permission cannot depend on.
+- Lesson: an answer kept until a change signal moves is keyed on everything it is built from beside what the signal
+  covers, and is served only while the signal reads the same, read before every input it is built from, the plugins
+  included; whatever else a hook inside it may read is taken out of the hook's contract, and every build runs in the
+  same environment, so a hook can't tell who built it; what changes the answer without moving the signal (here a post
+  expiring by time) bounds how long it is served.

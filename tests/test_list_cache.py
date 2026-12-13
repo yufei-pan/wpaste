@@ -1,0 +1,356 @@
+'''The board's list, kept until it changes (BoardLists): a list is built once per change of its board, kept under the
+viewer's (perm, authed) while the board's clock reads the same and none of its posts has expired, and sent with the
+compressed copies made with it; every change moves the clock, so it brings a new list.'''
+import io
+import json
+import os
+import threading
+import time
+
+import pyotp
+import pytest
+
+import app as wpaste
+from conftest import messages, new_board, upload
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GZ = {'Accept-Encoding': 'gzip'}
+
+ACTION_BUTTON = '''
+    def buttons(post, ctx):
+        return [{'label': 'Act', 'kind': 'action'}]
+    def action(post, ctx):
+        ctx.post_text('stored by the action')
+'''
+
+
+@pytest.fixture(autouse=True)
+def plugins_loaded():
+    '''The app's own plugin host loads now: its first load moves every loaded board's clock, which would make the
+    first list a test asks for one that is not kept. A test with plugin_dir takes its own host's registry itself.'''
+    wpaste.plugins.take()
+
+
+@pytest.fixture
+def builds(monkeypatch):
+    '''The boards whose list was built, in order: build_list calls live_rows through the module, once per build.'''
+    calls, real = [], wpaste.live_rows
+    monkeypatch.setattr(wpaste, 'live_rows', lambda state: calls.append(state.slug) or real(state))
+    return calls
+
+
+def kept(client, prefix, builds):
+    '''Asks for the list twice: the second answer comes from the kept list (no build) and is the first one's bytes.'''
+    first = client.get(f'{prefix}/messages')
+    count = len(builds)
+    second = client.get(f'{prefix}/messages')
+    assert first.status_code == second.status_code == 200
+    assert first.data == second.data and len(builds) == count
+    return second.get_json()
+
+
+def test_a_second_list_is_served_from_the_cache(client, builds):
+    client.post('/message', data={'message': 'one'})
+    first, second = client.get('/messages'), client.get('/messages')
+    assert first.data == second.data and builds == [None]
+
+
+def test_the_kept_answer_is_what_jsonify_made(client):
+    client.post('/message', data={'message': 'ünïcode'})
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
+    with wpaste.app.app_context():
+        assert entry.body == wpaste.app.json.response(entry.answer).get_data()
+    assert client.get('/messages').data == entry.body
+
+
+# --- every change brings a new list -----------------------------------------------------------------------------------
+# Each change is made on a named board whose list is kept (by its owner, `client`); it returns what the next answer
+# must show. The page polls /last-update first (which takes the plugins, and runs a reload), then fetches the list.
+def change_paste(client, prefix, slug, secret, plugin_dir):
+    client.post(f'{prefix}/message', data={'message': 'the change'})
+    return lambda a: [m['content'] for m in a['messages']][0] == 'the change'
+
+
+def change_text_file(client, prefix, slug, secret, plugin_dir):
+    upload(client, 'text', b'# notes', 'notes.md', prefix)
+    return lambda a: a['messages'][0]['filename'] == 'notes.md'
+
+
+def change_file(client, prefix, slug, secret, plugin_dir):
+    upload(client, 'file', b'\x00binary', 'blob.bin', prefix)
+    return lambda a: a['messages'][0]['filename'] == 'blob.bin'
+
+
+def change_delete(client, prefix, slug, secret, plugin_dir):
+    mid = messages(client, prefix)[0]['id']
+    assert client.post(f'{prefix}/delete/{mid}').status_code == 200
+    return lambda a: mid not in [m['id'] for m in a['messages']]
+
+
+def change_delete_all(client, prefix, slug, secret, plugin_dir):
+    assert client.post(f'{prefix}/delete_all').status_code == 200
+    return lambda a: a['messages'] == []
+
+
+def change_perm(client, prefix, slug, secret, plugin_dir):
+    assert client.post(f'{prefix}/settings', data={'perm': 'read'}).status_code == 200
+    return lambda a: a['perm'] == 'read'
+
+
+def change_retention(client, prefix, slug, secret, plugin_dir):
+    assert client.post(f'{prefix}/settings', data={'retention': '7d'}).status_code == 200
+    return lambda a: a['retention'] == '7d'
+
+
+def change_login(client, prefix, slug, secret, plugin_dir):
+    other = wpaste.app.test_client()
+    assert other.post(f'{prefix}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
+    return lambda a: True       # the clock only: who is logged in shows in the strip, drawn from the clock's list
+
+
+def change_logout(client, prefix, slug, secret, plugin_dir):
+    other = wpaste.app.test_client()
+    assert other.post(f'{prefix}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
+    kept(client, prefix, [])    # kept again after the login
+    assert other.post(f'{prefix}/logout').status_code == 200
+    return lambda a: True
+
+
+def change_plugin_file(client, prefix, slug, secret, plugin_dir):
+    plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'New', 'kind': 'page'}]\n")
+    return lambda a: a['messages'][0]['buttons'] == [{'plugin': 't', 'label': 'New', 'kind': 'page', 'value': None}]
+
+
+def change_plugin_action(client, prefix, slug, secret, plugin_dir):
+    plugin_dir.write('t', ACTION_BUTTON)
+    wpaste.plugins.take()
+    mid = messages(client, prefix)[0]['id']
+    kept(client, prefix, [])
+    assert client.post(f'{prefix}/p/t/{mid}').status_code == 204
+    return lambda a: a['messages'][0]['content'] == 'stored by the action'
+
+
+def change_expired_text(client, prefix, slug, secret, plugin_dir):
+    '''A post past its board's retention, met by /text/<id>: live_row purges it, which moves the clock. The row is made
+    old by hand, with no clock move, as the passing of time would (the kept list's own expiry is another test's).'''
+    assert client.post(f'{prefix}/settings', data={'retention': '1h'}).status_code == 200
+    mid = messages(client, prefix)[0]['id']
+    kept(client, prefix, [])
+    index = wpaste.boards.state(slug).index
+    row = index[mid]
+    index[mid] = [str(float(row[1]) - 7200)] + list(row[2:])
+    assert client.get(f'{prefix}/text/{mid}').status_code == 404
+    return lambda a: mid not in [m['id'] for m in a['messages']]
+
+
+CHANGES = [change_paste, change_text_file, change_file, change_delete, change_delete_all, change_perm,
+           change_retention, change_login, change_logout, change_plugin_file, change_plugin_action,
+           change_expired_text]
+
+
+@pytest.mark.parametrize('change', CHANGES, ids=[c.__name__[len('change_'):] for c in CHANGES])
+def test_each_change_brings_a_new_list(plugin_dir, client, builds, change):
+    slug, secret = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'already there'})
+    wpaste.plugins.take()                               # the test's plugin host loads (and moves the clocks) now
+    before = kept(client, prefix, builds)
+    shows = change(client, prefix, slug, secret, plugin_dir)
+    clock = client.get(f'{prefix}/last-update').get_json()['last_update']
+    answer = client.get(f'{prefix}/messages').get_json()
+    assert answer['last_update'] != before['last_update'] and answer['last_update'] == clock
+    assert shows(answer)
+
+
+def test_a_plugin_change_reaches_a_list_asked_for_on_its_own(plugin_dir, client, builds):
+    '''With no poll of /last-update between (a page's first list, the wpaste command), /messages notices a plugin
+    change itself, as README promises: its check reloads and moves the clock, so the kept list is not served.'''
+    client.post('/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    kept(client, '', builds)
+    plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'New', 'kind': 'page'}]\n")
+    assert messages(client)[0]['buttons'] == [{'plugin': 't', 'label': 'New', 'kind': 'page', 'value': None}]
+    kept(client, '', builds)
+
+
+# --- what changes the list without moving the clock -------------------------------------------------------------------
+def test_a_post_that_expires_leaves_the_list_though_no_clock_moved(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    client.post('/message', data={'message': 'soon gone'})
+    [m] = messages(client)
+    path = wpaste.mainIndex[m['id']][2]
+    assert client.get('/messages').get_json()['messages'] == [m]       # kept
+    now = time.time()
+    monkeypatch.setattr(wpaste.time, 'time', lambda: now + 3601)
+    assert messages(client) == []
+    assert not os.path.exists(path)
+
+
+def test_a_file_removed_by_hand_leaves_the_list_at_the_next_sweep(client):
+    '''No supported path removes a post's file while the server runs (the admin commands run with it stopped): the
+    kept list still lists it until the sweep, which purges the row and moves the clock, as an open page sees it.'''
+    client.post('/message', data={'message': 'removed by hand'})
+    [m] = messages(client)
+    os.remove(wpaste.mainIndex[m['id']][2])
+    assert messages(client) == [m]
+    wpaste.sweep()
+    assert messages(client) == []
+
+
+# --- whose list ------------------------------------------------------------------------------------------------------
+def test_viewers_get_their_own_list(plugin_dir, client, builds):
+    plugin_dir.write('t', ACTION_BUTTON)
+    slug, _ = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    anon = wpaste.app.test_client()
+    builds.clear()
+    owner_answer, anon_answer = client.get(f'{prefix}/messages').get_json(), anon.get(f'{prefix}/messages').get_json()
+    assert len(builds) == 2
+    assert owner_answer['authed'] is True and anon_answer['authed'] is False
+    assert {**owner_answer, 'authed': False} == anon_answer
+    assert owner_answer['messages'][0]['buttons'][0]['kind'] == 'action'
+    assert client.get(f'{prefix}/messages').get_json() == owner_answer
+    assert anon.get(f'{prefix}/messages').get_json() == anon_answer
+    assert len(builds) == 2
+    assert set(wpaste.boards.state(slug).lists) == {('append', True), ('append', False)}
+    client.post(f'{prefix}/settings', data={'perm': 'read'})
+    for order in ((client, anon), (anon, client)):
+        if order[0] is anon:
+            client.post(f'{prefix}/message', data={'message': 'a change'})
+        answers = {c: c.get(f'{prefix}/messages').get_json() for c in order}
+        assert answers[anon]['messages'][0]['buttons'] == []
+        assert answers[client]['messages'][0]['buttons'] == [
+            {'plugin': 't', 'label': 'Act', 'kind': 'action', 'value': None}]
+
+
+def test_a_list_kept_under_another_perm_is_never_served(client):
+    slug, _ = new_board(client, 'append')
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    state = wpaste.boards.state(slug)
+    state.lists = {('read', False): wpaste.build_list(state, 'read', False)}
+    assert wpaste.board_lists.get(state, 'append', False).answer['perm'] == 'append'
+
+
+# --- the clock and the build -----------------------------------------------------------------------------------------
+def test_the_lists_clock_is_read_before_the_plugins_are_taken(client, monkeypatch):
+    '''A reload's bump follows its swap: a clock read before the plugins are taken names a list at least as new as it.
+    Read after, another thread's reload between take() and the read would stamp a list built with the old plugins
+    with the new clock, which every visitor would then be served until the next change.'''
+    client.post('/message', data={'message': 'hi'})
+    real = wpaste.plugins.take
+
+    def a_reload_lands(*args):
+        registry = real(*args)
+        wpaste.bump_loaded_boards()
+        return registry
+
+    state = wpaste.default_board
+    before = state.last_update
+    monkeypatch.setattr(wpaste.plugins, 'take', a_reload_lands)
+    entry = wpaste.build_list(state, 'public', False)
+    assert entry.clock == entry.answer['last_update'] == before
+    assert state.last_update != before
+    assert not wpaste.list_is_current(entry, state)
+
+
+def test_a_change_while_the_list_is_built_is_not_kept(client, builds, monkeypatch):
+    client.post('/message', data={'message': 'before'})
+    counting = wpaste.live_rows          # the builds fixture's wrapper
+    landed = []
+
+    def a_post_lands_meanwhile(state):
+        rows = counting(state)
+        if not landed:
+            landed.append(wpaste.store_paste(state, 'landed meanwhile'))
+        return rows
+
+    monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
+    first = client.get('/messages').get_json()
+    assert [m['content'] for m in first['messages']] == ['before']
+    second = client.get('/messages').get_json()
+    assert len(builds) == 2
+    assert [m['content'] for m in second['messages']] == ['landed meanwhile', 'before']
+    assert second['last_update'] != first['last_update']
+
+
+def test_requests_that_miss_together_wait_for_one_build(client, monkeypatch):
+    '''A request that misses while the board's list is being built waits for that build, then finds its list kept
+    (a second that came late hits; one that came early waited on the lock: either way one build).'''
+    client.post('/message', data={'message': 'hi'})
+    real, calls = wpaste.live_rows, []
+    entered, release = threading.Event(), threading.Event()
+
+    def held(state):
+        calls.append(state.slug)
+        entered.set()
+        assert release.wait(10)
+        return real(state)
+
+    monkeypatch.setattr(wpaste, 'live_rows', held)
+    answers = {}
+
+    def get(name):
+        answers[name] = wpaste.app.test_client().get('/messages').data
+
+    first = threading.Thread(target=get, args=('first',))
+    first.start()
+    assert entered.wait(10)
+    second = threading.Thread(target=get, args=('second',))
+    second.start()
+    time.sleep(0.2)
+    release.set()
+    first.join(10)
+    second.join(10)
+    assert answers['first'] == answers['second'] and json.loads(answers['first'])['messages'][0]['content'] == 'hi'
+    assert calls == [None]
+
+
+def test_buttons_never_see_a_request(plugin_dir, client, capsys):
+    '''A list is built once per change, in a request's thread or in the background alike, with an app context and no
+    request: a buttons hook that reads the request gets no buttons (logged once per load), whoever built the list.'''
+    plugin_dir.write('reads', '''
+        import flask
+        def buttons(post, ctx):
+            return [{'label': flask.request.headers.get('X-T', 'none'), 'kind': 'page'}]
+    ''')
+    plugin_dir.write('app', '''
+        import flask
+        def buttons(post, ctx):
+            return [{'label': flask.current_app.name, 'kind': 'page'}]
+    ''')
+    client.post('/message', data={'message': 'hi'})
+    for _ in range(2):
+        [m] = client.get('/messages', headers={'X-T': 'from the request'}).get_json()['messages']
+    assert m['buttons'] == [{'plugin': 'app', 'label': wpaste.app.name, 'kind': 'page', 'value': None}]
+    assert capsys.readouterr().out.count('plugin reads: buttons failed') == 1
+
+
+# --- how it is sent --------------------------------------------------------------------------------------------------
+def test_the_kept_list_is_sent_compressed_once(client):
+    for i in range(6):
+        client.post('/message', data={'message': f'post {i}: ' + 'some text ' * 10})
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
+    assert entry.gz is not None and len(entry.body) >= wpaste.COMPRESS_MIN
+    r = client.get('/messages', headers=GZ)
+    assert r.data == entry.gz and r.headers['Content-Encoding'] == 'gzip'
+    assert 'Accept-Encoding' in r.headers['Vary'] and 'ETag' not in r.headers
+    for headers in ({}, {'Accept-Encoding': 'gzip;q=0'}):
+        r = client.get('/messages', headers=headers)
+        assert r.data == entry.body and 'Content-Encoding' not in r.headers
+        assert 'Accept-Encoding' in r.headers['Vary']
+    wpaste.default_board.index.clear()
+    wpaste.default_board.bump()
+    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
+    assert len(entry.body) < wpaste.COMPRESS_MIN and entry.gz is None
+    r = client.get('/messages', headers=GZ)
+    assert r.data == entry.body and 'Content-Encoding' not in r.headers
+
+
+def test_the_example_unit_weighs_wpaste_above_batch_jobs():
+    with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
+        unit = f.read()
+    service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
+    assert 'CPUWeight=1000' in service.splitlines()
+

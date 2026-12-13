@@ -30,9 +30,12 @@ def terminal_safe(text, keep=''):
                for c in text)
 
 
-def backdate(index, message_id, seconds):
-    row = index[message_id]
-    index[message_id] = [str(float(row[1]) - seconds)] + list(row[2:])
+def backdate(state, message_id, seconds):
+    '''Makes a post older by hand, then moves its board's clock, as every writer of an index does (the kept list is
+    served while the clock reads the same).'''
+    row = state.index[message_id]
+    state.index[message_id] = [str(float(row[1]) - seconds)] + list(row[2:])
+    state.bump()
 
 
 # --- permissions ---------------------------------------------------------------
@@ -294,7 +297,7 @@ def test_delete_all_needs_permission(client):
 def test_expired_messages_disappear(client, monkeypatch):
     client.post('/message', data={'message': 'old news'})
     mid = messages(client)[0]['id']
-    backdate(wpaste.mainIndex, mid, 7200)
+    backdate(wpaste.default_board, mid, 7200)
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     assert client.get(f'/text/{mid}').status_code == 404
     assert messages(client) == []
@@ -306,7 +309,7 @@ def test_board_retention_overrides_the_site_default(client, monkeypatch):
     client.post(f'/b/{slug}/settings', data={'retention': '0'})     # keep forever
     client.post(f'/b/{slug}/message', data={'message': 'evergreen'})
     mid = messages(client, f'/b/{slug}')[0]['id']
-    backdate(wpaste.boards.state(slug).index, mid, 86400 * 30)
+    backdate(wpaste.boards.state(slug), mid, 86400 * 30)
     assert [m['id'] for m in messages(client, f'/b/{slug}')] == [mid]
 
 def test_sweep_expires_boards_nobody_opens(client, monkeypatch):
@@ -314,7 +317,7 @@ def test_sweep_expires_boards_nobody_opens(client, monkeypatch):
     client.post(f'/b/{slug}/message', data={'message': 'forgotten'})
     index = wpaste.boards.state(slug).index
     mid = next(iter(index))
-    backdate(index, mid, 7200)
+    backdate(wpaste.boards.state(slug), mid, 7200)
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     wpaste.sweep()
     assert mid not in index

@@ -210,6 +210,11 @@ class BoardState:
         self.index = index            # TSVZ.TSVZed
         self.base_dir = base_dir      # directory files are written under
         self.last_update = time.time_ns()
+        # The board's finished /messages lists (app.py, BoardLists), keyed by (perm, authed): each is served while its
+        # clock is this one. Replaced whole by one assignment, never changed in place, so a reader takes no lock;
+        # list_lock is held while one is built, so a board's list is built once at a time.
+        self.lists = {}
+        self.list_lock = threading.Lock()
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one

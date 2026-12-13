@@ -1397,6 +1397,7 @@ def test_the_door_never_reaches_a_file_outside_the_boards_folder(plugin_dir, tmp
     mid = text_post(client)
     row = wpaste.mainIndex[mid]
     wpaste.mainIndex[mid] = [row[1], str(outside), row[3], row[4]]
+    wpaste.default_board.bump()     # as every writer of an index does: the kept list is served until the clock moves
     assert client.get(f'/p/t/{mid}').status_code == 404
     assert client.post(f'/p/t/{mid}').status_code == 404
     assert count(path) == 0

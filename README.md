@@ -14,11 +14,14 @@ pip install gunicorn
 gunicorn app:app
 ```
 
-> **Note:** wpaste must run as a **single worker** — its live-update timestamp
-> and the message index live in process memory, so multiple workers would not
-> see each other's messages and could corrupt the index. The bundled
-> `gunicorn.conf.py` (auto-loaded when you run `gunicorn app:app` from this
-> directory) pins `workers = 1` and uses threads for concurrency.
+> **Note:** wpaste must run as a **single worker** — its live-update timestamp,
+> each board's finished list and the message index live in process memory, so
+> multiple workers would not see each other's messages and could corrupt the
+> index. The bundled `gunicorn.conf.py` (auto-loaded when you run `gunicorn
+> app:app` from this directory) pins `workers = 1` and uses threads for
+> concurrency. The example systemd unit (`wpaste.service.example`) also gives
+> wpaste `CPUWeight=1000`, ten times a service's default share of a busy CPU, so
+> batch jobs on the same host don't slow its answers.
 
 To run the tests:
 
@@ -340,8 +343,12 @@ abort`):
   differs. When a requirement is missing, off, failed or left out, this plugin is left out.
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
-  post's fields, its text, or a few bytes of a file, never by reading a big file. A malformed button is dropped; an
-  exception costs your buttons on that post and is logged once per reload.
+  post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built once per
+  change of the board (a post, a delete, a setting, a login, a plugin reload, an action) and kept until the next, with
+  no request: decide from the post, your plugin's files and what your actions on that board store, never from who
+  asks; `flask.request` is not there (reading it costs your buttons, logged). Action buttons go only to a visitor who
+  may post, whatever you return. A malformed button is dropped; an exception costs your buttons on that post and is
+  logged once per reload.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
@@ -362,7 +369,8 @@ abort`):
   again, so answer well within that.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
-  read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must.
+  read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,
+  and like `buttons` it runs once per change of the board, with no request: decide from the post.
   `preview` is your answer to Open, anything a page may return: `ctx.send_post('<media type>')` to have the browser
   show the post's own bytes (inline, under wpaste's own headers), or a page of your own with headers of your own
   (`flask.Response(ctx.render(...), headers={'Content-Security-Policy': ...})`; the strict default CSP when you set
@@ -402,7 +410,7 @@ accepts it, from 256 bytes, as a 200 only; a body marked `direct_passthrough` (w
 parameter): its compressed size would tell the secret, a byte at a time (the BREACH attack). A value made new for
 every answer, as the EPUB reader's nonce is, is safe.
 
-`flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
+In a page, an action or `preview`, `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
 (`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
 streamed `Response`) is read whole before it goes out, so what it raises while it runs is your answer or a 500 the
 same way, and an item in it that is neither text nor bytes is a 500, never a cut-off answer. A body marked
