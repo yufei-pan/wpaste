@@ -575,8 +575,8 @@ JUDGING = [
 
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
     """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
-    through the page's own `renderHTML`, so it has no copy of the renderer, the caps or `sanitize` that could drift
-    (it once had, and pins to keep them the same). Its budget is RATIO times REF's time, one line, pinned here (a RATIO
+    through the page's own `renderHTML`, so it has no copy of the renderer, the caps (by name or by value) or `sanitize`
+    that could drift (it once had, and pins to keep them the same), and it runs in the three engines. Its budget is RATIO times REF's time, one line, pinned here (a RATIO
     of 40 would pass everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`),
     so a shape renamed keeps its expectation, and the three groups are there. The judging is pinned whole, from WANT
     to the answer's `over`, since each part of it is a way for the check to pass what it should fail: REF as the
@@ -593,9 +593,10 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
     assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown');"]
     names = (r'markdownit\(|\b(sanitize|markdownRenderer|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
-             r'|DOMPurify)\b')
+             r'|DOMPurify|150000|1048576)\b|1024 \* 1024')
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
+    assert "const ENGINES = ['webkit', 'chromium', 'firefox'];" in shapes
     assert [line for line in shapes if line in ('renders: {', 'tokens: {', 'attrs: {')] == [
         'renders: {', 'tokens: {', 'attrs: {']
     start = shapes.index(JUDGING[0])

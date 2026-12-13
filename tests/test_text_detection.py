@@ -3,8 +3,9 @@ detectTextMode) runs on every paste's text, on every page load and every poll th
 and anyone may post to a public board. A pattern that backtracks on a long run of blank lines or spaces held the tab
 for seconds (a 3 KB paste of blank lines: 4 s, measured in Chromium and WebKit; 64,000 spaces: 1.5 s). No test here
 runs the page: the patterns are taken out of scripts.js and timed in Python's `re`, a backtracking engine as the
-browsers' are, though not the same one (it differs from JavaScript's on line ends and character classes: the CRLF
-entry of docs/limitations.md), and the answers of the rewritten patterns are compared with the ones they replaced.'''
+browsers' are, though not the same one (it differs from JavaScript's on line ends and character classes: a carriage
+return never reaches the page's detection, as read_text in app.py reads a post's text with universal newlines, but a
+U+2028 does), and the answers of the rewritten patterns are compared with the ones they replaced.'''
 import random
 import re
 import signal
@@ -85,15 +86,15 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x']
 # The kinds of run are derived from the patterns' own text (a hand list of them missed one in every round: a run of
 # digits, then of letters), by three rules. 1: every character the patterns write that is not a letter, an escape read
-# as what it stands for (`\n` is a line feed, `\[` a bracket) and a class (`\s`, `\d`) written by none. 2: one of each
+# as what it stands for (`\n` is a line feed, `\[` a bracket); a class (`\s`, `\d`) adds nothing here. 2: one of each
 # kind a class can match that no pattern writes: a digit, an underscore (a word character), and each ASCII blank
 # character (`\s` also holds a form feed and a vertical tab). 3: each pair of the four blanks a pattern tells apart (a
 # space, a tab, a line feed, a carriage return), both ways round: a pattern with two optional runs side by side splits
 # a run of one kind every way, and a pair is two kinds in one run, so a run can end where a class ends and another
 # starts. In Python's `re`, a form feed, a vertical tab and a carriage return are in the same classes (only `\s` and
 # `.` hold any of them), so a pair with a form feed or a vertical tab adds an input and no case: that is this model's,
-# not a browser's, where a carriage return ends a line for `^`, `$` and `.` and the other two don't (the CRLF entry of
-# docs/limitations.md). The letters are a fixed list (LETTERS), never the ones the patterns happen to hold: a
+# not a browser's, where a carriage return ends a line for `^`, `$` and `.` and the other two don't (no carriage return
+# reaches the page's detection: read_text reads a post's text with universal newlines). The letters are a fixed list (LETTERS), never the ones the patterns happen to hold: a
 # pattern rewritten with other words would otherwise change which runs are tried; a letter a pattern writes that is
 # not in the list fails `test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold`.
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
@@ -330,7 +331,8 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     '''A seeded sample of short texts made of what the patterns look at, each answered by every pattern alone: the
     rewritten ones differ from the old only where a link's text ends in a `[` with another `[` before it on its line
     (not made here: no token holds a `[`), where a table's separator row is split across two lines (the old `\\s`
-    joined them; a separator is one line), where a line is indented with something but spaces and tabs (a no-break
+    joined them; a separator is one line: the separator pattern is not compared on a text where an old match spans a
+    line break, so the test holds for any seed), where a line is indented with something but spaces and tabs (a no-break
     space, U+3000 or another Unicode space: not made here either; markdown-it reads such a line as a paragraph, not as
     a list), or where a link's address holds `](` (the next link's start; not made here). With no `[` made, the link
     pattern (STRONG[1]) never matches here: SAMPLES and ADDRESSES_WITH_BRACKETS above pin it.'''
@@ -341,6 +343,8 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     for _ in range(3_000):
         text = ''.join(rng.choices(tokens, k=rng.randint(1, 40)))
         for was, (is_now, every, body) in patterns:
+            if is_now is STRONG[2][0] and any('\n' in m.group(0) for m in was.finditer(text)):
+                continue
             if every:
                 assert len(was.findall(text)) == len(is_now.findall(text)), (text, body)
             else:

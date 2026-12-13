@@ -223,11 +223,12 @@ don't raise these again without new evidence.
 
 ### A 64 KiB post of deeply nested lists or quotes takes 1.6 to 2.7 times as long to draw as a dense table
 - Kind: known limitation.
-- What the operator sees: a Markdown post of lines of 49 nested `- `, or quotes 99 deep, at the 64 KiB bound (about
-  64,000 elements: 63,536 and 64,200) takes the page 1.6 to 2.7 times as long to draw as a dense table of the same 64
-  KiB (two cells a row, 32,766 elements: the reference of the shapes check). Measured 2026-12-12 in the real page, the
-  post alone on a board, 390 px wide, from navigation until the card is laid out, medians of three: Chromium 160 0.68
-  to 0.77 s (the table 0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s), Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s);
+- What the operator sees: a Markdown post of lines of 49 nested `- `, or of blocks of quotes 99 deep with a blank line
+  between, at the 64 KiB bound (about 64,000 elements: 63,536 and 64,200) takes the page 1.6 to 2.7 times as long to
+  draw as a dense table of the same 64 KiB (two cells a row, 32,766 elements: the reference of the shapes check).
+  Measured 2026-12-12 in the real page, the post alone on a board, 390 px wide, from navigation until the card is laid
+  out, medians of three: Chromium 160 0.68 to 0.77 s (the table 0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s),
+  Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s);
   the worst post the caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and
   1.59 s in Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse,
   render, DOMPurify and insert, no layout) the slowest shape takes 1.5 to 3.1 times the table (four runs in each
@@ -263,27 +264,11 @@ don't raise these again without new evidence.
   300 `<div>a</div>` blocks (7.4 KB, detected as HTML) makes 90,601 elements and took 4.5 to 4.6 s to draw in Chromium
   160 (the post alone on a board, 390 px, three runs, 2026-12-13), where a dense 64 KiB table takes 0.4 s. The elements
   grow with the square of the text: the browser's HTML parser, inside DOMPurify, rebuilds every formatting element
-  still open at each block. Neither cap of `render.js` sees raw HTML, in an HTML post or in a Markdown one. On main
+  still open at each block. Neither cap of `render.js` counts those elements: an HTML post never goes through
+  markdown-it, and in a Markdown post a raw HTML block is one token and has no attributes the cap reads. On main
   before this branch (marked) the same post made the same 90,601 elements and took 4.3 to 5.1 s (the HTML path,
   `sanitize`, is unchanged).
 - Why: older than the Markdown renderer's change (found while reviewing it): the two caps bound what Markdown itself
   makes, and where to bound raw HTML before the DOM work (DOMPurify needs the DOM, so not in a worker) is a design
   question of its own.
 - Revisit when: the next change: a design check of where to bound it before the DOM work.
-
-### A CRLF setext heading is no sign of Markdown in a browser, and the detection's tests run in Python's `re`
-- Kind: deferred.
-- What the operator sees: a text of CRLF lines whose Markdown signs are two weak ones, one of them an underlined
-  (setext) heading (`Title`, CR LF, `=====`), shows as plain text, where the same text with LF line ends is Markdown:
-  in a browser the setext pattern's `.` does not match a carriage return (Chromium 160, 2026-12-13: no match for CRLF
-  and for CR, a match for LF). The other patterns read CRLF as they read LF. A CRLF text comes through the `wpaste`
-  command's standard input, and a paste into the page's own window (the browser gives the clipboard's text as it is:
-  Windows clipboards may carry CRLF, not checked here); the compose box gives LF.
-- Why: `tests/test_text_detection.py` takes the patterns out of `scripts.js` and runs them in Python's `re`, which
-  differs from JavaScript on line ends (a carriage return, U+2028 and U+2029 start a line in JavaScript's `^` and `$`
-  with the `m` flag, and `.` excludes them; Python's don't) and on character classes, so a pattern's answer on a CRLF
-  text is not what the tests check. The fix is both parts together: a model for the tests that translates `^`, `$`,
-  `.`, `\s`, `\d` and `\w` as JavaScript reads them, and a setext pattern that takes a carriage return
-  (`[^\r\n]*\r?\n`; `[^\n]*` alone grows with the square of `a` and CR repeated: 1, 3 and 12 ms at 8,000, 16,000
-  and 32,000 repeats in Chromium).
-- Revisit when: the change after the one that bounds raw HTML, or when a pattern of the detection changes.

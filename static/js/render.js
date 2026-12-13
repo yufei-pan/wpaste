@@ -35,9 +35,10 @@ let markdownRenderer = null;
 // cells that wider rows have over the header, pass 65,536: a header of 64 columns with rows of one cell is full at
 // 1,040 rows, 3.4 KB, with 201,960 tokens (about 60 a character) and 67,700 elements, passes TOKENS_MAX at 2.6 KB,
 // and with 256 columns at 1.6 KB (16 columns: 9.1 KB), so no limit on the text's size could stop it. Real posts make far
-// fewer: 3,200 Markdown files of 2 to 64 KB came to at most 5,060 tokens (0.22 a character). Nesting can't pass 2
-// tokens a character, 131,072 at the 64 KiB bound (lines of 49 nested `- ` and 99 nested `>` make 129,037 and
-// 129,042), and a dense table of two cells a row (`table rows` of tests/markdown_shapes.js) makes 87,374: they render.
+// fewer: 3,200 Markdown files of 2 to 64 KB came to at most 5,060 tokens (0.22 a character). Nesting makes about 2
+// tokens a character, about 131,072 at the 64 KiB bound (lines of 49 nested `- ` make 129,037, and blocks of 99 nested
+// `>` with a blank line between 129,042), and a dense table of two cells a row (`table rows` of
+// tests/markdown_shapes.js) makes 87,374: they render.
 // A table of empty cells makes more, with no padding to stop it: 148,420 tokens at 10,600 rows of 4 columns (the cap
 // lets 10,712 rows through), and a table of 64 columns 2.9 tokens a character, which is cut past 50 KiB or so too;
 // nobody posts one. 150,000 is under 201,960 and over 131,072. 196,608 (3 a character) was weighed and not taken: in
@@ -51,17 +52,18 @@ const TOKENS_MAX = 150000;
 // is 3 tokens and came to 268 million characters of attributes and of HTML, which held a tab 0.7 to 1.1 s in Chromium
 // and WebKit and 0.9 to 7.2 s in Firefox when only a bound on the HTML stood in the way (the post alone on a board at
 // 390 px, three runs, measured before this cap) and crashed Firefox on Copy. An `&` in the address, or a `"` or an `&`
-// in the title, is worse, as each is escaped to five or six characters at every use (a `"` in an address is
-// percent-encoded once, to three characters, when the address is parsed, and does not grow per use: Chromium, 1.4 s of
-// rendering, then `Invalid string length`), and so are reference images. Counting the attributes before the render
+// in the title, is worse, as each is escaped to five or six characters at every use (Chromium: 1.4 s of rendering,
+// then `Invalid string length`; a `"` in an address is percent-encoded once, to three characters, when the address is
+// parsed, and does not grow per use), and so are reference images. Counting the attributes before the render
 // stops all of them in 3 to 8 ms in the three engines (the walk takes 0.1 to 0.3 ms for a 64 KiB post in Chromium). A
 // post that reuses no definition writes each address and title once, and makes the attributes of its table cells (17
 // characters of `text-align:center` on each of the at most 50,000 cells that TOKENS_MAX allows: 850,000) plus up to
 // three characters for each byte of its own text (an address is percent-encoded: a `{` is `%7B`, and each byte of a
-// character outside ASCII is three characters too). A probe reached 883,582 (772 rows of 64 aligned cells with no
-// text, then one link whose address is 14,186 `{`, in 64 KiB); the largest such shape of tests/markdown_shapes.js is
-// 720,868 (a table of 42,404 aligned cells with no text); real documents come to at most 19,156 (99th percentile
-// 1,590: the 3,200 files). So 1 MiB lets all of those through. The slowest post just under it (a definition with a
+// character outside ASCII is three characters too). A probe reached 883,582 (772 body rows under an aligned header of
+// 64 columns, no text in the cells, then one link whose address is 14,186 `{`, in 64 KiB); among the shapes of
+// tests/markdown_shapes.js that TOKENS_MAX lets through, the largest is 720,868 (a table of 42,404 aligned cells with no
+// text); real documents come to at most 19,156 (99th percentile 1,590: the 3,200 files). So 1 MiB lets through every
+// such post that TOKENS_MAX does not cut. The slowest post just under it (a definition with a
 // title of 100 `"`, used 10,280 times: 1,048,560 characters of attributes, 6.5 million code units of HTML, 3 tokens; a
 // use more is cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times the `table rows` shape, and 1.2 to 1.5
 // times it in the three engines. A number, not a ratio to the text: the references' 4,000 times the text is what held

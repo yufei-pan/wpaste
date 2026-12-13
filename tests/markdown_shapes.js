@@ -80,7 +80,7 @@ async (page) => {
         const lines49 = (n) => lines('- '.repeat(49), n);        // lines of "- " x 49, as the shape of that name
         // One definition, `[a]: /x` with a title of `quotes` `"`, used `uses` times: each use adds 2 + quotes characters
         // of attributes (100 of them used 10,280 times: 1,048,560, under ATTRS_MAX's 1,048,576, and a use more is over
-        // it: 1,048,662; 110 of them used 10,000 times: 1,120,000).
+        // it: 1,048,662).
         const titled = (quotes, uses) => `[a]: /x '${'"'.repeat(quotes)}'\n\n` + '[a] '.repeat(uses);
         const SHAPES = {
           // Posts that must render (the page draws them as Markdown).
@@ -108,8 +108,8 @@ async (page) => {
             'underscore ladder': (n) => ladder('_', n), '\\*': (n) => fill('\\*', n),
             // linkify-it's `//` schema (render.js removes it) read up to 10,000 characters at each `//`. The first four were
             // slow with it (Chromium, 2026-12-13: 0.15 to 0.33 s at 16 KiB, 0.8 to 1.8 s at 64 KiB; 16 KiB of the first
-            // took 32 s in WebKit); the last two were not (28 and 2 ms at 16 KiB in Chromium): they are the forms the
-            // schema's own rule is about (a `//host` after a space, a `//` after `https:`), and a `//host` stays text
+            // took 32 s in WebKit); the last two were not (28 and 2 ms at 16 KiB in Chromium), and stay to show that a
+            // `//host` stays text
             'a, then ://a.b/': (n) => fill('://a.b/', n, 'a'), '///a.b': (n) => fill('///a.b', n),
             'a@b.cohttp://a.b/': (n) => fill('a@b.cohttp://a.b/', n), 'ahttp://a.b/': (n) => fill('ahttp://a.b/', n),
             '//a.b/ spaced': (n) => fill('//a.b/ ', n), 'localhost?https://': (n) => fill('localhost?https://', n),
@@ -196,9 +196,9 @@ async (page) => {
             // without `String` would be NaN here and never pass the attribute cap
             'refs, long address, after a list starting at 2': (n) =>
               fill('[a] ', n, '2. a\n\n[a]: /' + 'x'.repeat(n >> 1) + '\n\n'),
-            // just over the cap: 1,120,000 characters of attributes (100 `"` used 10,281 times, one use more than the
-            // shape just under it, would be 1,048,662)
-            'refs, title of 110 ", just over the attribute cap': () => titled(110, 10000),
+            // just over the cap: 1,048,662 characters of attributes, one use more than the shape just under it, so a cap
+            // set any higher than 1 MiB fails this shape
+            'refs, title of 100 ", just over the attribute cap': () => titled(100, 10281),
           },
         };
         const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };

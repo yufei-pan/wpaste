@@ -136,7 +136,7 @@ images and table cells' alignment: a link definition with a long address, used
 thousands of times, does). Raw HTML, in a Markdown post and in an HTML post alike,
 is outside both limits, and a post of formatting tags that the browser rebuilds in
 every block can take seconds to draw (a deferred item, `docs/limitations.md`). A
-post of lines of 49 nested `- ` or quotes 99 deep still renders, and takes 1.6 to
+post of lines of 49 nested `- ` or of blocks of quotes 99 deep still renders, and takes 1.6 to
 2.7 times as long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A
 file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is kept as a file

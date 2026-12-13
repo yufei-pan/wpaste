@@ -4,8 +4,9 @@ What wpaste ships that it didn't write, why, what it uses of it, and what to wat
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
 entry of its own for anything else (filetype, foliate-js), and for markdown-it, whose reason for being here (a Markdown
 post's time grows with its text, and none made of Markdown's own constructs costs a tab more than about three times a
-dense 64 KiB table) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask
-3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0.
+dense 64 KiB table, measured; the check's gate is four times) has to be checked again at every update. The versions the
+test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0,
+pytest 9.2.0.
 
 ## One line each
 
@@ -508,12 +509,15 @@ dense 64 KiB table) has to be checked again at every update. The versions the te
   Chromium and WebKit, 1.5 and 2.0). In Chromium and WebKit the slowest was nested lists then padded cells (the
   slowest post under the token cap) in seven of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in
   all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run
-  whose times were all listed (three in each engine).
-  marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3
-  s on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20
-  of the 75 shapes the check had then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed by a long
-  paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again, which reads to the
-  paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32 times, then 32,000 lazy
+  whose times were all listed (three in each engine). These times were taken on a shared host that other jobs kept
+  busy, and they move with its load (a reviewer's runs the same day gave Chromium 2.1 to 2.4 and cut posts up to 99
+  ms): the ratio to the same run's table holds better than any time.
+  marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s
+  on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of
+  the 75 shapes the check had then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes
+  anyone can paste: a list item followed by a long paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its
+  setext-heading rule again, which reads to the paragraph's end) and nesting (it reads each container's content again at
+  each level: `- ` 32 times, then 32,000 lazy
   lines, took 2.2 s in WebKit and Chromium at 64 KiB, measured with a workaround of ours for the setext rule applied,
   so that is the nesting alone); upstream's fixes are open pull requests (#4219, #4334, #4377, #4383), none in a
   release. On this repo's six documents (`README.md`, `CLAUDE.md` and the four of `docs/`) markdown-it gives, after
@@ -578,10 +582,11 @@ dense 64 KiB table) has to be checked again at every update. The versions the te
     by a second parse. 150,000 lies above what real posts, nesting and a table of cells with text come to at 64 KiB and
     under what padding comes to: 3,200 real Markdown files of 2 to 64 KB (found on this host, 2026-12-12) made at most
     5,060 tokens (0.22 a character); the `table rows` shape makes 87,374 (1.33), a table of 20 cells a row 97,000, and
-    lines of 49 nested `- ` or 99 nested `>` 129,037 and 129,042, which render (nesting can't pass 2 tokens a character,
-    131,072 at the bound; they are among the slowest shapes, and a known limitation, `docs/limitations.md`); a padded
-    table is 201,960 at 3.4 KB (about 60 a character). A table of empty cells has no padding to stop it and makes more
-    than nesting does: 148,420 tokens at 10,600 rows of 4 columns, under the cap (which lets 10,712 rows through), and a
+    lines of 49 nested `- ` and blocks of 99 nested `>` with a blank line between 129,037 and 129,042, which render
+    (nesting makes about 2 tokens a character, about 131,072 at the bound; they are among the slowest shapes, and a
+    known limitation, `docs/limitations.md`); a padded table is 201,960 at 3.4 KB (about 60 a character). A table of
+    empty cells has no padding to stop it and makes more than nesting does: 148,420 tokens at 10,600 rows of 4 columns,
+    under the cap (which lets 10,712 rows through), and a
     table of 64 columns 2.9 a character, which is cut past 50 KiB or so too; nobody posts one. 196,608 (3 a character)
     was weighed and not taken: in Chromium the slowest post under it (nested lists, then padded cells) took 533 ms,
     against 452 ms at 150,000 (`table rows`: 215 ms). Measured with the cap, in the page, three engines, 390 px, medians
@@ -601,11 +606,12 @@ dense 64 KiB table) has to be checked again at every update. The versions the te
     once, and makes the attributes of its table cells (17 characters of `text-align:center` on each of the at most
     50,000 cells the token cap allows: 850,000) plus up to three characters for each byte of its own text (an address
     is percent-encoded: a `{` is `%7B`, and each byte of a character outside ASCII is three characters too). A probe
-    reached 883,582 (772 rows of 64 aligned cells with no text, then one link whose address is 14,186 `{`, in 64 KiB);
-    the largest such shape in the check is a table of 42,404 aligned cells with no text, 720,868; real documents come
-    to at most 19,156 (99th percentile 1,590, the same 3,200 files). So 1 MiB lets all of those through. The slowest
-    post just under it (a title of 100 `"` used 10,280 times: 1,048,560 characters, 6.5 million code units of HTML, 3
-    tokens; a use more is cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times `table rows`, and 1.2 to 1.5
+    reached 883,582 (772 body rows under an aligned header of 64 columns, no text in the cells, then one link whose
+    address is 14,186 `{`, in 64 KiB); among the check's shapes that the token cap lets through, the largest is a table
+    of 42,404 aligned cells with no text, 720,868; real documents come to at most 19,156 (99th percentile 1,590, the
+    same 3,200 files). So 1 MiB lets through every such post the token cap does not cut. The slowest post just under it
+    (a title of 100 `"` used 10,280 times: 1,048,560 characters, 6.5 million code units of HTML, 3 tokens; a use more is
+    cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times `table rows`, and 1.2 to 1.5
     times it in the three engines. A ratio of attributes to text would not do: quotes nested 99 deep with a blank line
     between come to 26 times their text in HTML and are only slow, while the references' 4,000 times is what held the
     tab.
@@ -649,10 +655,11 @@ dense 64 KiB table) has to be checked again at every update. The versions the te
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js` and
    `render.js`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to run one
    engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is
-   aborted by the tool while its browser keeps running): `over` empty in WebKit, Chromium and Firefox (it also names a
-   shape that was not run, as its 16 KiB run took over a second), `cutByTokens` only the padded tables and the table
-   of empty cells (the `tokens` group, which `over` fails when a cap doesn't cut them) and `cutByAttrs` only the
-   reference shapes (the `attrs` group). A run on a busy host can meet a GC: run it again before calling a shape over.
+   aborted by the tool while its browser keeps running): `over` empty in WebKit, Chromium and Firefox (a shape whose 16
+   KiB run takes over a second is not run at 64 KiB, and `over` names it: that fails too), `cutByTokens` only the padded
+   tables and the table of empty cells (the `tokens` group, which `over` fails when a cap doesn't cut them) and
+   `cutByAttrs` only the reference shapes (the `attrs` group). A run on a busy host can meet a GC: run it again before
+   calling a shape over.
    A shape still over is the reason this library was taken, gone: don't ship that version. If the new version fixes
    what a cap or the `//` removal works around (`docs/limitations.md`, deferred), take that part out of `render.js`,
    run the check again, and move each shape whose group no longer fits.
