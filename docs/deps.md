@@ -489,61 +489,91 @@ grows with the text) has to be checked again at every update. The versions the t
   `sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==`; the file's sha256
   is `391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e` (100,786 bytes, 41,260 gzipped by `gzip -9 -n`),
   pinned by `tests/test_page_load.py`. Its last line names a source map, which npm's tarball holds and wpaste doesn't
-  ship: a browser's developer tools ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it after DOMPurify, as the global
-  `markdownit`. It bundles linkify-it 6.1.0, mdurl 2.1.0, uc.micro 3.0.0, entities 8.1.0 and punycode.js 2.3.1 (the
-  source map's `sources`, at the latest version each of markdown-it's `dependencies` ranges allows; its `argparse` is
-  for its command line, not in the bundle) and carries no notice of its own. `markdown-it.min.js.LICENSE` beside it
-  holds each of the six packages' licence files whole, from its npm tarball, each checked against the registry's
-  integrity: all MIT but entities, BSD-2-Clause.
+  ship: a browser's developer tools ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it
+  after DOMPurify, as the global `markdownit`. It bundles linkify-it 6.1.0, mdurl 2.1.0, uc.micro 3.0.0, entities 8.1.0
+  and punycode.js 2.3.1 (the source map's `sources`, at the latest version each of markdown-it's `dependencies` ranges
+  allows; its `argparse` is for its command line, not in the bundle) and carries no notice of its own.
+  `markdown-it.min.js.LICENSE` beside it holds each of the six packages' licence files whole, from its npm tarball,
+  each checked against the registry's integrity: all MIT but entities, BSD-2-Clause.
 - **Why:** one of the two common Markdown parsers for a browser (marked is the other), taken over marked because its
   time grows with the text: anyone may post to a public board, and a post is rendered in every visitor's tab. Measured
-  2026-12-12 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162 (render, DOMPurify, into a detached element;
-  `tests/markdown_shapes.js`): on 75 hostile shapes its time grew 2.6 to 5.4 times from 16 to 64 KiB, and the slowest
-  (lines of 32 or 49 nested `- `, the DOM work; 99 nested `>` over 32,000 lazy lines, the parse) took 1.6 to 2.75 times
-  the `table rows` shape of the same run (a 64 KiB table of two cells a row: 240 to 690 ms against 150 to 410, on a busy
-  32-core server). marked 12.0.2, which it
-  replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s on `*` and `_` ladders
-  at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of the 75 shapes over the
-  check's budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed
-  by a long paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again, which reads to the
-  paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32 times, then 32,000 lazy
-  lines, took 2.2 s in WebKit and Chromium at 64 KiB, measured with a workaround of ours for the setext rule applied,
-  so that is the nesting alone); upstream's fixes are open pull requests (#4219, #4334, #4377, #4383), none in a
-  release. On 13 real documents (this repo's six docs, five large npm READMEs, marked's README and its man page)
-  markdown-it gives the same blocks as marked 12.0.2 after DOMPurify, but for the quirks below. Loading and running it takes 5 to 13 ms (marked 12.0.2: 3 to 12), its first
-  render 4 to 5 ms, and 64 KiB of prose 4 to 6 ms in the page.
-- **What we use:** `markdownit({ html: true, linkify: true, breaks: true })` and its `render`, whose HTML goes through
-  DOMPurify (`renderHTML` in `scripts.js`). `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links
-  bare `https://`, `http://` and `ftp://` addresses, `//host.name` ones (a protocol-relative address: marked left it as
-  text) and e-mail addresses (as `mailto:`), where marked's GFM autolinks also linked a bare `www.` address and did not
-  link `//host`; a host with non-ASCII characters is linked too, punycoded in the `href`; `breaks` makes a line break a
-  `<br>`. No plugins; `maxNesting` and linkify-it's options stay at their defaults. The renderer is made once, at the
-  first Markdown post, not when `scripts.js` runs: one that failed to load (an old browser, a blocked file) throws
-  there, and each Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page works.
-- **The output bound:** `renderHTML` throws when the HTML comes to more than `RENDERED_MAX` (2 MiB of characters),
-  before DOMPurify reads it, and that card shows its text as plain text, as if the renderer were missing (Copy gives the
-  text only). markdown-it writes a link definition's address out at every use of it, so the output grows with the
-  square of the text: `[a]: /` and 32,768 `x`, then `[a] ` 8,190 times (64 KiB) came to 268 MB, which held a tab 1 to
-  5 s (Chromium 1.1 s, WebKit 1.3 s, Firefox 3.6 to 5.5 s) and crashed Firefox on Copy; marked 12.0.2 does the same.
-  Real documents come to at most 1.3 times their text (14 measured, up to 1.29). What else comes to a lot at 64 KiB:
-  13 times for a table header of 64 columns with rows of one cell (markdown-it pads each row to the header's width, up
-  to 65,536 padded cells for a table: 824 KB), 26 times for quotes nested 99 deep with a blank line between (1.7 MB),
-  both rendered in about twice the time of the `table rows` shape; 2 MiB lets both through, and the same padded table
-  with aligned columns (`|:-:|`, where each padded cell carries a `style`: 39 times, 2.6 MB) is over it. A ratio of
-  output to text would not do: the quotes' 26 times costs little, the references' 4,000 times a lot. The check
-  `tests/markdown_shapes.js` repeats the bound (`OUT_MAX`) and lists the shapes it cuts (`bounded`).
+  2026-12-12 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162 (parse, render, DOMPurify, into a detached
+  element; `tests/markdown_shapes.js`, 86 shapes): on the 32 shapes that no cap cuts and that took 20 ms or more at 64
+  KiB its time grew 2.4 to 5.8 times from 16 to 64 KiB (one run in each engine; a linear time grows 4), and the
+  slowest shape took 1.5 to 2.8 times the `table rows` shape of the same run (a 64 KiB table of two cells a row, a
+  dense table: 142 to 293 ms; five or more runs in each engine): lines of 32 or 49 nested `- ` (the DOM work), and 64
+  or 99 nested `>` over lazy lines or with a blank line between (the parse). marked 12.0.2, which it replaced, took
+  over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s on `*` and `_` ladders at 64 KiB,
+  and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of the 75 shapes the check had
+  then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list
+  item followed by a long paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again,
+  which reads to the paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32
+  times, then 32,000 lazy lines, took 2.2 s in WebKit and Chromium at 64 KiB, measured with a workaround of ours for
+  the setext rule applied, so that is the nesting alone); upstream's fixes are open pull requests (#4219, #4334,
+  #4377, #4383), none in a release. On this repo's six documents (`README.md`, `CLAUDE.md` and the four of `docs/`)
+  markdown-it gives, after DOMPurify, the same number of headings, paragraphs, lists and items, code blocks, tables
+  and rows, quotes, rules, links and code spans as marked 12.0.2 (Chromium, 2026-12-12), but for the quirks below.
+  Loading and running it takes 5 to 13 ms (marked 12.0.2: 3 to 12), its first render 4 to 5 ms, and 64 KiB of prose 4
+  to 6 ms in the page.
+- **What we use:** `markdownit({ html: true, linkify: true, breaks: true })`, its `parse` and `renderer.render` (what
+  its `render` does in two steps), whose HTML goes through DOMPurify (`renderHTML` in `scripts.js`). `html` keeps raw
+  HTML for DOMPurify to clean, as marked did; `linkify` links bare `https://`, `http://` and `ftp://` addresses,
+  `//host.name` ones (a protocol-relative address: marked left it as text) and e-mail addresses (as `mailto:`), where
+  marked's GFM autolinks also linked a bare `www.` address and did not link `//host`; a host with non-ASCII characters
+  is linked too, punycoded in the `href` for `http://`, `https://`, `//` and `mailto:` addresses (an `ftp://` one is
+  percent-encoded instead); `breaks` makes a line break a `<br>`. No plugins (`use`); one rule of ours, `tokens_max`,
+  added before markdown-it's own `table` rule through its public ruler API (`md.block.ruler.before`), which throws
+  when the tokens made so far pass `TOKENS_MAX` (below); `maxNesting` and linkify-it's options stay at their defaults.
+  The renderer is made once, at the first Markdown post, not when `scripts.js` runs: one that failed to load (an old
+  browser, a blocked file) throws there, and each Markdown card shows as plain text (`buildMessage`'s catch) while the
+  rest of the page works. `renderHTML` calls `parse`, then the renderer's own `render` on those tokens with the same
+  `env`, so the text is read once.
+- **The bounds:** `renderHTML` throws when a post makes more than `TOKENS_MAX` (150,000) tokens, or its HTML comes to
+  more than `RENDERED_MAX` (2 MiB of UTF-16 code units: `html.length`), and that card shows its text as plain text,
+  as if the renderer were missing (Copy gives the text only). Two bounds, as each sees what the other can't.
+  - *Tokens:* the length of `parse`'s list (a paragraph is three tokens, a table cell three; inline parts are not
+    counted). markdown-it pads every row of a table to the width of its header and stops padding a table only after
+    65,536 padded cells, so the cost is set by the header and not by the text: a header of 64 columns with rows of one
+    cell is full at 3.4 KB (202,000 tokens, 679,000 code units of HTML, 67,700 elements), three of them in 10.2 KB
+    make 2.04 million code units, under `RENDERED_MAX`, and held a tab 1.7 s in Chromium, 2.8 s in WebKit and 1.8 s in
+    Firefox at 390 px (the post alone on a board; with the cap 67, 44 and 79 ms), and 19 of them in 64 KiB are 3.8
+    million tokens, 1 s of markdown-it's parse in Chromium. The cap is a rule of ours (`tokens_max`), tried first at
+    every block, so a post of many tables stops at the second or third, and a check after `parse`, since one table's
+    tokens come all at once; the HTML is then made from those tokens, not by a second parse. 150,000 lies between what
+    posts that are not padding come to at 64 KiB and what padding comes to: 3,249 real Markdown files of 2 to 64 KB
+    (this host's, 2026-12-12) made at most 5,774 tokens (0.45 a character), the `table rows` shape 87,000 (1.33), a
+    table of 20 cells a row 97,000, and lines of 49 nested `- ` or 99 nested `>` with a blank line between 129,000
+    (1.97), which keep rendering (among the slowest shapes, 1.8 to 2.5 times the time of `table rows`); a padded table
+    is 202,000 at 3.4 KB (59.7 a character). A limit on the text's size could not stop it (one table is 3.4 KB).
+    Measured with the cap, in the page, three engines, 390 px, medians of three: every padded shape (1, 3 or 19
+    tables, an aligned one, one after prose or after nested lists) shows as plain text in 42 to 275 ms, and the
+    `table rows` shape, the 20-cell table, nested lists x49 and quotes x99 still render.
+  - *Output:* markdown-it writes a link definition's address out at every use of it, so the output grows with the
+    square of the text from few tokens: `[a]: /` and 32,768 `x`, then `[a] ` 8,190 times (64 KiB) is 3 tokens (and
+    32,759 inline ones) and came to 268 million code units, which held a tab 0.7 to 1.1 s in Chromium and WebKit and
+    0.9 to 7.2 s in Firefox (the post alone on a board, 390 px, three runs) and crashed Firefox on Copy; marked 12.0.2
+    does the same. Real documents come to a median of 1.21 times their text, 1.78 at the 99th percentile and at most
+    5.12 (3,249 files; tables of short CJK cells), so 5.12 times 64 KiB is 335,000, a sixth of the bound. What else
+    makes much output: quotes nested 99 deep with a blank line between, 26 times their text (1.7 million at 64 KiB),
+    which render in 1.8 to 2.5 times the time of `table rows` and are under the bound; padded tables (a header of 64
+    columns, 679,000 per table, about 200 times the text, and 2.4 million aligned, each padded cell carrying a
+    `style`), which the token cap stops first. A ratio of output to text would not do: the quotes' 26 times is a slow
+    post, not a stuck tab, and the references' 4,000 times is a stuck tab.
+  - The check `tests/markdown_shapes.js` repeats both numbers (`TOKENS_MAX`, `OUT_MAX`) and the rule, lists the shapes
+    each cuts (`capped`, `bounded`), and fails a padded shape the cap doesn't cut or a dense one it does.
 - **Quirks and pitfalls:**
   - No task lists: `- [ ] a` and `- [x] a` show `[ ]` and `[x]` as written (marked drew disabled checkboxes).
   - Strikethrough only as `~~a~~`, which is `<s>`; `~a~` shows as written.
   - A table's alignment is a `style` attribute (`text-align:left`). DOMPurify keeps it, and `OWN_COLOURS` doesn't
     match it (it looks for `color` and `background`).
   - A bare `www.` address isn't linked (linkify-it 6's `fuzzyLink` is off by default), and neither is `readme.md` or
-    a bare domain; `//nas/share`, with no dot in its host, isn't either, but `//example.com/a` is.
+    a bare domain; `//nas/share`, a host of one word, isn't either, but `//example.com/a`, `//localhost/x` and
+    `//[::1]/x` are.
   - Nesting stops at `maxNesting`, 100 levels, where a list takes two (its `ul` and its `li`): a post nested deeper
     renders up to the limit, without a throw. After a list that passes it, nothing is rendered, not even the
     paragraphs after it (`- ` 200 times, then paragraphs: 50 nested lists and no paragraph); after a quote that passes
-    it, only the quote's own lines nested deeper are lost, up to its next blank line, and the paragraphs after that
-    show. Show Raw shows all of it.
+    it, everything from the first line past the limit up to the next blank line is lost, shallower lines too, and the
+    paragraphs after that show. Show Raw shows all of it.
   - A leading BOM isn't stripped (`# Title` after U+FEFF is a paragraph): `read_text` in `app.py` drops it.
   - A line indented by a no-break space or U+3000 is a paragraph, not a list item.
   - A link to a `javascript:`, `vbscript:`, `file:` or `data:` address shows as text, not as a link (its
@@ -565,9 +595,10 @@ grows with the text) has to be checked again at every update. The versions the t
    <file name> ====`, a blank line and its licence file whole. The test's list of headings follows.
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js` and `purify.min.js`, its
    `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`): `over` empty in WebKit, Chromium
-   and Firefox, and `bounded` only the shapes it should be (a table of aligned columns padded to a long header, a link
-   definition with a long address reused). A run on a busy host can meet a GC: run it again before calling a shape over. A shape still over is the
-   reason this library was taken, gone: don't ship that version.
+   and Firefox, `capped` only the padded tables (the shapes `MUST_CAP` names, which `over` fails when the cap doesn't
+   cut them) and `bounded` only the link definition with a long address reused. A run on a busy host can meet a GC: run
+   it again before calling a shape over. A shape still over is the reason this library was taken, gone: don't ship that
+   version.
 5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) with the old and the new version, each through
    DOMPurify as `sanitize` runs it, and read every difference: a quirk above that changed is written here and in the
    README.

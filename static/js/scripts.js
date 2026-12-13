@@ -356,13 +356,15 @@ function isHTML(str) {
 // `\s` also matches a newline, so a run of blank lines let `^\s*` start again at each of them and read on to the end
 // (quadratic), and two `\s*` side by side shared out one run every way it could be split (cubic: a 3 KB paste of blank
 // lines held the tab for 4 s, 64,000 spaces for 1.5 s, measured in Chromium and WebKit). So no pattern has two optional
-// runs side by side that can match the same characters, and a link's text may not hold `[` (it would restart at each
-// of 64,000 of them: 0.5 s in WebKit). `\s` stays only where its run ends at the next character that isn't blank and
-// can't start again (a marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`, a key's `(\s|$)`), in the fence's
-// `[\s\S]`, and in a link's address, which stops at the next `](`, the start of the next link's address, so no two
-// scans overlap and an address may still hold brackets (`?filter[name]=x`, `?ids[]=1`, `http://[::1]/`, `/a[0]`):
-// `[^)\s]*` read on to the end of the post from each of 13,107 unclosed links (`[a](/` repeated: 0.15 s in the
-// browsers, 1.2 s in Python's re).
+// runs side by side that can match the same characters, and a link's text may not hold `[` (the old pattern restarted
+// at each of 64,000 of them: 0.4 s in WebKit and in Firefox, 26 ms in Chromium). `\s` stays only where its run ends at
+// the next character that isn't blank and can't start again (a marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`,
+// a key's `(\s|$)`), in the fence's `[\s\S]`, and in a link's address, which stops at the next `](`, the start of the
+// next link's address, so no two address scans overlap and an address may still hold brackets (`?filter[name]=x`,
+// `?ids[]=1`, `http://[::1]/`, `/a[0]`): the old address, `[^)\s]*`, read on to the end of the post from each of
+// 13,107 unclosed links (`[a](/` repeated: 152 to 172 ms in the three browsers, 1.2 s in Python's re). A `[` inside
+// an address starts a scan of link text over characters the address scan has read, each character at most twice: still
+// linear.
 // tests/test_text_detection.py times every one of them in a backtracking engine on the long runs it lists and on those
 // it makes from every token the patterns name.
 
@@ -414,21 +416,52 @@ function sanitize(html) {
 // browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain text), and
 // the rest of the page works.
 let markdownRenderer = null;
-// The most characters of HTML a Markdown post may render to. A longer one throws, and its card shows its text as plain
-// text (buildMessage's catch), as when the renderer is missing. markdown-it writes a reference definition's address
-// out at every use of it, so its output grows with the square of the text: 64 KiB (`[a]: /`, 32,768 `x`, then `[a] `
-// 8,190 times) came to 268 MB, which held a visitor's tab for 1 to 5 s and crashed Firefox on Copy. Real documents come
-// to at most 1.3 times their text (14 measured). Shapes whose output grows only with the text reach, at 64 KiB: 13
-// times for a table header of 64 columns with rows of one cell (markdown-it pads each row to the header's width: 824
-// KB) and 26 times for quotes nested 99 deep (1.7 MB), each rendered in about twice the time of a 64 KiB table
-// (tests/markdown_shapes.js); 2 MiB lets both through. The same padded table with aligned columns (`:-:`: every
-// padded cell carries a style) comes to 2.6 MB, over it, and shows as plain text. A ratio of output to text would not
-// do: the quotes' 26 times is cheap, the references' 4,000 times is not.
+// The most tokens a Markdown post may make: the length of markdown-it's `parse` list (a paragraph is three tokens, a
+// table cell three; the inline parts inside them are not counted). It is checked as the blocks are read, so a post of
+// many tables stops at the second or third, and again when `parse` is done, as one table's tokens come all at once. A
+// post over it throws, and its card shows its text as plain text (buildMessage's catch), as when the renderer is
+// missing. markdown-it pads every row of a table to the width of its header (up to 65,536 padded cells for a table),
+// whatever the text: a header of 64 columns with rows of one cell is full at 3.4 KB, 202,000 tokens, 679,000 UTF-16
+// code units of HTML and 67,700 elements; three of them in 10.2 KB make 2.04 million, under RENDERED_MAX, and held a
+// tab 1.7 s in Chromium and 2.8 s in WebKit (the post alone on a board, 390 px wide); 19 of them in 64 KiB are 3.8
+// million tokens, 1 s of parsing in Chromium. Padding comes to 59.7 tokens a character, real posts to far fewer: 3,249
+// Markdown files of 2 to 64 KB came to at most 5,774 tokens (0.45 a character). The densest posts that are not padding
+// come to 87,000 tokens at 64 KiB for a table of two cells a row (`table rows` of tests/markdown_shapes.js, 1.33 a
+// character), 97,000 for one of 20 cells a row, and 129,000 (1.97) for lines of 49 nested `- ` or quotes nested 99
+// deep: they keep rendering. 150,000 lets them through and stops the padded tables, which no limit on the text's size
+// could, as one is 3.4 KB: the figure lies between the 129,000 and the 202,000.
+const TOKENS_MAX = 150000;
+function checkTokens(tokens) {
+	if (tokens.length > TOKENS_MAX) throw new RangeError(`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);
+}
+function makeMarkdownRenderer() {
+	const md = markdownit({ html: true, linkify: true, breaks: true });
+	// The first rule tried at every block, so a post of many tables stops at the second or third.
+	md.block.ruler.before('table', 'tokens_max', (state) => {
+		checkTokens(state.tokens);
+		return false;
+	});
+	return md;
+}
+// The most UTF-16 code units of HTML (`html.length`) a Markdown post may render to. A longer one throws, and its card
+// shows its text as plain text (buildMessage's catch), as when the renderer is missing. This is what the token count
+// can't see: markdown-it writes a reference definition's address out at every use of it, so its output grows with the
+// square of the text, from few tokens: 64 KiB (`[a]: /`, 32,768 `x`, then `[a] ` 8,190 times) is 3 tokens (and 32,759
+// inline ones inside, which the count leaves out) and came to 268 million, which held a visitor's tab 0.7 to 1.1 s in
+// Chromium and WebKit and 0.9 to 7.2 s in Firefox (the post alone on a board, 390 px wide, three runs), and Copy of it
+// crashed Firefox. Real documents come to a median of 1.21 times their text, 1.78 at the 99th percentile and at most
+// 5.12 (the same 3,249 files; tables of short CJK cells), so 5.12 times 64 KiB is 335,000, a sixth of the bound. A
+// ratio of output to text would not do: quotes nested 99 deep with a blank line between come to 26 times their text
+// (1.7 million at 64 KiB) and render in 1.8 to 2.5 times the time of the 64 KiB table (one of the slowest shapes of
+// tests/markdown_shapes.js), while the references' 4,000 times is what held the tab.
 const RENDERED_MAX = 2 * 1024 * 1024;
 function renderHTML(content, mode) {
 	if (mode !== 'markdown') return sanitize(content);
-	if (!markdownRenderer) markdownRenderer = markdownit({ html: true, linkify: true, breaks: true });
-	const html = markdownRenderer.render(content);
+	if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();
+	const env = {};
+	const tokens = markdownRenderer.parse(content, env);
+	checkTokens(tokens);
+	const html = markdownRenderer.renderer.render(tokens, markdownRenderer.options, env);
 	if (html.length > RENDERED_MAX) throw new RangeError(`Markdown rendered to ${html.length} characters`);
 	return sanitize(html);
 }
@@ -670,8 +703,9 @@ function buildMessage(message, time) {
 		try {
 			view.el = buildTextElement(message.content, textMode);
 		} catch (e) {
-			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may
-			// post to a public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
+			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), the text may make
+			// more than TOKENS_MAX tokens or render to more than RENDERED_MAX characters, and anyone may post to a
+			// public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
 			// one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
 			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
 			// fetched it again; a later one stopped the cards after it until the list changed).
@@ -899,14 +933,16 @@ function runPluginAction(el, button, id) {
 // sets plain text and HTML in one go. Only images need navigator.clipboard.
 // The hidden textarea it selects holds one character, never the text: the copy
 // event sets every format from `pendingCopy`, and Chromium's select() of a
-// textarea takes time that grows with the square of its lines (8,000 lines
-// 0.36 s, 24,000 3.3 s, 32,000 5.6 s, and then the copy failed).
+// textarea that holds the text takes time that grows with the square of its
+// lines (measured in the board page, 2026-12-12: 8,000 lines 0.36 s, 24,000
+// 3.2 s, 32,000 5.8 s, and then the copy failed; a bare page selects 32,000
+// lines in 73 ms; 64 KiB of numbers or words, one on each line, 0.6 to 0.7 s).
 // ===========================================================================
 let pendingCopy = null;      // formats for the copy event copyFormats() fires
 
 function copyFormats(formats) {
 	const previous = document.activeElement;
-	// Safari only fires the copy event when something is selected.
+	// Safari is said to fire the copy event only when something is selected (real Safari was not checked).
 	const ta = document.createElement('textarea');
 	ta.value = 'x';
 	ta.setAttribute('readonly', '');

@@ -73,26 +73,29 @@ HOSTILE = {
 # The same shapes, made for every token the patterns name rather than listed one by one (a new pattern's token goes in
 # TOKENS): each token, then a run of one kind of character to the bound, then `x`; and each token repeated to the
 # bound. A pattern that backtracks on a run, or restarts at each repeat of its own opening, fails one of them. The runs
-# are blanks (a pattern with two optional runs side by side splits one every way), line breaks of both kinds, and a
-# letter (a pattern with a run inside a run, `(?:[^)\s]+)*`, splits a run of letters every way, and one that does not
-# end in `)` makes every split fail: exponential).
+# are spaces, tabs, line feeds, a space and a line feed, carriage returns (blanks: a pattern with two optional runs side
+# by side splits one every way), digits (the ordered-list pattern without its `^` anchor reads on from each digit of
+# a run: 16, 56, 228 and 916 ms at 4,000, 8,000, 16,000 and 32,000 digits, over STOP at the bound) and a letter (a
+# pattern with a run inside a run, `(?:[^)\s]+)*`, splits a run of letters every way, and one that does not end in `)`
+# makes every split fail: exponential).
 TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is longer, in characters, than its UTF-8 bytes
 TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http://', '[a](https://', '[a](#', '[a](./',
           '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
           '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x']
 RUNS = {'spaces': ' ', 'tabs': '\t', 'blank lines': '\n', 'a space and a line break': ' \n', 'carriage returns': '\r',
-        'letters': 'a'}
+        'digits': '1', 'letters': 'a'}
 GENERATED = {}
 for token in TOKENS:
     for name, run in RUNS.items():
         GENERATED[f'{token!r}, then {name} to the bound, then x'] = (
             token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
     GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
-# The slowest any pattern took on any input above, those listed and those in GENERATED (396 inputs, Python 3.13, in
-# Docker on the host this was written on, best of three, 2026-12-12; three runs): 1.5 to 1.6 ms. The patterns they
-# replaced took from 0.48 s (`^\s*>`, 20,000 blank lines) to more than STOP on 10 of the first 14 inputs. 100 ms is 60
-# times the slowest, for a machine that runs many tests at once, and a fifth of the shortest old time.
+# The slowest any pattern took on any input above, those listed and those in GENERATED (450 inputs, Python 3.13, in
+# Docker on the host this was written on, best of three, 2026-12-12; three runs): 1.5 to 1.7 ms. The patterns they
+# replaced took, on 20,000 blank lines, 0.33 s (`^\s*>\s+\S`) to more than STOP (two others), and on the first 14 inputs
+# above some old pattern reached STOP on 9 (the unclosed `[a`, 32,000 times: one took 1.8 s). 100 ms is 60 times the
+# slowest, for a machine that runs many tests at once, and under a third of the shortest old time.
 BOUND = 0.1
 # A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test.
 STOP = 2.0
@@ -194,6 +197,8 @@ SAMPLES = {
     'a link to a page on http': ('see [the site](http://example.com/x) for more\n', True),
     'a link to a parent folder': ('see [the parent](../x.md)\n', True),
     'a link to the root': ('see [home](/) here\n', True),
+    'a space inside the address, not a link': ('see [x](/a b) here\n', False),
+    'a space between the text and the address, not a link': ('see [x] (/a) here\n', False),
     'brackets, not a link': ('a [note] and (parens) and arr[0](x)\n', False),
     'a fence': ('```\ncode\n```\n', True),
     'a heading and inline code': ('# Title\n\nrun `make` now\n', True),
@@ -237,7 +242,8 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     (not made here: no token holds a `[`), where a table's separator row is split across two lines (the old `\\s`
     joined them; a separator is one line), where a line is indented with something but spaces and tabs (a no-break
     space, U+3000 or another Unicode space: not made here either; markdown-it reads such a line as a paragraph, not as
-    a list), or where a link's address holds `](` (the next link's start; not made here).'''
+    a list), or where a link's address holds `](` (the next link's start; not made here). With no `[` made, the link
+    pattern (STRONG[1]) never matches here: SAMPLES and ADDRESSES_WITH_BRACKETS above pin it.'''
     tokens = [' ', ' ', '\t', '\n', '\n', '|', ':', '-', '---', '*', '**', '#', '>', '`', '```', ']', '(', ')', '1', '.',
               ';', '{', '}', '=', '===', '+', '_', 'a', 'x', 'http://', '/', '|---|', ':---:', '# ', '- ', '1. ', '> ']
     patterns = list(zip(OLD[0] + OLD[1] + OLD[2], STRONG + WEAK + CODE))
@@ -262,12 +268,14 @@ def test_a_link_to_an_address_with_brackets_is_a_sign(address):
     assert STRONG[1][0].search(f'see [x]({address}) here')
 
 
-def test_a_links_address_stops_at_the_next_links_start_and_no_scan_overlaps_another():
+def test_a_links_address_stops_at_the_next_links_start_and_no_address_scan_overlaps_another():
     '''The address takes any character but a space or `)` until the next `](`, the start of the next link's address,
-    so the scans of two links never overlap (`[^)\\s]*` alone read on to the end of the post from each link of
-    `[a](/` repeated 13,107 times, 65,535 characters: about 1.2 s in Python's re, 0.15 s in the browsers). An address
-    that holds `](` ends there, so `[x](/a](/b)` is no sign. A run of letters after `[a](/` is the other hostile
-    input: an address pattern with a run inside a run splits it every way (the generated inputs above also make it).'''
+    so the address scans of two links never overlap (`[^)\\s]*` alone read on to the end of the post from each link of
+    `[a](/` repeated 13,107 times, 65,535 characters: about 1.2 s in Python's re, 176 to 184 ms in Chromium). A `[`
+    inside one link's address starts a scan of link text over characters the address scan has already read, each
+    character at most twice, which is still linear. An address that holds `](` ends there, so `[x](/a](/b)` is no
+    sign. A run of letters after `[a](/` is the other hostile input: an address pattern with a run inside a run splits
+    it every way (the generated inputs above also make it).'''
     link = STRONG[1][0]
     assert not link.search('see [x](/a](/b) here')
     assert link.search('see [x](/a) and [y](/b) here')

@@ -128,11 +128,14 @@ a line break kept as a line break (markdown-it); a task list's `[ ]` and `[x]`
 show as written. A bare address is a link when it starts with `https://`,
 `http://`, `ftp://` or `//` (`//example.com/a`; marked, which rendered Markdown
 before, left that as text), and an e-mail address is a link (`mailto:`); a bare
-`www.` address or domain is not. A Markdown post that renders to more than
-2 MiB of HTML (a link definition with a long address, used thousands of times,
-does) is shown as plain text. A file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is
-kept as a file instead: a download, with Open when the text viewer reads it. Pasted text (`message`) is shown by what it looks
-like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
+`www.` address or domain is not. A Markdown post that makes more than 150,000
+parse tokens (a table with a wide header and many short rows does: markdown-it
+pads each row to the header's width) or renders to more than 2 MiB of HTML
+(counted in UTF-16 code units; a link definition with a long address, used
+thousands of times, does) is shown as plain text. A file that isn't UTF-8 (or
+holds a NUL byte), or is over 64 KiB, is kept as a file instead: a download, with
+Open when the text viewer reads it. Pasted text (`message`) is shown by what it
+looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
 parts are `image`, `video` and `file`. A POST that stores nothing (a blank
 message, a `text` value that is not a file, a part with no file name) answers
 `400 {"success": false, "error": "nothing to post"}`.
