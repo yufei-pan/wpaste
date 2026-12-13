@@ -108,8 +108,7 @@ async (page) => {
             'underscore ladder': (n) => ladder('_', n), '\\*': (n) => fill('\\*', n),
             // linkify-it's `//` schema (render.js removes it) read up to 10,000 characters at each `//`. The first four were
             // slow with it (Chromium, 2026-12-13: 0.15 to 0.33 s at 16 KiB, 0.8 to 1.8 s at 64 KiB; 16 KiB of the first
-            // took 32 s in WebKit); the last two were not (28 and 2 ms at 16 KiB in Chromium), and stay to show that a
-            // `//host` stays text
+            // took 32 s in WebKit); the last two were not (28 and 2 ms at 16 KiB in Chromium)
             'a, then ://a.b/': (n) => fill('://a.b/', n, 'a'), '///a.b': (n) => fill('///a.b', n),
             'a@b.cohttp://a.b/': (n) => fill('a@b.cohttp://a.b/', n), 'ahttp://a.b/': (n) => fill('ahttp://a.b/', n),
             '//a.b/ spaced': (n) => fill('//a.b/ ', n), 'localhost?https://': (n) => fill('localhost?https://', n),
@@ -196,8 +195,8 @@ async (page) => {
             // without `String` would be NaN here and never pass the attribute cap
             'refs, long address, after a list starting at 2': (n) =>
               fill('[a] ', n, '2. a\n\n[a]: /' + 'x'.repeat(n >> 1) + '\n\n'),
-            // just over the cap: 1,048,662 characters of attributes, one use more than the shape just under it, so a cap
-            // set any higher than 1 MiB fails this shape
+            // just over the cap: 1,048,662 characters of attributes, one use more than the shape just under it, so a
+            // cap of 1,048,662 or more lets it render, and the check fails
             'refs, title of 100 ", just over the attribute cap': () => titled(100, 10281),
           },
         };

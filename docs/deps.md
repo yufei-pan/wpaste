@@ -509,8 +509,8 @@ pytest 9.2.0.
   Chromium and WebKit, 1.5 and 2.0). In Chromium and WebKit the slowest was nested lists then padded cells (the
   slowest post under the token cap) in seven of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in
   all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run
-  whose times were all listed (three in each engine). These times were taken on a shared host that other jobs kept
-  busy, and they move with its load (a reviewer's runs the same day gave Chromium 2.1 to 2.4 and cut posts up to 99
+  whose times were all listed (three in each engine). Two of those four runs met a shared host that other jobs kept
+  busy, and the times move with its load (a reviewer's runs the same day gave Chromium 2.1 to 2.4 and cut posts up to 99
   ms): the ratio to the same run's table holds better than any time.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s
   on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of
@@ -607,9 +607,10 @@ pytest 9.2.0.
     50,000 cells the token cap allows: 850,000) plus up to three characters for each byte of its own text (an address
     is percent-encoded: a `{` is `%7B`, and each byte of a character outside ASCII is three characters too). A probe
     reached 883,582 (772 body rows under an aligned header of 64 columns, no text in the cells, then one link whose
-    address is 14,186 `{`, in 64 KiB); among the check's shapes that the token cap lets through, the largest is a table
-    of 42,404 aligned cells with no text, 720,868; real documents come to at most 19,156 (99th percentile 1,590, the
-    same 3,200 files). So 1 MiB lets through every such post the token cap does not cut. The slowest post just under it
+    address is 14,186 `{`, in 64 KiB); among the check's shapes that reuse no definition and that the token cap lets
+    through, the largest is a table of 42,404 aligned cells with no text, 720,868; real documents come to at most 19,156
+    (99th percentile 1,590, the same 3,200 files). So 1 MiB lets through every such post the token cap does not cut. The
+    slowest post just under it
     (a title of 100 `"` used 10,280 times: 1,048,560 characters, 6.5 million code units of HTML, 3 tokens; a use more is
     cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times `table rows`, and 1.2 to 1.5
     times it in the three engines. A ratio of attributes to text would not do: quotes nested 99 deep with a blank line

@@ -94,8 +94,9 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
 # starts. In Python's `re`, a form feed, a vertical tab and a carriage return are in the same classes (only `\s` and
 # `.` hold any of them), so a pair with a form feed or a vertical tab adds an input and no case: that is this model's,
 # not a browser's, where a carriage return ends a line for `^`, `$` and `.` and the other two don't (no carriage return
-# reaches the page's detection: read_text reads a post's text with universal newlines). The letters are a fixed list (LETTERS), never the ones the patterns happen to hold: a
-# pattern rewritten with other words would otherwise change which runs are tried; a letter a pattern writes that is
+# reaches the page's detection: read_text reads a post's text with universal newlines). The letters are a fixed list
+# (LETTERS), never the ones the patterns happen to hold: a pattern rewritten with other words would otherwise change
+# which runs are tried; a letter a pattern writes that is
 # not in the list fails `test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold`.
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
 CLASSES = 'sSdDwWbB'

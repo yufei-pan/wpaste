@@ -575,10 +575,11 @@ JUDGING = [
 
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
     """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
-    through the page's own `renderHTML`, so it has no copy of the renderer, the caps (by name or by value) or `sanitize`
-    that could drift (it once had, and pins to keep them the same), and it runs in the three engines. Its budget is RATIO times REF's time, one line, pinned here (a RATIO
-    of 40 would pass everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`),
-    so a shape renamed keeps its expectation, and the three groups are there. The judging is pinned whole, from WANT
+    through the page's own `renderHTML`, so it has no copy of the renderer, the caps (by name, and by value as 150000,
+    1048576 or `1024 * 1024`) or `sanitize` that could drift (it once had, and pins to keep them the same), and it runs
+    in the three engines. Its budget is RATIO times REF's time, one line, pinned here (a RATIO of 40 would pass
+    everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`), so a shape renamed
+    keeps its expectation, and the three groups are there. The judging is pinned whole, from WANT
     to the answer's `over`, since each part of it is a way for the check to pass what it should fail: REF as the
     row of that name (not the slowest, not the first), the median of three runs, the 16 KiB run that keeps a shape
     that would hold the check from being run at 64 KiB and reports it as not run, and only as that, `failed` (a

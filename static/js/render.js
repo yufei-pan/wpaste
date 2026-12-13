@@ -33,8 +33,8 @@ let markdownRenderer = null;
 // text as plain text (buildMessage's catch), as when the renderer is missing. markdown-it pads every row of a table to
 // the width of its header, and ends the table (the rows after it are text) once the cells it has padded, net of the
 // cells that wider rows have over the header, pass 65,536: a header of 64 columns with rows of one cell is full at
-// 1,040 rows, 3.4 KB, with 201,960 tokens (about 60 a character) and 67,700 elements, passes TOKENS_MAX at 2.6 KB,
-// and with 256 columns at 1.6 KB (16 columns: 9.1 KB), so no limit on the text's size could stop it. Real posts make far
+// 1,040 rows, 3.4 KB, with 201,960 tokens (about 60 a character) and 67,700 elements, passes TOKENS_MAX at 2.6 KB, and
+// with 256 columns at 1.6 KB (16 columns: 9.1 KB), so no limit on the text's size could stop it. Real posts make far
 // fewer: 3,200 Markdown files of 2 to 64 KB came to at most 5,060 tokens (0.22 a character). Nesting makes about 2
 // tokens a character, about 131,072 at the 64 KiB bound (lines of 49 nested `- ` make 129,037, and blocks of 99 nested
 // `>` with a blank line between 129,042), and a dense table of two cells a row (`table rows` of
@@ -61,13 +61,14 @@ const TOKENS_MAX = 150000;
 // three characters for each byte of its own text (an address is percent-encoded: a `{` is `%7B`, and each byte of a
 // character outside ASCII is three characters too). A probe reached 883,582 (772 body rows under an aligned header of
 // 64 columns, no text in the cells, then one link whose address is 14,186 `{`, in 64 KiB); among the shapes of
-// tests/markdown_shapes.js that TOKENS_MAX lets through, the largest is 720,868 (a table of 42,404 aligned cells with no
-// text); real documents come to at most 19,156 (99th percentile 1,590: the 3,200 files). So 1 MiB lets through every
-// such post that TOKENS_MAX does not cut. The slowest post just under it (a definition with a
-// title of 100 `"`, used 10,280 times: 1,048,560 characters of attributes, 6.5 million code units of HTML, 3 tokens; a
-// use more is cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times the `table rows` shape, and 1.2 to 1.5
-// times it in the three engines. A number, not a ratio to the text: the references' 4,000 times the text is what held
-// the tab, and quotes nested 99 deep with a blank line between (26 times their text) are only slow.
+// tests/markdown_shapes.js that reuse no definition and that TOKENS_MAX lets through, the largest is 720,868 (a table
+// of 42,404 aligned cells with no text); real documents come to at most 19,156 (99th percentile 1,590: the 3,200
+// files). So 1 MiB lets through every such post that TOKENS_MAX does not cut. The slowest post just under it (a
+// definition with a title of 100 `"`, used 10,280 times: 1,048,560 characters of attributes, 6.5 million code units of
+// HTML, 3 tokens; a use more is cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times the `table rows`
+// shape, and 1.2 to 1.5 times it in the three engines. A number, not a ratio to the text: the references' 4,000 times
+// the text is what held the tab, and quotes nested 99 deep with a blank line between (26 times their text) are only
+// slow.
 const ATTRS_MAX = 1024 * 1024;
 function checkTokens(tokens) {
 	if (tokens.length > TOKENS_MAX) throw new RangeError(`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);
