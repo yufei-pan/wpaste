@@ -261,6 +261,25 @@ don't raise these again without new evidence.
 - Approved: chief's decision C667, 2026-12-12 (option 1 of the question, not the user's words; undo: "bound a post's
   element count").
 
+### An options block after a badly formed code block in a list item may get the wrong buttons
+- Kind: known limitation.
+- What the operator sees: the options plugin reads Markdown's code fences by their own indentation, as at the top
+  level, where the page reads a fence inside a list item from the item's indent. Where the two differ, an options
+  block after it gets no buttons though the page draws it, or an example of the syntax the page draws as code gets
+  buttons. That happens when a list item ends with its code block open (left open, or closed by a line outside the
+  item), or when a fence line in an item sits four or more spaces in but no more than three past the item's indent; a
+  list's code block whose fence lines are indented up to three spaces and close inside the item matches the page
+  (measured 2026-12-13 on 48,000 generated texts: quotes, tables, indented code and paragraphs gave no difference; a
+  set weighted toward such broken list shapes, 254 of 8,000). The same holds for a named plain-text file (`.txt`),
+  which the page shows as plain text: a line of three or more backticks or tildes above an options block still hides
+  it from the rule, though the reader sees no code block there. The reader still sees every option and can type a
+  reply.
+- Why: reading list items as the page does needs a list parser (content indents, lazy continuation lines), more parts
+  than the good it does, for Markdown that is badly formed; and the plugin can't know how the page will draw a paste,
+  so it reads every text post the same way.
+- Revisit when: a real post meets it.
+- Approved: 2026-12-13, chief's decision C690 (undo words: "read list items as the page does in the options plugin").
+
 ### markdown-it and linkify-it amplify some posts; our caps and one removed schema are the workaround
 - Kind: deferred.
 - What the operator sees: nothing while the caps hold. A post past a cap shows as plain text: more than 150,000 parse

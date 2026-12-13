@@ -348,9 +348,10 @@ but no more than three past its item's indent (four or five spaces in a top-leve
 and none to the rule (further in, it is indented code to the page too); and where an item ends with its block open (left
 open, or closed by a line outside the item), the page ends the block at the item's end while the rule goes on to its own
 close, so a line outside the item that closes it for the rule opens a new fence for the page. Either way the lines after
-it can get buttons the page draws as code, or none for a block the page draws. In a quote the start needs column 0, so a
-block inside a quote is none. An HTML block is not parsed: its lines are read like any others, so a block inside one
-still gets buttons and a fence line inside one still hides what follows, though the page draws those lines as HTML.
+it can get buttons the page draws as code, or none for a block the page draws (a known limitation,
+`docs/limitations.md`). In a quote the start needs column 0, so a block inside a quote is none. An HTML block is not
+parsed: its lines are read like any others, so a block inside one still gets buttons and a fence line inside one still
+hides what follows, though the page draws those lines as HTML.
 
 A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named board) with the option in the form field
 `value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that
