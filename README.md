@@ -302,12 +302,14 @@ Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitatio
 
 ### Options reply
 
-A text post (a paste, or a UTF-8 text file with no NUL byte, up to 64 KiB; a longer text is stored as a file and gets
-none, and so is a UTF-16 file: a file post gets no buttons) may offer choices in options blocks. Each option becomes a
-button on the post for a visitor who may post on the board, and a tap posts `re <id>: <option>` on the same board
-(`<id>` is the question's post id), which shows at once. An agent can post a question this way, and the user answers by
-a tap. A block, shown here inside a fence of four backticks so that this README, posted to a board, makes no buttons
-(another fence hides what is inside it, below):
+A text post may offer choices in options blocks. A text post is a paste, or a text file that arrives as one: the
+`wpaste` command sends a UTF-8 file with no NUL byte, up to 64 KiB, as a text post. A longer text is stored as a file,
+and so is a UTF-16 file, and a file post gets no buttons; the page's own file picker and drop send every file as a file
+post, so a text file chosen or dropped on the page gets none. Each option becomes a button on the post for a visitor who
+may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the question's post id), which
+shows at once. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a fence
+of four backticks so that this README, posted to a board, makes no buttons (another fence hides what is inside it,
+below):
 
 ````
 ```options
@@ -316,22 +318,31 @@ Wait until tomorrow
 ```
 ````
 
-The rule: a block is a fence the page draws, and its buttons are the lines a reader sees inside it. It starts at a line
-that is ```` ```options ```` (the word in any ASCII case, spaces or tabs allowed before and after it, nothing before the
-backticks and nothing else on the line: this start line is the plugin's own syntax) and ends where Markdown closes a
-fence: at a line of up to three spaces, then three or more backticks, then only spaces or tabs; or at the post's end
-when none comes, as Markdown draws a code block left open. Each other line in it is an option, the blanks at both its
-ends dropped; a blank line is none; an option given twice is one button; a post gets buttons for its first 32 options,
-and the rest show only in its text. An option of more than 200 characters gets no button and does not count toward the
-32 (it still shows in the text): a button's width is laid out by the browser, and a very long label with no space in it
-takes seconds in some browsers. Another fence hides what is inside it: a line that opens a fence the page draws (up to
-three spaces, then three or more backticks with no backtick after them on the line, or three or more tildes, with any
-word after them) opens another fence, nothing inside it is an option or a start until it is closed (by the same
-character, at least as many times as it was opened, with up to three spaces before it and only spaces or tabs after
-it), and one left open runs to the post's end. So a post that shows the syntax inside a fenced example, as above, makes
-no buttons. No block: a start of `~~~` or of four backticks, an indented one, one in a list or a quote, or one with
-another word after `options` (the page's Markdown may still draw any of them as code). Fences in lists, quotes and
-HTML blocks are not tracked. The block itself still shows in the post, as code when the post renders as Markdown.
+The rule: a block is a fence as Markdown draws it, and its buttons are the lines a reader sees inside it. It starts at a
+line that is ```` ```options ```` (the word in any ASCII case, spaces or tabs allowed before and after it, nothing
+before the backticks and nothing else on the line: this start line is the plugin's own syntax) and ends where Markdown
+closes a fence: at a line of up to three spaces, then three or more backticks, then only spaces or tabs; or at the
+post's end when none comes, as Markdown draws a code block left open. Each other line in it is an option, the blanks at
+both its ends dropped; a blank line is none; an option given twice is one button (`Yes` and `yes` are two); a post gets
+buttons for its first 32 options, and the rest show only in its text. An option of more than 200 characters gets no
+button and does not count toward the 32 (it still shows in the text): the browser's layout of a label with no space to
+wrap at grows faster than its length (one label of 43,500 characters took WebKit 15.5 s), and the cap keeps a card's 32
+buttons to a fraction of a second. Another fence hides what is inside it: a line that opens a fence as Markdown draws it
+(up to three spaces, then three or more backticks with no backtick after them on the line, or three or more tildes, with
+any word after them) opens another fence, nothing inside it is an option or a start until it is closed (by the same
+character, at least as many times as it was opened, with up to three spaces before it and only spaces or tabs after it),
+or until the post's end when there is no such line. So a post that shows the syntax inside a fenced example, as above,
+makes no buttons. No block: a start of `~~~` or of four backticks, an indented one, one in a list or a quote, or one
+with another word after `options` (the page's Markdown may still draw any of them as code). The block itself still shows
+in the post, as code when the post renders as Markdown.
+
+Where the rule and the page can differ. The rule reads Markdown's fences in every text post, whatever the page draws: in
+a post the page shows as plain text (a `.txt` file, or a paste with no Markdown sign) the lines show as text and get the
+same buttons, and a line there that looks like a fence still opens or closes one for the rule. A fence inside a list
+item is read as if it stood at the top level of the text, so well-formed list code blocks match the page; one that the
+page ends with its list item (left open, or closed at another indent) is not seen ending, and the lines after it can get
+buttons the page draws as code, or none for a block the page draws. In a quote the start needs column 0, so a block
+inside a quote is none; an HTML block is not read.
 
 A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named board) with the option in the form field
 `value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that

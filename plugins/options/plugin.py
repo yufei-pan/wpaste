@@ -2,26 +2,35 @@
 agent, say) can post a question with its choices and another who may post on the board can answer by a tap.
 
 The rule (README, "Options reply", says it in the same words): a text post, a paste or a text file of up to 64 KiB, may
-hold options blocks. An options block is a fence the page draws, and its buttons are exactly the lines a reader sees
-inside it. It starts at a line that is three backticks and the word `options` (```options), the word in any ASCII case,
-with spaces or tabs allowed before and after it and nothing else on the line, nothing before the backticks: this start
-line is our own syntax, and everything else follows the page's Markdown (CommonMark fences). It ends where the page
-closes a fence: a line of up to three spaces, then three or more backticks, then only spaces or tabs; or at the post's
-end when none comes, as Markdown draws a code block left open. Each other line in it is an option, the blanks at both
-its ends dropped (str.strip); a blank line is none; an option given twice is one button, at its first place; a post
-gets buttons for its first OPTIONS_MAX options, and the rest show only in its text. An option of more than
-OPTION_CHARS_MAX characters is no option: it gets no button and does not count toward the OPTIONS_MAX, and still shows
-in the post's text. Lines are split at LF alone, as the page's Markdown splits them (post.text() has LF line ends;
-str.splitlines() would also split at U+2028, a form feed and more, making two buttons of a line the page draws as one).
-A file post gets none (its text() is None), and so does a text stored as a file for being over 64 KiB.
+hold options blocks. An options block is a fence as Markdown draws it, and its buttons are exactly the lines a reader
+sees inside it. It starts at a line that is three backticks and the word `options` (```options), the word in any ASCII
+case, with spaces or tabs allowed before and after it and nothing else on the line, nothing before the backticks: this
+start line is our own syntax, and everything else follows the page's Markdown (CommonMark fences). It ends where
+Markdown closes a fence: a line of up to three spaces, then three or more backticks, then only spaces or tabs; or at the
+post's end when none comes, as Markdown draws a code block left open. Each other line in it is an option, the blanks at
+both its ends dropped (str.strip); a blank line is none; an option given twice is one button, at its first place (the
+same text: Yes and yes are two); a post gets buttons for its first OPTIONS_MAX options, and the rest show only in its
+text. An option of more than OPTION_CHARS_MAX characters is no option: it gets no button and does not count toward the
+OPTIONS_MAX, and still shows in the post's text. Lines are split at LF alone, as the page's Markdown splits them
+(post.text() has LF line ends; str.splitlines() would also split at U+2028, a form feed and more, making two buttons of
+a line the page draws as one). A file post gets none (its text() is None), and so does a text stored as a file for being
+over 64 KiB.
 
-Another fence hides what is inside it. A line that opens a fence the page draws and is not an options start (up to
+Another fence hides what is inside it. A line that opens a fence as Markdown draws it and is not an options start (up to
 three spaces, then three or more backticks with no backtick after them on the line, or three or more tildes, with any
 info string: ```python, ````options, ```options foo, ~~~, an indented ```options) opens another fence: nothing inside it
-is an option or a start, until the line that closes it (up to three spaces, the same character at least as many times as
-the opening, then only spaces or tabs); one left open runs to the post's end. So a post that shows the syntax inside a
-fenced example makes no buttons. Not tracked: lists, quotes, HTML blocks and indented code (an options start needs
-column 0 anyway; a block inside an HTML comment is a hostile shape, bounded by the length limit and the cap).
+is an option or a start, until the line that closes it (the same character, at least as many times as the opening, up to
+three spaces before it and only spaces and tabs after it), or until the post's end when there is none. So a post that
+shows the syntax inside a fenced example makes no buttons.
+
+Where the rule and the page can differ. The rule reads Markdown's fences in every text post, whatever the page draws: in
+a post the page shows as plain text (a .txt file, or a paste with no Markdown sign) the lines show as text and get the
+same buttons, and a line there that looks like a fence still opens or closes one for the rule. A code fence inside a
+list item is read as if it stood at the top level of the text (one indented up to three spaces counts), so well-formed
+list code blocks match the page; one that the page ends with its list item (left open, or closed at another indent) is
+not seen ending, and the lines after it can get buttons the page draws as code, or none for a block the page draws.
+Quotes and HTML blocks: the start needs column 0, so a block inside a quote is none; an HTML block is not read (a block
+inside an HTML comment is a hostile shape, bounded by the length limit and the cap).
 
 No block: a start of `~~~` or of four backticks, an indented one, one in a list or a quote, or one with another word
 after `options` (the page's Markdown may still draw any of them as code).

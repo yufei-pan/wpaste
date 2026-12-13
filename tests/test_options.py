@@ -9,6 +9,7 @@ import pytest
 import app as wpaste
 from conftest import messages, new_board, upload
 
+EMOJI = '\N{GRINNING FACE}'
 QUESTION = 'Deploy the build?\n\n```options\nDeploy now\nWait until tomorrow\n中文 ✓ 😀\n```\n'
 BUTTONS = [{'plugin': 'options', 'label': o, 'kind': 'action', 'value': o}
            for o in ('Deploy now', 'Wait until tomorrow', '中文 ✓ 😀')]
@@ -54,6 +55,7 @@ RULE = [
     ('a start inside a block is an option', '```options\nA\n```options\n``` Options\nB\n```\n',
      ['A', '```options', '``` Options', 'B']),
     ('a repeat keeps its first place', '```options\nA\nB\nA\n```\n', ['A', 'B']),
+    ('options that differ only in case are two', '```options\nYes\nyes\n```\n', ['Yes', 'yes']),
     # R1: a block ends where the page closes a fence: up to 3 spaces, 3 or more backticks, then spaces and tabs only
     ('four backticks close it', '```options\nA\n````\nB\n', ['A']),
     ('five backticks and blanks close it', '```options\nA\n`````  \t\nB\n', ['A']),
@@ -107,6 +109,9 @@ RULE = [
     ('a second word', '```options foo\nA\n```\n', []),
     ('a second word after a space', '``` options foo\nA\n```\n', []),
     ('a space inside the word', '```opt ions\nA\n```\n', []),
+    ('a digit glued to the word', '```options2\nA\n```\n', []),
+    ('a letter glued to the word', '```optionsA\nA\n```\n', []),
+    ('an underscore glued to the word', '```options_x\nA\n```\n', []),
     ('four backticks', '````options\nA\n````\n', []),
     ('four backticks and a space', '```` options\nA\n````\n', []),
     ('tildes', '~~~options\nA\n~~~\n', []),
@@ -139,6 +144,9 @@ RULE += [
     ('an option of 201 characters is none', f'```options\n{"x" * 201}\n```\n', []),
     ('its blanks do not count', f'```options\n \t{"x" * 200} \t \n```\n', ['x' * 200]),
     ('characters, not bytes', f'```options\n{"中" * 200}\n{"中" * 201}\n```\n', ['中' * 200]),
+    # Python's len counts code points: an emoji past the BMP is one character here, two UTF-16 units in the page.
+    ('200 emoji are one option', f'```options\n{EMOJI * 200}\n```\n', [EMOJI * 200]),
+    ('201 emoji are none', f'```options\n{EMOJI * 201}\n```\n', []),
     ('a long option leaves the others', f'```options\nA\n{"x" * 201}\nB\n```\n', ['A', 'B']),
 ]
 
@@ -203,22 +211,28 @@ def test_a_text_with_no_start_line_is_never_read_line_by_line(module):
 
 
 def test_the_rule_is_fast_on_hostile_texts(module):
-    # Asked for every text post on every list build, and anyone may post on an open board. Each text is 64 KiB of one
-    # shape (a start in each, so the search that skips plain text finds one); the rule took 0.07 to 5.4 ms on them
-    # (medians of 9, 2026-12-13, Python 3.13, host load average 16; the slowest, 9,000 indented closes), a rule with a
-    # quadratic part seconds. 1 s is about 185 times the slowest.
+    # Asked for every text post on every list build, and anyone may post on an open board. Each text is of one shape,
+    # with a start in it (so the search that skips plain text finds one) and of no more than TEXT_POST_MAX bytes, the
+    # most a text post holds (64 KiB). The rule took 0.07 to 5.4 ms on them (medians of 9, 2026-12-13, Python 3.13, host
+    # load average 16; the slowest, 9,000 indented closes). The bound is 1 s of CPU time (process_time, so a busy host
+    # does not trip it), about 185 times the slowest: it guards against a shape that takes seconds, which a quadratic
+    # part would give on these. It does not catch a smaller slowdown, on purpose: one to 60 ms (25 times the slowest)
+    # is no failure a list build would show.
     start = '```options\n'
+    room = wpaste.TEXT_POST_MAX - len(start)
     shapes = {
-        'blank lines': start + '\n' * (wpaste.TEXT_POST_MAX - len(start)),
-        'spaces on one line': start + ' ' * (wpaste.TEXT_POST_MAX - len(start)) + '```',
-        'backticks on one line': start + '`' * (wpaste.TEXT_POST_MAX - len(start)),
-        'tildes on one line': '~' * (wpaste.TEXT_POST_MAX - len(start)) + '\n' + start,
-        'fences opening one after another': start + '```python\n' * ((wpaste.TEXT_POST_MAX - len(start)) // 10),
-        'indented closes': start + '   ```\n' * ((wpaste.TEXT_POST_MAX - len(start)) // 7),
+        'blank lines after a start': start + '\n' * room,
+        'blank lines before a start': '\n' * room + start,
+        'spaces on one line': start + ' ' * (room - 3) + '```',
+        'backticks on one line': start + '`' * room,
+        'tildes on one line': '~' * (room - 1) + '\n' + start,
+        'fences opening one after another': start + '```python\n' * (room // 10),
+        'indented closes': start + '   ```\n' * (room // 7),
         'a close after spaces': start + '  ' * 16000 + '`\n```   \n' * 100,
-        'one-letter options': start + 'a\n' * ((wpaste.TEXT_POST_MAX - len(start)) // 2),
+        'one-letter options': start + 'a\n' * (room // 2),
     }
     for name, text in shapes.items():
+        assert len(text.encode()) <= wpaste.TEXT_POST_MAX, name
         t0 = time.process_time()
         module.read_options(text)
         assert time.process_time() - t0 < 1, name
