@@ -29,7 +29,7 @@ GETS_OPEN = [
     (codecs.BOM_UTF8 + b'# notes\n', 'utf8-mark.txt'),                       # UTF-8's own mark: still UTF-8
 ]
 TEXT16 = '2026-12-09 12:00 started 中文 ✓ 😀\r\nline 2\n' * 200
-# UTF-16 after a byte-order mark: Windows PowerShell 5.1 writes redirected output so (UTF-16 LE with a mark).
+# UTF-16 after a byte-order mark: Windows PowerShell 5.1 writes redirected output that way (UTF-16 LE with a mark).
 GETS_OPEN_UTF16 = [
     (codecs.BOM_UTF16_LE + TEXT16.encode('utf-16-le'), 'powershell.log'),
     (codecs.BOM_UTF16_BE + TEXT16.encode('utf-16-be'), 'big-endian.log'),

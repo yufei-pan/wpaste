@@ -49,7 +49,7 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
 be up to 64 MiB. A text over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Download and, when the text viewer reads its start
-(UTF-8, or UTF-16 with a byte-order mark: Plugins), Open (which shows it as plain
+(UTF-8, or UTF-16 with a byte-order mark; see Plugins), Open (which shows it as plain
 text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. Set `RETENTION_TIME` to `0` to disable
 auto-deletion of messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.

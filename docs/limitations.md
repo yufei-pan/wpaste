@@ -210,9 +210,9 @@ don't raise these again without new evidence.
 - What the operator sees: a file post in Latin-1, Windows-1252, Shift JIS, UTF-16 without a byte-order mark or any
   other encoding shows its name with Download, but no Open; downloaded, it opens in an editor that reads its encoding.
   UTF-8 (a log, CSV or JSON from most tools) and UTF-16 that starts with a byte-order mark (what Windows PowerShell 5.1
-  writes when it redirects output to a file) get Open and show as text when their first 8 KiB read cleanly in that
-  encoding and hold no NUL character; a head that doesn't (a stray byte, half of a surrogate pair) keeps Download only,
-  as a binary file does.
+  writes when it redirects output to a file) get Open and show as text when their first 8 KiB read in that encoding
+  and hold no NUL character (a character cut at the end of the head passes); a head with an invalid UTF-8 byte, or an
+  unpaired UTF-16 surrogate, inside it keeps Download only, as a binary file does.
 - Why: those two encodings say what they are (UTF-8 by its strict form, UTF-16 by its mark); any byte sequence reads
   as Latin-1 or Windows-1252, so telling such a text from a binary file would be a guess, and a wrong one would show a
   binary file as garbage under Open, or a text in the wrong letters.
