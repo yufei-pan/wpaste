@@ -280,21 +280,3 @@ don't raise these again without new evidence.
   makes, and where to bound raw HTML before the DOM work (DOMPurify needs the DOM, so not in a worker) is a design
   question of its own.
 - Revisit when: the next change: a design check of where to bound it before the DOM work.
-
-### A settings change or a logout that lands while a page's list is being fetched leaves that page with the old controls
-- Kind: deferred.
-- What the operator sees: `resolve` reads the board's permission and whether the visitor is logged in first, and the
-  list's build reads the board's clock later (after `plugins.take()` and any wait for a build of the same list). A
-  settings change or a logout between the two gives an answer made with the old permission or login and stamped with the
-  new clock. The page keeps the clock of the list it drew and fetches again only when the clock moves, so it keeps the
-  old permission's controls (the compose box, Delete all) or the old login (Settings) until the board's next change; a
-  fresh request shows the new ones. When the board was made private, the next poll's 401 locks the page of a visitor who
-  is not logged in. The server's checks hold: a post or a delete the old controls offer is refused by the permission the
-  server reads then. A login in the same window would leave a logged-out page the same way, by the same code; it was not
-  reproduced. Found while reviewing the kept lists (2026-12-13); reproduced on the code before them (c8b632a) as well.
-- Why: rare (the window runs from the request's permission check to its clock read, a wait for another build of the
-  same list included), it costs no data and opens no bypass, and the fix belongs with the next design check of the
-  kept lists' keys, the part of the code it lies in: read the clock before the permission and the login, and build the
-  list with that clock, so a change in between leaves the list's clock older than the board's and the page fetches
-  again.
-- Revisit when: that design check of the kept lists' keys, next.

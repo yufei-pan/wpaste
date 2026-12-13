@@ -40,7 +40,7 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
   quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: once per change of the board for each
-  kind of visitor that has looked at it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
+  kind of visitor that may read it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
   (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
   makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
   (`?limit`), the page, static files and plugin answers stay gzip.

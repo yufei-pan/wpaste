@@ -64,8 +64,8 @@ list, plugin pages and actions and the files of `static/` and of each plugin's `
 Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no ranges
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
-made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (its permission and
-whether logged in) that has looked at it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
+made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (logged in or not)
+that may read it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
 as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8
 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
 and English words (2026-12-13), so the saving depends on the text.
@@ -121,11 +121,7 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   Sessions: the last `MAX_SESSIONS` (default 7) logins per board stay valid; a
   newer login silently evicts the oldest device. A login lasts 31 days from the
   last page load, so a tab left open that long without a reload must log in again
-  (see `docs/limitations.md`). A settings change or a logout that lands while
-  a page's list is being fetched can leave that page with the old permission's
-  controls (the compose box, Delete all) or the old login (Settings) until the
-  board's next change, though the server's checks hold (a deferred item,
-  `docs/limitations.md`).
+  (see `docs/limitations.md`).
 
 ### curl / headless
 
@@ -383,9 +379,9 @@ abort`):
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
   post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built when the
-  board has changed (a post, a delete, a setting, a login, a plugin reload, an action) since the last one was built for
-  that kind of visitor (the board's permission and whether they are logged in), and kept until the next change, with
-  no request: so `buttons` runs once per change for each kind of visitor that has looked at the board, and decides from
+  board has changed (a post, a delete, a setting, a login, a plugin reload, an action), for each kind of visitor that
+  may read the board (logged in or not), and kept until the next change, with no request: so `buttons` runs once per
+  change for each kind of visitor that may read the board, and decides from
   the post, your plugin's files and what your actions on that board store, never from who asks, the time of day or an
   outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request`,
   `flask.session` and `url_for` are not there (each raises, which costs your buttons, logged): use `ctx.url()` and
