@@ -383,8 +383,8 @@ def test_a_row_purged_after_its_first_read_is_no_error_for_a_list_or_a_post(clie
 
 @pytest.mark.parametrize('route', ['messages', 'file', 'curl', 'sweep'])
 def test_a_post_purged_meanwhile_is_no_error_through_the_routes_or_the_sweep(client, monkeypatch, capsys, route):
-    '''The same purge, met through the routes: the list and the curl view are 200 without the post, its file is a 404
-    (not a 500), and the sweep of the board neither fails nor skips the rest of the board's rows.'''
+    '''The same purge, met through the routes: the list is 200 without the post, the curl view is 200, the post's file
+    is a 404 (not a 500), and the sweep of the board doesn't fail.'''
     state, mid, path, index, landed = purged_right_after_its_first_read(client, monkeypatch)
     if route == 'messages':
         r = client.get('/messages')
