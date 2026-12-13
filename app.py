@@ -1183,11 +1183,11 @@ def version_static_urls(endpoint, values):
 # ---------------------------------------------------------------------------
 # The board's list, kept until it changes
 #
-# A board's /messages answer is built after a change of the board (changes made before the rebuild runs are one build;
-# a request that finds its list out of date builds its own) and kept, with its compressed copies, in state.lists, one
-# for each kind of viewer the board has (logged in or not): beside the board, the answer depends only on the viewer's
-# login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post', authed)), and
-# those are the board's, which the clock covers (a settings change moves it).
+# A board's /messages answer is built after a change of the board (changes made before the rebuild runs are one build; a
+# request that finds its list missing or out of date builds its own) and kept, with its compressed copies, in
+# state.lists, one for each kind of viewer the board has (logged in or not): beside the board, the answer depends only
+# on the viewer's login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post',
+# authed)), and those are the board's, which the clock covers (a settings change moves it).
 #
 # One rule holds a list together: the clock is read first. Whoever asks for a list (a request, the background rebuild)
 # reads the board's clock, then everything the list depends on: the permission and, a request, its login (resolve),

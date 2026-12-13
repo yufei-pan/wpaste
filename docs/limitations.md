@@ -67,11 +67,13 @@ don't raise these again without new evidence.
   answering until a restart, as before the lists were kept. A plugin whose import never returns holds the one request
   thread that started the load, and the reload with it: the site goes on with the plugins already loaded (none, at the
   first load after a start), no later plugin change loads, and nothing is logged. Any request that checks the plugin
-  files can start the load, the first one after a start or a plugin change: a page load, a board poll, a list, a
-  plugin's page or action, or a plugin's static file. Its visitor sees, for a page load, a page that draws nothing until
-  it is reloaded; for a poll or a list, "offline, timed out" in that page until its next poll answers (a request that
-  finds a load under way goes on at once, with the plugins it has); for a plugin's page, action or file, a request that
-  does not answer (an action's button shows "Action failed" after 30 s). To take the plugin out, run
+  files can start the load, the first one after a start or a plugin change: a browser's page load, a board poll, a
+  list, a plugin's page or action, or a plugin's static file. Its visitor sees, for a page load, a page that draws
+  nothing until it is reloaded; for a poll, the live dot reads "offline" from 4 s on (its tooltip says the server timed
+  out; under 600 px only the dot's colour shows), and for a list from 30 s on (a page's first list reads "connecting"
+  until then), until its next poll answers (a request that finds a load under way goes on at once, with the plugins it
+  has); for a plugin's page, action or file, a request that does not answer (for an action, after 30 s a toast reads
+  "Action failed" and the button takes taps again). To take the plugin out, run
   `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
   README tells plugin writers where their functions and their import run (the request threads, and `buttons` and
