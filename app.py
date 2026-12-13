@@ -980,10 +980,11 @@ def live_rows(state):
     retention = board_retention(state.slug)
     now = time.time()
     rows, stale = [], []
-    # Iterate over a snapshot of the keys so a concurrent POST/delete cannot
-    # mutate the index mid-iteration; re-check membership before each access.
+    # Iterate over a snapshot of the keys so a concurrent POST/delete cannot mutate the index mid-iteration. A row is
+    # read once, by `get`, never checked and then read: a delete or a purge by another thread between the two raised
+    # KeyError (a 500 for a list, a failed sweep of the board, which skipped its other rows).
     for mid in list(state.index):
-        row = state.index[mid] if mid in state.index else None
+        row = state.index.get(mid)
         if row is None:
             continue
         if _stale(row, retention, now) or not os.path.exists(row[2]):
@@ -1109,8 +1110,11 @@ def index(slug):
     # The page's first two /messages go out together and a server that has just started has loaded no plugins: the one
     # that lost the reload's try-lock built its list with the empty registry, at the clock the load then moved, and the
     # first whole list showed no plugin buttons until the next poll. A page load loads them first, and the load's
-    # clock moves before the page's fetches are asked for. For every visitor, a refused one too (plugin_static does
-    # the same): the page renders for a locked or missing board, and the check is one signature compare.
+    # clock moves before the page's fetches are asked for. Only the request that wins the reload lock loads, and waits
+    # for the import; one that finds a load under way goes on at once with the plugins it has (no request waits for
+    # another's import), and the swap's clock move makes every open page fetch its list again. For every visitor, a
+    # refused one too (plugin_static does the same): the page renders for a locked or missing board, and the check is
+    # one signature compare.
     plugins.take()
     m = boards.meta(cslug) if cslug else None
     if cslug is None:
@@ -1309,7 +1313,7 @@ class BoardLists:
     each change, and a fetch that comes after the rebuild has run finds its list kept (one that comes sooner builds it
     itself, or waits for the build of its own list in flight). Every change queues its board, and a round builds the
     list of every kind of viewer that may read it, whether or not anyone has asked: no memory of who asked that a
-    race could lose, at the price of a list nobody may come for (one build per change, kept).'''
+    race could lose, at the price of a list nobody may come for (at most one build per change, kept).'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
@@ -1569,8 +1573,9 @@ def get_messages(slug):
 
 def live_row(state, message_id):
     '''The board's row for `message_id` when it is there and not stale, else None. A stale row is purged (as
-    live_rows would), so a link to an expired post 404s and its file is gone.'''
-    row = state.index[message_id] if message_id in state.index else None
+    live_rows would), so a link to an expired post 404s and its file is gone. The row is read once (`get`): one
+    removed between a check and a read raised KeyError, a 500 for a post purged that moment.'''
+    row = state.index.get(message_id)
     if row is None:
         return None
     if _stale(row, board_retention(state.slug), time.time()):
@@ -2021,7 +2026,7 @@ def compress_answer(response):
       (get_messages) and a plugin's page or action (plugin_post), unless its body is a stream (direct_passthrough: a
       post's bytes from ctx.send_post, any file a plugin sends); and the files of both static folders (static,
       plugin_static). The board's whole list comes already encoded from its kept copy (list_response: brotli or
-      gzip, made once per change), so it only gets its Vary here.
+      gzip, made at most once per change), so it only gets its Vary here.
     - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed), the
       board's auth answers (/access, /setup, /login), /last-update (a few bytes, every 5 s), and every other route.
     Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed. Every answer that may be
@@ -2218,6 +2223,8 @@ def board_settings(slug):
         boards.set_retention(cslug, retention)
     state.bump()
     m = boards.meta(cslug)
+    if m is None:                     # deleted since resolve (the writes above found it gone too): as resolve answers
+        abort(404)
     return jsonify({"success": True, "perm": m['perm'], "retention": m['retention']})
 
 

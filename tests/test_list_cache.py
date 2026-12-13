@@ -1,7 +1,7 @@
-'''The board's list, kept until it changes (BoardLists): a list is built once per change of its board for each kind of
-viewer that may read it (logged in or not), kept while the board's clock reads the same and none of its posts has
-expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list. The
-clock is read first, before the permission, the login and everything else a list is built from.'''
+'''The board's list, kept until it changes (BoardLists): a list is built at most once per change of its board for each
+kind of viewer that may read it (logged in or not), kept while the board's clock reads the same and none of its posts
+has expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list.
+The clock is read first, before the permission, the login and everything else a list is built from.'''
 import gzip
 import json
 import os
@@ -240,13 +240,19 @@ def test_each_change_brings_a_new_list(plugin_dir, client, builds, change):
 # makes its change through the routes and says what must already hold when the board's clock moves; BoardState.bump is
 # wrapped, and `holds()` is asked as each bump of that board begins. Moved before its write, a visitor's fetch between
 # the two would be kept under the new clock without the change, until the board's next one.
+def on_disk(state):
+    '''Every row of the board has its file: a post is whole (file, then row) before the clock moves, so a list built
+    between the row and the file write, or a visitor who opens the post then, never meets a row with no file.'''
+    return all(os.path.exists(row[2]) for row in list(state.index.values()))
+
+
 def written_paste(client, prefix, slug, secret, plugin_dir):
     state = wpaste.boards.state(slug)
     rows = len(state.index)
 
     def change():
         assert client.post(f'{prefix}/message', data={'message': 'the change'}).status_code == 200
-    return change, lambda: len(state.index) == rows + 1
+    return change, lambda: len(state.index) == rows + 1 and on_disk(state)
 
 
 def written_text_file(client, prefix, slug, secret, plugin_dir):
@@ -255,7 +261,7 @@ def written_text_file(client, prefix, slug, secret, plugin_dir):
 
     def change():
         assert upload(client, 'text', b'# notes', 'notes.md', prefix).status_code == 200
-    return change, lambda: len(state.index) == rows + 1
+    return change, lambda: len(state.index) == rows + 1 and on_disk(state)
 
 
 def written_file(client, prefix, slug, secret, plugin_dir):
@@ -264,7 +270,7 @@ def written_file(client, prefix, slug, secret, plugin_dir):
 
     def change():
         assert upload(client, 'file', b'\x00binary', 'blob.bin', prefix).status_code == 200
-    return change, lambda: len(state.index) == rows + 1
+    return change, lambda: len(state.index) == rows + 1 and on_disk(state)
 
 
 def written_delete(client, prefix, slug, secret, plugin_dir):
@@ -338,7 +344,7 @@ def written_plugin_action(client, prefix, slug, secret, plugin_dir):
 
     def change():
         assert client.post(f'{prefix}/p/t/{mid}').status_code == 204
-    return change, lambda: len(state.index) == rows + 1
+    return change, lambda: len(state.index) == rows + 1 and on_disk(state)
 
 
 def written_purge(client, prefix, slug, secret, plugin_dir):
@@ -381,7 +387,9 @@ def test_a_page_load_loads_the_plugins_before_it_answers(plugin_dir, client, bui
     '''A server that has just started has loaded no plugins, and the page's first two /messages go out together: the
     one that lost the reload's try-lock built its list with no plugins, and the first whole list showed no plugin
     buttons until the next poll. The page load loads them, so the load's clock move comes before those fetches are
-    asked for, and the first list is whole, at the board's clock, and kept.'''
+    asked for, and the first list is whole, at the board's clock, and kept. (Only the request that wins the reload
+    lock loads and waits for the import; one that finds a load under way goes on at once with the plugins it has.
+    This test has one request: the winner.)'''
     plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'Open', 'kind': 'page'}]\n")
     client.post('/message', data={'message': 'hi'})
     assert wpaste.plugins.current().plugins == {}              # the test's host has not loaded yet, as at a start
@@ -587,7 +595,8 @@ def test_a_list_built_across_a_change_is_not_kept(client, builds, monkeypatch):
     def a_post_lands_meanwhile(state):
         rows = counting(state)
         if not landed:
-            landed.append(wpaste.store_paste(state, 'landed meanwhile'))
+            landed.append(None)               # the guard first: a paste that built a list would come back here
+            landed[0] = wpaste.store_paste(state, 'landed meanwhile')
         return rows
 
     monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
@@ -736,8 +745,9 @@ def test_a_list_kept_while_another_viewers_is_built_is_still_there_when_that_one
 
 
 def test_buttons_never_see_a_request(plugin_dir, client, capsys):
-    '''A list is built once per change, in a request's thread or in the background alike, with an app context and no
-    request: a buttons hook that reads the request gets no buttons (logged once per load), whoever built the list.'''
+    '''A list is built at most once per change, in a request's thread or in the background alike, with an app context
+    and no request: a buttons hook that reads the request gets no buttons (logged once per load), whoever built the
+    list.'''
     plugin_dir.write('reads', '''
         import flask
         def buttons(post, ctx):
@@ -1004,7 +1014,8 @@ def test_a_change_during_the_rebuild_after_a_perm_change_is_rebuilt_too(client, 
     def a_post_lands_meanwhile(st):
         rows = counting(st)
         if not landed:
-            landed.append(wpaste.store_paste(st, 'landed meanwhile'))
+            landed.append(None)               # the guard first: a paste that built a list would come back here
+            landed[0] = wpaste.store_paste(st, 'landed meanwhile')
         return rows
 
     monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
@@ -1070,7 +1081,8 @@ def test_a_change_during_a_boards_first_build_is_rebuilt_with_no_later_change(cl
     def a_post_lands_meanwhile(state):
         rows = counting(state)
         if not landed:
-            landed.append(wpaste.store_paste(state, 'landed meanwhile'))
+            landed.append(None)               # the guard first: a paste that built a list would come back here
+            landed[0] = wpaste.store_paste(state, 'landed meanwhile')
         return rows
 
     wpaste.board_lists.run_pending()                 # the post's own round: the racing request below then builds

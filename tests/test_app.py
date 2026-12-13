@@ -337,6 +337,9 @@ class IndexSeenWhileAnotherThreadPurges:
     def __delitem__(self, key):
         del self.real[key]
 
+    def __iter__(self):                         # a snapshot of the keys, as `list(index)` takes it (no read counted)
+        return iter(list(self.real))
+
 @pytest.mark.parametrize('after', [1, 2])
 def test_a_row_purged_by_another_thread_meanwhile_is_not_an_error(client, after):
     '''The sweep, a list's build (live_rows) and a delete can each purge the same expired row: whichever comes second
@@ -351,6 +354,50 @@ def test_a_row_purged_by_another_thread_meanwhile_is_not_an_error(client, after)
     wpaste._purge(types.SimpleNamespace(index=index, bump=state.bump), mid)
     assert landed and index.reads >= after
     assert mid not in state.index and not os.path.exists(path)
+
+def purged_right_after_its_first_read(client, monkeypatch):
+    '''A post on the default board, and the board's index as one thread reads it with another thread's real purge of
+    the post landing right after that thread's first read of its row. Returns (state, id, path, index, landed).'''
+    client.post('/message', data={'message': 'purged meanwhile'})
+    state = wpaste.default_board
+    mid = next(iter(state.index))
+    path, real, landed = state.index[mid][2], state.index, []
+    purging = types.SimpleNamespace(index=real, bump=state.bump)
+    index = IndexSeenWhileAnotherThreadPurges(real, 1, lambda: landed.append(wpaste._purge(purging, mid)))
+    monkeypatch.setattr(state, 'index', index)
+    return state, mid, path, index, landed
+
+@pytest.mark.parametrize('reader', ['live_rows', 'live_row'])
+def test_a_row_purged_after_its_first_read_is_no_error_for_a_list_or_a_post(client, monkeypatch, reader):
+    '''live_rows (a list's build, the curl view, the sweep) and live_row (the routes of one post) read a row once, with
+    `get`: a check of the row followed by a read of it let a purge by another thread between the two raise KeyError.
+    The purge lands right after the first read of the row (the membership check, in the version that checked first).'''
+    state, mid, path, index, landed = purged_right_after_its_first_read(client, monkeypatch)
+    if reader == 'live_rows':
+        assert wpaste.live_rows(state) == []                    # the row was read, its file is gone: purged again
+    else:
+        row = wpaste.live_row(state, mid)                       # read before the purge landed: its file is gone
+        assert row is None or not os.path.exists(row[2])
+    assert landed and index.reads >= 1
+    assert mid not in index.real and not os.path.exists(path)
+
+@pytest.mark.parametrize('route', ['messages', 'file', 'curl', 'sweep'])
+def test_a_post_purged_meanwhile_is_no_error_through_the_routes_or_the_sweep(client, monkeypatch, capsys, route):
+    '''The same purge, met through the routes: the list and the curl view are 200 without the post, its file is a 404
+    (not a 500), and the sweep of the board neither fails nor skips the rest of the board's rows.'''
+    state, mid, path, index, landed = purged_right_after_its_first_read(client, monkeypatch)
+    if route == 'messages':
+        r = client.get('/messages')
+        assert r.status_code == 200 and r.get_json()['messages'] == []
+    elif route == 'file':
+        assert client.get(f'/text/{mid}').status_code == 404
+    elif route == 'curl':
+        assert client.get('/', headers={'User-Agent': 'curl/8.5.0'}).status_code == 200
+    else:
+        capsys.readouterr()
+        wpaste.sweep()
+        assert 'failed' not in capsys.readouterr().out
+    assert landed and mid not in index.real and not os.path.exists(path)
 
 def test_board_retention_overrides_the_site_default(client, monkeypatch):
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
@@ -397,20 +444,41 @@ def test_a_refused_settings_change_writes_nothing_and_moves_no_clock(client, for
     '''Both fields are checked before either is written: a valid permission beside an invalid retention (or the other
     way round) is refused whole. (The permission was written first and the clock never moved, so the board's kept lists
     went on showing the old permission's controls and buttons to every request until its next change.)'''
+    wpaste.plugins.take()       # loaded first: a first load moves every clock, and a list built across it isn't kept
     slug, _ = new_board(client, 'append')
     state = wpaste.boards.state(slug)
+    kept = client.get(f'/b/{slug}/messages').get_json()              # a list kept before the refused change
     before, clock = wpaste.boards.meta(slug), state.last_update
     wpaste.board_lists._pending.clear()
     assert client.post(f'/b/{slug}/settings', data=form).status_code == 400
     assert wpaste.boards.meta(slug) == before
     assert state.last_update == clock and not wpaste.board_lists._pending
-    assert client.get(f'/b/{slug}/messages').get_json()['perm'] == 'append'
+    assert client.get(f'/b/{slug}/messages').get_json() == kept       # the kept list, as it was, still the board's
 
 def test_both_settings_fields_are_written_by_one_change(client):
     slug, _ = new_board(client, 'append')
+    state = wpaste.boards.state(slug)
+    clock = state.last_update
     r = client.post(f'/b/{slug}/settings', data={'perm': 'read', 'retention': '7d'})
     assert r.status_code == 200 and r.get_json() == {'success': True, 'perm': 'read', 'retention': '7d'}
     assert {k: wpaste.boards.meta(slug)[k] for k in ('perm', 'retention')} == {'perm': 'read', 'retention': '7d'}
+    assert state.last_update != clock                                 # the one change moves the clock, once written
+
+@pytest.mark.parametrize('form', [{'perm': 'read'}, {'retention': '7d'}, {'perm': 'read', 'retention': '7d'}])
+def test_a_settings_save_racing_a_board_delete_answers_404_not_500(client, monkeypatch, form):
+    '''The board is deleted after resolve found it and the fields were checked, right before the answer reads its
+    settings back (the delete lands in the clock's move): the answer is the 404 resolve gives a board that is not
+    there, as a request that came a moment later would get, not a 500 from a missing row.'''
+    slug, _ = new_board(client, 'append')
+    state = wpaste.boards.state(slug)
+    bump = state.bump
+
+    def deleted_first():
+        assert wpaste.boards.delete(slug)
+        return bump()
+    monkeypatch.setattr(state, 'bump', deleted_first)
+    assert client.post(f'/b/{slug}/settings', data=form).status_code == 404
+    assert wpaste.boards.meta(slug) is None
 
 def test_delete_board(client):
     slug, _ = new_board(client)
