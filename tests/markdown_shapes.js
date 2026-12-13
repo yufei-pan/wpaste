@@ -1,14 +1,17 @@
 // The by-hand check of the page's Markdown renderer (docs/deps.md, markdown-it, "Updating it"): a list of text shapes
 // that make a Markdown parser's time grow faster than the text, or that a cap of render.js must cut (made by hand from
 // reviews and sweeps, not every such shape), each made at 16 KiB and at 64 KiB (TEXT_POST_MAX, the most a text post
-// holds), drawn as the page draws a post: render.js's own `renderHTML`, loaded with addScriptTag (so what is timed is
-// what the page runs, caps and options included), then into a detached element, in WebKit, Chromium and Firefox. Copy
-// this file, static/js/vendor/markdown-it.min.js, static/js/vendor/purify.min.js and static/js/render.js into a folder
-// the Playwright browser can read, set DIR in the copy to that folder, and run the copy with the Playwright MCP's
+// holds) but the six whose size is their own (the edge of a cap, or a table that ends the text), drawn as the page
+// draws a post: render.js's own `renderHTML`, loaded with addScriptTag (so what is timed is what the page runs, caps
+// and options included), then into a detached element, in WebKit, Chromium and Firefox. Copy this file,
+// static/js/vendor/markdown-it.min.js, static/js/vendor/purify.min.js and static/js/render.js into a folder the
+// Playwright browser can read, set DIR in the copy to that folder, and run the copy with the Playwright MCP's
 // browser_run_code_unsafe (`filename`). A call over 300 s is aborted by the tool while its browser keeps running, and
 // the Playwright container's memory is limited: to run one engine at a time, shorten ENGINES in the copy. It answers,
 // per engine, the five slowest shapes, the shapes the token cap cuts (`cutByTokens`) and those the attribute cap cuts
-// (`cutByAttrs`), and every shape that broke a rule below; `over` empty in all three engines is a pass.
+// (`cutByAttrs`), and every shape that broke a rule below or was not run; `over` empty in all three engines is a pass
+// (a shape is not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else; when
+// REF itself is not run no ratio is judged, and `over` says so).
 // The rules, for each shape, judged at 64 KiB:
 // - It meets its own expectation, which is the group it is listed in: `renders`, `tokens` (the token cap cuts it) or
 //   `attrs` (the attribute cap does). A cut post shows as plain text, so a cut is not a failure unless the shape is in
@@ -17,14 +20,19 @@
 //   or reworded keeps its expectation.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table), whose time is REF in the same run, so
 //   a busy host moves every time alike: what a visitor waits for is the 64 KiB post, and the bound on the text makes
-//   this the worst case. In two runs in each engine on 2026-12-12 (102 shapes) the slowest took 2.1 to 2.9 times it
-//   (2.1 to 2.2 in Chromium 160, 2.4 in Playwright's WebKit 27.2, 2.5 to 2.9 in Firefox 162): the costliest post under
-//   the token cap (nested lists, then padded cells), lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM
-//   work), and in Firefox 99 nested `>` over lazy lines (the parse). 4 leaves room for a busy host, and marked 12.0.2
-//   took 6 times it and more. A shape that grows faster than its text but costs less than RATIO times REF at the bound
-//   passes: a visitor waits for the post at the bound, and the text has one. A shape a cap cuts takes less than REF
-//   (what it costs until the cap stops it): a cap that fires late is a cap that did not do its job (without the token
-//   cap's block rule, 19 padded tables are parsed whole: 864 ms of parsing against REF's 215 in Chromium).
+//   this the worst case for what Markdown itself makes (raw HTML is outside both caps and this check: a deferred item,
+//   docs/limitations.md). In four runs in each engine on 2026-12-13 (102 shapes, `over` empty each time; three with
+//   every shape's time listed and one of this file as it stands; REF 152 to 230 ms, and 292 and 451 ms in two runs on
+//   a loaded host) the slowest shape took 1.5 to 3.1 times it: 1.5 to 2.1 in Chromium 160, 2.0 to 2.7 in Playwright's
+//   WebKit 27.2, 2.5 to 3.1 in Firefox 162 (the two loaded runs were the lowest in Chromium and WebKit, 1.5 and 2.0). In
+//   Chromium and WebKit the slowest was nested lists then padded cells (the slowest post under the token cap) in seven
+//   of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in all four; lines of 49 nested `- ` and
+//   blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run with every time listed. 4 leaves
+//   room for a busy host, and marked 12.0.2 took 6 times it and more. A shape that grows faster than its text
+//   but costs less than RATIO times REF at the bound passes: a visitor waits for the post at the bound, and the text
+//   has one. A shape a cap cuts takes less than REF (what it costs until the cap stops it): a cap that fires late is a
+//   cap that did not do its job (without the token cap's block rule, 19 padded tables are parsed whole: 864 ms of
+//   parsing against REF's 215 in Chromium).
 // - A 16 KiB run of it, the first, takes at most SKIP_MS, or the shape is not run at 64 KiB and fails: a shape that
 //   grows with the square of its text takes 16 times as long at 4 times the size, so one second there is 16 s at 64
 //   KiB, which would hold the check too (a `//` schema that read 10,000 characters at each `//` took 6 s at 8 KiB and
@@ -70,9 +78,10 @@ async (page) => {
         const prose = 'the quick brown fox jumps over the lazy dog, again\n';
         const PADDED = columns(64, '-') + '|a\n'.repeat(1041);   // 3.4 KB, a full table: markdown-it ends it at 65,536 padded cells
         const lines49 = (n) => lines('- '.repeat(49), n);        // lines of "- " x 49, as the shape of that name
-        // One definition, `[a]: /x` with a title of `quotes` `"`, used 10,000 times: each use adds 2 + quotes characters
-        // of attributes (1,020,000 for 100 of them, under ATTRS_MAX's 1,048,576; 1,120,000 for 110, over it).
-        const titled = (quotes) => `[a]: /x '${'"'.repeat(quotes)}'\n\n` + '[a] '.repeat(10000);
+        // One definition, `[a]: /x` with a title of `quotes` `"`, used `uses` times: each use adds 2 + quotes characters
+        // of attributes (100 of them used 10,280 times: 1,048,560, under ATTRS_MAX's 1,048,576, and a use more is over
+        // it: 1,048,662; 110 of them used 10,000 times: 1,120,000).
+        const titled = (quotes, uses) => `[a]: /x '${'"'.repeat(quotes)}'\n\n` + '[a] '.repeat(uses);
         const SHAPES = {
           // Posts that must render (the page draws them as Markdown).
           renders: {
@@ -84,10 +93,11 @@ async (page) => {
             '![': (n) => fill('![', n), '](': (n) => fill('](', n), '[]': (n) => fill('[]', n),
             '[[[ then ](': (n) => '['.repeat(n / 2) + ']('.repeat(n / 4), '[a]: /': (n) => fill('[a]: /\n', n),
             'refs [a][a]': (n) => fill('[a][a] ', n, '[a]: /x\n\n'),
-            // a definition whose title makes the most attributes a post can: 1,020,000 of 1,048,576, and each of its
-            // 10,000 uses has six characters of HTML for every `"`: 6.3 million UTF-16 code units, the costliest post
-            // under the cap (313 ms in the check's first Chromium run, 1.4 times REF)
-            'refs, title of 100 ", just under the attribute cap': () => titled(100),
+            // a definition whose title of 100 `"` is used 10,280 times, the most uses that stay under the cap: 1,048,560 of
+            // 1,048,576 characters of attributes (a use more is 1,048,662, cut), and each use has six characters of HTML
+            // for every `"`: 6.5 million UTF-16 code units. Chromium took 308 and 316 ms in two quiet runs, 1.5 times REF
+            // (1.2 to 1.5 times in the three engines, 2026-12-13)
+            'refs, title of 100 ", just under the attribute cap': () => titled(100, 10280),
             '<a ': (n) => fill('<a ', n),
             '<!--': (n) => fill('<!--', n), '<': (n) => fill('<', n), '<http://': (n) => fill('<http://', n),
             '<a@b': (n) => fill('<a@b', n), '&#': (n) => fill('&#', n), 'www.': (n) => fill('www.', n),
@@ -96,8 +106,10 @@ async (page) => {
             'http:// then a.a.a': (n) => fill('a.', n, 'http://'), '`': (n) => fill('`', n),
             '``a': (n) => fill('``a', n), 'backtick ladder': (n) => ladder('`', n), 'star ladder': (n) => ladder('*', n),
             'underscore ladder': (n) => ladder('_', n), '\\*': (n) => fill('\\*', n),
-            // linkify-it's `//` schema (render.js removes it) read up to 10,000 characters at each `//`: these are the
-            // shapes it was slow on (16 KiB of the first took 32 s in WebKit), and a `//host` stays text
+            // linkify-it's `//` schema (render.js removes it) read up to 10,000 characters at each `//`. The first four were
+            // slow with it (Chromium, 2026-12-13: 0.15 to 0.33 s at 16 KiB, 0.8 to 1.8 s at 64 KiB; 16 KiB of the first
+            // took 32 s in WebKit); the last two were not (28 and 2 ms at 16 KiB in Chromium): they are the forms the
+            // schema's own rule is about (a `//host` after a space, a `//` after `https:`), and a `//host` stays text
             'a, then ://a.b/': (n) => fill('://a.b/', n, 'a'), '///a.b': (n) => fill('///a.b', n),
             'a@b.cohttp://a.b/': (n) => fill('a@b.cohttp://a.b/', n), 'ahttp://a.b/': (n) => fill('ahttp://a.b/', n),
             '//a.b/ spaced': (n) => fill('//a.b/ ', n), 'localhost?https://': (n) => fill('localhost?https://', n),
@@ -109,9 +121,10 @@ async (page) => {
             'table rows': (n) => fill('|a|b|\n', n, '|a|b|\n|-|-|\n'),
             // aligned, each cell carries a `style` attribute of 17 characters: 371,314 characters of attributes at 64 KiB
             'table rows aligned': (n) => fill('|a|b|\n', n, '|a|b|\n|:-:|:-:|\n'),
-            // the most attributes a post that reuses no definition makes: cells of no text, four to a row, aligned, as many
-            // as the token cap lets through (10,600 rows: 148,420 tokens, 42,408 cells of 17 characters: 720,868
-            // characters of attributes, of ATTRS_MAX's 1,048,576)
+            // many attributes with no definition reused: cells of no text, four to a row, aligned, 10,600 rows (the token
+            // cap lets through 10,712): 148,420 tokens, 42,404 cells of 17 characters, 720,868 characters of attributes, of
+            // ATTRS_MAX's 1,048,576. It must render; a post of 64-column aligned rows and then one link with an address of
+            // `{` made 883,582 in a probe (docs/deps.md)
             'table 4 columns aligned, empty cells': () => '|a|a|a|a|\n|:-:|:-:|:-:|:-:|\n' + '|||||\n'.repeat(10600),
             'table, 20 one-digit cells a row': (n) =>
               fill('|' + '1|'.repeat(20) + '\n', n, '|' + '1|'.repeat(20) + '\n' + '|-'.repeat(20) + '|\n'),
@@ -120,8 +133,8 @@ async (page) => {
             'spaces': (n) => fill(' ', n), 'setext candidates a\\n-': (n) => fill('a\n-\n', n),
             'html block, then lines': (n) => fill('a\n', n, '<div>\n'),
             // containers: nesting on one line, by indentation, and lazy lines under them. The lines of 49 nested `- `
-            // and the blocks of 99 nested `>` are the densest posts that are not padding (129,037 and 129,042 tokens,
-            // under TOKENS_MAX's 150,000): and they render, the slowest shapes here
+            // and the blocks of 99 nested `>` are the densest nesting (129,037 and 129,042 tokens, under TOKENS_MAX's
+            // 150,000): and they render, and are among the slowest shapes here
             '> x n, then a': (n) => fill('> ', n, '', 'a'), '1. x n': (n) => fill('1. ', n),
             '- x n': (n) => fill('- ', n),
             'lines of "- " x 32': (n) => lines('- '.repeat(32), n),
@@ -129,8 +142,8 @@ async (page) => {
             'lines of ">" x 64': (n) => lines('>'.repeat(64), n),
             'lines of ">" x 99': (n) => lines('>'.repeat(99), n),
             'blocks of ">" x 99, blank lines between': (n) => fill('>'.repeat(99) + 'a\n\n', n),
-            // the costliest post under the token cap: nested lists, then as many padded cells as fit (122 rows: 149,950
-            // tokens of 150,000)
+            // the slowest post under the token cap in Chromium and WebKit (seven runs of eight): nested lists, then as many
+            // padded cells as fit (122 rows: 149,950 tokens of 150,000)
             'lines of "- " x 49, then padded cells to the token cap': () =>
               lines49(64000) + '\n' + columns(64, '-') + '|a\n'.repeat(122),
             'space pyramid': (n) => climb(spaces, '- ', n), 'tab pyramid': (n) => climb(tabs, '- ', n),
@@ -151,7 +164,7 @@ async (page) => {
           },
           // Posts the token cap cuts (each makes more than 150,000 tokens). A header of C columns, then rows of one
           // cell, which markdown-it pads to the header's width (it ends a table once the cells it has padded pass
-          // 65,536, and the rows after that are text, so a 64-column table is full at 1,040 rows, 3.4 KB and 201,963
+          // 65,536, and the rows after that are text, so a 64-column table is full at 1,040 rows, 3.4 KB and 201,960
           // tokens); aligned, each padded cell carries its style attribute too
           tokens: {
             'table 64 columns, one-cell rows': (n) => fill('|a\n', n, columns(64, '-')),
@@ -170,8 +183,9 @@ async (page) => {
             'table 64 columns, empty cells': (n) => fill('|'.repeat(65) + '\n', n, columns(64, '-')),
           },
           // Posts the attribute cap cuts (each makes more than 1,048,576 characters of attributes, before anything is
-          // rendered): a definition's address or title is copied into every use of it, and each `&` or `"` is five or
-          // six characters of HTML at each. The first, at 64 KiB, is 3 tokens and 268 million characters of attributes.
+          // rendered): a definition's address or title is copied into every use of it, and each `&` in the address and
+          // each `&` or `"` in the title is five or six characters of HTML at each (a `"` in an address is percent-encoded
+          // once, to three). The first, at 64 KiB, is 3 tokens and 268 million characters of attributes.
           attrs: {
             // one definition with an address of half the text, used again and again
             'refs, long address': (n) => fill('[a] ', n, '[a]: /' + 'x'.repeat(n >> 1) + '\n\n'),
@@ -179,11 +193,12 @@ async (page) => {
             'refs, long title of "': (n) => fill('[a] ', n, '[a]: /x (' + '"'.repeat(n >> 1) + ')\n\n'),
             'ref images, long address': (n) => fill('![a] ', n, '[a]: /' + '&'.repeat(n >> 1) + '\n\n'),
             // an ordered list that starts at 2 has a `start` attribute that is a number: a sum that took its length
-            // without `String` would be NaN here and never pass the cap
+            // without `String` would be NaN here and never pass the attribute cap
             'refs, long address, after a list starting at 2': (n) =>
               fill('[a] ', n, '2. a\n\n[a]: /' + 'x'.repeat(n >> 1) + '\n\n'),
-            // the shape above the last one that renders: 1,120,000 characters of attributes
-            'refs, title of 110 ", just over the attribute cap': () => titled(110),
+            // just over the cap: 1,120,000 characters of attributes (100 `"` used 10,281 times, one use more than the
+            // shape just under it, would be 1,048,662)
+            'refs, title of 110 ", just over the attribute cap': () => titled(110, 10000),
           },
         };
         const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };
@@ -208,7 +223,8 @@ async (page) => {
           for (const [name, make] of Object.entries(group)) {
             const small = run(make(16384));        // once, as the hang guard
             if (small.ms > SKIP_MS) {
-              rows.push({ name, expect, big: Infinity, failed: ' (not run at 64 KiB)' });
+              rows.push({ name, expect, big: Infinity,
+                          notRun: `not run at 64 KiB: ${Math.round(small.ms)} ms at 16 KiB, over ${SKIP_MS}` });
               continue;
             }
             const text = make(65536);
@@ -219,20 +235,22 @@ async (page) => {
         }
         rows.sort((a, b) => b.big - a.big);
         const ref = rows.find((r) => r.name === REF).big;
-        const line = (r) => `${r.name}: ${Math.round(r.big)} ms${r.failed}`;
-        const problems = (r) => [
-          r.big > RATIO * ref && `over ${RATIO} times ${REF}`, r.failed && 'throws or was not run',
+        const judged = Number.isFinite(ref);       // REF has a time: else no ratio can be judged, and `over` says so
+        const line = (r) => r.notRun ? `${r.name}: not run` : `${r.name}: ${Math.round(r.big)} ms${r.failed}`;
+        const problems = (r) => r.notRun ? [r.notRun] : [
+          judged && r.big > RATIO * ref && `over ${RATIO} times ${REF}`, r.failed && 'throws',
           r.length > 65536 && 'longer than 64 KiB',
           r.cut !== WANT[r.expect] && `expected ${WANT[r.expect] ? 'a cut by ' + WANT[r.expect] : 'to render'}, ` +
             `${r.cut ? 'cut by ' + r.cut : 'rendered'}`,
-          r.cut && r.big > ref && `cut, but slower than ${REF}`,
+          judged && r.cut && r.big > ref && `cut, but slower than ${REF}`,
         ].filter((why) => why);
-        const slowest = rows.slice(0, 5);
-        return { shapes: rows.length, ref: `${REF}: ${Math.round(ref)} ms`, slowest: slowest.map(line),
-                 slowestRatio: (slowest[0].big / ref).toFixed(2),
+        const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);
+        return { shapes: rows.length, ref: judged ? `${REF}: ${Math.round(ref)} ms` : `${REF}: not run, no ratio judged`,
+                 slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',
                  cutByTokens: rows.filter((r) => r.cut === 'tokens').map(line),
                  cutByAttrs: rows.filter((r) => r.cut === 'attrs').map(line),
-                 over: rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`) };
+                 over: [...(judged ? [] : [`${REF} was not run: no ratio was judged`]),
+                        ...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };
       }, [REF, RATIO, SKIP_MS]);
     } finally {
       await browser.close();

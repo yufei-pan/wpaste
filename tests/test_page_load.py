@@ -267,7 +267,7 @@ def test_the_page_names_each_of_its_static_files_by_its_content(client):
     folder = os.path.join(ROOT, 'static')
     for path in ('/', f'/b/{slug}'):
         links = static_links(client, path)
-        assert sorted(link.split('?')[0] for link in links) == ['/static/' + name for name in PAGE_FILES]
+        assert sorted(link.split('?')[0] for link in links) == sorted('/static/' + name for name in PAGE_FILES)
         for link in links:
             name = link.split('?')[0][len('/static/'):]
             assert link == f'/static/{name}?v={content_version(folder, name)}', link
@@ -481,8 +481,9 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     (buildMessage's catch), and the rest of the page works; `html` keeps raw HTML for DOMPurify, bare https://, http://
     and ftp:// addresses and e-mail addresses are linked and a `//host` one is not (linkify-it's `//` schema re-read up
     to 10,000 characters at every `//`: docs/deps.md, markdown-it), a line break is a <br>; TOKENS_MAX is a rule of
-    ours, tried first at every block so a post of many tables stops at the second or third, and a check after `parse`,
-    because one table's tokens come all at once; ATTRS_MAX is counted over the parsed tokens and their children before
+    ours, tried first at every block so a post of many padded or dense tables stops at the first block after the tokens
+    made so far pass TOKENS_MAX (the second table, when the first is padded), and a check after `parse`, because one
+    table's tokens come all at once; ATTRS_MAX is counted over the parsed tokens and their children before
     anything is rendered (an ordered list's `start` is a number, hence `String`), so a link definition's address,
     copied into every use, never reaches the renderer; then the renderer's own `render` from those tokens and the same
     env, then DOMPurify. No line of scripts.js names marked."""
@@ -512,18 +513,78 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
     sources = [re.search(r'\bsrc="/static/([^"?]+)\?v=[0-9a-f]{12}"', t).group(1) for t in tags if ' src=' in t]
     assert sources == ['js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js', 'js/render.js',
                        'js/vendor/qrcode.min.js', 'js/scripts.js']
-    assert len(tags) - len(sources) <= 1       # the head's inline script, there only under secure_cookies
+    inline = [m.start() for m in re.finditer(r'<script\b(?![^>]*\ssrc=)[^>]*>', page)]
+    # at most one, the head's, there only under secure_cookies; one in the body would run after the first frame
+    assert len(inline) == len(tags) - len(sources) <= 1 and all(at < page.index('<body') for at in inline)
     assert page.rindex('<script src="/static/js/scripts.js') > page.rindex('<script src="/static/js/render.js')
     assert page.rindex('<script src="/static/js/render.js') > page.rindex('<script src="/static/js/vendor/markdown-it')
     assert page.index('<body') < page.index('<script src="/static/js/vendor/purify.min.js')
 
 
+JUDGING = [
+    "const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };",
+    'const run = (s) => {',
+    'const t = performance.now();',
+    "let failed = '', cut = '';",
+    'try {',
+    "const el = document.createElement('div');",
+    "el.innerHTML = renderHTML(s, 'markdown');",
+    '} catch (e) {',
+    'const cap = e instanceof RangeError && /^Markdown made \\d+ (tokens|characters of attributes), over /.exec(e.message);',
+    "if (cap) cut = cap[1] === 'tokens' ? 'tokens' : 'attrs';",
+    'else failed = ` (throws ${e.name})`;',
+    '}',
+    'return { ms: performance.now() - t, failed, cut };',
+    '};',
+    'const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];',
+    'const rows = [];',
+    'for (const [expect, group] of Object.entries(SHAPES)) {',
+    'for (const [name, make] of Object.entries(group)) {',
+    'const small = run(make(16384));',
+    'if (small.ms > SKIP_MS) {',
+    'rows.push({ name, expect, big: Infinity,',
+    'notRun: `not run at 64 KiB: ${Math.round(small.ms)} ms at 16 KiB, over ${SKIP_MS}` });',
+    'continue;',
+    '}',
+    'const text = make(65536);',
+    'const runs = [run(text), run(text), run(text)];',
+    'rows.push({ name, expect, big: median(runs), length: text.length, cut: runs[0].cut,',
+    "failed: small.failed || runs.map((r) => r.failed).find((f) => f) || '' });",
+    '}',
+    '}',
+    'rows.sort((a, b) => b.big - a.big);',
+    'const ref = rows.find((r) => r.name === REF).big;',
+    'const judged = Number.isFinite(ref);',
+    'const line = (r) => r.notRun ? `${r.name}: not run` : `${r.name}: ${Math.round(r.big)} ms${r.failed}`;',
+    'const problems = (r) => r.notRun ? [r.notRun] : [',
+    "judged && r.big > RATIO * ref && `over ${RATIO} times ${REF}`, r.failed && 'throws',",
+    "r.length > 65536 && 'longer than 64 KiB',",
+    "r.cut !== WANT[r.expect] && `expected ${WANT[r.expect] ? 'a cut by ' + WANT[r.expect] : 'to render'}, ` +",
+    "`${r.cut ? 'cut by ' + r.cut : 'rendered'}`,",
+    'judged && r.cut && r.big > ref && `cut, but slower than ${REF}`,',
+    '].filter((why) => why);',
+    'const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);',
+    'return { shapes: rows.length, ref: judged ? `${REF}: ${Math.round(ref)} ms` : `${REF}: not run, no ratio judged`,',
+    "slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',",
+    "cutByTokens: rows.filter((r) => r.cut === 'tokens').map(line),",
+    "cutByAttrs: rows.filter((r) => r.cut === 'attrs').map(line),",
+    'over: [...(judged ? [] : [`${REF} was not run: no ratio was judged`]),',
+    "...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };",
+    '}, [REF, RATIO, SKIP_MS]);']
+
+
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
     """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
     through the page's own `renderHTML`, so it has no copy of the renderer, the caps or `sanitize` that could drift
-    (it once had, and pins to keep them the same). Its budget is one line, pinned here (a RATIO of 40 would pass
-    everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`), so a shape
-    renamed keeps its expectation, and the three groups are there."""
+    (it once had, and pins to keep them the same). Its budget is RATIO times REF's time, one line, pinned here (a RATIO
+    of 40 would pass everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`),
+    so a shape renamed keeps its expectation, and the three groups are there. The judging is pinned whole, from WANT
+    to the answer's `over`, since each part of it is a way for the check to pass what it should fail: REF as the
+    row of that name (not the slowest, not the first), the median of three runs, the 16 KiB run that keeps a shape
+    that would hold the check from being run at 64 KiB and reports it as not run, and only as that, `failed` (a
+    renderer that throws on a post that must render is reported as that, never taken for a cut or for nothing), the
+    length, the group's expectation, a cut that costs more than REF, and `over`, which is the answer: without REF's
+    own time no ratio is judged, and `over` says so."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
     assert [line for line in shapes if 'addScriptTag(' in line] == [
@@ -531,13 +592,14 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
     assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown');"]
-    assert not [line for line in shapes if re.search(r'markdownit\(|DOMPurify|TOKENS_MAX|ATTRS_MAX|checkTokens', line)]
+    names = (r'markdownit\(|\b(sanitize|markdownRenderer|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
+             r'|DOMPurify)\b')
+    assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
     assert [line for line in shapes if line in ('renders: {', 'tokens: {', 'attrs: {')] == [
         'renders: {', 'tokens: {', 'attrs: {']
-    assert "const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };" in shapes
-    assert any(line.startswith('r.cut !== WANT[r.expect] && `expected ') for line in shapes)
-    assert any(line.startswith('r.big > RATIO * ref && `over ${RATIO} times ${REF}`') for line in shapes)
+    start = shapes.index(JUDGING[0])
+    assert shapes[start:start + len(JUDGING)] == JUDGING
 
 
 def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_rendering_goes_through_it(client):
@@ -573,9 +635,9 @@ def test_copy_selects_one_character_not_the_whole_text(client):
 def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copyformats_resets_it(client):
     """Copy's correctness rests on the copy listener's first branch and on `pendingCopy = null` after the copy: the
     textarea holds 'x', so a listener that doesn't call preventDefault leaves the browser to copy the selection, 'x',
-    under a "copied" toast (Chromium, 2026-12-12), one that sets no data for the formats leaves the clipboard as it
-    was under the same toast, and a `pendingCopy` that stays set gives every later Ctrl+C (nothing selected) the old
-    post. Pinned as statements, the whole of copyFormats and the listener's first branch; the browser check is by
+    under a "copied" toast (Chromium, 2026-12-12), one that calls preventDefault but sets no data leaves the clipboard
+    as it was under the same toast, and a `pendingCopy` that stays set gives every later Ctrl+C (nothing selected) the
+    old post. Pinned as statements, the whole of copyFormats and the listener's first branch; the browser check is by
     hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function copyFormats(formats) {')

@@ -356,12 +356,12 @@ function isHTML(str) {
 // `\s` also matches a newline, so a run of blank lines let `^\s*` start again at each of them and read on to the end
 // (quadratic), and two `\s*` side by side shared out one run every way it could be split (cubic: a 3 KB paste of blank
 // lines held the tab for 4 s, 64,000 spaces for 1.5 s, measured in Chromium and WebKit). So no pattern has two optional
-// runs side by side that can match the same characters, and a link's text may not hold `[` (`\[[^\]\n]+\]`, which could,
+// runs side by side that can match the same characters, and a link's text may not hold `[` (the old `\[[^\]\n]+\]` could,
 // restarted at each of 64,000 of them: 0.4 s in WebKit and in Firefox, 26 ms in Chromium; least of five runs on
 // 2026-12-12). `\s` stays only where its run ends at the next character that isn't blank and can't start again (a
 // marker's `\s+\S`, an underline's `\s*$`, `[;{}]\s*$`, a key's `(\s|$)`), in the fence's `[\s\S]`, and in a link's
 // address, which stops at the next `](`, the start of the next link's address, so no two address scans overlap and an
-// address may still hold brackets (`?filter[name]=x`, `?ids[]=1`, `http://[::1]/`, `/a[0]`): the address `[^)\s]*`
+// address may still hold brackets (`?filter[name]=x`, `?ids[]=1`, `http://[::1]/`, `/a[0]`): the old address `[^)\s]*`
 // read on to the end of the post from each of 13,107 unclosed links (`[a](/` repeated: 164, 158 and 153 ms in Chromium,
 // Firefox and WebKit, least of five runs, and 1.1 s in Python's re). A `[` inside an address starts a scan of link text,
 // which runs to the next `[`, `]` or line end, so no two text scans overlap either, and each character is read at most

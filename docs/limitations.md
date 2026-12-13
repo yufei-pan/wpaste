@@ -221,18 +221,20 @@ don't raise these again without new evidence.
   starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
   a known limitation with a README line."
 
-### A 64 KiB post of deeply nested lists or quotes takes about as long to draw as the densest ordinary post
+### A 64 KiB post of deeply nested lists or quotes takes 1.6 to 2.7 times as long to draw as a dense table
 - Kind: known limitation.
 - What the operator sees: a Markdown post of lines of 49 nested `- `, or quotes 99 deep, at the 64 KiB bound (about
-  64,000 elements) takes the page 1.6 to 2.7 times as long to draw as a dense table of the same 64 KiB (two cells a
-  row, 32,800 elements), the densest ordinary post. Measured 2026-12-12 in the real page, the post alone on a board,
-  390 px wide, from navigation until the card is laid out, medians of three: Chromium 160 0.68 to 0.77 s (the table
-  0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s), Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s); the worst post the
-  caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and 1.59 s in
-  Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse, render,
-  DOMPurify and insert, no layout) the slowest shape takes 2.1 to 2.9 times the table. A board of such posts costs
-  that for each of them (an earlier measurement on this branch: about ten hostile posts on one board added 7 to 9 s in
-  Chromium).
+  64,000 elements: 63,536 and 64,200) takes the page 1.6 to 2.7 times as long to draw as a dense table of the same 64
+  KiB (two cells a row, 32,766 elements: the reference of the shapes check). Measured 2026-12-12 in the real page, the
+  post alone on a board, 390 px wide, from navigation until the card is laid out, medians of three: Chromium 160 0.68
+  to 0.77 s (the table 0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s), Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s);
+  the worst post the caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and
+  1.59 s in Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse,
+  render, DOMPurify and insert, no layout) the slowest shape takes 1.5 to 3.1 times the table (four runs in each
+  engine on 2026-12-13, the table of the same run: 1.5 to 2.1 in Chromium, 2.0 to 2.7 in WebKit, 2.5 to 3.1 in
+  Firefox). A board of such posts costs that for each of them: on a board of ten (Chromium 160, 390 px, medians of
+  three, two runs on 2026-12-13, the first on a loaded host), ten posts of 64 KiB of nested lists took 4.1 to 5.9 s to
+  draw, ten of quotes 4.6 to 5.8 s, ten dense tables 2.5 to 3.8 s, and ten small posts 0.05 to 0.06 s.
 - Why: the browser's own layout of that many elements, and DOMPurify's walk of them: linear in the elements, and
   capped by the 64 KiB text bound.
 - Revisit when: such a post is seen on a board, or Safari shows a long list slowly (real Safari was not measured, only
@@ -243,13 +245,45 @@ don't raise these again without new evidence.
 ### markdown-it and linkify-it amplify some posts; our caps and one removed schema are the workaround
 - Kind: deferred.
 - What the operator sees: nothing while the caps hold. A post past a cap shows as plain text: more than 150,000 parse
-  tokens (`TOKENS_MAX`, the padded table of a wide header), or more than 1 MiB of link attributes (`ATTRS_MAX`, a link
-  definition's long address used again and again); a bare `//host` address shows as text, not a link.
+  tokens (`TOKENS_MAX`, the padded table of a wide header), or more than 1 MiB of attribute characters (`ATTRS_MAX`:
+  links, images and table cells' alignment; a link definition's long address used again and again); a bare `//host`
+  address shows as text, not a link.
 - Why: the faults are upstream. markdown-it copies a reference definition's address and title into every use of it and
   limits a table's padding per table only (reported upstream as markdown-it issue #1244,
   https://github.com/markdown-it/markdown-it/issues/1244); linkify-it's `//` schema reads up to 10,000 characters at
-  every `//` before it rejects one that follows `:` or `/` (a report is drafted, not posted). Per RULES, one
-  workaround in one place each, `static/js/render.js`: the two caps, the token rule, and `linkify.add('//', null)`.
+  every `//` before it rejects one that follows `:` or `/` (a report is drafted, not posted). By the engineering rules,
+  one workaround in one place each, `static/js/render.js`: the two caps, the token rule, and `linkify.add('//', null)`.
   The proper fixes are upstream's.
 - Revisit when: markdown-it or linkify-it ship fixes: the caps or the `//` removal can go (run
   `tests/markdown_shapes.js` without them, `docs/deps.md`, markdown-it, "Updating it").
+
+### Raw HTML whose formatting tags the browser rebuilds in every block can take seconds to draw
+- Kind: deferred.
+- What the operator sees: an HTML post (or raw HTML in a Markdown post) of `<p>`, 300 `<b class=N>` tags left open and
+  300 `<div>a</div>` blocks (7.4 KB, detected as HTML) makes 90,601 elements and took 4.5 to 4.6 s to draw in Chromium
+  160 (the post alone on a board, 390 px, three runs, 2026-12-13), where a dense 64 KiB table takes 0.4 s. The elements
+  grow with the square of the text: the browser's HTML parser, inside DOMPurify, rebuilds every formatting element
+  still open at each block. Neither cap of `render.js` sees raw HTML, in an HTML post or in a Markdown one. On main
+  before this branch (marked) the same post made the same 90,601 elements and took 4.3 to 5.1 s (the HTML path,
+  `sanitize`, is unchanged).
+- Why: older than the Markdown renderer's change (found while reviewing it): the two caps bound what Markdown itself
+  makes, and where to bound raw HTML before the DOM work (DOMPurify needs the DOM, so not in a worker) is a design
+  question of its own.
+- Revisit when: the next change: a design check of where to bound it before the DOM work.
+
+### A CRLF setext heading is no sign of Markdown in a browser, and the detection's tests run in Python's `re`
+- Kind: deferred.
+- What the operator sees: a text of CRLF lines whose Markdown signs are two weak ones, one of them an underlined
+  (setext) heading (`Title`, CR LF, `=====`), shows as plain text, where the same text with LF line ends is Markdown:
+  in a browser the setext pattern's `.` does not match a carriage return (Chromium 160, 2026-12-13: no match for CRLF
+  and for CR, a match for LF). The other patterns read CRLF as they read LF. A CRLF text comes through the `wpaste`
+  command's standard input, and a paste into the page's own window (the browser gives the clipboard's text as it is:
+  Windows clipboards may carry CRLF, not checked here); the compose box gives LF.
+- Why: `tests/test_text_detection.py` takes the patterns out of `scripts.js` and runs them in Python's `re`, which
+  differs from JavaScript on line ends (a carriage return, U+2028 and U+2029 start a line in JavaScript's `^` and `$`
+  with the `m` flag, and `.` excludes them; Python's don't) and on character classes, so a pattern's answer on a CRLF
+  text is not what the tests check. The fix is both parts together: a model for the tests that translates `^`, `$`,
+  `.`, `\s`, `\d` and `\w` as JavaScript reads them, and a setext pattern that takes a carriage return
+  (`[^\r\n]*\r?\n`; `[^\n]*` alone grows with the square of `a` and CR repeated: 1, 3 and 12 ms at 8,000, 16,000
+  and 32,000 repeats in Chromium).
+- Revisit when: the change after the one that bounds raw HTML, or when a pattern of the detection changes.

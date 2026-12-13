@@ -2,8 +2,9 @@
 
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
-entry of its own for anything else (filetype, foliate-js), and for markdown-it, whose reason for being here (no text
-anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask
+entry of its own for anything else (filetype, foliate-js), and for markdown-it, whose reason for being here (a Markdown
+post's time grows with its text, and none made of Markdown's own constructs costs a tab more than about three times a
+dense 64 KiB table) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask
 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0.
 
 ## One line each
@@ -497,16 +498,20 @@ anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to 
   each checked against the registry's integrity: all MIT but entities, BSD-2-Clause.
 - **Why:** one of the two common Markdown parsers for a browser (marked is the other), taken over marked because
   marked's time grows faster than the text on posts anyone can paste, and a post is rendered in every visitor's tab:
-  no text anyone posts may make a tab wait longer than an ordinary dense 64 KiB post does. Measured 2026-12-12 in
-  Playwright's WebKit 27.2, Chromium 160 and Firefox 162, through the page's own `render.js` (parse, render,
-  DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes, two runs in each engine): the slowest
-  shape took 2.1 to 2.9 times the `table rows` shape of the same run (a 64 KiB table of two cells a row, a dense
-  table: 159 to 218 ms), 2.1 to 2.2 in Chromium, 2.4 in WebKit and 2.5 to 2.9 in Firefox: the costliest post under the
-  token cap (nested lists, then padded cells), lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work), and
-  in Firefox 99 nested `>` over lazy lines (the parse). marked 12.0.2, which it replaced, took over 1 s at 16 KiB on
-  `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s on `*` and `_` ladders at 64 KiB, and threw a RangeError on
-  `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of the 75 shapes the check had then were over its budget, by
-  run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed by a long
+  no text made of Markdown's own constructs may make a tab wait much longer than a dense 64 KiB table does (raw HTML,
+  in a Markdown post and in an HTML post alike, is outside the bounds below: `docs/limitations.md`, deferred).
+  Measured 2026-12-13 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, through the page's own `render.js`
+  (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes, four runs in each
+  engine, `over` empty each time): the slowest shape took 1.5 to 3.1 times the `table rows` shape of the same run (a
+  64 KiB table of two cells a row, a dense table: 152 to 230 ms, and 292 and 451 ms in two runs on a loaded host), 1.5
+  to 2.1 in Chromium, 2.0 to 2.7 in WebKit and 2.5 to 3.1 in Firefox (the two loaded runs gave the lowest ratios in
+  Chromium and WebKit, 1.5 and 2.0). In Chromium and WebKit the slowest was nested lists then padded cells (the
+  slowest post under the token cap) in seven of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in
+  all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run
+  whose times were all listed (three in each engine).
+  marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3
+  s on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20
+  of the 75 shapes the check had then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed by a long
   paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again, which reads to the
   paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32 times, then 32,000 lazy
   lines, took 2.2 s in WebKit and Chromium at 64 KiB, measured with a workaround of ours for the setext rule applied,
@@ -518,7 +523,9 @@ anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to 
   What the check judges, and what it can't: the cost of each shape at the 64 KiB bound, which is what a visitor waits
   for, not its growth from 16 to 64 KiB (a linear time grows 4 times and a quadratic one 16; a gate on that was built
   and dropped, as it judged one to three shapes of 86 and the cost at the bound already judges them all). After the
-  parse, a post's work is bounded whatever its text, by the two caps below. The parse is markdown-it's and
+  parse, the work that a post's Markdown makes is bounded by the two caps below, whatever its text; raw HTML is outside
+  both, in a Markdown post and in an HTML post alike (the browser's parse of formatting tags rebuilds every one still
+  open in each block: `docs/limitations.md`, deferred). The parse is markdown-it's and
   linkify-it's own: the shapes are what was tried, not a proof, and the rescans that remain are capped by their own
   constants (100 levels of nesting, 65,536 padded cells for a table, 10,000 characters of linkify-it's `maxLength`).
   "Its time grows with the text" is what 102 shapes show, and a shape nobody listed can still be found; it then goes
@@ -534,10 +541,11 @@ anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to 
   `//host` shows as text, as it does on the board today. Its validator matches up to `maxLength` (10,000) characters
   at every `//` and only then rejects one that follows `:` or `/`: `a` and `://a.b/` repeated took (markdown-it's
   parse, Chromium 160, Firefox 162, WebKit 27.2) 232, 541 and 1,184 ms at 16, 32 and 64 KiB in Chromium, 66, 152 and
-  324 ms in Firefox, and in WebKit 36 ms at 4 KiB, 6.5 s at 8 KiB and 32 s at 16 KiB; `///a.b` repeated 1,385 ms at 64
-  KiB in Chromium, `a@b.cohttp://a.b/` repeated 1,700; without the schema all of them take 0 to 3 ms. The schema made
-  7 links in 1 of 3,200 real Markdown files, all pieces of one configuration example. The fix belongs in linkify-it
-  (check the preceding character before the match); a report is drafted, not posted (`docs/limitations.md`, deferred).
+  324 ms in Firefox, and in WebKit 36 ms at 4 KiB, 6.5 s at 8 KiB and 32 s at 16 KiB; at 64 KiB in Chromium `///a.b`
+  repeated took 1,385 ms and `a@b.cohttp://a.b/` repeated 1,700 ms; without the schema all of them take 0 to 3 ms. The
+  schema made 7 links in 1 of 3,200 real Markdown files, all pieces of one configuration example. The fix belongs in
+  linkify-it (check the preceding character before the match); a report is drafted, not posted (`docs/limitations.md`,
+  deferred).
   The other is one rule, `tokens_max`, added before markdown-it's own `table` rule through its public ruler API
   (`md.block.ruler.before`), which throws when the tokens made so far pass `TOKENS_MAX` (below); `maxNesting` and
   linkify-it's other options stay at their defaults. The renderer is made once, at the first Markdown post, not when
@@ -549,50 +557,58 @@ anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to 
 - **The bounds:** `renderHTML` throws when a post makes more than `TOKENS_MAX` (150,000) tokens, or when the
   attributes of its parsed tokens and their children come to more than `ATTRS_MAX` (1 MiB: 1,048,576 UTF-16 code
   units, the `String(value).length` of each attribute value, an ordered list's `start` being a number), and that card
-  shows its text as plain text, as if the renderer were missing (Copy gives the text only). Both are checked after the
-  parse and before anything is rendered, so a cut post costs the parse, the walk (0.1 to 0.3 ms for 64 KiB in
-  Chromium) and a throw: 3 to 54 ms in the shapes check, in the three engines. Two bounds, as each sees what the other
-  can't.
+  shows its text as plain text, as if the renderer were missing (Copy gives the text only). Attributes are checked after
+  the parse and before anything is rendered, and tokens as the blocks are read (the rule below) and again after the
+  parse, so a cut post costs the parse, the walk (0.1 to 0.3 ms for 64 KiB in Chromium) and a throw: 4 to 60 ms in the
+  shapes check, in the three engines (the same runs). Two bounds, as each sees what the other can't.
   - *Tokens:* the length of `parse`'s list (a paragraph is three tokens, a table cell three; inline parts are not
-    counted). It bounds the elements a post makes, and DOMPurify's time follows them (a dense 64 KiB table, 32,766
-    elements: 5.4 microseconds each, 83% of its 215 ms in Chromium). markdown-it pads every row of a table to the width
-    of its header and ends the table (the rows after it are text) once the cells it has padded, net of the cells that
-    wider rows have over the header, pass 65,536, so the cost is set by the header and not by the text: a header of 64
-    columns with rows of one cell is full at 3.4 KB (201,963 tokens, 679,000 code units of HTML, 67,700 elements), and
-    passes the cap at 2.6 KB (256 columns: 1.6 KB; 16 columns: 9.1 KB), so a limit on the text's size would have to sit
-    under 1.6 KB, below what an ordinary document is. Three such tables in 10.2 KB made 2.04 million code units and held
-    a tab 1.7 s in Chromium, 2.8 s in WebKit and 1.8 s in Firefox at 390 px (the post alone on a board, measured before
-    the cap), and 19 in 64 KiB are 3.8 million tokens, 864 ms of parsing in Chromium. The cap is a rule of ours
-    (`tokens_max`), tried first at every block, so that a post of many tables stops at the block after the first padded
-    one (without it the 19 tables are parsed whole, 4 times the time of `table rows`; with it `renderHTML` cuts them in
-    26 ms in Chromium), and a check after `parse`, since one table's tokens come all at once; the HTML is then made
-    from those tokens, not by a second parse. 150,000 lies between what posts that are not padding come to at 64 KiB
-    and what padding comes to: 3,200 real Markdown files of 2 to 64 KB (found on this host, 2026-12-12) made at most
+    counted). It bounds the block elements a post makes (the inline ones, links, emphasis and code, are bounded by the
+    text), and DOMPurify's time follows the elements (a dense 64 KiB table, 32,766 elements: 5.4 microseconds each, 83%
+    of its 215 ms in Chromium). markdown-it pads every row of a table to the width of its header and ends the table (the
+    rows after it are text) once the cells it has padded, net of the cells that wider rows have over the header, pass
+    65,536, so the cost is set by the header and not by the text: a header of 64 columns with rows of one cell is full
+    at 1,040 rows, 3.4 KB (201,960 tokens, 679,000 code units of HTML, 67,700 elements), and passes `TOKENS_MAX` at 2.6
+    KB (256 columns: 1.6 KB; 16 columns: 9.1 KB), so a limit on the text's size would have to sit under 1.6 KB, below
+    what an ordinary document is. Three such tables in 10.2 KB made 2.04 million code units and held a tab 1.7 s in
+    Chromium, 2.8 s in WebKit and 1.8 s in Firefox at 390 px (the post alone on a board, measured before the cap), and
+    19 in 64 KiB are 3.8 million tokens, 864 ms of parsing in Chromium. The cap is a rule of ours (`tokens_max`), tried
+    first at every block, so that a post of many tables stops at the block after the first padded one (without it the
+    19 tables are parsed whole, 4 times the time of `table rows`; with it `renderHTML` cuts them in 26 ms in Chromium),
+    and a check after `parse`, since one table's tokens come all at once; the HTML is then made from those tokens, not
+    by a second parse. 150,000 lies above what real posts, nesting and a table of cells with text come to at 64 KiB and
+    under what padding comes to: 3,200 real Markdown files of 2 to 64 KB (found on this host, 2026-12-12) made at most
     5,060 tokens (0.22 a character); the `table rows` shape makes 87,374 (1.33), a table of 20 cells a row 97,000, and
-    lines of 49 nested `- ` or 99 nested `>` 129,037 and 129,042, which render (nesting can't pass 2 tokens a
-    character, 131,072 at the bound; they are among the slowest shapes, and a known limitation, `docs/limitations.md`);
-    a padded table is 201,963 at 3.4 KB (59.7 a character). A table of 64 columns of empty cells, with no padding,
-    makes 192,066 (2.9 a character) and is cut past 50 KiB or so too; nobody posts one. 196,608 (3 a character) was
-    weighed and not taken: the costliest post under it (nested lists, then padded cells) took 533 ms in Chromium,
-    against 452 at 150,000 (`table rows`: 215). Measured with the cap, in the page, three engines, 390 px, medians of
-    three: every padded shape (1, 3 or 19 tables, an aligned one) shows as plain text in 37 to 118 ms, and the `table
+    lines of 49 nested `- ` or 99 nested `>` 129,037 and 129,042, which render (nesting can't pass 2 tokens a character,
+    131,072 at the bound; they are among the slowest shapes, and a known limitation, `docs/limitations.md`); a padded
+    table is 201,960 at 3.4 KB (about 60 a character). A table of empty cells has no padding to stop it and makes more
+    than nesting does: 148,420 tokens at 10,600 rows of 4 columns, under the cap (which lets 10,712 rows through), and a
+    table of 64 columns 2.9 a character, which is cut past 50 KiB or so too; nobody posts one. 196,608 (3 a character)
+    was weighed and not taken: in Chromium the slowest post under it (nested lists, then padded cells) took 533 ms,
+    against 452 ms at 150,000 (`table rows`: 215 ms). Measured with the cap, in the page, three engines, 390 px, medians
+    of three: every padded shape (1, 3 or 19 tables, an aligned one) shows as plain text in 37 to 118 ms, and the `table
     rows` shape, the 20-cell table, nested lists x49 and quotes x99 still render.
   - *Attributes:* markdown-it copies a link definition's address and title into every use of it, and the renderer
     writes them out and escapes them at each, so the output grows with the square of the text from few tokens: `[a]: /`
     and an address of 32,768 `x`, then `[a] ` 8,190 times (64 KiB) is 3 tokens (and 32,759 inline ones) and 268
     million characters of attributes and of HTML (parse 16 ms, render 8 ms in Chromium), which held a tab 0.7 to 1.1 s
     in Chromium and WebKit and 0.9 to 7.2 s in Firefox when only a bound on the HTML stood in the way (390 px, three
-    runs, measured before this cap) and crashed Firefox on Copy; an address or a title of `&` or `"`, which is escaped
-    to five or six characters at every use, ran Chromium's render 1.4 s and then threw `Invalid string length`, and
-    reference images do the same. Counting the attributes before the render cuts every one of these variants in 3 to 8
-    ms in the shapes check (in the page, the card of plain text it leaves takes 34 to 63 ms in Chromium and 37 to 49 in
-    WebKit). A post that reuses no definition can't pass 850,000 (17 characters of `text-align:center` on
-    each of the 50,000 cells the token cap allows; the most the shapes make is 720,868, a table of 42,408 aligned cells
-    with no text), and real documents come to at most 19,156 (99th percentile 1,590, the same 3,200 files), so 1 MiB
-    lets all of those through. The costliest post just under it (a title of 100 `"`, 10,000 uses: 1,020,000
-    characters, 6.3 million code units of HTML, 3 tokens) took 320 ms in Chromium, 1.5 times `table rows`; one of 110
-    `"` is cut. A ratio of attributes to text would not do: quotes nested 99 deep with a blank line between come to 26
-    times their text in HTML and are only slow, while the references' 4,000 times is what held the tab.
+    runs, measured before this cap) and crashed Firefox on Copy. An `&` in the address, or a `"` or an `&` in the title,
+    is worse, as each is escaped to five or six characters at every use (a `"` in an address is percent-encoded once,
+    to three characters, when the address is parsed, and does not grow per use): Chromium's render ran 1.4 s and then
+    threw `Invalid string length`, and reference images do the same. Counting the attributes before the render cuts
+    every one of these variants in 3 to 8 ms in the shapes check (in the page, the card of plain text it leaves takes
+    34 to 63 ms in Chromium and 37 to 49 in WebKit). A post that reuses no definition writes each address and title
+    once, and makes the attributes of its table cells (17 characters of `text-align:center` on each of the at most
+    50,000 cells the token cap allows: 850,000) plus up to three characters for each byte of its own text (an address
+    is percent-encoded: a `{` is `%7B`, and each byte of a character outside ASCII is three characters too). A probe
+    reached 883,582 (772 rows of 64 aligned cells with no text, then one link whose address is 14,186 `{`, in 64 KiB);
+    the largest such shape in the check is a table of 42,404 aligned cells with no text, 720,868; real documents come
+    to at most 19,156 (99th percentile 1,590, the same 3,200 files). So 1 MiB lets all of those through. The slowest
+    post just under it (a title of 100 `"` used 10,280 times: 1,048,560 characters, 6.5 million code units of HTML, 3
+    tokens; a use more is cut) took 308 and 316 ms in Chromium in two quiet runs, 1.5 times `table rows`, and 1.2 to 1.5
+    times it in the three engines. A ratio of attributes to text would not do: quotes nested 99 deep with a blank line
+    between come to 26 times their text in HTML and are only slow, while the references' 4,000 times is what held the
+    tab.
   - `tests/markdown_shapes.js` loads `render.js` and draws each shape through its `renderHTML`, so it has no copy of
     the options, the caps or the sanitizer, and lists each shape in the group of what it must do (`renders`, `tokens`,
     `attrs`): `over` names a shape that is slow, throws, or is cut when it should render, or is not cut when it should
@@ -633,12 +649,13 @@ anyone posts makes a tab wait longer than an ordinary dense 64 KiB post) has to 
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js` and
    `render.js`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to run one
    engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is
-   aborted by the tool while its browser keeps running): `over` empty in WebKit, Chromium and Firefox, `cutByTokens` only the padded tables and the table of empty
-   cells (the `tokens` group, which `over` fails when a cap doesn't cut them) and `cutByAttrs` only the reference
-   shapes (the `attrs` group). A run on a busy host can meet a GC: run it again before calling a shape over. A shape
-   still over is the reason this library was taken, gone: don't ship that version. If the new version fixes what a
-   cap or the `//` removal works around (`docs/limitations.md`, deferred), take that part out of `render.js`, run the
-   check again, and move each shape whose group no longer fits.
+   aborted by the tool while its browser keeps running): `over` empty in WebKit, Chromium and Firefox (it also names a
+   shape that was not run, as its 16 KiB run took over a second), `cutByTokens` only the padded tables and the table
+   of empty cells (the `tokens` group, which `over` fails when a cap doesn't cut them) and `cutByAttrs` only the
+   reference shapes (the `attrs` group). A run on a busy host can meet a GC: run it again before calling a shape over.
+   A shape still over is the reason this library was taken, gone: don't ship that version. If the new version fixes
+   what a cap or the `//` removal works around (`docs/limitations.md`, deferred), take that part out of `render.js`,
+   run the check again, and move each shape whose group no longer fits.
 5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) with the old and the new version, each through
    DOMPurify as `sanitize` runs it, and read every difference: a quirk above that changed is written here and in the
    README.

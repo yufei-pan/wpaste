@@ -2,8 +2,9 @@
 detectTextMode) runs on every paste's text, on every page load and every poll that brings it, in every visitor's tab,
 and anyone may post to a public board. A pattern that backtracks on a long run of blank lines or spaces held the tab
 for seconds (a 3 KB paste of blank lines: 4 s, measured in Chromium and WebKit; 64,000 spaces: 1.5 s). No test here
-runs the page: the patterns are taken out of scripts.js and timed in Python's `re`, which backtracks as the browsers'
-engines do, and the answers of the rewritten patterns are compared with the ones they replaced.'''
+runs the page: the patterns are taken out of scripts.js and timed in Python's `re`, a backtracking engine as the
+browsers' are, though not the same one (it differs from JavaScript's on line ends and character classes: the CRLF
+entry of docs/limitations.md), and the answers of the rewritten patterns are compared with the ones they replaced.'''
 import random
 import re
 import signal
@@ -83,16 +84,21 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
           '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x']
 # The kinds of run are derived from the patterns' own text (a hand list of them missed one in every round: a run of
-# digits, then of letters), by three rules. 1: every character the patterns write, an escape read as what it stands for
-# (`\n` is a line feed, `\[` a bracket) and a class (`\s`, `\d`) written by none. 2: one of each kind a class can match
-# that no pattern writes: a letter, a digit, an underscore (a word character), and every blank character (`\s` also
-# holds a form feed and a vertical tab). 3: each pair of the blank characters a pattern tells apart (a space, a tab, a
-# line feed, a carriage return), both ways round: a pattern with two optional runs side by side splits a run of one kind
-# every way, and a pair is two kinds in one run, so a run can end where a class ends and another starts. A form feed
-# and a vertical tab are in the same classes as a carriage return (only `\s` holds any of them), so a pair with one
-# adds an input and no case.
+# digits, then of letters), by three rules. 1: every character the patterns write that is not a letter, an escape read
+# as what it stands for (`\n` is a line feed, `\[` a bracket) and a class (`\s`, `\d`) written by none. 2: one of each
+# kind a class can match that no pattern writes: a digit, an underscore (a word character), and each ASCII blank
+# character (`\s` also holds a form feed and a vertical tab). 3: each pair of the four blanks a pattern tells apart (a
+# space, a tab, a line feed, a carriage return), both ways round: a pattern with two optional runs side by side splits
+# a run of one kind every way, and a pair is two kinds in one run, so a run can end where a class ends and another
+# starts. In Python's `re`, a form feed, a vertical tab and a carriage return are in the same classes (only `\s` and
+# `.` hold any of them), so a pair with a form feed or a vertical tab adds an input and no case: that is this model's,
+# not a browser's, where a carriage return ends a line for `^`, `$` and `.` and the other two don't (the CRLF entry of
+# docs/limitations.md). The letters are a fixed list (LETTERS), never the ones the patterns happen to hold: a
+# pattern rewritten with other words would otherwise change which runs are tried; a letter a pattern writes that is
+# not in the list fails `test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold`.
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
 CLASSES = 'sSdDwWbB'
+LETTERS = 'adhklmnoprstw'     # the letters of http, https, md, markdown, html and htm: to `\w` a letter is a letter
 
 
 def written(bodies):
@@ -103,7 +109,8 @@ def written(bodies):
 
 
 BLANKS = ' \t\n\r'
-KINDS = sorted(written(body for _, _, body in EVERY) | set('a1_') | set(BLANKS + '\f\v'))
+KINDS = sorted({c for c in written(body for _, _, body in EVERY) if not c.isalpha()} | set(LETTERS) | set('1_')
+               | set(BLANKS + '\f\v'))
 PAIRS = [a + b for a in BLANKS for b in BLANKS if a != b]
 RUNS = {repr(run): run for run in KINDS + PAIRS}
 GENERATED = {}
@@ -112,14 +119,21 @@ for token in TOKENS:
         GENERATED[f'{token!r}, then {name} to the bound, then x'] = (
             token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
     GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
-# The slowest any pattern took on any input above, those listed and those in GENERATED (3,204 inputs, 13 s of the
-# suite; Python 3.13, in Docker on the host this was written on, best of three, 2026-12-12; three runs): 1.9 to 2.1 ms.
-# The patterns they replaced took, on 20,000 blank lines, 0.33 s (`^\s*>\s+\S`) to more than STOP (two others), and on the
-# first 14 inputs above some old pattern reached STOP on 9 (the unclosed `[a`, 32,000 times: one took 1.8 s). 100 ms is
-# 50 times the slowest, for a machine that runs many tests at once, and under a third of the shortest old time.
+# The slowest any pattern took on any input above, those listed and those in GENERATED (3,204 inputs; Python 3.13, in
+# Docker, best of three, 2026-12-13): 2.0 ms at a load average of 8, and 3.7 ms in a review's run that day at a higher load
+# (the figures move with the host's load; the 2026-12-12 run gave 1.9 to 2.1 ms). The patterns they replaced took, on
+# 20,000 blank lines, 0.31 s (`^\s*>\s+\S`) and, for four others, until STOP stopped them, and on the first 14 inputs
+# above some old pattern reached STOP on 10 (counts that move with STOP and the load; at a STOP of 2 s it was 9, and
+# the unclosed `[a`, 32,000 times, took one old pattern 1.8 s). 100 ms is 50 times the slowest, for a machine that runs
+# many tests at once, and under a third of the shortest old time.
 BOUND = 0.1
-# A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test.
-STOP = 2.0
+# A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test. 0.5 s is
+# 5 times BOUND and 250 times the slowest pattern on any of these inputs (2 ms), and a pattern that ends there has
+# already failed the test, which BOUND decides: STOP only keeps a quadratic or cubic pattern from taking the whole file
+# with it, as every input runs every pattern. With a list indent of `^\s*` (one pattern of the page made quadratic again)
+# 340 of the inputs fail and the file ends in 183 s with its summary (2026-12-13); at a STOP of 2 s the same file was
+# at 86% when a 600 s limit on the run ended it, with no summary.
+STOP = 0.5
 
 
 class Slow(Exception):
@@ -155,10 +169,11 @@ def test_every_character_the_patterns_write_is_in_a_token():
 
 
 def test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold():
-    '''The three rules above: each character the patterns write is a kind, so are a letter, a digit, an underscore and
-    each blank character, and so is each pair of the four blanks a pattern tells apart, both ways round.'''
+    '''The three rules above: each character the patterns write is a kind (a letter among the fixed LETTERS, so a
+    pattern that writes another letter fails here), so are a digit, an underscore and each blank character, and so is
+    each pair of the four blanks a pattern tells apart, both ways round.'''
     assert written(body for _, _, body in EVERY) <= set(KINDS)
-    assert set(KINDS) >= set('a1_ \t\n\r\f\v')
+    assert set(KINDS) >= set(LETTERS) | set('1_ \t\n\r\f\v')
     assert sorted(PAIRS) == sorted(a + b for a in ' \t\n\r' for b in ' \t\n\r' if a != b) and len(PAIRS) == 12
     assert len(RUNS) == len(KINDS) + len(PAIRS)
 
@@ -239,6 +254,9 @@ SAMPLES = {
     'a space inside the address, not a link': ('see [x](/a b) here\n', False),
     'a space between the text and the address, not a link': ('see [x] (/a) here\n', False),
     'brackets, not a link': ('a [note] and (parens) and arr[0](x)\n', False),
+    'a line break inside the link text, not a link': ('see [a\nb](/x) here\n', False),
+    'a tab inside the address, not a link': ('see [x](/a\tb) here\n', False),
+    'no link text, not a link': ('see [](/x) here\n', False),
     'a fence': ('```\ncode\n```\n', True),
     'a heading and inline code': ('# Title\n\nrun `make` now\n', True),
     'a shell script': ('#!/bin/sh\n# comment\n- x\n1. y\n', False),
@@ -252,6 +270,39 @@ SAMPLES = {
     'a marker alone': ('-\nfoo\n#\nbar\n', True),
     'a log': ('2026-12-09 10:00:01 INFO started\n2026-12-09 10:00:02 WARN slow: 4 s\n', False),
 }
+
+
+# A named text file is shown by its name (detectTextMode), lowercased, whatever its content.
+FILE_NAMES = {
+    'notes.md': 'markdown', 'NOTES.MD': 'markdown', 'v1.2.md': 'markdown', 'notes.markdown': 'markdown',
+    'Notes.Markdown': 'markdown', 'page.html': 'html', 'PAGE.HTML': 'html', 'page.htm': 'html', 'a.b.htm': 'html',
+    'notes.txt': 'plain', 'notes.mdx': 'plain', 'notes.md.txt': 'plain', 'notes.markdownx': 'plain',
+    'page.xhtml': 'plain', 'page.htmlx': 'plain', 'page.html.bak': 'plain', 'markdown': 'plain', 'md': 'plain',
+    'script.py': 'plain', 'README': 'plain'}
+
+
+def mode_of_name(name):
+    '''detectTextMode's answer for a named text file: the name lowercased, then the two name patterns in order.'''
+    name = name.lower()
+    if NAMES[0][0].search(name):
+        return 'markdown'
+    if NAMES[1][0].search(name):
+        return 'html'
+    return 'plain'
+
+
+def test_a_named_text_file_is_shown_by_its_name():
+    '''`.md` and `.markdown` are Markdown, `.html` and `.htm` HTML, any other name plain text: the answers of the two
+    name patterns, pinned here (they are timed above, and a rewrite that dropped `.markdown` or `.htm` would otherwise
+    pass), with the statements that use them as the page writes them.'''
+    assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
+    start = SCRIPT.index('function detectTextMode(content, message) {')
+    assert SCRIPT[start:start + 8] == [
+        'function detectTextMode(content, message) {', 'if (message && !isPaste(message)) {',
+        'const name = message.filename.toLowerCase();', "if (/\\.(md|markdown)$/.test(name)) return 'markdown';",
+        "if (/\\.html?$/.test(name)) return 'html';", "return 'plain';", '}', 'if (isHTML(content)) {']
+    for name, mode in FILE_NAMES.items():
+        assert mode_of_name(name) == mode, name
 
 
 @pytest.mark.parametrize('name', SAMPLES)
