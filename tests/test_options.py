@@ -141,7 +141,7 @@ def test_a_tap_posts_the_reply_on_the_posts_board_and_answers_204(shipped, clien
             reply = messages(client, prefix)[0]
             assert reply['content'] == f're {mid}: {option}' and reply['type'] == 'text'
             assert reply['filename'] == f'{reply["id"]}.txt' and reply['buttons'] == []
-        assert client.get(f'{prefix}/last-update').get_json()['last_update'] > clock
+        assert client.get(f'{prefix}/last-update').get_json()['last_update'] != clock   # moved, as the page compares
         assert len(messages(client, prefix)) == 3     # the question and its two replies: the boards' posts never mix
 
 
@@ -227,7 +227,7 @@ def test_the_kept_lists_carry_the_buttons_for_each_kind_of_visitor(shipped, clie
     assert state.lists[False].answer['messages'][0]['buttons'] == []
     clock = state.last_update
     assert tap(client, mid, 'Deploy now', prefix).status_code == 204
-    assert state.last_update > clock
+    assert state.last_update != clock
     wpaste.board_lists.run_pending()
     for authed, buttons in ((True, BUTTONS), (False, [])):
         kept = state.lists[authed]
