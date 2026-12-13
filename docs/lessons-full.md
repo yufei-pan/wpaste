@@ -738,18 +738,23 @@
   outlives a change; the URL's hash is made from the file each time it is built, and a request is judged by the one
   read of the bytes it sends, so a file replaced while it is served is never kept under another version's name.
 
-## 2026-12-12 The list is kept until its board's clock moves
-- Changed: `/messages` is built once per change of its board and kept (`BoardLists`, `BoardState.lists`) under the
-  viewer's `(perm, authed)`, with its gzip made once, and served while the board's clock reads what it read when the
-  list was built and no post in it has passed its retention (`fresh_until`). The clock is read before the plugins are
-  taken, no longer after. Every build runs with an app context and no request, in a request's thread or in the
-  background alike, so a plugin's `buttons` and `can_preview` run once per change with no request: the plugin contract
-  narrows (README), and a hook that read `flask.request` there gets no buttons (logged), where it used to see the
-  visitor's request. The answer itself is unchanged.
-- Why we had to change: the largest live board's list took the server about 60 ms to build and gzip on a quiet host,
-  and 135 to 515 ms when the host was busy (load 25, 2026-12-12), on every fetch, and every open page fetches the whole
-  list again on each change: N open pages cost N builds. The user saw it as "Waiting for server" in the browser's
-  devtools, about 400-500 ms.
+## 2026-12-13 The list is kept until its board's clock moves
+- Changed: `/messages` is built once per change of its board for each kind of viewer and kept (`BoardLists`,
+  `BoardState.lists`) under the viewer's `(perm, authed)`, with its gzip and its brotli (quality 9) made in the same
+  build (from 256 bytes), and served while the board's clock reads what it read when the list was built and no post in
+  it has passed its retention (`fresh_until`): as brotli to a request that accepts `br`, else gzip, else plain. A change
+  queues the board's kept lists for a rebuild in a background thread, so a fetch after it usually finds its list built.
+  A build holds the lock of its own key, so a request waits only for the build of its own list. The clock is read before
+  the plugins are read, no longer after, and a build never reloads them (a request has taken them just before). Every
+  build runs with an app context and no request, in a request's thread or in the background alike, so a plugin's
+  `buttons` and `can_preview` run once per list built (once per change for each kind of viewer that has looked at the
+  board) with no request: the plugin contract narrows (README), and a hook that read `flask.request` there gets no
+  buttons (logged), where it used to see the visitor's request. For a plugin that decides from the post, the answer is
+  unchanged.
+- Why we had to change: a measurement of the largest live board on 2026-12-12, before this change, put the time to
+  build and gzip its list at about 60 ms on a quiet host and 135 to 515 ms at load 25, on every fetch, and every open
+  page fetches the whole list again on each change: N open pages cost N builds. The user saw it as "Waiting for
+  server" in the browser's devtools, about 400-500 ms.
 - Original design was wrong because: the list was rebuilt per request though it changes only when the board's clock
   moves, and the clock was read after the plugins were taken, so another thread's reload between the two could stamp
   a list built with the old plugins with the new clock (an open page then kept the old buttons until the next change;
@@ -759,32 +764,39 @@
   covers, and is served only while the signal reads the same, read before every input it is built from, the plugins
   included; whatever else a hook inside it may read is taken out of the hook's contract, and every build runs in the
   same environment, so a hook can't tell who built it; what changes the answer without moving the signal (here a post
-  expiring by time) bounds how long it is served.
+  expiring by time) bounds how long it is served; a request waits only for the build of what it asks for; and a
+  background rebuild only builds, it never runs what can change the signal.
 
-## 2026-12-12 The list is UTF-8 JSON
+## 2026-12-13 The list is UTF-8 JSON
 - Changed: `/messages` is written as UTF-8 JSON (`list_json`): every character past ASCII as itself, where jsonify wrote
-  a `\uXXXX` escape, and a lone surrogate (U+D800 to U+DFFF alone) still as its escape, as jsonify wrote it (lowercase
-  hex). The JSON value, the keys and their order are unchanged; only the bytes differ. Every other JSON answer keeps
-  jsonify.
+  a `\uXXXX` escape, and a lone surrogate (any code point from U+D800 to U+DFFF, which UTF-8 can't hold) still as its
+  escape, as jsonify wrote it (lowercase hex). The JSON value, the keys and their order are unchanged; only the bytes
+  differ. Every other JSON answer keeps jsonify.
 - Why we had to change: the largest live board's list is mostly CJK text, which the ASCII form writes as six bytes a
-  character: as UTF-8 it was 43% smaller (716 KB against 1,252 KB), its gzip 11% smaller and 10 ms faster to make, its
-  brotli 7% smaller and much faster (measured 2026-12-12).
-- Original design was wrong because: the 2026-12-09 compression work kept `ensure_ascii` since a lone surrogate (a
-  stored file name or a plugin's button label may hold one) can't be encoded as UTF-8 and would fail the whole list;
-  escaping those alone, as the ASCII form does, keeps that list whole and every other one small.
+  character against UTF-8's three. On a copy of that list in memory (2026-12-12): 1,251,948 B as ASCII JSON, 715,926 as
+  UTF-8 (43% fewer); gzip-6 290,583 and 257,304 B (11% fewer, 26 and 16 ms to make); brotli-9 239,278 and 215,774 B
+  (10% fewer, 36 and 23 ms).
+- Original design was wrong because: the 2026-12-09 compression work wrote every character past ASCII as a six-byte
+  escape (jsonify's `ensure_ascii`), to keep a lone surrogate (a stored file name or a plugin's button label may hold
+  one) from failing the whole list, since UTF-8 can't encode it; escaping those alone keeps that list whole and every
+  other one small.
 - Lesson: JSON sent as UTF-8 writes what UTF-8 cannot hold, a lone surrogate, as the ASCII form would, so one odd
   string never fails the whole answer, and the JSON value stays what the ASCII form gave.
 
-## 2026-12-12 /messages takes ?limit=N
+## 2026-12-13 /messages takes ?limit=N
 - Changed: `GET /messages?limit=N` (and `/b/<slug>/messages?limit=N`) answers the board's list with `messages` cut to
   the newest N posts and one more key, `truncated`, true when posts were left out; every other field, `last_update`
   too, is the whole list's. N is a whole number from 1 (ASCII digits, blanks around them trimmed); anything else is
   `400 {"success": false, "error": "limit must be a whole number, 1 or more"}`, after the board's own refusals. Without
-  `limit` the answer is as before. The page asks for `?limit=12` and the whole list together on its first poll.
-- Why we had to change: a far-away visitor waits for the whole list (about 200 KB compressed on the largest live
-  board) before the page can draw its first cards; the newest 12 posts are about 6.5 KB gzipped, and drawn from them
-  the first screen comes about 150 ms sooner from 55 ms away (the user's pick, 2026-12-12: "The page first asks for the
-  newest ~20 posts (one optional ?limit= on /messages; without it the answer stays exactly as today)").
+  `limit` the answer is as before. The page asks for `?limit=12` and the whole list together on its first poll, waits
+  only for the whole one, and drops an answer that can no longer change the page (a short one once a whole list is
+  drawn, any once a 401 has locked the page).
+- Why we had to change: a far-away visitor waits for the whole list (257,304 B gzipped, 215,774 as brotli, on the
+  largest live board: 2026-12-12) before the page can draw its first cards; the newest 12 posts are 6,534 B gzipped on
+  the same board. An estimate, not yet measured on the live board: the first screen from 12 posts comes about 150 ms
+  sooner from 55 ms away (the user's pick, 2026-12-12: "The page first asks for the newest ~20 posts (one optional
+  ?limit= on /messages; without it the answer stays exactly as today)"). The page asks for 12, the cards it draws
+  first (CLAUDE.md, Live updates), where the pick said about 20, an estimate of the first screenful.
 - Original design was wrong because: the list had one form, the whole, so the first screen waited for every post
   below it.
 - Lesson: a short form of a polled list is cut from the same build at the same clock and says it is cut; the client

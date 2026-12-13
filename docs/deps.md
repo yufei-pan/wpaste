@@ -2,11 +2,11 @@
 
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
-entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here (a Markdown
-post's time grows with its text, and none made of Markdown's own constructs costs a tab more than about three times a
-dense 64 KiB table, measured; the check's gate is four times) has to be checked again at every update. The versions the
-test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0,
-pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
+entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here (a
+Markdown post's time grows with its text, and none made of Markdown's own constructs costs a tab more than about three
+times a dense 64 KiB table, measured; the check's gate is four times) has to be checked again at every update. The
+versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0,
+filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 
 ## One line each
 
@@ -39,24 +39,33 @@ pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 ## Brotli 1.2.1 (2026-10-22)
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
-  quality=BROTLI_QUALITY)` once per build of a board's list (`build_list`), beside its gzip, from `COMPRESS_MIN` bytes:
-  quality 9, the default window (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no
-  shared `Compressor` (`compress` makes one per call). `list_response` sends it to a request that accepts `br`. Nothing
-  else is brotli: the short list (`?limit`), the page, static files and plugin answers stay gzip.
-- **Why:** the user's pick (2026-12-12) named it: "Then brotli, compressed once per change: -26% bytes (a new
-  dependency, the standard brotli package)". It is Google's Python binding of its own C library, the reference
-  implementation of RFC 7932 (MIT), with no Python dependencies and wheels for CPython 3.13 on Linux (glibc and musl),
-  macOS and Windows. Quality 9 and not 11: on the largest live board's list (UTF-8 JSON, 716 KB), 9 gave 215,774 bytes
-  in 23 ms and 11 gave 199,013 in 686 ms (gzip-6: 257,304 in 16 ms), measured 2026-12-12: 9 is cheap enough to make in
-  the build itself, so every kept list has its copy at once, with no second stage to keep in step with the list;
-  11's 8% fewer bytes would have needed one.
+  quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: once per change of the board for each
+  kind of visitor that has looked at it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
+  (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
+  makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
+  (`?limit`), the page, static files and plugin answers stay gzip.
+- **Why:** brotli is the standard encoder browsers ask for beside gzip, and the list's bytes are what a far-away visitor
+  waits for. It is Google's Python binding of its own C library, which implements RFC 7932 (MIT), with no Python
+  dependencies and wheels for CPython 3.13 on Linux (glibc and musl), macOS and Windows. Measured 2026-12-12 on a copy
+  of the largest live board's list, in memory (UTF-8 JSON, 716 KB; the host's load average 9 to 14): brotli-9 gave
+  215,774 bytes in 23 ms, brotli-11 199,013 in 686 ms, gzip-6 257,304 in 16 ms; against the ASCII JSON's gzip before
+  this change (290,583) brotli-9 is 26% fewer bytes. Quality 9 and not 11: 9 is cheap enough to make in the build
+  itself, so every kept list has its copy at once, with no second stage to keep in step with the list; 11's 8% fewer
+  bytes would have needed one. The cost falls on a request that finds its list out of date: it builds the list itself
+  (the background rebuild may not have finished), so brotli's time is part of that wait (about 54 ms of a 114 ms build
+  on a seeded board of 538 posts, quiet host, 2026-12-13); every later fetch of that list takes 1 to 4 ms.
 - **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
-  1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so a build doesn't stop the server's other threads (a Python
-  loop on another thread kept 99% of its speed beside quality 11, measured 2026-12-12). A `Compressor` refuses use from
-  two threads at once (`brotli: encoder concurrent access`): never share one; `compress` doesn't. Browsers send `br` in
-  `Accept-Encoding` over HTTPS only, so a page over plain HTTP gets the gzip. `brotli.compress`'s default quality is
-  11, 30 times as slow as 9 on the list: always pass `quality`. Where no wheel fits, pip builds the sdist, which
-  compiles the C library it carries (a C compiler needed). A plain `import brotli`: a server without it stops at start.
+  1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so brotli's own time doesn't stop the server's other threads
+  (a Python loop on another thread kept 99% of its speed beside quality 11, measured 2026-12-12; the build's Python
+  work around it does hold the GIL). A `Compressor` refuses use from two threads at once (`brotli: encoder concurrent
+  access`): never share one; `compress` doesn't. Browsers send `br` in `Accept-Encoding` over HTTPS only, so a page
+  over plain HTTP gets the gzip. `brotli.compress`'s default quality is 11, 30 times as slow as 9 on the list: always
+  pass `quality`. Where no wheel fits, pip builds the sdist, which compiles the C library it carries (a C compiler
+  needed). A plain `import brotli`: a server without it stops at start (`No module named 'brotli'`); a virtual
+  environment made without pip takes `uv pip install --python <its python> Brotli`.
+- **Updating it:** run the suite (it decodes what it sends), read `compress` and `compress_stream` in the new version's
+  `python/_brotli.c` for the GIL release, and time `BROTLI_QUALITY` on a list of the long board's shape (the sizes and
+  times above) before taking a version that changes the encoder.
 
 ## filetype 1.2.0 (2022-11-02)
 

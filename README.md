@@ -19,9 +19,11 @@ gunicorn app:app
 > multiple workers would not see each other's messages and could corrupt the
 > index. The bundled `gunicorn.conf.py` (auto-loaded when you run `gunicorn
 > app:app` from this directory) pins `workers = 1` and uses threads for
-> concurrency. The example systemd unit (`wpaste.service.example`) also gives
-> wpaste `CPUWeight=1000`, ten times a service's default share of a busy CPU, so
-> batch jobs on the same host don't slow its answers.
+> concurrency. The example systemd unit (`wpaste.service.example`) also sets
+> `CPUWeight=1000`, ten times the default weight (100): when the CPU is
+> contended, wpaste gets ten times the share of a sibling at the default (the
+> other services and containers under the same slice, in cgroup v2). Jobs in
+> another slice, such as a login shell's, are not outranked.
 
 To run the tests:
 
@@ -57,16 +59,22 @@ text), so the board's list no longer carries a new huge text; texts stored befor
 auto-deletion of messages. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
-Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the
-board's list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
-Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no
-ranges (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`,
-a viewer's Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole
-list is also made as brotli (quality 9), once per change of the board with its gzip, and sent to a browser that
-accepts `br` (browsers ask for it over HTTPS only): about a sixth smaller than its gzip.
+Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the board's
+list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
+Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no ranges
+(a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
+Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
+made as brotli (quality 9), with its gzip, once per change of the board for each kind of visitor (its permission and
+whether logged in) that has looked at it, and sent to a browser that accepts `br` (browsers ask for it over HTTPS only):
+smaller than its gzip by 16% on the largest live board's list (538 posts, mostly CJK text) and by 5% on a seeded board
+of that shape whose text is random, so the saving depends on the text.
 
-**Upgrading?** Brotli is a new requirement: run `pip install -r requirements.txt` in the server's environment before
-the restart; a server without it stops at start.
+**Upgrading?** Three things change. Brotli is a new requirement: install it into the Python the server runs in before
+the restart (`pip install -r requirements.txt`; a virtual environment made without pip takes `uv pip install --python
+<that python> -r requirements.txt`); without it the server stops at start (`No module named 'brotli'`). A plugin whose
+`buttons` or `can_preview` reads `flask.request` loses those buttons (its Open too): a board's list is now built once
+per change with no request (Plugins, Writing one). And an example unit installed before keeps its old lines: add
+`CPUWeight=1000` to yours (a drop-in file does) and reload systemd, if you want it.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -120,15 +128,20 @@ curl https://host/b/myboard                          # a readable board
 curl -H 'X-TOTP: 123456' https://host/b/myboard      # private board, headless
 curl -H 'X-TOTP: 123456' -d 'message=hi' https://host/b/myboard/message
 curl -H 'X-TOTP: 123456' -F 'text=@notes.md' https://host/b/myboard/message
-curl -H 'X-TOTP: 123456' https://host/b/myboard/messages            # the posts as JSON, newest first
-curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' # the newest 20 only
 ```
 
-`/messages` answers the board's live posts as JSON (UTF-8), newest first: `messages` (each with `id`, `type`, `content`
-(a text post's text, else its file's address), `filename`, `timestamp` and `buttons`), `last_update` (the board's
-clock as of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and
-`retention`. With `?limit=N` (a whole number, 1 or more; anything else is a `400`) `messages` holds only the newest N
+`/messages` answers the board's live posts as JSON (UTF-8), newest first, for programs, not for a terminal: texts are
+exactly as posted, so a control or format character in one reaches your terminal if you print it raw, where the board's
+own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content` (a text post's text,
+else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's clock as of this list;
+`/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and `retention`. With `?limit=N`
+(a whole number, 1 or more, with blanks around it ignored; anything else is a `400`) `messages` holds only the newest N
 posts, and `truncated` says whether posts were left out; every other field is the whole list's.
+
+```bash
+curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages[].content'
+curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' | jq '.truncated'
+```
 
 The plain-text view is for a terminal, so it replaces what a terminal acts on with `_`, in names and in text bodies
 alike: control characters (ESC, BEL and the rest), format characters such as U+202E (which flips the text after it)
@@ -356,12 +369,14 @@ abort`):
   differs. When a requirement is missing, off, failed or left out, this plugin is left out.
 - `buttons(post, ctx)` returns a list of buttons, each `{'label': str, 'kind': 'page' or 'action'}` with an optional
   `'value': str`. It runs for every post each time a board's list is built, so it must be cheap: decide from the
-  post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built once per
-  change of the board (a post, a delete, a setting, a login, a plugin reload, an action) and kept until the next, with
-  no request: decide from the post, your plugin's files and what your actions on that board store, never from who
-  asks; `flask.request` is not there (reading it costs your buttons, logged). Action buttons go only to a visitor who
-  may post, whatever you return. A malformed button is dropped; an exception costs your buttons on that post and is
-  logged once per reload.
+  post's fields, its text, or a few bytes of a file, never by reading a big file. A board's list is built when the
+  board has changed (a post, a delete, a setting, a login, a plugin reload, an action) since the last one was built for
+  that kind of visitor (the board's permission and whether they are logged in), and kept until the next change, with
+  no request: so `buttons` runs once per change for each kind of visitor that has looked at the board, and decides from
+  the post, your plugin's files and what your actions on that board store, never from who asks, the time of day or an
+  outside service (a list keeps its answer until the board changes or its oldest post expires). `flask.request` is not
+  there (reading it costs your buttons, logged). Action buttons go only to a visitor who may post, whatever you
+  return. A malformed button is dropped; an exception costs your buttons on that post and is logged once per reload.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
@@ -383,7 +398,8 @@ abort`):
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,
-  and like `buttons` it runs once per change of the board, with no request: decide from the post.
+  and, like `buttons`, with no request, once per change for each kind of visitor: decide from the post. The preview
+  plugin asks again, in the request, for the one post whose Open is opened, so the answer must be the same then.
   `preview` is your answer to Open, anything a page may return: `ctx.send_post('<media type>')` to have the browser
   show the post's own bytes (inline, under wpaste's own headers), or a page of your own with headers of your own
   (`flask.Response(ctx.render(...), headers={'Content-Security-Policy': ...})`; the strict default CSP when you set
@@ -423,16 +439,16 @@ accepts it, from 256 bytes, as a 200 only; a body marked `direct_passthrough` (w
 parameter): its compressed size would tell the secret, a byte at a time (the BREACH attack). A value made new for
 every answer, as the EPUB reader's nonce is, is safe.
 
-In a page, an action or `preview`, `flask.request` works as usual. An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise
-(`sys.exit()` too) is a 500, logged once per reload, and the server goes on. A body you generate (a generator, a
-streamed `Response`) is read whole before it goes out, so what it raises while it runs is your answer or a 500 the
-same way, and an item in it that is neither text nor bytes is a 500, never a cut-off answer. A body marked
-`direct_passthrough` goes out as it is, as a stream, after your function has returned: the file `ctx.send_post`
-sends, any Flask `send_file`, or a `Response` you mark so yourself, whose own code then runs outside the server's
-guard. A status or a header the server can't send is a 500 too, logged under your plugin, checked as gunicorn checks
-them: a status that isn't three digits, a header name holding a space, a colon or another character a name can't
-hold, or a header value holding a character other than space, tab, printable ASCII and U+0080 to U+00FF (an en dash or
-a curly quote pasted into a policy, an escape character).
+In a page, an action or `preview`, `flask.request` works as usual (not in `buttons` or `can_preview`, which run with no
+request). An HTTP error you raise (`flask.abort(404)`) is your answer; anything else you raise (`sys.exit()` too) is a
+500, logged once per reload, and the server goes on. A body you generate (a generator, a streamed `Response`) is read
+whole before it goes out, so what it raises while it runs is your answer or a 500 the same way, and an item in it that
+is neither text nor bytes is a 500, never a cut-off answer. A body marked `direct_passthrough` goes out as it is, as a
+stream, after your function has returned: the file `ctx.send_post` sends, any Flask `send_file`, or a `Response` you
+mark so yourself, whose own code then runs outside the server's guard. A status or a header the server can't send is a
+500 too, logged under your plugin, checked as gunicorn checks them: a status that isn't three digits, a header name
+holding a space, a colon or another character a name can't hold, or a header value holding a character other than space,
+tab, printable ASCII and U+0080 to U+00FF (an en dash or a curly quote pasted into a policy, an escape character).
 
 Your hooks are the functions `plugin.py` holds once it is imported, read then and never asked for again: one you add
 later, or a module-level `__getattr__`, is not seen. Import your own helper files relatively (`from . import helper`),
@@ -487,7 +503,7 @@ def preview(post, ctx):
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
-- Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
+- Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes or its oldest post expires; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text)

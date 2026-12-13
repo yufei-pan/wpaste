@@ -497,8 +497,10 @@ def test_a_kept_list_is_served_br_at_once_to_a_request_that_accepts_it(client):
     ('br;q=0, gzip;q=0', None), ('zstd', None),
 ])
 def test_each_request_gets_a_coding_it_accepts(client, header, coding):
-    '''Any coding the request accepts may be sent (RFC 9110 12.5.3): brotli when it accepts br at all, else gzip when
-    it accepts gzip, else the plain JSON; q-values are not weighed against each other (Werkzeug's reading, pinned).'''
+    '''A coding listed with a weight above 0 is acceptable (RFC 9110 12.5.3), and any acceptable one may be sent: brotli
+    when the request accepts br at all, else gzip when it accepts gzip, else the plain JSON. The RFC prefers the
+    highest weight among acceptable codings; it is not weighed here (browsers send none), so 'gzip;q=1, br;q=0.1' gets
+    br. What counts as accepted is Werkzeug's reading, pinned.'''
     fill(client)
     entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
     r = client.get('/messages', headers={} if header is None else {'Accept-Encoding': header})
@@ -531,7 +533,7 @@ def test_a_kept_list_is_compressed_once_for_all_its_hits(client, monkeypatch):
     assert sorted(calls) == ['br', 'gzip']
 
 
-def test_the_example_unit_weighs_wpaste_above_batch_jobs():
+def test_the_example_unit_sets_cpuweight_1000():
     with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
         unit = f.read()
     service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]

@@ -203,9 +203,9 @@ async function checkForUpdates() {
 }
 
 async function pollOnce() {
-	// The list carries the board's clock (last_update, read before it was built). So until a list has been drawn
-	// (lastKnownUpdate is 0: the page's first poll, or one after a first list that failed) a poll fetches the list
-	// itself: the first cards wait for no /last-update round trip.
+	// The list carries the board's clock (last_update, read before it was built). So until a whole list has been handed
+	// over (lastKnownUpdate is 0: the page's first poll, or one after a first whole list that failed) a poll fetches the
+	// list itself: the first cards wait for no /last-update round trip.
 	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
 	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
 	// (an estimate: about 150 ms sooner from 55 ms away; not measured on the live board yet), and the whole list

@@ -1240,11 +1240,11 @@ def build_list(state, perm, authed):
 
 def _build_list(state, perm, authed):
     # The board's clock as of this list, read before anything it is built from, the plugins too: a change made while
-    # it is built moves the clock off this one, to any other value, so the list is not kept and the page's next poll
-    # fetches it again; the page takes it as the clock of the list it draws. Before the registry is read: a reload's
-    # bump follows its swap, so a clock read first names a list at least as new as itself; read after, another
-    # thread's reload between the two would stamp a list built with the old plugins with the new clock, kept until
-    # the next change.
+    # it is built moves the clock off this one (each bump sets it to the server's time in nanoseconds), so the list is
+    # not kept and the page's next poll fetches it again; the page takes it as the clock of the list it draws. Before
+    # the registry is read: a reload's bump follows its swap, so a clock read first names a list at least as new as
+    # itself; read after, another thread's reload between the two would stamp a list built with the old plugins with
+    # the new clock, kept until the next change.
     clock = state.last_update
     registry = plugins.current()    # once: the whole list is built with one version of the plugins
     can_post = can(perm, 'post', authed)
@@ -1286,8 +1286,9 @@ def list_is_current(entry, state):
 
 class BoardLists:
     '''Serves each board's kept lists, building one when it is missing or out of date, and rebuilds a changed board's
-    lists in the background (one thread, wpaste-lists, started with the sweep), so the next fetch after a change finds
-    its list kept: every open page fetches the list on each change.'''
+    lists in the background (one thread, wpaste-lists, started with the sweep): every open page fetches the list on
+    each change, and a fetch that comes after the rebuild has run finds its list kept (one that comes sooner builds it
+    itself, or waits for the build of its own list in flight).'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
@@ -1374,9 +1375,11 @@ board_lists = BoardLists()
 
 def list_response(entry):
     '''A kept list as the answer: its brotli when the request accepts br, else its gzip when it accepts gzip, else the
-    plain JSON (none under COMPRESS_MIN). Any coding the request accepts may be sent (RFC 9110 12.5.3), so q-values
-    aren't weighed against each other. Browsers send br over HTTPS only, so a page over plain HTTP gets the gzip. The
-    Content-Encoding set here tells compress_answer that the body is already encoded; it still adds Vary.'''
+    plain JSON (none under COMPRESS_MIN). A coding the request lists with a weight above 0 is acceptable (RFC 9110
+    12.5.3), and any acceptable one may be sent; the RFC prefers the highest weight among acceptable codings of one
+    purpose, which is not weighed here (browsers send no weights, and every acceptable coding decodes). Browsers send
+    br over HTTPS only, so a page over plain HTTP gets the gzip. The Content-Encoding set here tells compress_answer
+    that the body is already encoded; it still adds Vary.'''
     if entry.br is not None and request.accept_encodings.quality('br') > 0:
         data, coding = entry.br, 'br'
     elif entry.gz is not None and accepts_gzip():
@@ -1488,8 +1491,8 @@ BAD_LIMIT = 'limit must be a whole number, 1 or more'
 
 
 def parse_limit(value):
-    '''?limit=N: ASCII digits, the blanks around them trimmed, 1 or more; else ValueError (int() raises one past its
-    4,300 digits too).'''
+    '''?limit=N: ASCII digits, the whitespace around them trimmed (all of it, as str.strip reads it), 1 or more; else
+    ValueError (int() raises one past its 4,300 digits too).'''
     digits = value.strip()
     if not LIMIT_DIGITS.fullmatch(digits):
         raise ValueError(BAD_LIMIT)

@@ -48,8 +48,8 @@ def test_the_lists_clock_is_read_before_the_list_is_built(client, monkeypatch):
 
 def test_the_first_poll_fetches_the_list_at_once(client):
     '''The page polls as soon as its script runs, not at window.onload (which waits for every file the page loads),
-    and while nothing has been drawn (lastKnownUpdate is 0: the first poll, or one after a first list that failed) a
-    poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries, set where the
+    and while no whole list has been handed over (lastKnownUpdate is 0: the first poll, or one after a first whole list
+    that failed) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries, set where the
     list is drawn; the live dot pulses there too.
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
