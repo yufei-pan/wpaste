@@ -99,8 +99,10 @@ def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
     one both fetch it. A check of the page's statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
-        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', 'if (data.last_update === lastKnownUpdate) return;',
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'lastKnownUpdate = result.last_update;']
+        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {',
+        'if (data.last_update === lastKnownUpdate) return;',
+        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        'lastKnownUpdate = result.last_update;']
     drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
     assert page_skips_the_list(scripts, drawn, drawn)
     assert not page_skips_the_list(scripts, drawn + 1_000_000_000, drawn)               # a second later

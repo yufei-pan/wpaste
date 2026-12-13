@@ -49,8 +49,8 @@ def test_the_lists_clock_is_read_before_the_list_is_built(client, monkeypatch):
 def test_the_first_poll_fetches_the_list_at_once(client):
     '''The page polls as soon as its script runs, not at window.onload (which waits for every file the page loads),
     and while no whole list has been handed over (lastKnownUpdate is 0: the first poll, or one after a first whole list
-    that failed) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries, set where the
-    list is drawn; the live dot pulses there too.
+    that failed) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries,
+    set where the list is drawn; the live dot pulses there too.
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
     the short one first and not waited for (test_the_two_lists_of_the_first_poll): the clock and the pulse are the whole
@@ -64,8 +64,10 @@ def test_the_first_poll_fetches_the_list_at_once(client):
         'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', 'return;', '}',
         'let response;']
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
-        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', 'if (data.last_update === lastKnownUpdate) return;',
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'lastKnownUpdate = result.last_update;']
+        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {',
+        'if (data.last_update === lastKnownUpdate) return;',
+        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        'lastKnownUpdate = result.last_update;']
     start = scripts.index('async function fetchMessages(limit) {')
     assert "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);" in \
         scripts[start:start + 5]
@@ -84,19 +86,22 @@ def test_the_first_poll_fetches_the_list_at_once(client):
 
 
 def test_the_two_lists_of_the_first_poll(client):
-    '''The first poll's short and whole lists are in flight together, and what either answer does is decided where it
-    lands (no test runs the page's scripts: whole statements, and the browser checks by hand):
+    '''What either answer of the first poll's two lists does is decided where it lands, in fetchMessages (no test runs
+    the page's scripts: whole statements, and the browser checks by hand). Pinned here, the whole of fetchMessages:
 
-    - The poll waits only for the whole list (no `await` of the short one): a short request that stalls would hold
-      every poll for up to LIST_TIMEOUT, though the whole list is drawn.
-    - Each answer of fetchMessages is dropped (`dropped`: nothing drawn, taken into the page's state or said by the
-      live dot) once it can no longer change the page: a short list's once a whole list was handed over (a failure of
-      the short one then changes nothing the whole one doesn't), any list's once a 401 has locked the page
-      (stopPolling, which nothing but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would
-      otherwise draw cards and unlock the page (takeBoardState) while no poll runs. The check follows every wait of
-      an answer (the fetch, its body, the holds), a failure of each too, so the function is pinned whole.
-    - The first poll fetches no list during an action button's hold, as no later poll does (the cards of a short list
-      may carry a button; the hold's end polls again).'''
+    - Each answer is dropped (`dropped`: nothing drawn, taken into the page's state or said by the live dot) once it
+      can no longer change the page: a short list's once a whole list was handed over (a failure of the short one then
+      changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling, which nothing
+      but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would otherwise draw cards and unlock
+      the page (takeBoardState) while no poll runs. The check follows each wait of a list answer that can still
+      change the page (the fetch, its body, the holds), a failure of each too; the 401's takeDenial has none after
+      it, as a 401 locks the page whatever came before it.
+    - The short list sets neither the clock nor the pulse (`if (limit) return;`).
+
+    The poll's own window, where the two lists start (the short one with no `await`, so that a short request that
+    stalls holds no poll for up to LIST_TIMEOUT though the whole list is drawn; no list fetched during an action
+    button's hold, as no later poll does: a card of a short list may carry a button and the hold's end polls again), is
+    pinned by test_the_first_poll_fetches_the_list_at_once; here only that no `await first` is left.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'await first' in line or 'const first' in line]
     assert [line for line in scripts if 'stopPolling()' in line] == [
@@ -106,7 +111,8 @@ def test_the_two_lists_of_the_first_poll(client):
         'pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);',
         'if (!document.hidden && pollTimer) checkForUpdates();',
         "window.addEventListener('online', function() { if (pollTimer) checkForUpdates(); });",
-        "window.addEventListener('offline', function() { if (pollTimer) setConnState('offline', 'browser is offline'); });",
+        "window.addEventListener('offline', function() {"
+        " if (pollTimer) setConnState('offline', 'browser is offline'); });",
         'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'if (pollTimer) checkForUpdates();']
     start = scripts.index('async function fetchMessages(limit) {')
     assert scripts[start:start + 38] == [
@@ -149,6 +155,30 @@ def test_the_two_lists_of_the_first_poll(client):
         'pulseLive();',
         '}',
     ]
+
+
+def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
+    '''checkForUpdates folds its callers (a post's refresh, a hold's end, the timer, the tab shown again) into one poll
+    in flight and at most one more: a call that finds a poll running asks for the one more (`pollAgain`), and the loop
+    runs it when the poll in flight is done (do ... while). Without either, a refresh asked for during a poll (the
+    visitor's own post, which the poll in flight may have missed) waits for the timer, 5 s later. A check of whole
+    statements, as the page's scripts are not run here.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('async function checkForUpdates() {')
+    assert scripts[start:start + 13] == [
+        'async function checkForUpdates() {',
+        'if (pollBusy) { pollAgain = true; return; }',
+        'pollBusy = true;',
+        'try {',
+        'do {',
+        'pollAgain = false;',
+        'await pollOnce();',
+        '} while (pollAgain);',
+        '} finally {',
+        'pollBusy = false;',
+        '}',
+        '}',
+        'async function pollOnce() {']
 
 
 # --- the first screenful first, the rest in chunks ---------------------------------------------------------------

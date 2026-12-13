@@ -40,6 +40,31 @@ def builds(monkeypatch):
     return calls
 
 
+def join_started(*threads):
+    '''Joins the threads that were started: a test that fails early (an assert that an event came) has not started them
+    all, and a join of one that never ran raises RuntimeError, which hides the failure.'''
+    for t in threads:
+        if t.ident is not None:
+            t.join(10)
+
+
+class SignalWhenHeld:
+    '''A lock that works as `inner` does, and sets `event` when the thread named `name` finds it held, before it
+    waits.'''
+    def __init__(self, inner, event, name):
+        self.inner, self.event, self.name = inner, event, name
+
+    def __enter__(self):
+        if not self.inner.acquire(blocking=False):
+            if threading.current_thread().name == self.name:
+                self.event.set()
+            self.inner.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.inner.release()
+
+
 def kept(client, prefix, builds):
     '''Asks for the list twice: the second answer comes from the kept list (no build) and is the first one's bytes.'''
     first = client.get(f'{prefix}/messages')
@@ -143,7 +168,7 @@ def change_plugin_action(client, prefix, slug, secret, plugin_dir, renew):
     plugin_dir.write('t', ACTION_BUTTON)
     wpaste.plugins.take()
     mid = messages(client, prefix)[0]['id']
-    renew()                     # the list as the plugin's load left it: the action's own move must differ from it
+    renew()                     # the list as the plugin's load left it: the post the action stores must differ from it
     assert client.post(f'{prefix}/p/t/{mid}').status_code == 204
     return lambda a: a['messages'][0]['content'] == 'stored by the action'
 
@@ -210,8 +235,8 @@ def test_a_post_that_expires_leaves_the_list_though_no_clock_moved(client, monke
 
 
 def test_a_list_expires_with_its_oldest_post(client, monkeypatch):
-    '''Two posts, the older one 3,000 s old of 3,600: past its expiry the list is built again, though the newer post
-    has 3,000 s left (the list's expiry is the oldest listed post's, not the newest's).'''
+    '''Two posts, the older one 3,000 s old of 3,600: 700 s on, past its expiry, the list is built again, though the
+    newer post still has 2,900 s left (the list's expiry is the oldest listed post's, not the newest's).'''
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     client.post('/message', data={'message': 'old'})
     [old_id] = list(wpaste.mainIndex)
@@ -269,11 +294,14 @@ def test_a_list_kept_under_another_perm_is_never_served(client):
     state = wpaste.boards.state(slug)
     state.lists = {('read', False): wpaste.build_list(state, 'read', False)}
     assert wpaste.board_lists.get(state, 'append', False).answer['perm'] == 'append'
+    assert set(state.lists) == {('append', False)}      # a store drops the lists of another perm
 
 
 def test_two_perms_at_one_clock_are_two_lists(client):
     '''The key is the perm the caller read (resolve), not the registry's now: a settings change landing between the two
-    would otherwise serve the old perm's buttons under the new clock.'''
+    would otherwise serve the old perm's buttons under the new clock. Each list is built with its own perm; storing
+    one drops the other perm's (after a settings change that is the old perm's), so the one stored last is the one
+    kept, and the other perm's next request builds its own again.'''
     slug, _ = new_board(client, 'append')
     client.post(f'/b/{slug}/message', data={'message': 'hi'})
     state = wpaste.boards.state(slug)
@@ -281,7 +309,9 @@ def test_two_perms_at_one_clock_are_two_lists(client):
     as_read = wpaste.board_lists.get(state, 'read', False)
     assert as_append.clock == as_read.clock
     assert as_append.answer['perm'] == 'append' and as_read.answer['perm'] == 'read'
-    assert wpaste.board_lists.get(state, 'append', False) is as_append
+    assert set(state.lists) == {('read', False)} and wpaste.board_lists.get(state, 'read', False) is as_read
+    again = wpaste.board_lists.get(state, 'append', False)
+    assert again.answer == as_append.answer and set(state.lists) == {('append', False)}
 
 
 # --- the clock and the build -----------------------------------------------------------------------------------------
@@ -306,7 +336,11 @@ def test_the_lists_clock_is_read_before_the_plugins_are_read(client, monkeypatch
     assert not wpaste.list_is_current(entry, state)
 
 
-def test_a_change_while_the_list_is_built_is_not_kept(client, builds, monkeypatch):
+def test_a_list_built_across_a_change_is_stored_but_never_served(client, builds, monkeypatch):
+    '''A change lands while a list is built: it is out of date as it is made (its clock is the one before the change),
+    so it goes to the request that built it alone and the page fetches again. It is stored, as the memory that this
+    viewer asked (test_a_viewer_is_still_rebuilt_after_a_change_landed_during_its_first_build), and never served: the
+    next request builds the list anew.'''
     client.post('/message', data={'message': 'before'})
     counting = wpaste.live_rows          # the builds fixture's wrapper
     landed = []
@@ -320,48 +354,47 @@ def test_a_change_while_the_list_is_built_is_not_kept(client, builds, monkeypatc
     monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
     first = client.get('/messages').get_json()
     assert [m['content'] for m in first['messages']] == ['before']
-    assert wpaste.default_board.lists == {}                  # the list built across the change was not stored
+    stored = wpaste.default_board.lists[('public', False)]
+    assert stored.clock == first['last_update'] and not wpaste.list_is_current(stored, wpaste.default_board)
     second = client.get('/messages').get_json()
     assert len(builds) == 2
     assert [m['content'] for m in second['messages']] == ['landed meanwhile', 'before']
     assert second['last_update'] != first['last_update']
+    assert wpaste.list_is_current(wpaste.default_board.lists[('public', False)], wpaste.default_board)
 
 
 def test_requests_that_miss_together_wait_for_one_build(client, monkeypatch):
     '''A request that misses while its list is being built waits for that build, then finds its list kept: one build.
-    The second request is seen to pass its first look at the kept list (list_is_current) before the build may finish,
-    so without the wait it would build too; the test waits on events, not on time.'''
+    The second request is seen to wait for the first's build lock (SignalWhenHeld) before the build may finish, so
+    without the wait it would build too; the test waits on events, not on time.'''
     client.post('/message', data={'message': 'hi'})
-    real_rows, real_current = wpaste.live_rows, wpaste.list_is_current
-    calls, first_in, release, second_looked = [], threading.Event(), threading.Event(), threading.Event()
+    state = wpaste.default_board
+    real_build_lock, real_rows = state.build_lock, wpaste.live_rows
+    calls, first_in, release, second_waiting = [], threading.Event(), threading.Event(), threading.Event()
 
-    def held(state):
-        calls.append(state.slug)
+    def held(st):
+        calls.append(st.slug)
         first_in.set()
         assert release.wait(10)
-        return real_rows(state)
-
-    def watched(entry, state):
-        if threading.current_thread().name == 'second':
-            second_looked.set()
-        return real_current(entry, state)
+        return real_rows(st)
 
     monkeypatch.setattr(wpaste, 'live_rows', held)
-    monkeypatch.setattr(wpaste, 'list_is_current', watched)
+    monkeypatch.setattr(state, 'build_lock', lambda key: SignalWhenHeld(real_build_lock(key), second_waiting, 'second'))
     answers = {}
 
     def get(name):
         answers[name] = wpaste.app.test_client().get('/messages').data
 
     first = threading.Thread(target=get, args=('first',), name='first')
-    first.start()
-    assert first_in.wait(10)
     second = threading.Thread(target=get, args=('second',), name='second')
-    second.start()
-    assert second_looked.wait(10)
-    release.set()
-    first.join(10)
-    second.join(10)
+    first.start()
+    try:
+        assert first_in.wait(10)
+        second.start()
+        assert second_waiting.wait(10)
+    finally:
+        release.set()
+        join_started(first, second)
     assert answers['first'] == answers['second'] and json.loads(answers['first'])['messages'][0]['content'] == 'hi'
     assert calls == [None]
 
@@ -369,7 +402,7 @@ def test_requests_that_miss_together_wait_for_one_build(client, monkeypatch):
 def test_a_request_waits_only_for_a_build_of_its_own_list(client, monkeypatch):
     '''A build of one viewer's list, held open, does not hold a request for another viewer's list of the same board
     (with one lock per board, the owner's fetch after their own post waited for the background rebuild of the
-    anonymous list: 254 to 314 ms with both kept, against 158 to 219 with one).'''
+    anonymous list too).'''
     slug, _ = new_board(client, 'append')
     prefix = f'/b/{slug}'
     client.post(f'{prefix}/message', data={'message': 'hi'})
@@ -396,42 +429,52 @@ def test_a_request_waits_only_for_a_build_of_its_own_list(client, monkeypatch):
         assert answers['owner']['authed'] is True and 'anon' not in answers
     finally:
         release.set()
-        anon_get.join(10)
-        owner_get.join(10)
+        join_started(anon_get, owner_get)
     assert answers['anon']['authed'] is False
     assert set(wpaste.boards.state(slug).lists) == {('append', True), ('append', False)}
 
 
-def test_two_builds_that_finish_together_keep_both_lists(client):
-    '''The board's lock makes the read of state.lists and its replacement one step: a store caught between the two
-    (here the anonymous one, held where it reads the dict) can't write over the owner's list, stored meanwhile. The
-    short wait is for the owner's store not to come, which only a missing lock lets it.'''
+def test_two_builds_that_finish_together_keep_both_lists(client, monkeypatch):
+    '''The owner's build is under way when the anonymous one stores, holding the board's lock between its read of
+    state.lists and its replacement of it: the owner's store must find that lock held and wait. Without the lock the
+    owner's store lands in that window, and the anonymous store then writes over it. Events, not times: the owner sets
+    `blocked` when it finds the lock held, which only a store that takes the lock does.'''
     slug, _ = new_board(client, 'append')
     prefix = f'/b/{slug}'
     client.post(f'{prefix}/message', data={'message': 'hi'})
     state = wpaste.boards.state(slug)
-    anon = wpaste.app.test_client()
-    reading, go = threading.Event(), threading.Event()
+    owner_building, owner_go, anon_reading, anon_go, blocked = (threading.Event() for _ in range(5))
+    real_rows = wpaste.live_rows
+
+    def held_for_the_owner(st):
+        if threading.current_thread().name == 'owner':
+            owner_building.set()
+            assert owner_go.wait(30)
+        return real_rows(st)
 
     class HeldWhereRead(dict):
         def items(self):
             if threading.current_thread().name == 'anon':
-                reading.set()
-                assert go.wait(10)
+                anon_reading.set()
+                assert anon_go.wait(30)
             return super().items()
 
+    monkeypatch.setattr(wpaste, 'live_rows', held_for_the_owner)
     state.lists = HeldWhereRead()
-    anon_get = threading.Thread(target=lambda: anon.get(f'{prefix}/messages'), name='anon')
+    state.list_lock = SignalWhenHeld(state.list_lock, blocked, 'owner')
     owner_get = threading.Thread(target=lambda: client.get(f'{prefix}/messages'), name='owner')
-    anon_get.start()
+    anon_get = threading.Thread(target=lambda: wpaste.app.test_client().get(f'{prefix}/messages'), name='anon')
+    owner_get.start()
     try:
-        assert reading.wait(10)
-        owner_get.start()
-        owner_get.join(0.3)
+        assert owner_building.wait(10)
+        anon_get.start()
+        assert anon_reading.wait(10)
+        owner_go.set()
+        assert blocked.wait(10), "the owner's store did not wait for the anonymous store"
     finally:
-        go.set()
-        anon_get.join(10)
-        owner_get.join(10)
+        owner_go.set()
+        anon_go.set()
+        join_started(owner_get, anon_get)
     assert set(state.lists) == {('append', True), ('append', False)}
 
 
@@ -499,8 +542,8 @@ def test_a_kept_list_is_served_br_at_once_to_a_request_that_accepts_it(client):
 def test_each_request_gets_a_coding_it_accepts(client, header, coding):
     '''A coding listed with a weight above 0 is acceptable (RFC 9110 12.5.3), and any acceptable one may be sent: brotli
     when the request accepts br at all, else gzip when it accepts gzip, else the plain JSON. The RFC prefers the
-    highest weight among acceptable codings; it is not weighed here (browsers send none), so 'gzip;q=1, br;q=0.1' gets
-    br. What counts as accepted is Werkzeug's reading, pinned.'''
+    highest weight among the acceptable codings of the same purpose; it is not weighed here (browsers send none), so
+    'gzip;q=1, br;q=0.1' gets br. What counts as accepted is Werkzeug's reading, pinned.'''
     fill(client)
     entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
     r = client.get('/messages', headers={} if header is None else {'Accept-Encoding': header})
@@ -528,9 +571,11 @@ def test_a_kept_list_is_compressed_once_for_all_its_hits(client, monkeypatch):
         assert client.get('/messages', headers=headers).status_code == 200
     assert calls == []
     client.post('/message', data={'message': 'a change'})
-    client.get('/messages', headers={'Accept-Encoding': 'br'})
-    client.get('/messages', headers={'Accept-Encoding': 'gzip'})
+    client.get('/messages')                         # a request that takes neither: its build makes both copies
     assert sorted(calls) == ['br', 'gzip']
+    for headers in ({'Accept-Encoding': 'br'}, {'Accept-Encoding': 'gzip'}):
+        client.get('/messages', headers=headers)
+    assert sorted(calls) == ['br', 'gzip']          # and none for the next
 
 
 def test_the_example_unit_sets_cpuweight_1000():
@@ -538,6 +583,7 @@ def test_the_example_unit_sets_cpuweight_1000():
         unit = f.read()
     service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
     assert 'CPUWeight=1000' in service.splitlines()
+
 
 # --- the background rebuild ------------------------------------------------------------------------------------------
 def test_the_worker_rebuilds_a_changed_board_before_anyone_asks(client, builds):
@@ -668,7 +714,7 @@ def test_the_worker_never_reloads_the_plugins(plugin_dir, client, builds):
     assert {b['label'] for m in listed for b in m['buttons']} == {'New'}
 
 
-def test_a_change_during_the_rebuild_after_a_perm_change_is_rebuilt_too(plugin_dir, client, builds, monkeypatch):
+def test_a_change_during_the_rebuild_after_a_perm_change_is_rebuilt_too(client, builds, monkeypatch):
     '''The lists are not emptied before the rebuild of a changed perm: a post that lands while it builds finds lists to
     queue the board for, so the round goes on to a list that is current, with no request.'''
     slug, _ = new_board(client, 'append')
@@ -706,6 +752,68 @@ def test_the_logged_in_list_is_rebuilt_first(client, monkeypatch):
     client.post(f'{prefix}/message', data={'message': 'a change'})
     wpaste.board_lists.run_pending()
     assert order == [True, False]
+
+
+def test_a_viewer_is_still_rebuilt_after_a_change_lands_during_its_build(client, monkeypatch):
+    '''The keys of the kept lists are the memory of who asked, and the rebuild builds a list for each. A change that
+    lands while the owner's list is rebuilt leaves that list out of date (it is stored, never served), and the
+    anonymous list stored at the change's clock must not drop it: the next round rebuilds both, and the owner's
+    fetch after the worker has run builds nothing. (Dropping every list of another clock at a store left the
+    anonymous list alone, and the owner's next fetch built on the request path.)'''
+    slug, _ = new_board(client, 'read')
+    state = wpaste.boards.state(slug)
+    lists = wpaste.board_lists
+    assert client.post(f'/b/{slug}/message', data={'message': 'seed'}).status_code == 200
+    lists.get(state, 'read', True)
+    lists.get(state, 'read', False)
+    assert set(state.lists) == {('read', True), ('read', False)}
+    real_build = wpaste.build_list
+    landed = []
+
+    def a_change_lands_while_the_owner_is_built(st, perm, authed):
+        entry = real_build(st, perm, authed)
+        if authed and not landed:
+            landed.append(1)
+            st.bump()                   # change 2, while the owner's list (change 1's clock) is built
+        return entry
+
+    monkeypatch.setattr(wpaste, 'build_list', a_change_lands_while_the_owner_is_built)
+    state.bump()                        # change 1 queues the board
+    lists.run_pending()                 # round 1, and round 2, which change 2 queued
+    assert set(state.lists) == {('read', True), ('read', False)}
+    assert all(wpaste.list_is_current(e, state) for e in state.lists.values())
+    built = []
+    monkeypatch.setattr(wpaste, 'build_list',
+                        lambda st, perm, authed: built.append(authed) or real_build(st, perm, authed))
+    lists.get(state, 'read', True)      # the owner's fetch after the worker has run
+    lists.get(state, 'read', False)
+    assert built == []
+
+
+def test_a_viewer_is_still_rebuilt_after_a_change_landed_during_its_first_build(client, builds, monkeypatch):
+    '''The first list of a board is built across a change: it is stored out of date, and its key stays, so the next
+    change queues the board and the worker builds that viewer's list (with the board's lists empty, the change has
+    nothing to queue).'''
+    client.post('/message', data={'message': 'before'})
+    counting, landed = wpaste.live_rows, []
+
+    def a_post_lands_meanwhile(state):
+        rows = counting(state)
+        if not landed:
+            landed.append(wpaste.store_paste(state, 'landed meanwhile'))
+        return rows
+
+    monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
+    client.get('/messages')
+    assert list(wpaste.default_board.lists) == [('public', False)]
+    client.post('/message', data={'message': 'a later change'})
+    builds.clear()
+    wpaste.board_lists.run_pending()
+    assert builds == [None]
+    assert wpaste.list_is_current(wpaste.default_board.lists[('public', False)], wpaste.default_board)
+    assert [m['content'] for m in client.get('/messages').get_json()['messages']] == [
+        'a later change', 'landed meanwhile', 'before']
+    assert builds == [None]
 
 
 def test_the_lists_are_emptied_when_no_viewer_may_read_any_more(client, builds):
@@ -760,15 +868,20 @@ def test_the_lists_thread_starts_with_the_sweep(monkeypatch):
     assert started == [('wpaste-sweep', True, wpaste._sweep_loop), ('wpaste-lists', True, wpaste.board_lists.run)]
 
 
-def test_a_change_wakes_the_lists_thread_which_rebuilds_the_board(client, builds):
+@pytest.mark.parametrize('queued_first', [False, True])
+def test_a_change_wakes_the_lists_thread_which_rebuilds_the_board(client, builds, queued_first):
     '''The thread itself, not run_pending: a change wakes it (changed() notifies) and it rebuilds the board's list with
     no request. The thread belongs to this test's own BoardLists (a fresh one per test, nothing else queues on it) and
-    ends the test waiting on its queue, asleep: it can touch no later test.'''
+    ends the test waiting on its queue, asleep: it can touch no later test. Queued first, the change is there when the
+    thread starts: the thread must find it queued, not wait for a wake-up that was already sent.'''
     client.post('/message', data={'message': 'one'})
     kept(client, '', builds)
     state = wpaste.default_board
+    if queued_first:
+        wpaste.store_paste(state, 'two')
     threading.Thread(target=wpaste.board_lists.run, name='wpaste-lists-test', daemon=True).start()
-    wpaste.store_paste(state, 'two')
+    if not queued_first:
+        wpaste.store_paste(state, 'two')
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         entry = state.lists.get(('public', False))

@@ -644,11 +644,23 @@ def test_a_401_stops_the_poll_for_good(client):
     """A 401 to the board's clock or its list (the session ended, or the board was made private elsewhere) stops the
     poll before it draws the locked panel, and stopping clears pollTimer, which the poll's other callers read (a
     hold's end, the tab shown again, the network back), so nothing polls a board the page can't read until a login
-    reloads the page. A check of whole statements: no test runs the page's scripts."""
+    reloads the page. The panel is drawn under a strip in the perm the 401 carries (`takeDenial`: a private board
+    shown as "public" otherwise) and over no cards (`renderLocked` clears the list first). A check of whole
+    statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function stopPolling() {')
     assert scripts[start:start + 3] == [
         'function stopPolling() {', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', '}']
+    start = scripts.index('async function takeDenial(response) {')
+    assert scripts[start:start + 5] == [
+        'async function takeDenial(response) {',
+        'const denial = (await response.json().catch(() => null)) || {};',
+        "takeBoardState({ perm: denial.perm || 'private', authed: false, display: BOARD_DISPLAY });",
+        'BOARD_LOCKED = true;', '}']
+    start = scripts.index('function renderLocked() {')
+    assert scripts[start:start + 5] == [
+        'function renderLocked() {', 'applyPermUI();', "const panel = document.getElementById('lockedPanel');",
+        'clearMessages();', 'panel.hidden = false;']
     for function, denied in (('async function pollOnce() {', 'return;'),
                              ('async function fetchMessages(limit) {', 'return;')):
         start = scripts.index('if (response.status === 401) {', scripts.index(function))

@@ -1194,11 +1194,12 @@ class BoardList:
     br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
 
 
-# Quality 9: on the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against quality
-# 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (measured 2026-12-12): 8% more than 11 for a thirtieth of the
-# time, so it is made in the build itself, beside the gzip, and every kept list has it at once; still 26% fewer bytes
-# than the list's gzip before the list went out as UTF-8 (290,583). Only the whole list: a short one (?limit) and
-# every other answer stay gzip.
+# Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
+# quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (measured 2026-12-12): 8% more bytes than 11 for a
+# thirtieth of the time, which a request that builds its list itself would wait for, so it is made in the build, beside
+# the gzip, and every kept list has it at once. It is 16% fewer bytes than the gzip of the same list, and 26% fewer than
+# the gzip of the ASCII JSON the list went out as before (290,583). Only the whole list: a short one (?limit) and every
+# other answer stay gzip.
 BROTLI_QUALITY = 9
 
 
@@ -1288,7 +1289,10 @@ class BoardLists:
     '''Serves each board's kept lists, building one when it is missing or out of date, and rebuilds a changed board's
     lists in the background (one thread, wpaste-lists, started with the sweep): every open page fetches the list on
     each change, and a fetch that comes after the rebuild has run finds its list kept (one that comes sooner builds it
-    itself, or waits for the build of its own list in flight).'''
+    itself, or waits for the build of its own list in flight). The keys of state.lists are also the memory of who has
+    asked: the rebuild builds a list for each viewer that has a key, so every list built is stored under its key, one
+    out of date too (never served: the look at a list compares its clock with the board's), and a store drops only the
+    lists of another perm, so a board keeps at most one list for each viewer, under its perm now.'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
@@ -1303,13 +1307,15 @@ class BoardLists:
             if list_is_current(entry, state):
                 return entry
             entry = build_list(state, perm, authed)
-            # Kept only while its clock is still the board's (else it is already out of date: served to this request
-            # alone, and the page fetches again); keeping it drops every list of another clock. Replaced whole, so a
-            # request that reads state.lists without the lock sees the old dict or the new one; the board's lock makes
-            # the read and the replacement one step (two builds of other keys keep their lists beside each other).
+            # Stored under its key whether or not its clock is still the board's: one that is out of date (a change
+            # landed while it was built) is served to this request alone and never again, but its key stays, so the
+            # next change queues the board and the rebuild builds this viewer's list too. Storing drops the lists of
+            # another perm (the old perm's, after a settings change), not of another clock. Replaced whole, so a
+            # request that reads state.lists without the lock sees the old dict or the new one; the board's lock
+            # makes the read and the replacement one step (two builds of other keys keep their lists beside each
+            # other).
             with state.list_lock:
-                if entry.clock == state.last_update:
-                    state.lists = {k: e for k, e in state.lists.items() if e.clock == entry.clock} | {key: entry}
+                state.lists = {k: e for k, e in state.lists.items() if k[0] == perm} | {key: entry}
             return entry
 
     def changed(self, state):
@@ -1336,12 +1342,13 @@ class BoardLists:
                 print(f"List rebuild of board {state.slug or '(default)'} failed: {e}")
 
     def _refresh(self, state):
-        '''Rebuild the board's lists for the viewers it holds lists for (logged in or not) under its current perm,
-        those who may still read it; keeping the first drops the lists of every other clock, so the old perm's go
-        (resolve gives every later request the new perm), and with no viewer left that may read, none are kept. A
-        board deleted, or deleted and set up again under its name (another state), is left: a build would make its
-        folder again, or answer for the new board. The lists are not emptied before the build: a change that lands
-        during it must still find lists to queue the board for.'''
+        '''Rebuild the board's lists for the viewers that have a key in them (logged in or not, current or not: a list
+        out of date is kept as the memory of who asked) under its current perm, those who may still read it; the
+        first one stored drops the lists of another perm, so the old perm's go (resolve gives every later request the
+        new perm), and with no viewer left that may read, none are kept. A board deleted, or deleted and set up again
+        under its name (another state), is left: a build would make its folder again, or answer for the new board.
+        The lists are not emptied before the build: a change that lands during it must still find lists to queue the
+        board for.'''
         if state.slug is None:
             perm = PUBLIC_PERM
         else:
