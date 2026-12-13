@@ -692,6 +692,22 @@ def test_a_change_during_the_rebuild_after_a_perm_change_is_rebuilt_too(plugin_d
     assert [m['content'] for m in entry.answer['messages']] == ['landed meanwhile', 'hi']
 
 
+def test_the_logged_in_list_is_rebuilt_first(client, monkeypatch):
+    '''After a change the worker rebuilds the logged-in list before the anonymous one: the owner is the likelier
+    poster, and their fetch right after their own post then waits for one build.'''
+    slug, _ = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'hi'})
+    client.get(f'{prefix}/messages')
+    wpaste.app.test_client().get(f'{prefix}/messages')
+    order, real = [], wpaste.build_list
+    monkeypatch.setattr(wpaste, 'build_list',
+                        lambda state, perm, authed: order.append(authed) or real(state, perm, authed))
+    client.post(f'{prefix}/message', data={'message': 'a change'})
+    wpaste.board_lists.run_pending()
+    assert order == [True, False]
+
+
 def test_the_lists_are_emptied_when_no_viewer_may_read_any_more(client, builds):
     slug, _ = new_board(client, 'append')
     prefix = f'/b/{slug}'

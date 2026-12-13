@@ -1351,7 +1351,9 @@ class BoardLists:
             if perm is None:
                 return
         with state.list_lock:
-            viewers = sorted({authed for _, authed in state.lists if can(perm, 'read', authed)})
+            # Logged in first: the owner, who may post on any board, is the likelier poster, and their page's fetch
+            # right after their own post then waits for one build, not for the anonymous list's too.
+            viewers = sorted({authed for _, authed in state.lists if can(perm, 'read', authed)}, reverse=True)
             if not viewers:
                 state.lists = {}
         for authed in viewers:
