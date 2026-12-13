@@ -56,17 +56,25 @@ don't raise these again without new evidence.
 ### A plugin that hangs (a hook or its import) holds a server thread
 - Kind: known limitation.
 - What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`,
-  say) holds one of the server's threads (4 by `gunicorn.conf.py`, 8 under the example unit) per request that reaches
-  it; with all of them stuck, the whole site stops answering until a restart. A plugin whose import never returns
-  holds the one request thread that started the load, and the reload with it: the site goes on with the plugins
+  say) holds the thread that called it. A board's list is built once per change for each kind of viewer and kept, by a
+  request or by `wpaste-lists`, the one background thread that rebuilds every board's list after a change; so a
+  `buttons` or `can_preview` that hangs holds the build of that board's list: when the background thread was building
+  it, nothing is rebuilt in the background any more, for any board, and each later request for that list (that board,
+  that kind of viewer) waits for the build, holding one of the server's threads (4 by `gunicorn.conf.py`, 8 under the
+  example unit); a hook of a plugin's own page or action holds the thread of the request that runs it. With all of them
+  held, the whole site stops answering until a restart, as before the lists were kept. A plugin whose import never
+  returns holds the one request thread that started the load, and the reload with it: the site goes on with the plugins
   already loaded (none, at the first load after a start), no later plugin change loads, and nothing is logged. Take the
   plugin out (`admin plugins disable NAME`, or remove its folder), then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
-  README tells plugin writers that their functions and their import run on the request threads and must not block.
+  README tells plugin writers where their functions and their import run (the request threads, and `buttons` and
+  `can_preview` on the list rebuild's thread too) and that they must not block.
 - Revisit when: a plugin needs slow or network work, or a plugin's import has hung (the fix: load plugins in a thread
   of their own with a time limit, a stuck load abandoned).
 - Approved: 2026-12-07, the user: "Accept it (Recommended)" (a hook). Widened to an import 2026-12-08 by chief's
-  decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit").
+  decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit"). Corrected 2026-12-13 by
+  chief's decision C682 (the kept lists: a hung hook holds a list's build; undo words: "give a plugin's hooks a time
+  limit").
 
 ### An EPUB book with obfuscated fonts doesn't open over plain HTTP
 - Kind: known limitation.
