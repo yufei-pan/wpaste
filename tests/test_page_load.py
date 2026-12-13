@@ -170,10 +170,11 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
 
 # --- a post that can't be rendered -------------------------------------------------------------------------------
 def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
-    '''marked throws a RangeError on a deeply nested post (a line of `> ` repeated 20,000 times, then `**b**`: 40 KB,
-    which anyone may post to a public board), in Chromium and WebKit. A throw in buildMessage left the whole list
-    undrawn and every poll fetched it again, so the card falls back to plain text, as Show Raw would show it, with
-    no Show Raw button, and the draw goes on. Pinned as statements, as the page's scripts are not run here.'''
+    '''Rendering a post can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may
+    post to a public board (marked, before 2026-12-12, threw a RangeError on a line of `> ` repeated 20,000 times, in
+    Chromium and WebKit). A throw in buildMessage left the whole list undrawn and every poll fetched it again, so the
+    card falls back to plain text, as Show Raw would show it, with no Show Raw button, and the draw goes on. Pinned as
+    statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     mode = "let textMode = message.type === 'text' ? detectTextMode(message.content, message) : 'plain';"
     start = scripts.index(mode)
@@ -239,7 +240,7 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
 # --- the page's static files under versioned URLs -----------------------------------------------------------------
 GZ = {'Accept-Encoding': 'gzip'}
 LONG = {'public', 'max-age=31536000', 'immutable'}
-PAGE_FILES = ['css/style.css', 'favicon.ico', 'js/scripts.js', 'js/theme.js', 'js/vendor/marked.min.js',
+PAGE_FILES = ['css/style.css', 'favicon.ico', 'js/scripts.js', 'js/theme.js', 'js/vendor/markdown-it.min.js',
               'js/vendor/purify.min.js', 'js/vendor/qrcode.min.js', 'logo.png', 'logo.svg']
 
 
@@ -413,3 +414,42 @@ def test_a_file_replaced_after_send_file_has_sized_the_answer_is_sent_with_its_o
     assert r.status_code == 200 and r.data == TWO
     assert int(r.headers['Content-Length']) == len(TWO)
     assert cache_control(r) == LONG
+
+
+# --- the Markdown renderer --------------------------------------------------------------------------------------------
+MARKDOWN_IT = 'js/vendor/markdown-it.min.js'
+MARKDOWN_IT_SHA256 = '391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e'
+
+
+def test_the_markdown_renderer_is_markdown_it_15_0_3_as_npm_ships_it():
+    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.0.3
+    byte for byte (its integrity and how to check it: docs/deps.md, markdown-it), marked is gone, and the licence file
+    beside it carries every bundled package's notice, which the minified file does not."""
+    with open(os.path.join(ROOT, 'static', MARKDOWN_IT), 'rb') as f:
+        assert hashlib.sha256(f.read()).hexdigest() == MARKDOWN_IT_SHA256
+    assert not os.path.exists(os.path.join(ROOT, 'static', 'js', 'vendor', 'marked.min.js'))
+    with open(os.path.join(ROOT, 'static', MARKDOWN_IT + '.LICENSE'), encoding='utf-8') as f:
+        heads = re.findall(r'^==== (\S+ \S+) \(', f.read(), re.M)
+    assert heads == ['markdown-it 15.0.3', 'linkify-it 6.1.0', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
+                     'punycode.js 2.3.1']
+
+
+def test_markdown_is_rendered_by_one_markdown_it_made_at_the_first_markdown_post(client):
+    """renderHTML makes the markdown-it renderer when the first Markdown post is drawn, not when scripts.js runs: a
+    renderer that failed to load (an old browser, a blocked file) then throws inside the card's rendering, which
+    shows that card as plain text (buildMessage's catch), and the rest of the page works. Its options are the ones the
+    browser check of docs/deps.md runs (tests/markdown_shapes.js): raw HTML kept for DOMPurify, bare URLs and e-mail
+    addresses linked, a line break a <br>. No line of scripts.js names marked."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('let markdownRenderer = null;')
+    assert scripts[start:start + 6] == [
+        'let markdownRenderer = null;',
+        'function renderHTML(content, mode) {',
+        "if (mode !== 'markdown') return sanitize(content);",
+        'if (!markdownRenderer) markdownRenderer = markdownit({ html: true, linkify: true, breaks: true });',
+        'return sanitize(markdownRenderer.render(content));',
+        '}']
+    assert [line for line in scripts if 'markdownit(' in line] == [scripts[start + 3]]
+    assert not [line for line in scripts if re.search(r'\bmarked\b', line)]
+    page = client.get('/').get_data(as_text=True)
+    assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1

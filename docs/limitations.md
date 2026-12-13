@@ -220,18 +220,3 @@ don't raise these again without new evidence.
 - Approved: 2026-12-09, the owner's answer, option "Also open UTF-16 with a mark (Recommended)": "A UTF-16 file that
   starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
   a known limitation with a README line."
-
-### A paste built to slow the Markdown renderer holds every visitor's tab
-- Kind: deferred.
-- What the operator sees: a paste the page takes as Markdown, built from certain repeated shapes, holds the tab of
-  every visitor who loads the board, and of every open page when a poll brings it, while it is drawn. Measured
-  2026-12-09 at the 64 KiB text bound: marked 12.0.2 on `**a ` repeated 16,000 times took 20.6 s in Chromium and
-  16.7 s in WebKit; `- ` repeated 32,000 times then `a` took 13.9 s in WebKit and 1.2 s in Chromium, then threw (the
-  card falls back to plain text); a paste of 12,800 unclosed links (`[a](/`) holds the first draw about 0.16 s on
-  every load through the page's own Markdown detection. A text file named `.md` reaches marked without the detection.
-  Before this version a paste up to 64 MiB could be rendered, so the 64 KiB text bound already caps it.
-- Why: the hazard is older than this version (it is in the vendored marked and one detection pattern) and wants its
-  own change: marked 18.4.1 renders the emphasis and the other shapes measured in about 10 ms (Chromium) and 117 ms
-  (WebKit) at 64 KiB and the repo's own Markdown the same, but it has no nesting limit, so a nested list needs one
-  check of its own before marked runs; and the link pattern's address part loses its quadratic run.
-- Revisit when: the next version, which updates marked, adds the nesting check and fixes the link pattern.

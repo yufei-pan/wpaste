@@ -227,7 +227,7 @@ def test_the_patterns_answer_for_any_short_text_as_they_did_before():
     rewritten ones differ from the old only where a link's text ends in a `[` with another `[` before it on its line
     (not made here), where a table's separator row is split across two lines (the old `\\s` joined them; a separator
     is one line), where a line is indented with something but spaces and tabs (a no-break space, U+3000 or another
-    Unicode space: not made here either; marked reads such a line as a paragraph, not as a list), or where a link's
+    Unicode space: not made here either; markdown-it reads such a line as a paragraph, not as a list), or where a link's
     address holds a `[` that is not `[]` (an IPv6 host; not made here).'''
     tokens = [' ', ' ', '\t', '\n', '\n', '|', ':', '-', '---', '*', '**', '#', '>', '`', '```', ']', '(', ')', '1', '.',
               ';', '{', '}', '=', '===', '+', '_', 'a', 'x', 'http://', '/', '|---|', ':---:', '# ', '- ', '1. ', '> ']

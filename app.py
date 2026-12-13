@@ -549,7 +549,7 @@ def _is_utf8(data):
 def read_text(path):
     '''A text post's content for display: UTF-8 whatever the locale (bad bytes
     become U+FFFD, so one bad old file can't break the listing), minus one
-    leading BOM, which marked doesn't strip and so would show `# Title`
+    leading BOM, which markdown-it doesn't strip and so would show `# Title`
     literally. /text/<id> sends the stored bytes as they are.'''
     with open(path, 'r', encoding='utf-8', errors='replace') as file:
         content = file.read()

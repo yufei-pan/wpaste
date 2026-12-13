@@ -137,7 +137,7 @@ def test_text_part_with_a_nul_byte_is_a_file(client):
 # --- display strips a leading BOM, the stored bytes keep it ------------------------
 
 def test_leading_bom_is_stripped_for_display_only(client):
-    '''marked doesn't strip U+FEFF, so `# Title` after a BOM would show
+    '''markdown-it doesn't strip U+FEFF, so `# Title` after a BOM would show
     literally. /messages and the curl view drop one; /text is exact.'''
     raw = b'\xef\xbb\xbf# Title\n'
     [m] = post_text(client, (raw, 'bom.md'))

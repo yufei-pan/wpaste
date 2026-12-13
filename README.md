@@ -123,7 +123,10 @@ characters, which are replaced, so they show with `_` after the black flag (a kn
 
 A text file sent as a `text` part keeps its name, and the page shows it by
 that name: `.md` as Markdown, `.html` as HTML, anything else (code, logs) as
-plain text. A file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is
+plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`
+(markdown-it); a task list's `[ ]` and `[x]` show as written, and an address is
+a link when it starts with `https://` or `http://` (a bare `www.` address is
+not). A file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is
 kept as a file instead: a download, with Open when the text viewer reads it. Pasted text (`message`) is shown by what it looks
 like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
 parts are `image`, `video` and `file`. A POST that stores nothing (a blank

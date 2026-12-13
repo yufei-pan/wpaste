@@ -403,8 +403,18 @@ function sanitize(html) {
 	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });
 }
 
+// Markdown is rendered by markdown-it, not marked: markdown-it's time grows with the text, and marked's grew faster
+// than the text on shapes anyone can paste to a public board (a list item's long paragraph, deep nesting; docs/deps.md,
+// markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links bare
+// `https://` and `http://` addresses and e-mail addresses, as marked's GFM autolinks did; `breaks` makes a line break
+// a <br>, as before. The renderer is made at the first Markdown post, not when this script runs, so one that failed
+// to load (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as
+// plain text), and the rest of the page works.
+let markdownRenderer = null;
 function renderHTML(content, mode) {
-	return sanitize(mode === 'markdown' ? marked.parse(content, { breaks: true }) : content);
+	if (mode !== 'markdown') return sanitize(content);
+	if (!markdownRenderer) markdownRenderer = markdownit({ html: true, linkify: true, breaks: true });
+	return sanitize(markdownRenderer.render(content));
 }
 
 // A post that sets its own colours (an inline style, a color or bgcolor
@@ -644,9 +654,9 @@ function buildMessage(message, time) {
 		try {
 			view.el = buildTextElement(message.content, textMode);
 		} catch (e) {
-			// Rendering can throw: marked overflows its stack on a deeply nested post (a line of `> ` repeated
-			// 20,000 times, then `**b**`, 40 KB, did in Chromium and WebKit), and anyone may post to a public
-			// board. That one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
+			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may
+			// post to a public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
+			// one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
 			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
 			// fetched it again; a later one stopped the cards after it until the list changed).
 			console.error('Showing a post as plain text, its rendering failed:', e);

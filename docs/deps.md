@@ -2,8 +2,9 @@
 
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
-entry of its own for anything else (filetype, foliate-js). The versions the test suite runs on 2026-12-08: Flask 3.1.3,
-Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0.
+entry of its own for anything else (filetype, foliate-js), and for markdown-it, whose reason for being here (its time
+grows with the text) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask
+3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0.
 
 ## One line each
 
@@ -26,8 +27,6 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
   or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']` (its npm
   package's one dependency is types only, `@types/trusted-types`).
-- **marked** 12.0.2 (`static/js/vendor/marked.min.js`, MIT): renders a Markdown post to HTML (then DOMPurify), the
-  industry norm for Markdown in a browser (one of its two common parsers), with no dependencies.
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
   board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm
   that aren't a React component (in the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million,
@@ -481,3 +480,72 @@ Werkzeug 3.1.9, gunicorn 27.0.1, TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest
    indentation passes), and an edit to a trap of the hostile book fails
    `test_the_hostile_book_is_pinned` (each of its files is pinned by its sha256): both send their writer here, to this
    check and the control runs above, before the pin is changed to the new lines or digest.
+
+## markdown-it 15.0.3 (2026-10-16)
+
+- **Where:** `static/js/vendor/markdown-it.min.js` is `package/dist/browser/markdown-it.umd.min.js` of the npm tarball
+  `https://registry.npmjs.org/markdown-it/-/markdown-it-15.0.3.tgz`, byte for byte. The tarball's integrity, which the
+  registry gives and a download must match, is
+  `sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==`; the file's sha256
+  is `391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e` (100,786 bytes, 41,283 gzipped at level 9),
+  pinned by `tests/test_page_load.py`. Its last line names a source map that is not shipped: a browser's developer tools
+  ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it after DOMPurify, as the global
+  `markdownit`. It bundles linkify-it 6.1.0, mdurl 2.1.0, uc.micro 3.0.0, entities 8.1.0 and punycode.js 2.3.1 (the
+  source map's `sources`, at the latest version each of markdown-it's `dependencies` ranges allows; its `argparse` is
+  for its command line, not in the bundle) and carries no notice of its own. `markdown-it.min.js.LICENSE` beside it
+  holds each of the six packages' licence files whole, from its npm tarball, each checked against the registry's
+  integrity: all MIT but entities, BSD-2-Clause.
+- **Why:** one of the two common Markdown parsers for a browser (marked is the other), taken over marked because its
+  time grows with the text: anyone may post to a public board, and a post is rendered in every visitor's tab. Measured
+  2026-12-12 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162 (render, DOMPurify, into a detached element;
+  `tests/markdown_shapes.js`): on 75 hostile shapes its time grew 2.6 to 5.4 times from 16 to 64 KiB, and the slowest
+  (lines of 32 or 49 nested `- `, the DOM work; 99 nested `>` over 32,000 lazy lines, the parse) took 1.6 to 2.75 times
+  the 64 KiB table of the same run (240 to 690 ms against 150 to 410, on a busy 32-core server). marked 12.0.2, which it
+  replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s on `*` and `_` ladders
+  at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of the 75 shapes over the
+  check's budget, by run). marked 18.4.1 grows faster than the text on two shapes anyone can paste: a list item followed
+  by a long paragraph (WebKit, 2.2 s at 16 KB: at every line it tries its setext-heading rule again, which reads to the
+  paragraph's end) and nesting (it reads each container's content again at each level: `- ` 32 times, then 32,000 lazy
+  lines, took 2.2 s in WebKit and Chromium at 64 KiB); upstream's fixes are open pull requests (#4219, #4334, #4377,
+  #4383), none in a release. On the repo's docs and five real READMEs markdown-it gives the same blocks as marked 12.0.2
+  after DOMPurify, but for the quirks below. Loading and running it takes 5 to 13 ms (marked 12.0.2: 3 to 12), its first
+  render 4 to 5 ms, and 64 KiB of prose 4 to 6 ms in the page.
+- **What we use:** `markdownit({ html: true, linkify: true, breaks: true })` and its `render`, whose HTML goes through
+  DOMPurify (`renderHTML` in `scripts.js`). `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links
+  bare `https://` and `http://` addresses and e-mail addresses, as marked's GFM autolinks did; `breaks` makes a line
+  break a `<br>`. No plugins; `maxNesting` and linkify-it's options stay at their defaults. The renderer is made once,
+  at the first Markdown post, not when `scripts.js` runs: one that failed to load (an old browser, a blocked file)
+  throws there, and each Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page works.
+- **Quirks and pitfalls:**
+  - No task lists: `- [ ] a` and `- [x] a` show `[ ]` and `[x]` as written (marked drew disabled checkboxes).
+  - Strikethrough only as `~~a~~`, which is `<s>`; `~a~` shows as written.
+  - A table's alignment is a `style` attribute (`text-align:left`). DOMPurify keeps it, and `OWN_COLOURS` doesn't
+    match it (it looks for `color` and `background`).
+  - A bare `www.` address isn't linked (linkify-it 6's `fuzzyLink` is off by default), and neither is `readme.md`.
+  - Nesting stops at `maxNesting`, 100 levels, where a list takes two (its `ul` and its `li`): a post nested deeper
+    renders up to the limit, without a throw, and nothing after that point is rendered, not even lines nested no
+    deeper (`- ` 200 times, then a paragraph: 50 nested lists and no paragraph); Show Raw shows all of it.
+  - A leading BOM isn't stripped (`# Title` after U+FEFF is a paragraph): `read_text` in `app.py` drops it.
+  - A line indented by a no-break space or U+3000 is a paragraph, not a list item.
+  - A link to a `javascript:`, `vbscript:`, `file:` or `data:` address (but a GIF, PNG, JPEG or WebP picture's
+    `data:image/...;`) shows as text, not as a link (its `validateLink`).
+
+### Updating it
+
+1. Fetch the new tarball from the registry into an empty folder and check it:
+   `echo "sha512-$(openssl dgst -sha512 -binary markdown-it-X.Y.Z.tgz | base64 -w0)"` against the registry's
+   `dist.integrity`. Extract it and treat it as data (copy files from it, run nothing).
+2. Copy `package/dist/browser/markdown-it.umd.min.js` over `static/js/vendor/markdown-it.min.js`, put its `sha256sum`
+   in `MARKDOWN_IT_SHA256` in `tests/test_page_load.py`, and the version in that test's name, the comment in
+   `index.html` and this entry's heading.
+3. Rebuild the licence file: the packages the bundle holds are the source map's `sources` (`node_modules/<name>/`),
+   each at the latest version markdown-it's `dependencies` range allows. Fetch and check each tarball as in step 1 and
+   write the file again: its three lines of preface, then for each package `==== <name> <version> (<licence>),
+   <file name> ====`, a blank line and its licence file whole. The test's list of headings follows.
+4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js` and `purify.min.js`, its
+   `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`): `over` empty in WebKit, Chromium
+   and Firefox. A run on a busy host can meet a GC: run it again before calling a shape over. A shape still over is the
+   reason this library was taken, gone: don't ship that version.
+5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) with the old and the new version, each through
+   DOMPurify as `sanitize` runs it, and read every difference: a quirk above that changed is written here and in the
+   README.

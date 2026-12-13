@@ -290,7 +290,7 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     pressed there, as before. The log, because a request can fail for another reason: the ping seen in Playwright's
     WebKit carried no reader's cookie, which a private board refuses for want of a login, not by any policy. The marks
     say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the
-    console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, marked,
+    console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, markdownit,
     DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has the page's
     policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
     both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a
