@@ -28,9 +28,10 @@ a post the page shows as plain text (a .txt file, or a paste with no Markdown si
 same buttons, and a line there that looks like a fence still opens or closes one for the rule. A code fence inside a
 list item is read by its own indentation, as at the top level (a fence line counts when it is indented up to three
 spaces), where the page reads it from the item's own indent: a list's code block matches the page when its fence lines
-are indented up to three spaces and the item does not end with the block open. A fence line indented more (four spaces
-in a `- ` item, say) is a fence to the page and none to the rule; and where an item ends with its block open (left open,
-or closed by a line outside the item), the page ends the block at the item's end while the rule goes on to its own
+are indented up to three spaces and the item does not end with the block open. A fence line indented four or more spaces
+but no more than three past its item's indent (four or five spaces in a top-level `- ` item, say) is a fence to the page
+and none to the rule (further in, it is indented code to the page too); and where an item ends with its block open (left
+open, or closed by a line outside the item), the page ends the block at the item's end while the rule goes on to its own
 close, so a line outside the item that closes it for the rule opens a new fence for the page. Either way the lines after
 it can get buttons the page draws as code, or none for a block the page draws. Quotes: the start needs column 0, so a
 block inside a quote is none. HTML blocks are not parsed: their lines are read like any others, so a block inside one
