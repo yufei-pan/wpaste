@@ -760,3 +760,17 @@
   included; whatever else a hook inside it may read is taken out of the hook's contract, and every build runs in the
   same environment, so a hook can't tell who built it; what changes the answer without moving the signal (here a post
   expiring by time) bounds how long it is served.
+
+## 2026-12-12 The list is UTF-8 JSON
+- Changed: `/messages` is written as UTF-8 JSON (`list_json`): every character past ASCII as itself, where jsonify wrote
+  a `\uXXXX` escape, and a lone surrogate (U+D800 to U+DFFF alone) still as its escape, as jsonify wrote it (lowercase
+  hex). The JSON value, the keys and their order are unchanged; only the bytes differ. Every other JSON answer keeps
+  jsonify.
+- Why we had to change: the largest live board's list is mostly CJK text, which the ASCII form writes as six bytes a
+  character: as UTF-8 it was 43% smaller (716 KB against 1,252 KB), its gzip 11% smaller and 10 ms faster to make, its
+  brotli 7% smaller and much faster (measured 2026-12-12).
+- Original design was wrong because: the 2026-12-09 compression work kept `ensure_ascii` since a lone surrogate (a
+  stored file name or a plugin's button label may hold one) can't be encoded as UTF-8 and would fail the whole list;
+  escaping those alone, as the ASCII form does, keeps that list whole and every other one small.
+- Lesson: JSON sent as UTF-8 writes what UTF-8 cannot hold, a lone surrogate, as the ASCII form would, so one odd
+  string never fails the whole answer, and the JSON value stays what the ASCII form gave.

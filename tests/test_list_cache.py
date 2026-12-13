@@ -55,12 +55,27 @@ def test_a_second_list_is_served_from_the_cache(client, builds):
     assert first.data == second.data and builds == [None]
 
 
-def test_the_kept_answer_is_what_jsonify_made(client):
-    client.post('/message', data={'message': 'ünïcode'})
-    entry = wpaste.board_lists.get(wpaste.default_board, 'public', False)
-    with wpaste.app.app_context():
-        assert entry.body == wpaste.app.json.response(entry.answer).get_data()
-    assert client.get('/messages').data == entry.body
+def test_the_list_is_utf8_json_with_jsonifys_value(client):
+    client.post('/message', data={'message': 'ünïcode 漢字'})
+    r = client.get('/messages')
+    assert 'ünïcode 漢字'.encode() in r.data and b'\\u' not in r.data
+    assert json.loads(r.data) == wpaste.board_lists.get(wpaste.default_board, 'public', False).answer
+    assert r.headers['Content-Type'] == 'application/json'
+
+
+def test_a_lone_surrogate_is_escaped_as_ensure_ascii_writes_it():
+    out = wpaste.list_json({'label': 'a\ud800b\udfff'})
+    assert out == b'{"label":"a\\ud800b\\udfff"}\n' and json.loads(out) == {'label': 'a\ud800b\udfff'}
+    pair = {'label': '\ud83d\ude00 and \U0001f600'}         # a pair held as two code points, and the emoji itself
+    assert json.loads(wpaste.list_json(pair)) == json.loads(json.dumps(pair)) == {'label': '\U0001f600 and \U0001f600'}
+
+
+def test_a_plugin_label_with_a_lone_surrogate_keeps_the_list(plugin_dir, client):
+    plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'x\\udc80', 'kind': 'page'}]\n")
+    client.post('/message', data={'message': 'hi'})
+    r = client.get('/messages')
+    assert r.status_code == 200
+    assert json.loads(r.data)['messages'][0]['buttons'][0]['label'] == 'x\udc80'
 
 
 # --- every change brings a new list -----------------------------------------------------------------------------------
