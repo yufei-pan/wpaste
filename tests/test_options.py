@@ -91,7 +91,8 @@ RULE = [
     ('a close of the other character does not close it', '```\n~~~\n```options\nA\n```\n```options\nB\n```\n', ['B']),
     ('a tilde close of a backtick fence', '~~~\n```\n```options\nA\n```\n~~~\n```options\nB\n```\n', ['B']),
     ('a close of 3 spaces closes another fence', '```python\n   ```\n```options\nA\n```\n', ['A']),
-    ('a close of 4 spaces does not close another fence', '```python\n    ```\n```options\nA\n```\n```options\nB\n```\n', ['B']),
+    ('a close of 4 spaces does not close another fence',
+     '```python\n    ```\n```options\nA\n```\n```options\nB\n```\n', ['B']),
     ('blanks after the close of another fence', '```python\n```  \t\n```options\nA\n```\n', ['A']),
     ('a word after the close of another fence is no close', '```python\n```x\n```options\nA\n```\n```options\nB\n```\n',
      ['B']),
@@ -120,6 +121,15 @@ RULE = [
     ('indented by a tab', '\t```options\nA\n```\n', []),
     ('in a list', '- ```options\n  A\n  ```\n', []),
     ('in a quote', '> ```options\n> A\n> ```\n', []),
+    # A code fence in a list item is read by its own indentation (README, "Options reply"): the page reads it from
+    # the item's indent, so these differ from the page (checked on markdown-it 15.0.3, 2026-12-13): the first three
+    # draw the block (['A']) and get no button, the fourth draws `options` as text in a plain fence and gets one.
+    ('a list fence closed four spaces in', '- item\n\n  ```\n  code\n    ```\n\n```options\nA\n```\n', []),
+    ('a list fence opened four spaces in', '- item\n\n    ```\n    x\n  ```\n\n```options\nA\n```\n', []),
+    ('a numbered list fence closed four spaces in',
+     '1. item\n\n   ```\n   code\n    ```\n\n```options\nA\n```\n', []),
+    ('a list fence closed outside the item', '- item\n\n  ```\n  code\n```\n\n```options\nA\n```\n', ['A']),
+    ('a well-formed list fence', '- item\n\n  ```\n  code\n  ```\n\n```options\nA\n```\n', ['A']),
     ('a mark before the fence', 'x\n\ufeff```options\nA\n```\n', []),
     ('mid-line', 'see ```options\nA\n```\n', []),
     ('mid-line, any case', 'see ``` Options\nA\n```\n', []),
@@ -128,7 +138,9 @@ RULE = [
 
 # The blanks of the start and of a close are spaces and tabs, as the docs say. The page draws a fence for each of these
 # characters beside the word (and does not close at one after the backticks), but our rule makes no block of it and
-# no close: a `\s*` in the start or an `rstrip()` in the close fails here.
+# no close. A `\s*` in the start fails the form-feed and vertical-tab rows (without re.ASCII the no-break and
+# ideographic rows too); a `strip()` in the close fails the no-break, ideographic, form-feed and vertical-tab rows;
+# only the byte-order-mark rows catch a rule that takes U+FEFF as a blank (it isn't one to str.isspace).
 for name, blank in (('a no-break space', '\N{NO-BREAK SPACE}'), ('an ideographic space', '\N{IDEOGRAPHIC SPACE}'),
                     ('a byte-order mark', '\N{ZERO WIDTH NO-BREAK SPACE}'), ('a form feed', '\x0c'),
                     ('a vertical tab', '\x0b')):
@@ -214,10 +226,10 @@ def test_the_rule_is_fast_on_hostile_texts(module):
     # Asked for every text post on every list build, and anyone may post on an open board. Each text is of one shape,
     # with a start in it (so the search that skips plain text finds one) and of no more than TEXT_POST_MAX bytes, the
     # most a text post holds (64 KiB). The rule took 0.07 to 5.4 ms on them (medians of 9, 2026-12-13, Python 3.13, host
-    # load average 16; the slowest, 9,000 indented closes). The bound is 1 s of CPU time (process_time, so a busy host
-    # does not trip it), about 185 times the slowest: it guards against a shape that takes seconds, which a quadratic
-    # part would give on these. It does not catch a smaller slowdown, on purpose: one to 60 ms (25 times the slowest)
-    # is no failure a list build would show.
+    # load average 16; the slowest, 9,360 indented closes). The bound is 1 s of CPU time (process_time, so a busy host
+    # does not trip it), about 185 times the slowest: it guards against a shape that takes seconds. It does not catch
+    # a smaller slowdown, on purpose: a quadratic line loop measured 57 to 60 ms on the blank-line shapes (2.4 ms
+    # before it, about 11 times the slowest), no failure a list build would show.
     start = '```options\n'
     room = wpaste.TEXT_POST_MAX - len(start)
     shapes = {

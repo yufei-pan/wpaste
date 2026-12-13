@@ -303,11 +303,13 @@ Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitatio
 ### Options reply
 
 A text post may offer choices in options blocks. A text post is a paste, or a text file that arrives as one: the
-`wpaste` command sends a UTF-8 file with no NUL byte, up to 64 KiB, as a text post. A longer text is stored as a file,
-and so is a UTF-16 file, and a file post gets no buttons; the page's own file picker and drop send every file as a file
-post, so a text file chosen or dropped on the page gets none. Each option becomes a button on the post for a visitor who
-may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the question's post id), which
-shows at once. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a fence
+`wpaste` command sends a UTF-8 file with no NUL byte, up to 64 KiB, as a text post, unless it is an image (an SVG, say),
+a PDF, PostScript or RTF document, or only blanks; those go as files. A longer text is stored as a file, and so is a
+UTF-16 file, and a file post gets no buttons; the page's file pickers and drop send each file as a file, image or video
+post, never as a text post, so a text file chosen or dropped on the page gets none. Each option becomes a button on the
+post for a visitor who may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the
+question's post id), which shows about half a second after the tap, without waiting for the next poll. An agent can post
+a question this way, and the user answers by a tap. A block, shown here inside a fence
 of four backticks so that this README, posted to a board, makes no buttons (another fence hides what is inside it,
 below):
 
@@ -338,11 +340,16 @@ in the post, as code when the post renders as Markdown.
 
 Where the rule and the page can differ. The rule reads Markdown's fences in every text post, whatever the page draws: in
 a post the page shows as plain text (a `.txt` file, or a paste with no Markdown sign) the lines show as text and get the
-same buttons, and a line there that looks like a fence still opens or closes one for the rule. A fence inside a list
-item is read as if it stood at the top level of the text, so well-formed list code blocks match the page; one that the
-page ends with its list item (left open, or closed at another indent) is not seen ending, and the lines after it can get
-buttons the page draws as code, or none for a block the page draws. In a quote the start needs column 0, so a block
-inside a quote is none; an HTML block is not read.
+same buttons, and a line there that looks like a fence still opens or closes one for the rule. A code fence inside a
+list item is read by its own indentation, as at the top level (a fence line counts when it is indented up to three
+spaces), where the page reads it from the item's own indent: a list's code block matches the page when its fence lines
+are indented up to three spaces and the item does not end with the block open. A fence line indented more (four spaces
+in a `- ` item, say) is a fence to the page and none to the rule; and where an item ends with its block open (left open,
+or closed by a line outside the item), the page ends the block at the item's end while the rule goes on to its own
+close, so a line outside the item that closes it for the rule opens a new fence for the page. Either way the lines after
+it can get buttons the page draws as code, or none for a block the page draws. In a quote the start needs column 0, so a
+block inside a quote is none. An HTML block is not parsed: its lines are read like any others, so a block inside one
+still gets buttons and a fence line inside one still hides what follows, though the page draws those lines as HTML.
 
 A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named board) with the option in the form field
 `value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that
