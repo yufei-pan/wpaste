@@ -290,3 +290,20 @@ don't raise these again without new evidence.
   makes, and where to bound raw HTML before the DOM work (DOMPurify needs the DOM, so not in a worker) is a design
   question of its own.
 - Revisit when: the next change: a design check of where to bound it before the DOM work.
+
+### A long run of mixed-direction letters with no space between them can take seconds to lay out in WebKit
+- Kind: deferred.
+- What the operator sees: a text post of letters that alternate between a left-to-right and a right-to-left script
+  with no space between them (`a` and `ب` alternating, say) holds the tab while its card is laid out, in WebKit and
+  so likely in Safari (real Safari not checked): in Playwright's WebKit 27.2, the text alone in a box styled as
+  `.content-container` (358 px wide, `overflow-wrap: break-word`), 500, 1,000, 2,000 and 4,000 such characters took
+  13, 58, 452 and 3,221 ms to lay out, and 4,000 Latin letters 1 ms (2026-12-13; another run measured 8,000 at 33 s,
+  about the cube of the length). Chromium is quadratic on it (32,000 Arabic letters 1.6 s). `overflow-wrap: normal`
+  takes 183 ms at 4,000 but then the text doesn't wrap; `word-break: break-all` is as slow. So a paste of about 12 KB
+  on a board anyone may post to (the public board, an append board) can hold every WebKit visitor's tab for about
+  30 s. The options plugin's 200-character cap on a button's label (`OPTION_CHARS_MAX`) keeps its buttons out of it.
+- Why: older than the change that found it (the options plugin's final review): it is the browser's line breaking on
+  every text post, the same class as the entry above (a stranger's post holding visitors' tabs) but plain text, so a
+  rule for raw HTML alone doesn't cover it; where to bound it is a design question of its own.
+- Revisit when: the next change: a design check, with the entry above, of where to bound a stranger's post on a board
+  anyone may post to, before the browser's own work.
