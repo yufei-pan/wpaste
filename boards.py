@@ -205,7 +205,7 @@ class RateLimiter:
 class BoardState:
     '''Holds a board's live index and its own update clock. Used for both the
     default/root board (slug=None) and named boards.'''
-    def __init__(self, slug, index, base_dir):
+    def __init__(self, slug, index, base_dir, on_bump=None):
         self.slug = slug              # None for the default/root board
         self.index = index            # TSVZ.TSVZed
         self.base_dir = base_dir      # directory files are written under
@@ -215,12 +215,15 @@ class BoardState:
         # list_lock is held while one is built, so a board's list is built once at a time.
         self.lists = {}
         self.list_lock = threading.Lock()
+        self.on_bump = on_bump        # called with this state after each move of the clock (app.py: the lists' rebuild)
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one
         it drew (scripts.js pollOnce), so a clock set back (the server's own stepped back, or a restart after that)
-        still brings every open page the change.'''
+        still brings every open page the change. Then on_bump, which queues the board's kept lists for a rebuild.'''
         self.last_update = time.time_ns()
+        if self.on_bump is not None:
+            self.on_bump(self)
 
 
 # ---------------------------------------------------------------------------
@@ -230,8 +233,9 @@ REGISTRY_HEADER = ['slug', 'secret', 'perm', 'retention', 'tokens', 'created', '
 
 class Boards:
     def __init__(self, *, boards_dir, registry_file, max_sessions,
-                 index_rewrite_interval, rate_limiter):
+                 index_rewrite_interval, rate_limiter, on_bump=None):
         self.boards_dir = boards_dir
+        self.on_bump = on_bump        # given to every board state loaded (BoardState.bump)
         self.max_sessions = int(max_sessions)
         self.index_rewrite_interval = int(index_rewrite_interval)
         self.rl = rate_limiter
@@ -287,7 +291,7 @@ class Boards:
                                     header=['id', 'unix_time', 'path', 'type', 'filename'],
                                     rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
-                st = BoardState(slug, index, base_dir)
+                st = BoardState(slug, index, base_dir, on_bump=self.on_bump)
                 self._states[slug] = st
             return st
 
@@ -295,6 +299,12 @@ class Boards:
         '''The boards loaded so far, copied under the lock (a board may be loading or deleted meanwhile).'''
         with self._lock:
             return list(self._states.values())
+
+    def loaded_state(self, slug):
+        '''The board's state when it is loaded, else None; never loads it (state() would make a deleted board's folder
+        again).'''
+        with self._lock:
+            return self._states.get(slug)
 
     # --- lifecycle ---------------------------------------------------------
     def create(self, slug, display, perm=DEFAULT_PERM, retention='', secret=None):

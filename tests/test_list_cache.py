@@ -354,3 +354,126 @@ def test_the_example_unit_weighs_wpaste_above_batch_jobs():
     service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
     assert 'CPUWeight=1000' in service.splitlines()
 
+# --- the background rebuild ------------------------------------------------------------------------------------------
+def test_the_worker_rebuilds_a_changed_board_before_anyone_asks(client, builds):
+    client.post('/message', data={'message': 'one'})
+    kept(client, '', builds)
+    client.post('/message', data={'message': 'two'})
+    builds.clear()
+    wpaste.board_lists.run_pending()
+    assert builds == [None]
+    assert [m['content'] for m in messages(client)] == ['two', 'one']
+    assert builds == [None]
+
+
+def test_a_board_nobody_listed_is_not_rebuilt(client, builds):
+    slug, _ = new_board(client, 'append')
+    client.post(f'/b/{slug}/message', data={'message': 'unread'})
+    client.post('/message', data={'message': 'unread too'})
+    wpaste.board_lists.run_pending()
+    assert builds == []
+
+
+def test_several_changes_are_one_rebuild(client, builds):
+    client.post('/message', data={'message': 'one'})
+    kept(client, '', builds)
+    for text in ('two', 'three', 'four'):
+        client.post('/message', data={'message': text})
+    builds.clear()
+    wpaste.board_lists.run_pending()
+    assert builds == [None]
+
+
+def test_the_worker_rebuilds_the_variants_in_use_under_the_current_perm(plugin_dir, client, builds):
+    plugin_dir.write('t', ACTION_BUTTON)
+    slug, _ = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    anon = wpaste.app.test_client()
+    kept(client, prefix, builds)
+    kept(anon, prefix, builds)
+    client.post(f'{prefix}/settings', data={'perm': 'read'})
+    wpaste.board_lists.run_pending()
+    builds.clear()
+    answer = anon.get(f'{prefix}/messages').get_json()
+    assert builds == []
+    assert answer['perm'] == 'read' and answer['messages'][0]['buttons'] == []
+    assert set(wpaste.boards.state(slug).lists) == {('read', False), ('read', True)}
+    client.post(f'{prefix}/settings', data={'perm': 'private'})       # the anonymous viewer may no longer read
+    wpaste.board_lists.run_pending()
+    assert builds == [slug] and set(wpaste.boards.state(slug).lists) == {('private', True)}
+
+
+def test_a_deleted_board_is_not_rebuilt(client, builds, capsys):
+    slug, secret = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'old board'})
+    kept(client, prefix, builds)
+    client.post(f'{prefix}/message', data={'message': 'queued'})          # its rebuild is queued
+    assert client.post(f'{prefix}/delete_board').status_code == 200
+    builds.clear()
+    wpaste.board_lists.run_pending()
+    assert builds == [] and 'failed' not in capsys.readouterr().out
+    assert not os.path.exists(os.path.join(wpaste.BOARDS_DIR, slug))
+    other = wpaste.app.test_client()
+    r = other.post(f'{prefix}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now()})
+    assert r.status_code == 200
+    assert messages(other, prefix) == []
+
+
+def test_the_worker_builds_as_a_request_does(plugin_dir, client, builds, capsys):
+    plugin_dir.write('reads', '''
+        import flask
+        def buttons(post, ctx):
+            return [{'label': flask.request.headers.get('X-T', 'none'), 'kind': 'page'}]
+    ''')
+    client.post('/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    kept(client, '', builds)
+    client.post('/message', data={'message': 'again'})
+    wpaste.board_lists.run_pending()
+    builds.clear()
+    listed = client.get('/messages', headers={'X-T': 'from the request'}).get_json()['messages']
+    assert builds == [] and [m['buttons'] for m in listed] == [[], []]
+    assert capsys.readouterr().out.count('plugin reads: buttons failed') == 1
+
+
+def test_a_failed_rebuild_is_logged_and_the_round_goes_on(client, builds, monkeypatch, capsys):
+    slug, _ = new_board(client, 'append')
+    prefix = f'/b/{slug}'
+    client.post('/message', data={'message': 'public'})
+    client.post(f'{prefix}/message', data={'message': 'named'})
+    kept(client, '', builds)
+    kept(client, prefix, builds)
+    client.post('/message', data={'message': 'public again'})
+    client.post(f'{prefix}/message', data={'message': 'named again'})
+    counting = wpaste.live_rows
+
+    def fails_on_the_public_board(state):
+        if state.slug is None:
+            raise OSError('disk gone')
+        return counting(state)
+
+    monkeypatch.setattr(wpaste, 'live_rows', fails_on_the_public_board)
+    builds.clear()
+    wpaste.board_lists.run_pending()
+    assert builds == [slug]
+    assert 'List rebuild of board (default) failed: disk gone' in capsys.readouterr().out
+
+
+def test_the_lists_thread_starts_with_the_sweep(monkeypatch):
+    started = []
+
+    class Recorder:
+        def __init__(self, target=None, name=None, daemon=None):
+            self.name, self.daemon = name, daemon
+
+        def start(self):
+            started.append((self.name, self.daemon))
+
+    monkeypatch.setattr(wpaste.threading, 'Thread', Recorder)
+    monkeypatch.setattr(wpaste, '_background_started', threading.Lock())
+    wpaste.start_background()
+    wpaste.start_background()
+    assert started == [('wpaste-sweep', True), ('wpaste-lists', True)]

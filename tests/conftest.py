@@ -36,9 +36,9 @@ with open('wpaste.config.json', 'w') as f:
 import app as wpaste  # noqa: E402  (must follow the chdir above)
 from boards import RateLimiter  # noqa: E402
 
-# Tests call wpaste.sweep() themselves; keep the background sweeper from
-# starting on the first request and racing them.
-wpaste._sweeper_started.acquire()
+# Tests call wpaste.sweep() and wpaste.board_lists.run_pending() themselves; keep the background threads (the sweep and
+# the lists' rebuild) from starting on the first request and racing them.
+wpaste._background_started.acquire()
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -62,6 +62,7 @@ def fresh_state(monkeypatch):
     retention settings.'''
     wpaste.default_board.index.clear()
     wpaste.default_board.lists = {}
+    monkeypatch.setattr(wpaste, 'board_lists', wpaste.BoardLists())     # nothing queued outlives a test
     monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)
 

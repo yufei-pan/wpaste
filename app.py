@@ -575,12 +575,14 @@ def delete_file_on_disk(index, message_id):
 # Default/root board: the original global, public, unowned board.
 mainIndex = TSVZ.TSVZed(INDEX_FILE, header=['id', 'unix_time', 'path', 'type', 'filename'],
                         rewrite_interval=INDEX_REWRITE_INTERVAL, verbose=False)
-default_board = BoardState(None, mainIndex, BASE_DIR)
+# Every move of a board's clock queues its kept lists for a rebuild (BoardLists.changed); the name is looked up at the
+# call, as plugins' on_swap is, since board_lists is made further down (and tests put their own in its place).
+default_board = BoardState(None, mainIndex, BASE_DIR, on_bump=lambda state: board_lists.changed(state))
 
 rate_limiter = RateLimiter()
 boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
                 max_sessions=MAX_SESSIONS, index_rewrite_interval=INDEX_REWRITE_INTERVAL,
-                rate_limiter=rate_limiter)
+                rate_limiter=rate_limiter, on_bump=lambda state: board_lists.changed(state))
 
 
 # ---------------------------------------------------------------------------
@@ -1007,14 +1009,15 @@ def _sweep_loop():
             print(f"Sweep failed: {e}")
         time.sleep(SWEEP_INTERVAL)
 
-_sweeper_started = threading.Lock()   # acquired once, by whoever starts the sweeper
+_background_started = threading.Lock()   # acquired once, by whoever starts the background threads
 
 @app.before_request
-def start_sweeper():
-    # Started by the first request rather than at import, so only the serving
-    # process sweeps (never the debug reloader's parent or the admin CLI).
-    if _sweeper_started.acquire(blocking=False):
+def start_background():
+    # Started by the first request rather than at import, so only the serving process sweeps and rebuilds lists
+    # (never the debug reloader's parent or the admin CLI).
+    if _background_started.acquire(blocking=False):
         threading.Thread(target=_sweep_loop, name='wpaste-sweep', daemon=True).start()
+        threading.Thread(target=board_lists.run, name='wpaste-lists', daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
@@ -1253,7 +1256,13 @@ def list_is_current(entry, state):
 
 
 class BoardLists:
-    '''Serves each board's kept lists, building one when it is missing or out of date.'''
+    '''Serves each board's kept lists, building one when it is missing or out of date, and rebuilds a changed board's
+    lists in the background (one thread, wpaste-lists, started with the sweep), so the next fetch after a change finds
+    its list kept: every open page fetches the list on each change.'''
+    def __init__(self):
+        self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
+        self._wake = threading.Condition()
+
     def get(self, state, perm, authed):
         key = (perm, authed)
         entry = state.lists.get(key)
@@ -1270,6 +1279,60 @@ class BoardLists:
             if entry.clock == state.last_update:
                 state.lists = {k: e for k, e in state.lists.items() if e.clock == entry.clock} | {key: entry}
             return entry
+
+    def changed(self, state):
+        '''A board's clock moved (BoardState.on_bump): queue it for a rebuild when it holds lists (a board nobody
+        listed has nothing to rebuild). Several changes before the rebuild runs are one rebuild.'''
+        if not state.lists:
+            return
+        with self._wake:
+            self._pending[state] = None
+            self._wake.notify()
+
+    def run_pending(self):
+        '''Rebuild every queued board, in order, until none is queued (what the thread runs each time it wakes; tests
+        call it). A board's failure is printed, as the sweep prints, and the round goes on.'''
+        while True:
+            with self._wake:
+                if not self._pending:
+                    return
+                state = next(iter(self._pending))
+                del self._pending[state]
+            try:
+                self._refresh(state)
+            except Exception as e:
+                print(f"List rebuild of board {state.slug or '(default)'} failed: {e}")
+
+    def _refresh(self, state):
+        '''Rebuild the board's lists for the viewers it holds lists for (logged in or not) under its current perm,
+        those who may still read it; lists of another perm are dropped (resolve gives every later request the new
+        perm). A board deleted, or deleted and set up again under its name (another state), is left: a build would
+        make its folder again, or answer for the new board.'''
+        if state.slug is None:
+            perm = PUBLIC_PERM
+        else:
+            if boards.loaded_state(state.slug) is not state:
+                return
+            perm = (boards.meta(state.slug) or {}).get('perm')
+            if perm is None:
+                return
+        with state.list_lock:
+            viewers = sorted({authed for _, authed in state.lists if can(perm, 'read', authed)})
+            state.lists = {k: e for k, e in state.lists.items() if k[0] == perm}
+        for authed in viewers:
+            self.get(state, perm, authed)       # builds and keeps it, unless it is current
+
+    def run(self):
+        '''The wpaste-lists thread: waits for a queued board, then rebuilds. No interval and no debounce: a change
+        wakes it, and changes that come while it builds are one more round.'''
+        while True:
+            with self._wake:
+                while not self._pending:
+                    self._wake.wait()
+            try:
+                self.run_pending()
+            except Exception as e:              # as the sweep's loop: the thread goes on
+                print(f"List rebuild failed: {e}")
 
 
 board_lists = BoardLists()
