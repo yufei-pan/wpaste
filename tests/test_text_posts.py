@@ -411,3 +411,42 @@ def test_a_cut_keeps_one_stem_character_before_a_compound_extension():
 def test_clean_name_counts_a_lone_surrogate_as_three_bytes():
     assert wpaste.clean_name('\ud800' * 100) == '\ud800' * 85
     assert wpaste.clean_name('a' * 300 + '\ud800.md') == 'a' * 252 + '.md'
+
+
+# A name the cut meets that no path can hold. `clean_name` keeps the "extension" of such a name out of the stored file,
+# so the post is stored (200), with its name as clean_name gives it, never a 500.
+def post_raw_filename(client, field, filename_bytes, data=b'# Hi\n'):
+    body = (b'--B\r\nContent-Disposition: form-data; name="' + field.encode() + b'"; filename="' + filename_bytes +
+            b'"\r\nContent-Type: application/octet-stream\r\n\r\n' + data + b'\r\n--B--\r\n')
+    return client.post('/message', data=body, content_type='multipart/form-data; boundary=B')
+
+
+@pytest.mark.parametrize('field', ['text', 'file'])
+def test_a_name_whose_extension_holds_a_nul_is_stored_without_it(client, field):
+    name = 'x' * 300 + '.a\x00b'
+    r = post_named_status(client, field, name)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    m = messages(client)[0]
+    assert m['filename'] == wpaste.clean_name(name) == name[:255]
+    assert wpaste.mainIndex[m['id']][2].endswith(os.sep + m['id'] + ('.txt' if field == 'text' else ''))
+
+
+@pytest.mark.parametrize('field', ['text', 'file'])
+def test_no_request_delivers_a_lone_surrogate_name_and_one_never_answers_500(client, field):
+    # The multipart parser can't deliver a lone surrogate: the bytes of one (ED A0 80) are not valid UTF-8, and the part
+    # is dropped ("nothing to post", 400), so the surrogate branch of clean_name (pinned below on the function) has no
+    # HTTP path today. What the test pins is that such a request is refused and stores nothing, never a 500.
+    r = post_raw_filename(client, field, b'x' * 300 + b'.a\xed\xa0\x80')
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert messages(client) == []
+
+
+def test_a_picture_with_a_long_name_is_cut_and_its_file_takes_the_sniffed_extension(client):
+    png = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
+    m = post_named(client, 'image', 'p' * 300 + '.PNG', png)
+    assert m['type'] == 'image' and m['filename'] == 'p' * 251 + '.PNG'
+    assert wpaste.mainIndex[m['id']][2].endswith(os.sep + m['id'] + '.png')       # sniffed, not the name's `.PNG`
+
+
+def post_named_status(client, field, name, data=b'# Hi\n'):
+    return client.post('/message', data={field: (io.BytesIO(data), name)})
