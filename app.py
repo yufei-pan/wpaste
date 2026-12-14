@@ -1424,18 +1424,27 @@ def list_response(entry):
 # script holds WebKit about cubically in its length (16,000 characters 5.1 s, 2026-12-13), a right-to-left letter
 # takes 2 bytes, so 255 bytes hold at most 170 alternations, under the 200 that drew at WebKit's floor.
 NAME_MAX_BYTES = 255
-# An extension, kept when a name is cut and used for the stored file `<id><ext>`: a dot and 1 to 16 ASCII letters,
-# digits, `_`, `+` or `-` (the longest real ones, `.mobileprovision` and `.sublime-project`, have 15). Anything else
-# is part of the name: an extension past 255 bytes made the file's own name too long (a 500), and one with a NUL or a
+# An extension, kept when a name is cut and used for the stored file `<id><ext>`: a dot and 1 to 25 ASCII letters,
+# digits, `_`, `+` or `-`. 25 is the longest extension of the media-types list (Debian's /etc/mime.types, from IANA's
+# registry: `.sarif-external-properties`); shared-mime-info's longest is 14 (`.raw-disk-image`), and the longer ones a
+# tool of ours may be sent, `.sublime-workspace` (17) and `.sublime-color-scheme` (20), fit under it. Anything else is
+# part of the name: an extension past 255 bytes made the file's own name too long (a 500), and one with a NUL or a
 # lone surrogate can't be a path at all. Nothing reads the stored file's extension: the page, the plugins and a
 # download read the type from the row and the name.
-EXTENSION = re.compile(r'\.[A-Za-z0-9_+-]{1,16}')
+EXTENSION = re.compile(r'\.[A-Za-z0-9_+-]{1,25}')
 
 
 def name_extension(name):
-    '''The name's extension, as EXTENSION allows one, else ''.'''
+    '''The name's extension, as EXTENSION allows one, else ''. The stored file takes this one (the last dot part).'''
     ext = os.path.splitext(name)[1]
     return ext if EXTENSION.fullmatch(ext) else ''
+
+
+def cut_extension(name):
+    '''The tail a cut keeps: the last one or two dot parts that each are an extension (`.tar.gz`, `.d.ts`; `.final.md` of
+    `report.final.md`), with at least one character of the stem before them (a dot file keeps its start).'''
+    ext = name_extension(name)
+    return name_extension(name[:len(name) - len(ext)]) + ext if ext else ''
 
 
 def cut_utf8(text, limit):
@@ -1452,11 +1461,11 @@ def cut_utf8(text, limit):
 
 def clean_name(name):
     '''A file post's name as stored: at most NAME_MAX_BYTES of UTF-8, cut from the end of its stem so the extension
-    (name_extension) stays, as the page reads `.md`, `.html` and `.svg` from the name; a name with no such extension
-    keeps its start. Existing posts keep the names they were stored with.'''
+    (cut_extension) stays, as the page reads `.md`, `.html` and `.svg` from the name and a download unpacks as
+    `.tar.gz`; a name with no such extension keeps its start. Existing posts keep the names they were stored with.'''
     if len(name.encode('utf-8', 'surrogatepass')) <= NAME_MAX_BYTES:
         return name
-    ext = name_extension(name)
+    ext = cut_extension(name)
     stem = name[:len(name) - len(ext)]
     return cut_utf8(stem, NAME_MAX_BYTES - len(ext)) + ext
 

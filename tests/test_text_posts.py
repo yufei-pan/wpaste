@@ -355,7 +355,7 @@ def test_a_multibyte_name_is_cut_between_characters(client):
 
 
 def test_a_name_that_is_all_extension_keeps_its_start(client):
-    # A leading dot is no extension (a dot file), and an "extension" past 16 characters is part of the name.
+    # A leading dot is no extension (a dot file), and an "extension" past 25 characters is part of the name.
     assert post_named(client, 'file', '.' + 'x' * 300)['filename'] == '.' + 'x' * 254
     client.post('/delete_all')
     assert post_named(client, 'file', 'a.' + 'x' * 300)['filename'] == 'a.' + 'x' * 253
@@ -371,11 +371,41 @@ def test_an_extension_too_long_for_a_file_name_is_stored_without_it(client, fiel
 
 @pytest.mark.parametrize('name, disk', [
     ('a.md', '.md'), ('x.mobileprovision', '.mobileprovision'), ('p.sublime-project', '.sublime-project'),
-    ('c.c++', '.c++'), ('a.' + 'x' * 16, '.' + 'x' * 16), ('a.' + 'x' * 17, ''), ('a.ê', ''), ('a.b c', '')])
+    ('c.c++', '.c++'), ('a.sublime-workspace', '.sublime-workspace'), ('a.sarif-external-properties', '.sarif-external-properties'),
+    ('a.' + 'x' * 25, '.' + 'x' * 25), ('a.' + 'x' * 26, ''), ('a.ê', ''), ('a.b c', ''), ('a.tar.gz', '.gz')])
 def test_the_stored_file_takes_a_real_extension_only(client, name, disk):
     m = post_named(client, 'file', name)
     assert m['filename'] == name
     assert wpaste.mainIndex[m['id']][2].endswith(os.sep + m['id'] + disk)
+
+
+@pytest.mark.parametrize('ext', ['.sublime-workspace', '.sublime-color-scheme', '.sarif-external-properties', '.' + 'x' * 25])
+def test_a_long_real_extension_is_kept_in_a_cut(ext):
+    # EXTENSION's 25 is the longest in the media-types list; the Sublime ones (17, 20) once lost theirs at 16.
+    assert wpaste.clean_name('x' * 300 + ext) == 'x' * (255 - len(ext)) + ext
+    assert wpaste.clean_name('x' * 300 + '.' + 'x' * 26) == 'x' * 255
+
+
+@pytest.mark.parametrize('name, kept', [
+    ('x' * 300 + '.tar.gz', '.tar.gz'), ('x' * 300 + '.d.ts', '.d.ts'), ('x' * 300 + '.user.js', '.user.js'),
+    ('x' * 300 + '.a.b.md', '.b.md'),                                  # the last two parts only
+    ('x' * 300 + '.tar.' + 'y' * 26, ''),                              # the last part is no extension: none kept
+    ('x' * 300 + '.' + 'y' * 26 + '.gz', '.gz'),                       # the part before is none: only the last
+    ('.tar.gz' + 'x' * 300, ''), ('.' + 'x' * 300 + '.gz', '.gz')])
+def test_a_cut_keeps_a_compound_extension(name, kept):
+    out = wpaste.clean_name(name)
+    assert len(out.encode()) == wpaste.NAME_MAX_BYTES
+    assert out.endswith(kept) and out.startswith(name[:1])
+    assert out == name[:255 - len(kept)] + kept
+
+
+def test_a_cut_keeps_one_stem_character_before_a_compound_extension():
+    # The stem of `a.tar.gz` is `a`, never empty: with 300 bytes of it the cut shortens the stem, not the extension.
+    assert wpaste.cut_extension('a.tar.gz') == '.tar.gz'
+    assert wpaste.cut_extension('.tar.gz') == '.gz'                     # `.tar` is the stem: a dot file keeps its start
+    assert wpaste.cut_extension('.gz') == ''
+    assert wpaste.cut_extension('a..gz') == '.gz'
+    assert wpaste.cut_extension('noext') == ''
 
 
 def test_clean_name_counts_a_lone_surrogate_as_three_bytes():
