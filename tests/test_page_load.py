@@ -1,6 +1,7 @@
 '''A long board's page loads fast: the page fetches its list as soon as its script runs, and the list carries its own
 clock, so the first cards wait for neither window.onload nor a /last-update round trip. The browser side is checked by
 whole statements (no test runs the page's scripts; the browser checks are by hand).'''
+from collections import Counter
 import gzip
 import hashlib
 import os
@@ -943,29 +944,57 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
 
 
 # --- what a template puts into the page's markup ------------------------------------------------------------------
-# Every `${...}` in a template literal of scripts.js that holds markup (a `<`; each goes to innerHTML, itself or as a
-# part of one) is esc()'d, or is one of these, which the page or the server makes from a fixed set, never text a
-# visitor typed (a board's display name is any text its creator typed: clean_display only cuts it).
+# Every `${...}` of scripts.js (in a template that holds markup or not: `node.innerHTML = `${x}`` holds no `<`) is
+# esc()'d, or is named below with how many times it is used and why it is no visitor's text. Each use is counted: a
+# second `${label}` is a new use of a name made for one place, and fails here to be looked at. A board's display name
+# is any text its creator typed (clean_display only cuts it), and a file post's name is any text a visitor sent.
+ESCAPED = {
+    'esc(BOARD_DISPLAY)': (2, "the board's name, in its settings title and its strip"),
+    'esc(BOARD_RETENTION)': (1, "the timed board's retention, in the settings form"),
+    'esc(display)': (1, "the new board's name, in the created-board modal"),
+    'esc(display || slug)': (1, "the board's name, in its code modal"),
+    'esc(otpauth)': (1, "the setup's link"),
+    'esc(secret)': (1, "the setup's secret"),
+}
 PAGE_MADE = {
-    'val': "openSettingsModal's own list of the four permissions",
-    "val === BOARD_PERM ? 'checked' : ''": "one of two literals",
-    'label': "openSettingsModal's own list",
-    'desc': "openSettingsModal's own list",
-    'radios': "the settings form's radios, made of that list alone",
-    'BOARD_PERM': "the board's permission: the server stores one of PERMS only (settings refuses any other)",
-    'permLabel': "a label of the page's own for that permission, else the permission itself",
-    'actions': "the board strip's links and buttons, literals of renderBoardContext",
+    'val': (1, "openSettingsModal's own list of the four permissions"),
+    "val === BOARD_PERM ? 'checked' : ''": (1, "one of two literals"),
+    'label': (1, "openSettingsModal's own list"),
+    'desc': (1, "openSettingsModal's own list"),
+    'radios': (1, "the settings form's radios, made of that list alone"),
+    'BOARD_PERM': (1, "the board's permission: the server stores one of PERMS only (settings refuses any other)"),
+    'permLabel': (1, "a label of the page's own for that permission, else the permission itself"),
+    'actions': (1, "the board strip's links and buttons, literals of renderBoardContext"),
+}
+NOT_MARKUP = {
+    'percentComplete.toFixed(0)': (1, "a number, the upload's percentage, set as textContent"),
+    'percentComplete': (1, "a number, set as style.width"),
+    'message.id': (2, "the server's own id (generate_random_id: letters and digits), compared with a string and set as "
+                      "an element's id property: neither is parsed as markup"),
+    'messageIndex': (1, "a number of the page's own list, in a fetch URL"),
 }
 
 
-def test_every_value_a_template_puts_into_the_pages_markup_is_escaped_or_made_by_the_page(client):
-    # A line that is a regex literal alone (looksLikeMarkdown's list: /`[^`\n]+`/ is one) holds backticks of no template.
-    script = '\n'.join(line for line in code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-                        if not re.fullmatch(r'/.+/[a-z]*,?', line))
-    templates = [t for t in re.findall(r'`([^`]*)`', script) if '<' in t]
-    values = [v for t in templates for v in re.findall(r'\$\{([^}]*)\}', t)]
-    assert sorted({v for v in values if not re.fullmatch(r'esc\(.*\)', v)}) == sorted(PAGE_MADE)
-    # The board's name in its strip, the settings and the two code modals, the setup's secret and link: each escaped.
-    assert sorted({v for v in values if re.fullmatch(r'esc\(.*\)', v)}) == sorted([
-        'esc(BOARD_DISPLAY)', 'esc(BOARD_RETENTION)', 'esc(display)', 'esc(display || slug)', 'esc(otpauth)',
-        'esc(secret)'])
+def template_expressions(script):
+    """Every `${...}` of a script, as written between the braces, braces counted (so a nested `${...}` or a block
+    in one is one expression), in order."""
+    found, i = [], 0
+    while (i := script.find('${', i)) >= 0:
+        depth, j = 1, i + 2
+        while depth and j < len(script):
+            depth += {'{': 1, '}': -1}.get(script[j], 0)
+            j += 1
+        found.append(script[i + 2:j - 1])
+        i = j
+    return found
+
+
+def test_every_value_a_template_puts_into_the_page_is_escaped_or_one_the_page_makes(client):
+    script = '\n'.join(code_lines(client.get('/static/js/scripts.js').get_data(as_text=True)))
+    expressions = template_expressions(script)
+    assert not [e for e in expressions if '`' in e], 'a template inside a ${...}: split it, so each is looked at'
+    assert len(ESCAPED) + len(PAGE_MADE) + len(NOT_MARKUP) == len({**ESCAPED, **PAGE_MADE, **NOT_MARKUP})   # disjoint
+    assert all(re.fullmatch(r'esc\([^()]*\)', e) for e in ESCAPED)
+    assert not any(e.startswith('esc(') for e in {**PAGE_MADE, **NOT_MARKUP})
+    allowed = {**ESCAPED, **PAGE_MADE, **NOT_MARKUP}
+    assert sorted(Counter(expressions).items()) == sorted((e, n) for e, (n, _) in allowed.items())
