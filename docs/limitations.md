@@ -320,17 +320,20 @@ don't raise these again without new evidence.
   line ending in `;`, `{` or `}`, two YAML-style keys). So a comment, an autolink or an unknown tag before a heading
   and a list, bold text or a link is Markdown, while one before a single heading (`<!-- note -->`, then `## Steps`)
   has one weak sign and shows its source, with a Show Rendered (before this change it showed as plain text, with no
-  toggle). The same posts draw their card in 33 to 59 ms in Chromium and 58 to 116 ms in WebKit (from navigation until
-  laid out, the post alone on a board, three runs on the default board and three on an append board, the detection as
-  it is now; the change as first built, before a Markdown paste led by a tag stayed Markdown, gave 52 to 213 ms and 62
-  to 113 ms in seven runs), and the board of 20 posts with the first shape newest draws all its cards in 50 to 62 ms
-  in Chromium and 73 to 138 ms in WebKit (the first version's three runs in Chromium: its first card in 0.10 to 0.13
-  s, all its cards in 0.10 to 0.14 s). A click on Show Rendered of such a post then holds that one tab (measured on
-  the first version; the click's code has not changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the
-  fourth, 0.66, 4.6, 0.13 and 1.4 s in WebKit. A board switched from public or append to read draws the posts strangers
-  made on it as rendered raw HTML for every visitor at the next load of the page, so those posts hold the tab then;
-  switched to private, a visitor who is not logged in gets the locked panel (no posts), and only a logged-in viewer's
-  page draws them. Cards drawn before the switch keep what they showed until the page reloads.
+  toggle). The four hostile posts above, and each wrapped as Markdown, draw their card in 33 to 59 ms in Chromium and 58
+  to 116 ms in WebKit (from navigation until laid out, the post alone on a board, three runs on the default board and
+  three on an append board, the detection as it is now; the Markdown notes that start with a comment were not timed; the
+  change as first built, before a Markdown paste led by a tag stayed Markdown, gave 52 to 213 ms and 62 to 113 ms in
+  seven runs). A board of 20 ordinary posts with a hostile post newest (the first shape, the 4,000-tag post and its
+  Markdown-wrapped form in turn; the times of each were not kept) draws all its cards in 50 to 62 ms in Chromium and 73
+  to 138 ms in WebKit, the detection as it is now. The first version's board, 20 ordinary posts with the first shape
+  newest, drew its first card in 0.10 to 0.13 s and all its cards in 0.10 to 0.14 s in three runs in Chromium. A click
+  on Show Rendered of such a post then holds that one tab (measured on the first version; the click's code has not
+  changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the fourth, 0.66, 4.6, 0.13 and 1.4 s in WebKit. A
+  board switched from public or append to read draws the posts strangers made on it as rendered raw HTML for every
+  visitor at the next load of the page, so those posts hold the tab then; switched to private, a visitor who is not
+  logged in gets the locked panel (no posts), and only a logged-in viewer's page draws them. Cards drawn before the
+  switch keep what they showed until the page reloads.
 - Why: the cost is the browser's own HTML parser (DOMParser alone took 13.7 s in Chromium 160 on `<p>`, 4,000
   `<b a=N>` and `<p>a`, one run on 2026-12-13), so a bound before the parse needs a scan of our own that mirrors the
   parser's rules (the design check prototyped one, about 60 lines, which cut 0.36% of 41,466 real HTML files); on a

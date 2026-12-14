@@ -181,13 +181,13 @@ not look like Markdown, which takes in a PHP or an XML paste) shows its source, 
 Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. A paste that
 starts with `<` looks like Markdown when it has a fence, a link to an `http://`,
 `https://`, `/`, `#`, `./` or `../` address, a table separator row or `**bold**`, or two
-weaker signs (a heading, a list item, a quote, inline code) and no code hint (a
-shebang, a line ending in `;`, `{` or `}`, two `key:` lines); an HTML comment and one
-heading are not enough, and show their source. A hostile post's Show Rendered can then
-take up to 85 s to draw in Chromium, or crash that one tab: the click is the
-visitor's. On a private or Read-only board raw HTML renders, and a post of formatting
-tags that the browser rebuilds in every block can take tens of seconds to draw, or
-crash the tab (a known limitation, `docs/limitations.md`). A
+weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
+no code hint (a shebang, a line ending in `;`, `{` or `}`, two `key:` lines); an HTML
+comment and one heading are not enough, and show their source. A hostile post's Show
+Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
+click is the visitor's. On a private or Read-only board raw HTML renders, and a post of
+formatting tags that the browser rebuilds in every block can take tens of seconds to
+draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep still renders, and takes 1.6 to
 2.7 times as long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A
