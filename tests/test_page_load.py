@@ -17,6 +17,9 @@ from conftest import ROOT, code_lines, new_board
 
 # --- the list starts at once ------------------------------------------------------------------------------------
 def test_the_list_carries_the_boards_clock(client):
+    # The first request that takes the plugins loads them and moves every board's clock (get_messages reads the clock
+    # first, then takes them): warmed here, so the test holds on its own and not only after another test has loaded them.
+    client.get('/last-update')
     client.post('/message', data={'message': 'one'})
     answer = client.get('/messages').get_json()
     assert answer['last_update'] == client.get('/last-update').get_json()['last_update']
@@ -428,11 +431,29 @@ def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(c
     promises only what is true on every board: Markdown renders automatically (HTML is not named there).'''
     slug, _ = new_board(client)
     for url in ('/', f'/b/{slug}'):
-        page = client.get(url).get_data(as_text=True)
+        # What the browser shows: the page without its HTML comments (a bullet commented out is still in its bytes).
+        page = re.sub(r'<!--.*?-->', '', client.get(url).get_data(as_text=True), flags=re.S)
         assert 'placeholder="Type or paste a message…  Markdown renders automatically."' in page
         assert ('renders automatically (on a board anyone may post to, HTML shows its source and '
-                '<em>Show Rendered</em> renders it); hit <em>Show Raw</em>') in page
+                '<em>Show Rendered</em> renders it); hit <em>Show Raw</em> on a rendered message to see the source.') in page
         assert 'Markdown and HTML render automatically' not in page
+
+
+DOCUMENT_LOADERS = (r"new Blob\(\[|createElement\(\s*['\"](?:i?frame|embed|object)['\"]|<(?:i?frame|embed|object)\b|data:"
+                    r"|responseType|window\.open|srcdoc|type:\s*['\"]text/html")
+
+
+def test_no_posts_text_is_loaded_as_a_document_and_the_cards_raw_html_flag_is_made_once(client):
+    '''HTML_SINKS lists the lines that hand a post's text to an HTML parser, by the parser's own entry points. A
+    document loaded from the text goes round all of them and parses it just the same: a blob typed text/html in an
+    iframe (or an embed or object), a data: URL, a window opened on one, an XMLHttpRequest's responseType 'document'. So
+    no line of scripts.js makes one (`new Blob(chunks)` in fetchFresh, which joins a list's chunks, is no such line, and
+    `new Blob([` is). The card's `rawHTML` is the one flag that keeps a Markdown post's raw HTML: it is made once, as the
+    card is built (CARD_MODE), and no statement writes it again (Copy and the toggle only read it).'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert [line for line in scripts if re.search(DOCUMENT_LOADERS, line)] == []
+    assert [line for line in scripts if re.search(r'\brawHTML\s*=[^=]', line)] == []
+    assert [line for line in scripts if re.search(r'\brawHTML\s*:', line)] == [CARD_MODE[2]]
 
 
 # --- one date formatter per list ----------------------------------------------------------------------------------
