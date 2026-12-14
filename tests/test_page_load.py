@@ -324,8 +324,9 @@ CARD_MODE = [
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
 OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"
-# What writes or parses markup in scripts.js: every line that hands text to an HTML parser or reads or writes markup
-# (most take no post text: see each line's note). A new one may be a new way for a stranger's raw HTML to be parsed, on
+# What writes or parses markup in scripts.js, by the parser's own entry points (innerHTML, DOMParser and the like;
+# Copy's text/html goes through renderHTML on a click and is pinned by its own lines; most here take no post text: see
+# each line's note). A new one may be a new way for a stranger's raw HTML to be parsed, on
 # a board anyone may post to, before a click: it comes here with its reason.
 HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
@@ -454,10 +455,13 @@ def test_no_posts_text_is_loaded_as_a_document_and_the_cards_raw_html_flag_is_ma
     responseType 'document'. So no line of scripts.js makes one (`new Blob(chunks)` in fetchFresh, which joins a list's
     chunks, is no such line, and any other `new Blob(`, its parts or its type a variable too, is). The card's `rawHTML`
     is the one flag that keeps a Markdown post's raw HTML: it is made once, as the card is built (CARD_MODE), and no
-    statement writes it again (`=`, `||=`, `&&=`, `??=`, `+=` and the like; Copy and the toggle only read it).'''
+    statement writes it again (`=` or any compound assignment; Copy and the toggle only read it).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if re.search(DOCUMENT_LOADERS, line)] == []
-    assert [line for line in scripts if re.search(r'\brawHTML\b\s*(?:\|\||&&|\?\?|[-+*/%])?=(?!=)', line)] == []
+    assert [line for line in scripts if 'new Blob(' in line] == [
+        'return new Response(new Blob(chunks), { status: response.status, headers: response.headers });']
+    assert [line for line in scripts
+            if re.search(r'\brawHTML\b\s*(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=(?!=)', line)] == []
     assert [line for line in scripts if re.search(r'\brawHTML\s*:', line)] == [CARD_MODE[2]]
 
 

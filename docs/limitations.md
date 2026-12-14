@@ -305,34 +305,34 @@ don't raise these again without new evidence.
   2026-12-13 on the code before the change below (the post alone on a board, 390 px, one run on a public and one on an
   append board; a private or read board takes the same code path and was not timed): `<p>`, 300 `<b class=N>` left open
   and 300 `<div>a</div>` (7.4 KB, 90,601 elements) took 4.3 to 4.6 s in Chromium 160 and 1.1 to 1.2 s in Playwright's
-  WebKit 27.2; 700 of each (17.4 KB) was not drawn in 60 s in Chromium and took 7.3 to 9.6 s in WebKit; `<p>`, 4,000
-  `<b class=N>` and `<p>a` (55 KB) 28 to 35 s in Chromium, 0.2 to 0.4 s in WebKit; 2,000 `<b class=N><div>` then 2,000
+  WebKit 27.2; 700 of each (17.4 KB) was not drawn in 60 s in Chromium and took 7.3 to 9.6 s in WebKit; `<p>`, 4,000 `<b
+  class=N>` and `<p>a` (55 KB) 28 to 35 s in Chromium, 0.2 to 0.4 s in WebKit; 2,000 `<b class=N><div>` then 2,000
   `</b>` (45 KB) crashed Chromium's tab after 11 s and took 2.3 to 4.3 s in WebKit. As raw HTML in a Markdown post
   (`**x**` and a blank line before each): 2.5 to 3.7 s, 57 s or more, 18 s and a crash in Chromium. A board of 20
-  ordinary posts with the first shape newest drew its first card in 6.2 to 6.3 s in Chromium (0.13 to 0.18 s without
-  it).
+  ordinary posts and the first shape newest (21 posts) drew its first card in 6.2 to 6.3 s in Chromium (0.13 to 0.18 s
+  without it).
   On a board anyone may post to (the default board, a public or append board) it is closed at the source (2026-12-13):
   nothing parses a post's raw HTML before a click. An HTML post (a paste that starts with `<` and does not look like
   Markdown, or a `.html` or `.htm` file) shows its source, with Show Rendered, and Markdown renders with raw HTML as
-  text, Show Rendered too. A paste that starts with `<` is Markdown when it looks like Markdown: a strong sign (a
-  fence, a link to an `http://`, `https://`, `/`, `#`, `./` or `../` address, a table separator row, `**bold**`) or
-  two weak ones (a heading, a list item, a quote, inline code, an underlined heading) and no code hint (a shebang, a
-  line ending in `;`, `{` or `}`, two YAML-style keys). So a comment, an autolink or an unknown tag before a heading
-  and a list, bold text or a link is Markdown, while one before a single heading (`<!-- note -->`, then `## Steps`)
-  has one weak sign and shows its source, with a Show Rendered (before this change it showed as plain text, with no
-  toggle). The four hostile posts above, and each wrapped as Markdown, draw their card in 33 to 59 ms in Chromium and 58
-  to 116 ms in WebKit (from navigation until laid out, the post alone on a board, three runs on the default board and
-  three on an append board, the detection as it is now; the Markdown notes that start with a comment were not timed; the
-  change as first built, before a Markdown paste led by a tag stayed Markdown, gave 52 to 213 ms and 62 to 113 ms in
-  seven runs). A board of 20 ordinary posts with a hostile post newest (the first shape, the 4,000-tag post and its
+  text, Show Rendered too. A paste that starts with `<` is Markdown when it looks like Markdown: a strong sign (a fence,
+  a link to an `http://`, `https://`, `/`, `#`, `./` or `../` address, a table separator row, `**bold**`) or two weak
+  ones (a heading, a list item, a quote, inline code, an underlined heading) and no code hint (a shebang, a line ending
+  in `;`, `{` or `}`, two YAML-style keys). So a comment, an autolink or an unknown tag before a heading and a list,
+  bold text or a link is Markdown, while one before a single heading (`<!-- note -->`, then `## Steps`) has one weak
+  sign and shows its source, with a Show Rendered (before this change it showed as plain text, with no toggle). The four
+  hostile posts above, and each wrapped as Markdown, draw their card in 33 to 59 ms in Chromium and 58 to 116 ms in
+  WebKit (from navigation until laid out, the post alone on a board, three runs on the default board and three on an
+  append board, the detection as it is now; the Markdown notes that start with a comment were not timed; the change as
+  first built, before a Markdown paste led by a tag stayed Markdown, gave 52 to 213 ms and 62 to 113 ms in seven runs).
+  A board of 20 ordinary posts and a hostile post newest (21 posts; the first shape, the 4,000-tag post and its
   Markdown-wrapped form in turn; the times of each were not kept) draws all its cards in 50 to 62 ms in Chromium and 73
-  to 138 ms in WebKit, the detection as it is now. The first version's board, 20 ordinary posts with the first shape
-  newest, drew its first card in 0.10 to 0.13 s and all its cards in 0.10 to 0.14 s in three runs in Chromium. A click
-  on Show Rendered of such a post then holds that one tab (measured on the first version; the click's code has not
-  changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the fourth, 0.66, 4.6, 0.13 and 1.4 s in WebKit. A
-  board switched from public or append to read draws the posts strangers made on it as rendered raw HTML for every
-  visitor at the next load of the page, so those posts hold the tab then; switched to private, a visitor who is not
-  logged in gets the locked panel (no posts), and only a logged-in viewer's page draws them. Cards drawn before the
+  to 138 ms in WebKit, the detection as it is now. The first version's board, 20 ordinary posts and the first shape
+  newest (21 posts), drew its first card in 0.10 to 0.13 s and all its cards in 0.10 to 0.14 s in three runs in
+  Chromium. A click on Show Rendered of such a post then holds that one tab (measured on the first version; the click's
+  code has not changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the fourth, 0.66, 4.6, 0.13 and 1.4 s in
+  WebKit. A board switched from public or append to read draws the posts strangers made on it as rendered raw HTML for
+  every visitor at the next load of the page, so those posts hold the tab then; switched to private, a visitor who is
+  not logged in gets the locked panel (no posts), and only a logged-in viewer's page draws them. Cards drawn before the
   switch keep what they showed until the page reloads.
 - Why: the cost is the browser's own HTML parser (DOMParser alone took 13.7 s in Chromium 160 on `<p>`, 4,000
   `<b a=N>` and `<p>a`, one run on 2026-12-13), so a bound before the parse needs a scan of our own that mirrors the
