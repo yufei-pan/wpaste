@@ -1418,11 +1418,11 @@ def list_response(entry):
 # Routes — messages (default board: bare paths; named boards: /b/<slug>/...)
 # ---------------------------------------------------------------------------
 # A file post's name is stored at most this many bytes of UTF-8: what ext4, XFS and btrfs allow for one file name
-# (NAME_MAX; APFS and NTFS allow 255 characters, never fewer than 255 bytes), so a download saves under the name as
-# stored. Bytes and not characters: it also bounds the page's cost, as one post's name is drawn in every visitor's tab
-# (anyone may post on an open board): a name of letters that alternate between a left-to-right and a right-to-left
-# script holds WebKit about cubically in its length (16,000 characters 5.1 s, 2026-12-13), a right-to-left letter
-# takes 2 bytes, so 255 bytes hold at most 170 alternations, under the 200 that drew at WebKit's floor.
+# (NAME_MAX), so a download saves under the name as stored. Bytes and not characters: it also bounds the page's cost,
+# as one post's name is drawn in every visitor's tab (anyone may post on an open board): a name of letters that
+# alternate between a left-to-right and a right-to-left script holds WebKit about cubically in its length (16,000
+# characters 5.1 s, 2026-12-13), a right-to-left letter takes 2 bytes, so 255 bytes hold at most 170 characters of
+# alternating letters (85 pairs of a 1-byte and a 2-byte letter), under the 200 characters that drew at WebKit's floor.
 NAME_MAX_BYTES = 255
 # An extension, kept when a name is cut and used for the stored file `<id><ext>`: a dot and 1 to 25 ASCII letters,
 # digits, `_`, `+` or `-`. 25 is the longest extension of the media-types list (Debian's /etc/mime.types, from IANA's

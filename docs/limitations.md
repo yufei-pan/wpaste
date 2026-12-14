@@ -361,5 +361,10 @@ don't raise these again without new evidence.
 - Why: older than the change that found it (the options plugin's final review): it is the browser's line breaking on
   every text post, the same class as the entry above (a stranger's post holding visitors' tabs) but plain text, so a
   rule for raw HTML alone doesn't cover it; where to bound it is a design question of its own.
+- Since the file name cap: a file post's name is stored at most 255 bytes of UTF-8 (at most 170 such characters of
+  alternating letters), so its name in every tab is bounded (WebKit's 390 px page with a 170-character mixed-direction
+  name: 299 ms, was 17,911 ms). WebKit does not wrap such a name in its download button: the button runs past the card,
+  clipped, still clickable (measured for that name; the button's CSS is main's, and fixing it is the design question
+  above).
 - Revisit when: the next change: a design check, with the entry above, of where to bound a stranger's post on a board
   anyone may post to, before the browser's own work.
