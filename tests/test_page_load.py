@@ -440,8 +440,9 @@ def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(c
         assert 'Markdown and HTML render automatically' not in page
 
 
-DOCUMENT_LOADERS = (r"new Blob\(\[|createElement\(\s*['\"](?:i?frame|embed|object)['\"]|<(?:i?frame|embed|object)\b|data:"
-                    r"|responseType|window\.open|srcdoc|type:\s*['\"]text/html")
+DOCUMENT_LOADERS = (r"new Blob\((?!chunks\))|createElement\(\s*['\"](?:i?frame|embed|object)['\"]"
+                    r"|<(?:i?frame|embed|object)\b|data:|responseType|(?<![\w.])open\("
+                    r"|(?:window|globalThis|self|top|parent)\.open\(|srcdoc|type:\s*['\"]text/html")
 
 
 def test_no_posts_text_is_loaded_as_a_document_and_the_cards_raw_html_flag_is_made_once(client):
@@ -449,13 +450,14 @@ def test_no_posts_text_is_loaded_as_a_document_and_the_cards_raw_html_flag_is_ma
     post's text to the parser (buildTextElement's, and isHTML's DOMParser) and the ones that take no post text (the QR
     image, the page's own panels, esc()'s serialisation, the emptied containers). A document loaded from the text goes
     round all of them and parses it just the same: a blob typed text/html in an iframe (or an embed or object), a data:
-    URL, a window opened on one, an XMLHttpRequest's responseType 'document'. So no line of scripts.js makes one (`new
-    Blob(chunks)` in fetchFresh, which joins a list's chunks, is no such line, and `new Blob([` is). The card's
-    `rawHTML` is the one flag that keeps a Markdown post's raw HTML: it is made once, as the card is built (CARD_MODE),
-    and no statement writes it again (Copy and the toggle only read it).'''
+    URL, a window opened on one (`open(` bare or on window, globalThis, self, top or parent), an XMLHttpRequest's
+    responseType 'document'. So no line of scripts.js makes one (`new Blob(chunks)` in fetchFresh, which joins a list's
+    chunks, is no such line, and any other `new Blob(`, its parts or its type a variable too, is). The card's `rawHTML`
+    is the one flag that keeps a Markdown post's raw HTML: it is made once, as the card is built (CARD_MODE), and no
+    statement writes it again (`=`, `||=`, `&&=`, `??=`, `+=` and the like; Copy and the toggle only read it).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if re.search(DOCUMENT_LOADERS, line)] == []
-    assert [line for line in scripts if re.search(r'\brawHTML\s*=[^=]', line)] == []
+    assert [line for line in scripts if re.search(r'\brawHTML\b\s*(?:\|\||&&|\?\?|[-+*/%])?=(?!=)', line)] == []
     assert [line for line in scripts if re.search(r'\brawHTML\s*:', line)] == [CARD_MODE[2]]
 
 

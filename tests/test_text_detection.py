@@ -352,7 +352,8 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint(
     (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
     by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
     would make a comment and one heading Markdown, and every one-sign paste with it), and the callers are the two
-    statements that use its answer.'''
+    statements that use its answer. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
+    a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
     start = SCRIPT.index('function looksLikeMarkdown(str) {')
     assert SCRIPT[start:start + 9] == [
         'function looksLikeMarkdown(str) {', 'if (!str || !str.trim()) {', 'return false;', '}',
@@ -362,6 +363,10 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint(
         'function looksLikeMarkdown(str) {',
         "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {",
         'if (looksLikeMarkdown(content)) {']
+    start = SCRIPT.index('function looksLikeCode(str) {')
+    assert SCRIPT[start:start + 5] == [
+        'function looksLikeCode(str) {', 'return /^#!/.test(str)', '|| /[;{}]\\s*$/m.test(str)',
+        '|| (str.match(/^[ \\t]*[\\w.-]+:(\\s|$)/gm) || []).length >= 2;', '}']
 
 
 def open_board_mode(text):
@@ -428,6 +433,7 @@ def test_the_mirror_reads_digits_and_word_characters_as_javascript_does():
     numbered, keys = MIRROR[1][2], MIRROR[2][2]
     assert numbered.search('1. one') and not numbered.search('\N{EXTENDED ARABIC-INDIC DIGIT ONE}. one')
     assert keys.search('cafe: 1') and not keys.search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
+    assert keys.search('my_key: 1')       # `_` is a word character: ASCII_CLASSES without it fails here
     assert WEAK[2][0].search('\N{EXTENDED ARABIC-INDIC DIGIT ONE}. one')
     assert CODE[2][0].search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
     assert WEAK[2][2] == r'^[ \t]*\d+\.\s+\S'
