@@ -23,32 +23,34 @@
 //   padded tables and the reference shapes must be cut). The group is part of the shape's own entry, so a shape renamed
 //   or reworded keeps its expectation.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table) of the same renderer, whose time is REF
-//   in the same run, so a busy host moves every time alike: what a visitor waits for is the 64 KiB post, and the bound
-//   on the text makes this the worst case for what Markdown itself makes. Raw HTML's own parse is under neither cap,
-//   and the shapes that hold a tab with it (formatting tags left open: the group in docs/limitations.md) are not in
-//   this check: a stranger's is shown as text, so the browser never parses it, and the owner's, on a board only they
-//   may post to, is the owner's own (docs/limitations.md, which holds the cost on the other boards). The `<` shapes
-//   listed here (`<a `, `<!--`, `<`, `<http://`, `<a@b`, `html block, then lines`) are judged like the rest: they take
-//   3 to 36 ms in Chromium 160 under either renderer but the last, one HTML block of 32,765 lines with raw HTML kept
-//   (7 ms) and one paragraph of as many lines, 32,766 elements, with raw HTML as text (339 ms); none leaves formatting
-//   tags open, the one shape that holds a tab with raw HTML kept (a Markdown post of `**x**`, then `<p>`, 4,000
-//   `<b class=N>` left open and `<p>a` held Chromium 160's page 18 s, on main, the post alone on a board), and with it
-//   here the check would fail under the first renderer (it is the browser's parser, not markdown-it, that takes the
-//   time). In one set of six runs of 2026-12-13 (102 shapes under each renderer; REF 150 to 285 ms; the first of
-//   Chromium and of WebKit had both renderers in one page, the later ones a page each) the slowest shape took this many
-//   times REF, raw HTML kept and as text: Chromium 160 2.1 and 2.2, 1.6 and 2.7; Playwright's WebKit 27.2 1.4 and 2.6,
-//   4.9 and 2.8, 1.8 and 2.5; Firefox 162 2.5 and 2.5. The 4.9 was a run at host load 31 where REF was low (167 ms) and
-//   two shapes of the first renderer took twice their time in the other runs (810 and 709 ms): `over` named both, and
-//   the rerun passed; `over` was empty in the other five runs of the first renderer and in all six of the second. The
-//   slowest was lines of 49 nested `- ` then padded cells (the slowest post under the token cap) in seven of the twelve
-//   rows, `>` x 99 over lazy lines (the parse) in three, blocks of 99 nested `>` with blank lines between in one and a
-//   table of empty cells in one. RATIO is 4: above the slowest shape of eleven of those twelve rows (2.8 at most) and
-//   under the 6 times REF and more that marked 12.0.2 took. A run over RATIO is run again on a quieter host (step 4 of
-//   "Updating it" in docs/deps.md), and the rerun decides: the twelfth row, 4.9, was at host load 31. A shape that
-//   grows faster than its text but costs less than RATIO times REF at the bound passes: a visitor waits for the post at
-//   the bound, and the text has one. A shape a cap cuts takes less than REF (what it costs until the cap stops it): a
-//   cap that fires late is a cap that did not do its job (without the token cap's block rule, 19 padded tables are
-//   parsed whole: 864 ms of parsing against REF's 215 in Chromium).
+//   in the same run, which takes out most of a busy host's load, not all (the 4.9 run below): what a visitor waits for
+//   is the 64 KiB post, and the bound on the text makes this the worst case for what Markdown itself makes. Raw HTML's
+//   own parse is under neither cap, and the shapes that hold a tab with it (formatting tags left open: the group in
+//   docs/limitations.md) are not in this check: a stranger's Markdown raw HTML is shown as text, so the browser never
+//   parses it (a stranger's HTML post is parsed when a visitor clicks Show Rendered), and the owner's, on a board only
+//   they may post to, is the owner's own (docs/limitations.md, which holds the cost on the other boards). The `<`
+//   shapes listed here (`<a `, `<!--`, `<`, `<http://`, `<a@b`, `html block, then lines`) are judged like the rest:
+//   they take 3 to 36 ms in Chromium 160 under either renderer but the last, one HTML block of 32,766 lines (`<div>`,
+//   then `a` 32,765 times) with raw HTML kept (7 ms) and one paragraph of the same lines, 32,766 elements, with raw
+//   HTML as text (339 ms); none leaves formatting tags open, as the shapes that hold a tab with raw HTML kept do (the
+//   group in docs/limitations.md; one, a Markdown post of `**x**`, then `<p>`, 4,000 `<b class=N>` left open and
+//   `<p>a`, held Chromium 160's page 18 s, on main, the post alone on a board), and with them here the check would fail
+//   under the first renderer (it is the browser's parser, not markdown-it, that takes the time). In one set of six runs
+//   of 2026-12-13 (102 shapes under each renderer; REF 150 to 285 ms; the first of Chromium and of WebKit had both
+//   renderers in one page, the later ones a page each) the slowest shape took this many times REF, raw HTML kept and as
+//   text: Chromium 160 2.1 and 2.2, 1.6 and 2.7; Playwright's WebKit 27.2 1.4 and 2.6, 4.9 and 2.8, 1.8 and 2.5;
+//   Firefox 162 2.5 and 2.5. The 4.9 was the WebKit run at host load 31 where REF was low (167 ms) and two shapes of
+//   the first renderer took twice their time in the other runs (810 and 709 ms): `over` named both, and the rerun
+//   passed; `over` was empty in the other five runs of the first renderer and in all six of the second. The slowest was
+//   lines of 49 nested `- ` then padded cells (the slowest post under the token cap) in seven of the twelve rows, `>` x
+//   99 over lazy lines (the parse) in three, blocks of 99 nested `>` with blank lines between in one and a table of
+//   empty cells in one. RATIO is 4: above the slowest shape of eleven of those twelve rows (2.8 at most) and under the
+//   6 times REF and more that marked 12.0.2 took. A run over RATIO is run again before a shape is called over (step 4
+//   of "Updating it" in docs/deps.md), and the rerun decides (the 4.9 run passed when run again). A shape that grows
+//   faster than its text but costs less than RATIO times REF at the bound passes: a visitor waits for the post at the
+//   bound, and the text has one. A shape a cap cuts takes less than REF (what it costs until the cap stops it): a cap
+//   that fires late is a cap that did not do its job (without the token cap's block rule, 19 padded tables are parsed
+//   whole: 864 ms of parsing against REF's 215 in Chromium).
 // - A 16 KiB run of it, the first, takes at most SKIP_MS, or the shape is not run at 64 KiB and fails: a shape that
 //   grows with the square of its text takes 16 times as long at 4 times the size, so one second there is 16 s at 64
 //   KiB, which would hold the check too (a `//` schema that read 10,000 characters at each `//` took 6 s at 8 KiB and
