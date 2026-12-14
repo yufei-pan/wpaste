@@ -327,7 +327,7 @@ don't raise these again without new evidence.
   in Chromium and 73 to 138 ms in WebKit (the first version's three runs in Chromium: its first card in 0.10 to 0.13
   s, all its cards in 0.10 to 0.14 s). A click on Show Rendered of such a post then holds that one tab (measured on
   the first version; the click's code has not changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the
-  fourth, 0.7, 4.6, 0.1 and 1.4 s in WebKit. A board switched from public or append to read draws the posts strangers
+  fourth, 0.66, 4.6, 0.13 and 1.4 s in WebKit. A board switched from public or append to read draws the posts strangers
   made on it as rendered raw HTML for every visitor at the next load of the page, so those posts hold the tab then;
   switched to private, a visitor who is not logged in gets the locked panel (no posts), and only a logged-in viewer's
   page draws them. Cards drawn before the switch keep what they showed until the page reloads.
