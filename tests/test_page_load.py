@@ -940,3 +940,32 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
     assert [line for line in scripts if 'pendingCopy' in line] == [
         'let pendingCopy = null;', 'pendingCopy = formats;', 'pendingCopy = null;', 'if (pendingCopy) {',
         'for (const [type, data] of Object.entries(pendingCopy)) {']
+
+
+# --- what a template puts into the page's markup ------------------------------------------------------------------
+# Every `${...}` in a template literal of scripts.js that holds markup (a `<`; each goes to innerHTML, itself or as a
+# part of one) is esc()'d, or is one of these, which the page or the server makes from a fixed set, never text a
+# visitor typed (a board's display name is any text its creator typed: clean_display only cuts it).
+PAGE_MADE = {
+    'val': "openSettingsModal's own list of the four permissions",
+    "val === BOARD_PERM ? 'checked' : ''": "one of two literals",
+    'label': "openSettingsModal's own list",
+    'desc': "openSettingsModal's own list",
+    'radios': "the settings form's radios, made of that list alone",
+    'BOARD_PERM': "the board's permission: the server stores one of PERMS only (settings refuses any other)",
+    'permLabel': "a label of the page's own for that permission, else the permission itself",
+    'actions': "the board strip's links and buttons, literals of renderBoardContext",
+}
+
+
+def test_every_value_a_template_puts_into_the_pages_markup_is_escaped_or_made_by_the_page(client):
+    # A line that is a regex literal alone (looksLikeMarkdown's list: /`[^`\n]+`/ is one) holds backticks of no template.
+    script = '\n'.join(line for line in code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+                        if not re.fullmatch(r'/.+/[a-z]*,?', line))
+    templates = [t for t in re.findall(r'`([^`]*)`', script) if '<' in t]
+    values = [v for t in templates for v in re.findall(r'\$\{([^}]*)\}', t)]
+    assert sorted({v for v in values if not re.fullmatch(r'esc\(.*\)', v)}) == sorted(PAGE_MADE)
+    # The board's name in its strip, the settings and the two code modals, the setup's secret and link: each escaped.
+    assert sorted({v for v in values if re.fullmatch(r'esc\(.*\)', v)}) == sorted([
+        'esc(BOARD_DISPLAY)', 'esc(BOARD_RETENTION)', 'esc(display)', 'esc(display || slug)', 'esc(otpauth)',
+        'esc(secret)'])
