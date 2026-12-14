@@ -328,9 +328,10 @@ don't raise these again without new evidence.
 - Revisit when: `openBoard()` (`static/js/scripts.js`) stops counting a board where a visitor who is not logged in can
   post (today: public and append; a test ties its list to `can()` in `boards.py`), or Chromium fixes its parser's
   rebuild.
-- Approved: the user's pick 2026-12-13, "Open boards show source (Recommended)": "On a public or append board an HTML
-  post shows its source (Show Rendered renders it on a click) and Markdown shows raw HTML as text; private and read
-  boards unchanged."
+- Approved: 2026-12-13, chief's decision C697 (option 1 of the question, not the user's words; undo words: "also show
+  source on a Read-only board"), as the user's pick of the same day implies, "Open boards show source (Recommended)":
+  "On a public or append board an HTML post shows its source (Show Rendered renders it on a click) and Markdown shows
+  raw HTML as text; private and read boards unchanged."
 
 ### A long run of mixed-direction letters with no space between them can take seconds to lay out in WebKit
 - Kind: deferred.
