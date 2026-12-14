@@ -1425,12 +1425,12 @@ def list_response(entry):
 # alternating letters (85 pairs of a 1-byte and a 2-byte letter), under the 200 characters that drew at WebKit's floor.
 NAME_MAX_BYTES = 255
 # An extension, kept when a name is cut and used for the stored file `<id><ext>`: a dot and 1 to 25 ASCII letters,
-# digits, `_`, `+` or `-`. 25 is the longest extension of the media-types list (Debian's /etc/mime.types, from IANA's
-# registry: `.sarif-external-properties`); shared-mime-info's longest is 14 (`.raw-disk-image`), and the longer ones a
-# tool of ours may be sent, `.sublime-workspace` (17) and `.sublime-color-scheme` (20), fit under it. Anything else is
-# part of the name: an extension past 255 bytes made the file's own name too long (a 500), and one with a NUL or a
-# lone surrogate can't be a path at all. Nothing reads the stored file's extension: the page, the plugins and a
-# download read the type from the row and the name.
+# digits, `_`, `+` or `-`. 25 is the longest dot part of an extension in the media-types list (Debian's /etc/mime.types,
+# from IANA's registry: `.sarif-external-properties`); shared-mime-info's longest is 14 (`.raw-disk-image`), and the
+# longer ones a tool of ours may be sent, `.sublime-workspace` (17) and `.sublime-color-scheme` (20), fit under it.
+# Anything else is part of the name: an extension past 255 bytes made the file's own name too long (a 500), and one with
+# a NUL or a lone surrogate can't be a path at all. Nothing reads the stored file's extension: the page, the plugins and
+# a download read the type from the row and the name.
 EXTENSION = re.compile(r'\.[A-Za-z0-9_+-]{1,25}')
 
 
@@ -1449,7 +1449,7 @@ def cut_extension(name):
 
 def cut_utf8(text, limit):
     '''The longest start of `text` that is at most `limit` bytes of UTF-8, cut between characters (a lone surrogate,
-    which a sent name may hold, counts as the 3 bytes surrogatepass gives it).'''
+    which no request delivers but a name made in code may hold, counts as the 3 bytes surrogatepass gives it).'''
     data = text[:limit].encode('utf-8', 'surrogatepass')    # a character is 1 byte or more: limit of them is enough
     if len(data) <= limit:
         return text[:limit]

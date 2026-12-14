@@ -944,10 +944,12 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
 
 
 # --- what a template puts into the page's markup ------------------------------------------------------------------
-# Every `${...}` of scripts.js (in a template that holds markup or not: `node.innerHTML = `${x}`` holds no `<`) is
-# esc()'d, or is named below with how many times it is used and why it is no visitor's text. Each use is counted: a
-# second `${label}` is a new use of a name made for one place, and fails here to be looked at. A board's display name
-# is any text its creator typed (clean_display only cuts it), and a file post's name is any text a visitor sent.
+# Every `${...}` of scripts.js (in a template that holds markup or not: `node.innerHTML = `${x}`` holds no `<`), read
+# from the file as it is, comments and strings too (code_lines drops the rest of a line after ` // `, inside a
+# template's text as well, and a `${...}` there with it), is esc()'d, or is named below with how many times it is used
+# and why it is no visitor's text. Each use is counted: a second `${label}` is a new use of a name made for one place,
+# and fails here to be looked at. A board's display name is any text its creator typed (clean_display only cuts it),
+# and a file post's name is any text a visitor sent.
 ESCAPED = {
     'esc(BOARD_DISPLAY)': (2, "the board's name, in its settings title and its strip"),
     'esc(BOARD_RETENTION)': (1, "the timed board's retention, in the settings form"),
@@ -971,7 +973,7 @@ NOT_MARKUP = {
     'percentComplete': (1, "a number, set as style.width"),
     'message.id': (2, "the server's own id (generate_random_id: letters and digits), compared with a string and set as "
                       "an element's id property: neither is parsed as markup"),
-    'messageIndex': (1, "a number of the page's own list, in a fetch URL"),
+    'messageIndex': (1, "the post's id (the server's, letters and digits: deleteMessage(message.id)), in a fetch URL"),
 }
 
 
@@ -990,7 +992,7 @@ def template_expressions(script):
 
 
 def test_every_value_a_template_puts_into_the_page_is_escaped_or_one_the_page_makes(client):
-    script = '\n'.join(code_lines(client.get('/static/js/scripts.js').get_data(as_text=True)))
+    script = client.get('/static/js/scripts.js').get_data(as_text=True)
     expressions = template_expressions(script)
     assert not [e for e in expressions if '`' in e], 'a template inside a ${...}: split it, so each is looked at'
     assert len(ESCAPED) + len(PAGE_MADE) + len(NOT_MARKUP) == len({**ESCAPED, **PAGE_MADE, **NOT_MARKUP})   # disjoint

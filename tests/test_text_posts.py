@@ -400,7 +400,7 @@ def test_a_cut_keeps_a_compound_extension(name, kept):
 
 
 def test_a_cut_keeps_one_stem_character_before_a_compound_extension():
-    # The stem of `a.tar.gz` is `a`, never empty: with 300 bytes of it the cut shortens the stem, not the extension.
+    # The stem of `a.tar.gz` is `a`, never empty: a cut of a long stem shortens it, never the extension.
     assert wpaste.cut_extension('a.tar.gz') == '.tar.gz'
     assert wpaste.cut_extension('.tar.gz') == '.gz'                     # `.tar` is the stem: a dot file keeps its start
     assert wpaste.cut_extension('.gz') == ''
@@ -432,10 +432,11 @@ def test_a_name_whose_extension_holds_a_nul_is_stored_without_it(client, field):
 
 
 @pytest.mark.parametrize('field', ['text', 'file'])
-def test_no_request_delivers_a_lone_surrogate_name_and_one_never_answers_500(client, field):
-    # The multipart parser can't deliver a lone surrogate: the bytes of one (ED A0 80) are not valid UTF-8, and the part
-    # is dropped ("nothing to post", 400), so the surrogate branch of clean_name (pinned below on the function) has no
-    # HTTP path today. What the test pins is that such a request is refused and stores nothing, never a 500.
+def test_a_part_named_with_a_lone_surrogates_bytes_stores_nothing_and_never_answers_500(client, field):
+    # The multipart parser can't deliver a lone surrogate: the bytes of one (ED A0 80) are not valid UTF-8, and Werkzeug
+    # drops the whole form, every part of it ("nothing to post", 400), so the surrogate branch of clean_name (pinned on
+    # the function above) has no HTTP path today. What the test pins is that such a request is refused and stores
+    # nothing, never a 500.
     r = post_raw_filename(client, field, b'x' * 300 + b'.a\xed\xa0\x80')
     assert r.status_code == 400, r.get_data(as_text=True)
     assert messages(client) == []
