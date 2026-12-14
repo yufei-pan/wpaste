@@ -376,10 +376,10 @@ def open_board_mode(text):
 # sign or two weak ones and no code hint: the hostile HTML has none, so its source shows and nothing parses it until a
 # click; a note led by an HTML comment, an autolink or an unknown tag is Markdown, drawn with its raw HTML as text, only
 # with such signs (a Markdown note can start with a comment), so a comment and one heading shows its source, with Show
-# Rendered; and an HTML document with a strong Markdown sign shows as Markdown there too (10 of 1,107 real HTML files
-# of 1 to 64 KB that start with `<`, scanned 2026-12-13). The last two are where Python's `\d` and `\w` are Unicode
-# and JavaScript's ASCII (MIRROR reads them as JavaScript does): the page's answers, from its own functions run in
-# Node on 2026-12-13.
+# Rendered; and an HTML document with a strong Markdown sign shows as Markdown there too (about one in a hundred real
+# HTML files of 1 to 64 KB that start with `<`, scanned 2026-12-13). The last two rows ('an Extended Arabic-Indic digit,
+# then a quote' and 'accented keys, a list and a heading') are where Python's `\d` and `\w` are Unicode and JavaScript's
+# ASCII (MIRROR reads them as JavaScript does): the page's answers, from its own functions run in Node on 2026-12-13.
 OPEN_BOARD_MODES = {
     'a comment, then bold': ('<!-- x -->\n**b**\n', 'markdown'),
     'a comment, then a heading and a list': ('<!-- Thanks for the report -->\n## Steps\n\n- one\n- two\n', 'markdown'),
@@ -398,8 +398,10 @@ OPEN_BOARD_MODES = {
     'bold, then the finding': ('**x**\n\n<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a', 'markdown'),
     'plain text': ('hello world\nsecond line\n', 'plain'),
     'a table': ('| a | b |\n|---|---|\n| 1 | 2 |\n', 'markdown'),
-    # An Arabic-Indic digit is no `\d` to the page: one weak sign (the quote), so HTML; a Unicode `\d` made two.
-    'an Arabic-Indic digit, then a quote': ('<!-- x -->\n\N{ARABIC-INDIC DIGIT ONE}. one\n> quoted\n', 'html'),
+    # An Extended Arabic-Indic digit is no `\d` to the page: one weak sign (the quote), so HTML; a Unicode `\d` made
+    # two.
+    'an Extended Arabic-Indic digit, then a quote': (
+        '<!-- x -->\n\N{EXTENDED ARABIC-INDIC DIGIT ONE}. one\n> quoted\n', 'html'),
     # Accented letters are no `\w` to the page, so these are no `[\w.-]+:` keys: no code hint, and a list and a heading
     # make it Markdown; a Unicode `\w` read two keys, a code hint, and HTML.
     'accented keys, a list and a heading': (
@@ -424,9 +426,9 @@ def test_the_mirror_reads_digits_and_word_characters_as_javascript_does():
     (the numbered item and the YAML-style key are the two patterns that write them), the timed ones are as the page
     writes them.'''
     numbered, keys = MIRROR[1][2], MIRROR[2][2]
-    assert numbered.search('1. one') and not numbered.search('\N{ARABIC-INDIC DIGIT ONE}. one')
+    assert numbered.search('1. one') and not numbered.search('\N{EXTENDED ARABIC-INDIC DIGIT ONE}. one')
     assert keys.search('cafe: 1') and not keys.search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
-    assert WEAK[2][0].search('\N{ARABIC-INDIC DIGIT ONE}. one')
+    assert WEAK[2][0].search('\N{EXTENDED ARABIC-INDIC DIGIT ONE}. one')
     assert CODE[2][0].search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
     assert WEAK[2][2] == r'^[ \t]*\d+\.\s+\S'
     assert CODE[2][2] == r'^[ \t]*[\w.-]+:(\s|$)'

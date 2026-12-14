@@ -463,10 +463,10 @@ function isPaste(message) {
 // it is Markdown, drawn with its raw HTML as text (nothing parses it). That
 // holds for a Markdown note led by an HTML comment, an autolink or an unknown
 // tag, when it has such signs, and for an HTML paste with such signs, its tags
-// shown as text (10 of 1,107 real HTML files of 1 to 64 KB that start with `<`
-// looked like Markdown, scanned 2026-12-13). A text that starts with `<` and
-// does not (PHP, XML, `<int> ...`, a comment and one heading) shows its
-// source, with a Show Rendered, which reads it as HTML.
+// shown as text (about one in a hundred real HTML files of 1 to 64 KB that
+// start with `<` looked like Markdown, scanned 2026-12-13). A text that
+// starts with `<` and does not (PHP, XML, `<int> ...`, a comment and one
+// heading) shows its source, with a Show Rendered, which reads it as HTML.
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		const name = message.filename.toLowerCase();

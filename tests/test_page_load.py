@@ -324,8 +324,9 @@ CARD_MODE = [
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
 OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"
-# What turns text into markup in scripts.js: every line that hands text to an HTML parser. A new one is a new way for a
-# stranger's raw HTML to be parsed, on a board anyone may post to, before a click: it comes here with its reason.
+# What writes or parses markup in scripts.js: every line that hands text to an HTML parser or reads or writes markup
+# (most take no post text: see each line's note). A new one may be a new way for a stranger's raw HTML to be parsed, on
+# a board anyone may post to, before a click: it comes here with its reason.
 HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
     "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
@@ -444,12 +445,14 @@ DOCUMENT_LOADERS = (r"new Blob\(\[|createElement\(\s*['\"](?:i?frame|embed|objec
 
 
 def test_no_posts_text_is_loaded_as_a_document_and_the_cards_raw_html_flag_is_made_once(client):
-    '''HTML_SINKS lists the lines that hand a post's text to an HTML parser, by the parser's own entry points. A
-    document loaded from the text goes round all of them and parses it just the same: a blob typed text/html in an
-    iframe (or an embed or object), a data: URL, a window opened on one, an XMLHttpRequest's responseType 'document'. So
-    no line of scripts.js makes one (`new Blob(chunks)` in fetchFresh, which joins a list's chunks, is no such line, and
-    `new Blob([` is). The card's `rawHTML` is the one flag that keeps a Markdown post's raw HTML: it is made once, as the
-    card is built (CARD_MODE), and no statement writes it again (Copy and the toggle only read it).'''
+    '''HTML_SINKS lists the lines that write or parse markup, by the parser's own entry points: the two that hand a
+    post's text to the parser (buildTextElement's, and isHTML's DOMParser) and the ones that take no post text (the QR
+    image, the page's own panels, esc()'s serialisation, the emptied containers). A document loaded from the text goes
+    round all of them and parses it just the same: a blob typed text/html in an iframe (or an embed or object), a data:
+    URL, a window opened on one, an XMLHttpRequest's responseType 'document'. So no line of scripts.js makes one (`new
+    Blob(chunks)` in fetchFresh, which joins a list's chunks, is no such line, and `new Blob([` is). The card's
+    `rawHTML` is the one flag that keeps a Markdown post's raw HTML: it is made once, as the card is built (CARD_MODE),
+    and no statement writes it again (Copy and the toggle only read it).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if re.search(DOCUMENT_LOADERS, line)] == []
     assert [line for line in scripts if re.search(r'\brawHTML\s*=[^=]', line)] == []
