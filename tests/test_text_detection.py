@@ -220,8 +220,47 @@ def is_markdown(text, strong, weak, code):
     return sum(bool(r.search(text)) for r in weak) >= 2 and not looks_like_code
 
 
+ASCII_CLASSES = {'d': '0-9', 'w': 'A-Za-z0-9_'}
+
+
+def js_ascii(body):
+    '''A pattern's text with `\\d` and `\\w` written as the ASCII classes JavaScript reads them as (a pattern with no `u`
+    flag, as none of the page's has): Python's reads both as Unicode, so an Arabic-Indic digit starts a numbered item
+    and "café:" is a YAML-style key to it, and neither is to the page. Left as they are: `\\s`, which both engines
+    read as Unicode (they differ on a few characters, U+FEFF and U+001C to U+001F among them: not a case here), and
+    the classes that would need a rewrite of their own, which no pattern holds (the assert).'''
+    out, in_class, i = [], False, 0
+    while i < len(body):
+        char = body[i]
+        if char == '\\' and i + 1 < len(body):
+            kind = body[i + 1]
+            assert kind not in 'DWbB', body
+            if kind in ASCII_CLASSES:
+                out.append(ASCII_CLASSES[kind] if in_class else f'[{ASCII_CLASSES[kind]}]')
+            else:
+                out.append(char + kind)
+            i += 2
+            continue
+        if char == '[' and not in_class:
+            in_class = True
+        elif char == ']' and in_class:
+            in_class = False
+        out.append(char)
+        i += 1
+    return ''.join(out)
+
+
+def as_javascript_reads(patterns):
+    '''The page's patterns for the mirror of its decisions (`now`, open_board_mode): the same flags, `\\d` and `\\w` as
+    JavaScript reads them. The timing tests above run the patterns as `literals` made them, unchanged.'''
+    return [re.compile(js_ascii(body.replace('\\/', '/')), regex.flags) for regex, _, body in patterns]
+
+
+MIRROR = (as_javascript_reads(STRONG), as_javascript_reads(WEAK), as_javascript_reads(CODE))
+
+
 def now(text):
-    return is_markdown(text, [r for r, _, _ in STRONG], [r for r, _, _ in WEAK], [r for r, _, _ in CODE])
+    return is_markdown(text, *MIRROR)
 
 
 def before(text):
@@ -308,6 +347,23 @@ def test_a_named_text_file_is_shown_by_its_name():
         assert mode_of_name(name) == mode, name
 
 
+def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint():
+    '''Every paste that starts with `<` on a board anyone may post to is HTML or Markdown by looksLikeMarkdown alone
+    (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
+    by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
+    would make a comment and one heading Markdown, and every one-sign paste with it), and the callers are the two
+    statements that use its answer.'''
+    start = SCRIPT.index('function looksLikeMarkdown(str) {')
+    assert SCRIPT[start:start + 9] == [
+        'function looksLikeMarkdown(str) {', 'if (!str || !str.trim()) {', 'return false;', '}',
+        'if (MARKDOWN_STRONG.some((re) => re.test(str))) {', 'return true;', '}',
+        'return MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str);', '}']
+    assert [line for line in SCRIPT if 'looksLikeMarkdown(' in line] == [
+        'function looksLikeMarkdown(str) {',
+        "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {",
+        'if (looksLikeMarkdown(content)) {']
+
+
 def open_board_mode(text):
     '''detectTextMode's answer for a paste on a board anyone may post to, from the statements pinned above: HTML when the
     text starts with `<` (no parse) and does not look like Markdown, else Markdown when it does, else plain.'''
@@ -316,14 +372,18 @@ def open_board_mode(text):
     return 'markdown' if now(text) else 'plain'
 
 
-# Pastes that start with `<`, and what a board anyone may post to makes of them: the hostile HTML (no Markdown sign in
-# it, so its source shows and nothing parses it until a click), and the Markdown that an HTML comment, an autolink or
-# an unknown tag leads (a Markdown note that starts with a comment is common), which stays Markdown, drawn with its raw
-# HTML as text. An HTML document with a strong Markdown sign shows as Markdown there too (10 of 1,107 real HTML files
-# of 1 to 64 KB that start with `<`, scanned 2026-12-13).
+# Pastes that start with `<`, and what a board anyone may post to makes of them. looksLikeMarkdown decides, a strong
+# sign or two weak ones and no code hint: the hostile HTML has none, so its source shows and nothing parses it until a
+# click; a note led by an HTML comment, an autolink or an unknown tag is Markdown, drawn with its raw HTML as text, only
+# with such signs (a Markdown note can start with a comment), so a comment and one heading shows its source, with Show
+# Rendered; and an HTML document with a strong Markdown sign shows as Markdown there too (10 of 1,107 real HTML files
+# of 1 to 64 KB that start with `<`, scanned 2026-12-13). The last two are where Python's `\d` and `\w` are Unicode
+# and JavaScript's ASCII (MIRROR reads them as JavaScript does): the page's answers, from its own functions run in
+# Node on 2026-12-13.
 OPEN_BOARD_MODES = {
     'a comment, then bold': ('<!-- x -->\n**b**\n', 'markdown'),
     'a comment, then a heading and a list': ('<!-- Thanks for the report -->\n## Steps\n\n- one\n- two\n', 'markdown'),
+    'a comment, then one heading': ('<!-- note -->\n## Steps\n', 'html'),
     'an autolink, then a link': ('<https://example.com>\n\nsee [the docs](https://example.com/x)\n', 'markdown'),
     'an unknown tag, then a fence': ('<int>\n```\ncode\n```\n', 'markdown'),
     'an HTML page with a Markdown link': ('<p>see [the docs](https://example.com/x)</p>\n', 'markdown'),
@@ -338,17 +398,38 @@ OPEN_BOARD_MODES = {
     'bold, then the finding': ('**x**\n\n<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a', 'markdown'),
     'plain text': ('hello world\nsecond line\n', 'plain'),
     'a table': ('| a | b |\n|---|---|\n| 1 | 2 |\n', 'markdown'),
+    # An Arabic-Indic digit is no `\d` to the page: one weak sign (the quote), so HTML; a Unicode `\d` made two.
+    'an Arabic-Indic digit, then a quote': ('<!-- x -->\n\N{ARABIC-INDIC DIGIT ONE}. one\n> quoted\n', 'html'),
+    # Accented letters are no `\w` to the page, so these are no `[\w.-]+:` keys: no code hint, and a list and a heading
+    # make it Markdown; a Unicode `\w` read two keys, a code hint, and HTML.
+    'accented keys, a list and a heading': (
+        '<!-- x -->\ncaf\N{LATIN SMALL LETTER E WITH ACUTE}: 1\nna\N{LATIN SMALL LETTER I WITH DIAERESIS}ve: 2\n'
+        '- a\n# b\n', 'markdown'),
 }
 
 
 @pytest.mark.parametrize('name', OPEN_BOARD_MODES)
 def test_a_paste_that_starts_with_a_tag_on_a_board_anyone_may_post_to(name):
     '''On a board anyone may post to a paste that starts with `<` is HTML, shown as its source, unless it looks like
-    Markdown (the same looksLikeMarkdown as for every other paste, run here by the patterns the page has); otherwise it
-    is the mode the page gave it before. The hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
+    Markdown (the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
+    JavaScript reads them); any other paste is Markdown when it looks like it, else plain, as on every board. The
+    hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
     text, mode = OPEN_BOARD_MODES[name]
     assert len(text) <= TEXT_MAX
     assert open_board_mode(text) == mode, name
+
+
+def test_the_mirror_reads_digits_and_word_characters_as_javascript_does():
+    '''`\\d` and `\\w` are ASCII to the page and Unicode to Python's `re`: the mirror's patterns hold the ASCII classes
+    (the numbered item and the YAML-style key are the two patterns that write them), the timed ones are as the page
+    writes them.'''
+    numbered, keys = MIRROR[1][2], MIRROR[2][2]
+    assert numbered.search('1. one') and not numbered.search('\N{ARABIC-INDIC DIGIT ONE}. one')
+    assert keys.search('cafe: 1') and not keys.search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
+    assert WEAK[2][0].search('\N{ARABIC-INDIC DIGIT ONE}. one')
+    assert CODE[2][0].search('caf\N{LATIN SMALL LETTER E WITH ACUTE}: 1')
+    assert WEAK[2][2] == r'^[ \t]*\d+\.\s+\S'
+    assert CODE[2][2] == r'^[ \t]*[\w.-]+:(\s|$)'
 
 
 def test_the_hostile_html_has_no_markdown_sign_and_the_markdown_around_it_has_one():
