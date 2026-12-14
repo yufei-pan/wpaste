@@ -249,11 +249,13 @@ don't raise these again without new evidence.
   Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s);
   the worst post the caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and
   1.59 s in Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse,
-  render, DOMPurify and insert, no layout) the slowest shape takes 1.5 to 3.1 times the table (four runs in each
-  engine on 2026-12-13, the table of the same run: 1.5 to 2.1 in Chromium, 2.0 to 2.7 in WebKit, 2.5 to 3.1 in
-  Firefox). A board of such posts costs that for each of them: on a board of ten (Chromium 160, 390 px, medians of
-  three, two runs on 2026-12-13, the first on a loaded host), ten posts of 64 KiB of nested lists took 4.1 to 5.9 s to
-  draw, ten of quotes 4.6 to 5.8 s, ten dense tables 2.5 to 3.8 s, and ten small posts 0.05 to 0.06 s.
+  render, DOMPurify and insert, no layout) the slowest shape took 2.2 to 2.8 times the table of the same run with raw
+  HTML as text, and with raw HTML kept 1.4 to 2.5 times in five runs and 4.85 in one (six runs on 2026-12-13: two in
+  Chromium, three in WebKit, one in Firefox; the 4.85 a WebKit run at a host load of 31, where the table ran low, 167
+  ms, and two shapes took 810 and 709 ms; its rerun gave 1.75; `docs/deps.md`, markdown-it). A board of such posts
+  costs that for each of them: on a board of ten (Chromium 160, 390 px, medians of three, two runs on 2026-12-13, the
+  first on a loaded host), ten posts of 64 KiB of nested lists took 4.1 to 5.9 s to draw, ten of quotes 4.6 to 5.8 s,
+  ten dense tables 2.5 to 3.8 s, and ten small posts 0.05 to 0.06 s.
 - Why: the browser's own layout of that many elements, and DOMPurify's walk of them: linear in the elements, and
   capped by the 64 KiB text bound.
 - Revisit when: such a post is seen on a board, or Safari shows a long list slowly (real Safari was not measured, only
@@ -312,22 +314,31 @@ don't raise these again without new evidence.
   On a board anyone may post to (the default board, a public or append board) it is closed at the source (2026-12-13):
   nothing parses a post's raw HTML before a click. An HTML post (a paste that starts with `<` and does not look like
   Markdown, or a `.html` or `.htm` file) shows its source, with Show Rendered, and Markdown renders with raw HTML as
-  text, Show Rendered too; a paste that starts with `<` and looks like Markdown (a comment, an autolink or an unknown
-  tag before a heading, bold text or a link) is Markdown. The same posts draw their card in 52 to 213 ms in Chromium
-  and 62 to 113 ms in WebKit (from navigation until laid out, seven runs of each over the two boards), and the board
-  above in 0.10 to 0.13 s. A click on Show Rendered of such a post then holds that one tab: 3.3 s, 85 s and 20 s in
-  Chromium and a crash for the fourth, 0.7, 4.6, 0.1 and 1.4 s in WebKit. A board switched
-  from public or append to read or private draws the posts strangers made on it as rendered raw HTML at the next load
-  of the page, so those posts hold the tab then (cards drawn before the switch keep what they showed until the page
-  reloads).
+  text, Show Rendered too. A paste that starts with `<` is Markdown when it looks like Markdown: a strong sign (a
+  fence, a link to an `http://`, `https://`, `/`, `#`, `./` or `../` address, a table separator row, `**bold**`) or
+  two weak ones (a heading, a list item, a quote, inline code, an underlined heading) and no code hint (a shebang, a
+  line ending in `;`, `{` or `}`, two YAML-style keys). So a comment, an autolink or an unknown tag before a heading
+  and a list, bold text or a link is Markdown, while one before a single heading (`<!-- note -->`, then `## Steps`)
+  has one weak sign and shows its source, with a Show Rendered (before this change it showed as plain text, with no
+  toggle). The same posts draw their card in 33 to 59 ms in Chromium and 58 to 116 ms in WebKit (from navigation until
+  laid out, the post alone on a board, three runs on the default board and three on an append board, the detection as
+  it is now; the change as first built, before a Markdown paste led by a tag stayed Markdown, gave 52 to 213 ms and 62
+  to 113 ms in seven runs), and the board of 20 posts with the first shape newest draws all its cards in 50 to 62 ms
+  in Chromium and 73 to 138 ms in WebKit (the first version's three runs in Chromium: its first card in 0.10 to 0.13
+  s, all its cards in 0.10 to 0.14 s). A click on Show Rendered of such a post then holds that one tab (measured on
+  the first version; the click's code has not changed since): 3.3 s, 85 s and 20 s in Chromium and a crash for the
+  fourth, 0.7, 4.6, 0.1 and 1.4 s in WebKit. A board switched from public or append to read draws the posts strangers
+  made on it as rendered raw HTML for every visitor at the next load of the page, so those posts hold the tab then;
+  switched to private, a visitor who is not logged in gets the locked panel (no posts), and only a logged-in viewer's
+  page draws them. Cards drawn before the switch keep what they showed until the page reloads.
 - Why: the cost is the browser's own HTML parser (DOMParser alone took 13.7 s in Chromium 160 on `<p>`, 4,000
-  `<b class=N>` and `<p>a`, one run on 2026-12-13), so a bound before the parse needs a scan of our own that mirrors the
+  `<b a=N>` and `<p>a`, one run on 2026-12-13), so a bound before the parse needs a scan of our own that mirrors the
   parser's rules (the design check prototyped one, about 60 lines, which cut 0.36% of 41,466 real HTML files); on a
   board only its owner may post to, a post that holds the tab is the owner's own. Chromium's rebuild grows about with
   the cube of the open tags (a report to Chromium is drafted, not posted).
-- Revisit when: `openBoard()` (`static/js/scripts.js`) stops counting a board where a visitor who is not logged in can
-  post (today: public and append; a test ties its list to `can()` in `boards.py`), or Chromium fixes its parser's
-  rebuild.
+- Revisit when: a permission level that lets a visitor who is not logged in post is missing from `openBoard()`'s list
+  (`static/js/scripts.js`; today public and append, and a test ties the list to `can()` in `boards.py`), or Chromium
+  fixes its parser's rebuild.
 - Approved: 2026-12-13, chief's decision C697 (option 1 of the question, not the user's words; undo words: "also show
   source on a Read-only board"), as the user's pick of the same day implies, "Open boards show source (Recommended)":
   "On a public or append board an HTML post shows its source (Show Rendered renders it on a click) and Markdown shows

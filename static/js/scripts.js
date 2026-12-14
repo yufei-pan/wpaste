@@ -458,14 +458,15 @@ function isPaste(message) {
 // without isHTML's parse, which is itself the browser's slow work on a
 // hostile post (DOMParser alone: 13.7 s in Chromium 160 on `<p>`, 4,000
 // `<b a=N>` left open and `<p>a`, 2026-12-13): its card shows the source, and
-// the parse waits for Show Rendered. Unless it looks like Markdown: a Markdown
-// paste led by an HTML comment, an autolink or an unknown tag is still
-// Markdown, drawn with its raw HTML as text (nothing parses it), and an HTML
-// paste with a strong Markdown sign shows as Markdown too, its tags as text
-// (10 of 1,107 real HTML files of 1 to 64 KB that start with `<` did,
-// scanned 2026-12-13). A text that starts with `<` and is neither (PHP, XML,
-// `<int> ...`) shows its source, as it did before, and now also has a Show
-// Rendered, which reads it as HTML.
+// the parse waits for Show Rendered. Unless it looks like Markdown
+// (looksLikeMarkdown: a strong sign, or two weak ones and no code hint): then
+// it is Markdown, drawn with its raw HTML as text (nothing parses it). That
+// holds for a Markdown note led by an HTML comment, an autolink or an unknown
+// tag, when it has such signs, and for an HTML paste with such signs, its tags
+// shown as text (10 of 1,107 real HTML files of 1 to 64 KB that start with `<`
+// looked like Markdown, scanned 2026-12-13). A text that starts with `<` and
+// does not (PHP, XML, `<int> ...`, a comment and one heading) shows its
+// source, with a Show Rendered, which reads it as HTML.
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		const name = message.filename.toLowerCase();
@@ -669,11 +670,12 @@ function afterNextFrame() {
 // One message card. `view` is what the content area shows right now (Show Raw
 // swaps it); Copy works from the message itself, never from the rendering.
 // On a board anyone may post to (openBoard, read as the card is built: a card
-// keeps it until the page reloads, as cards are not built again when the
-// board's permission changes) nothing parses a post's raw HTML until a click:
-// an HTML post shows its source, Show Rendered renders it (and a hostile one
-// then holds the tab: the visitor asked), and Markdown shows raw HTML as
-// text, Show Rendered too (`view.rawHTML`, which Copy's rendering follows).
+// keeps it until the page reloads, or until a 401 clears the list; cards are
+// not built again when the board's permission changes) nothing parses a
+// post's raw HTML until a click: an HTML post shows its source, Show Rendered
+// renders it (and a hostile one then holds the tab: the visitor asked), and
+// Markdown shows raw HTML as text, Show Rendered too (`view.rawHTML`, which
+// Copy's rendering follows).
 function buildMessage(message, time) {
 	const messageElement = document.createElement('div');
 	messageElement.classList.add('message');

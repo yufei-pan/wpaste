@@ -162,8 +162,8 @@ characters, which are replaced, so they show with `_` after the black flag (a kn
 
 A text file sent as a `text` part (as `curl -F text=@notes.md` does; the page's own file
 picker and drop send each file as a file card, never as a text post) keeps its name,
-and the page shows it by that name: `.md` as Markdown, `.html` and `.htm` as HTML,
-anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
+and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` and
+`.htm` as HTML, anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
 a line break kept as a line break (markdown-it); a task list's `[ ]` and `[x]`
 show as written. A bare address is a link when it starts with `https://`,
 `http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
@@ -177,13 +177,17 @@ thousands of times, does). Raw HTML, in a Markdown post and in an HTML post alik
 is outside both limits. On a board anyone may post to (the default board, or a board
 at the Public or Append level) none of it is parsed before a click: an HTML post (a
 `.html` or `.htm` file sent as a `text` part, or a paste that starts with `<` and does
-not look like Markdown, PHP or XML too) shows its source, and Show Rendered renders it
-as HTML; a Markdown post shows raw HTML as text, and a paste that starts with `<` and
-looks like Markdown (an HTML comment before a heading, say) is Markdown. A hostile
-post's Show Rendered can then take seconds or crash that one tab: the click is the
+not look like Markdown, which takes in a PHP or an XML paste) shows its source, and
+Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. A paste that
+starts with `<` looks like Markdown when it has a fence, a link to an `http://`,
+`https://`, `/`, `#`, `./` or `../` address, a table separator row or `**bold**`, or two
+weaker signs (a heading, a list item, a quote, inline code) and no code hint (a
+shebang, a line ending in `;`, `{` or `}`, two `key:` lines); an HTML comment and one
+heading are not enough, and show their source. A hostile post's Show Rendered can then
+take up to 85 s to draw in Chromium, or crash that one tab: the click is the
 visitor's. On a private or Read-only board raw HTML renders, and a post of formatting
-tags that the browser rebuilds in every block can take seconds to draw, or crash the
-tab (a known limitation, `docs/limitations.md`). A
+tags that the browser rebuilds in every block can take tens of seconds to draw, or
+crash the tab (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep still renders, and takes 1.6 to
 2.7 times as long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A
@@ -360,7 +364,7 @@ close, so a line outside the item that closes it for the rule opens a new fence 
 it can get buttons the page draws as code, or none for a block the page draws (a known limitation,
 `docs/limitations.md`). In a quote the start needs column 0, so a block inside a quote is none. An HTML block is not
 parsed: its lines are read like any others, so a block inside one still gets buttons and a fence line inside one still
-hides what follows, though on a private or read board the page draws those lines as HTML. On a board anyone may post to
+hides what follows, though on a private or Read-only board the page draws those lines as HTML. On a board anyone may post to
 (the default board, or a board at the Public or Append level) the page shows an HTML post's source and a Markdown post's
 raw HTML as text, so those lines show there.
 
