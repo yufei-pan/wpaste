@@ -298,11 +298,12 @@ def test_a_named_text_file_is_shown_by_its_name():
     name patterns, pinned here (they are timed above, and a rewrite that dropped `.markdown` or `.htm` would otherwise
     pass), with the statements that use them as the page writes them.'''
     assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
-    start = SCRIPT.index('function detectTextMode(content, message) {')
+    start = SCRIPT.index('function detectTextMode(content, message, open) {')
     assert SCRIPT[start:start + 8] == [
-        'function detectTextMode(content, message) {', 'if (message && !isPaste(message)) {',
+        'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         'const name = message.filename.toLowerCase();', "if (/\\.(md|markdown)$/.test(name)) return 'markdown';",
-        "if (/\\.html?$/.test(name)) return 'html';", "return 'plain';", '}', 'if (isHTML(content)) {']
+        "if (/\\.html?$/.test(name)) return 'html';", "return 'plain';", '}',
+        "if (open ? content.trim().startsWith('<') : isHTML(content)) {"]
     for name, mode in FILE_NAMES.items():
         assert mode_of_name(name) == mode, name
 

@@ -20,19 +20,19 @@
 //   or reworded keeps its expectation.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table), whose time is REF in the same run, so
 //   a busy host moves every time alike: what a visitor waits for is the 64 KiB post, and the bound on the text makes
-//   this the worst case for what Markdown itself makes (raw HTML is outside both caps and this check: a deferred item,
-//   docs/limitations.md). In four runs in each engine on 2026-12-13 (102 shapes, `over` empty each time; three with
-//   every shape's time listed and one of this file as it stands; REF 152 to 230 ms, and 292 and 451 ms in two runs on
-//   a loaded host) the slowest shape took 1.5 to 3.1 times it: 1.5 to 2.1 in Chromium 160, 2.0 to 2.7 in Playwright's
-//   WebKit 27.2, 2.5 to 3.1 in Firefox 162 (the two loaded runs were the lowest in Chromium and WebKit, 1.5 and 2.0). In
-//   Chromium and WebKit the slowest was nested lists then padded cells (the slowest post under the token cap) in seven
-//   of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in all four; lines of 49 nested `- ` and
-//   blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run with every time listed. 4 leaves
-//   room for a busy host, and marked 12.0.2 took 6 times it and more. A shape that grows faster than its text
-//   but costs less than RATIO times REF at the bound passes: a visitor waits for the post at the bound, and the text
-//   has one. A shape a cap cuts takes less than REF (what it costs until the cap stops it): a cap that fires late is a
-//   cap that did not do its job (without the token cap's block rule, 19 padded tables are parsed whole: 864 ms of
-//   parsing against REF's 215 in Chromium).
+//   this the worst case for what Markdown itself makes (raw HTML is outside both caps and this check: shown as text on
+//   a board anyone may post to, a known limitation on the others, docs/limitations.md). In four runs in each engine on
+//   2026-12-13 (102 shapes, `over` empty each time; three with every shape's time listed and one of this file as it
+//   stands; REF 152 to 230 ms, and 292 and 451 ms in two runs on a loaded host) the slowest shape took 1.5 to 3.1 times
+//   it: 1.5 to 2.1 in Chromium 160, 2.0 to 2.7 in Playwright's WebKit 27.2, 2.5 to 3.1 in Firefox 162 (the two loaded
+//   runs were the lowest in Chromium and WebKit, 1.5 and 2.0). In Chromium and WebKit the slowest was nested lists then
+//   padded cells (the slowest post under the token cap) in seven of eight runs, and in Firefox 99 nested `>` over lazy
+//   lines (the parse) in all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among the
+//   slowest ten in each run with every time listed. 4 leaves room for a busy host, and marked 12.0.2 took 6 times it
+//   and more. A shape that grows faster than its text but costs less than RATIO times REF at the bound passes: a
+//   visitor waits for the post at the bound, and the text has one. A shape a cap cuts takes less than REF (what it
+//   costs until the cap stops it): a cap that fires late is a cap that did not do its job (without the token cap's
+//   block rule, 19 padded tables are parsed whole: 864 ms of parsing against REF's 215 in Chromium).
 // - A 16 KiB run of it, the first, takes at most SKIP_MS, or the shape is not run at 64 KiB and fails: a shape that
 //   grows with the square of its text takes 16 times as long at 4 times the size, so one second there is 16 s at 64
 //   KiB, which would hold the check too (a `//` schema that read 10,000 characters at each `//` took 6 s at 8 KiB and
@@ -203,12 +203,14 @@ async (page) => {
         const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };
         // As the page draws a post (buildTextElement): render.js's renderHTML, then into a detached element. Gives the
         // time (`ms`), what it threw ('' when nothing), and which cap cut it ('tokens', 'attrs' or '').
+        // With raw HTML kept (`true`, as on a board only its owner may post to): that renderer has every rule of the
+        // one that shows raw HTML as text, and its raw HTML rules too, which the `<` shapes above run.
         const run = (s) => {
           const t = performance.now();
           let failed = '', cut = '';
           try {
             const el = document.createElement('div');
-            el.innerHTML = renderHTML(s, 'markdown');
+            el.innerHTML = renderHTML(s, 'markdown', true);
           } catch (e) {
             const cap = e instanceof RangeError && /^Markdown made \d+ (tokens|characters of attributes), over /.exec(e.message);
             if (cap) cut = cap[1] === 'tokens' ? 'tokens' : 'attrs';

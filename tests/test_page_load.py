@@ -287,16 +287,12 @@ def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
     card falls back to plain text, as Show Raw would show it, with no Show Raw button, and the draw goes on. Pinned as
     statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    mode = "let textMode = message.type === 'text' ? detectTextMode(message.content, message) : 'plain';"
-    start = scripts.index(mode)
-    assert scripts[start:start + 3] == [
-        mode,
-        'const view = { el: null, mode: textMode };',
-        "if (message.type === 'text') {"]
-    start = scripts.index('view.el = buildTextElement(message.content, textMode);')
+    start = scripts.index(CARD_MODE[0])
+    assert scripts[start:start + len(CARD_MODE) + 1] == CARD_MODE + ["if (message.type === 'text') {"]
+    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML);')
     assert scripts[start - 1:start + 6] == [
         'try {',
-        'view.el = buildTextElement(message.content, textMode);',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML);',
         '} catch (e) {',
         "console.error('Showing a post as plain text, its rendering failed:', e);",
         "textMode = view.mode = 'plain';",
@@ -306,9 +302,82 @@ def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
     # The plain card has no Show Raw (which would render it again); the one that renders is the only one that has.
     assert scripts.count("if (textMode !== 'plain') {") == 1
     assert [line for line in scripts if 'buildTextElement(' in line] == [
-        'function buildTextElement(content, mode) {', 'view.el = buildTextElement(message.content, textMode);',
+        'function buildTextElement(content, mode, rawHTML) {',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML);',
         'view.el = buildTextElement(message.content, textMode);',
-        'const newElement = buildTextElement(message.content, newMode);']
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);']
+
+
+# --- a stranger's raw HTML, on a board anyone may post to ----------------------------------------------------------
+# How a card decides what it shows first: on an open board an HTML post's source (its view starts plain), and Markdown
+# with raw HTML as text (`rawHTML` false), each read once, as the card is built.
+CARD_MODE = [
+    'const open = openBoard();',
+    "let textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';",
+    "const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, rawHTML: !open };"]
+
+
+def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_click(client):
+    '''The browser's HTML parser rebuilds every formatting element still open in each block, about with the cube of the
+    tags: `<p>`, 4,000 `<b class=N>` left open and `<p>a` (55 KB) held Chromium 160's page 28 to 35 s, 2,000 `<b
+    class=N><div>` then 2,000 `</b>` crashed the tab (2026-12-13), and the newest post draws first, so one such post on
+    a board anyone may post to (the default board, a public or append one) kept every visitor's board from appearing.
+    There nothing parses a post's raw HTML before a click (the user's pick, 2026-12-13, "Open boards show source"):
+    - `openBoard` is the visitor's post permission (`can()` in boards.py, logged out: append and public), and canPost
+      is it or a login, so the two can't disagree; the board's permission, never the login (the owner of an append
+      board sees what strangers posted there too).
+    - detectTextMode takes a paste that starts with `<` for HTML without isHTML's parse on such a board (the parse is
+      the slow part), and isHTML, the one DOMParser, is called nowhere else.
+    - The card's first view of an HTML post is its source (plain), with a Show Rendered button, and every rendering
+      (the first, the toggle's, Copy's text/html) carries the card's `rawHTML`, which is false there: Markdown's raw
+      HTML is text, on the toggle too; renderHTML keeps it only for `true` (render.js, pinned above).
+    Pinned as statements; what the page does in the browsers was checked by hand (Chromium 160 and WebKit 27.2).'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert "function openBoard() { return ['append', 'public'].includes(BOARD_PERM); }" in scripts
+    assert 'function canPost()   { return BOARD_AUTHED || openBoard(); }' in scripts
+    assert [line for line in scripts if 'openBoard()' in line] == [
+        "function openBoard() { return ['append', 'public'].includes(BOARD_PERM); }",
+        'function canPost()   { return BOARD_AUTHED || openBoard(); }', CARD_MODE[0]]
+    start = scripts.index(CARD_MODE[0])
+    assert scripts[start:start + len(CARD_MODE)] == CARD_MODE
+    start = scripts.index('function detectTextMode(content, message, open) {')
+    assert scripts[start + 7:start + 10] == [
+        "if (open ? content.trim().startsWith('<') : isHTML(content)) {", "return 'html';", '}']
+    assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == [
+        'function isHTML(str) {', "if (open ? content.trim().startsWith('<') : isHTML(content)) {"]
+    assert [line for line in scripts if 'detectTextMode(' in line] == [
+        'function detectTextMode(content, message, open) {', CARD_MODE[1]]
+    assert [line for line in scripts if 'DOMParser' in line] == [
+        "const doc = new DOMParser().parseFromString(s, 'text/html');"]
+    start = scripts.index('function isHTML(str) {')
+    assert scripts[start + 5] == "const doc = new DOMParser().parseFromString(s, 'text/html');"
+    # The toggle: labelled by what the card shows first, and it renders with the card's rawHTML.
+    start = scripts.index("if (textMode !== 'plain') {")
+    assert scripts[start:start + 13] == [
+        "if (textMode !== 'plain') {",
+        "const showRawButton = document.createElement('button');",
+        "showRawButton.textContent = view.mode === 'plain' ? 'Show Rendered' : 'Show Raw';",
+        "showRawButton.classList.add('show-raw-button');",
+        "messageElement.setAttribute('data-show-raw', view.mode === 'plain' ? 'true' : 'false');",
+        'showRawButton.onclick = function() {',
+        "const isCurrentlyRaw = view.mode === 'plain';",
+        "const newMode = isCurrentlyRaw ? textMode : 'plain';",
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);',
+        'contentContainer.replaceChild(newElement, view.el);',
+        'view.el = newElement;',
+        'view.mode = newMode;',
+        "messageElement.setAttribute('data-show-raw', isCurrentlyRaw ? 'false' : 'true');"]
+    # Copy's text/html only while rendered, from the card's own rawHTML (the plain text is the post's, always).
+    start = scripts.index('function messageFormats(message, view) {')
+    assert scripts[start + 1:start + 5] == [
+        "if (message.type === 'text') {", "const formats = { 'text/plain': message.content };",
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);",
+        'return formats;']
+    # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
+    start = scripts.index('function buildTextElement(content, mode, rawHTML) {')
+    assert scripts[start + 1:start + 5] == [
+        "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
+        'return pre;']
 
 
 # --- one date formatter per list ----------------------------------------------------------------------------------
@@ -549,7 +618,7 @@ RENDER_CODE = [
     'function sanitize(html) {',
     "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });",
     '}',
-    'let markdownRenderer = null;',
+    'const markdownRenderers = new Map();',
     'const TOKENS_MAX = 150000;',
     'const ATTRS_MAX = 1024 * 1024;',
     'function checkTokens(tokens) {',
@@ -563,8 +632,8 @@ RENDER_CODE = [
     '}',
     'return sum;',
     '}',
-    'function makeMarkdownRenderer() {',
-    'const md = markdownit({ html: true, linkify: true, breaks: true });',
+    'function makeMarkdownRenderer(html) {',
+    'const md = markdownit({ html: html, linkify: true, breaks: true });',
     "md.linkify.add('//', null);",
     "md.block.ruler.before('table', 'tokens_max', (state) => {",
     'checkTokens(state.tokens);',
@@ -572,24 +641,28 @@ RENDER_CODE = [
     '});',
     'return md;',
     '}',
-    'function renderHTML(content, mode) {',
+    'function renderHTML(content, mode, rawHTML) {',
     "if (mode !== 'markdown') return sanitize(content);",
-    'if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();',
+    'const html = rawHTML === true;',
+    'if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));',
+    'const md = markdownRenderers.get(html);',
     'const env = {};',
-    'const tokens = markdownRenderer.parse(content, env);',
+    'const tokens = md.parse(content, env);',
     'checkTokens(tokens);',
     'const attrs = attrChars(tokens);',
     'if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);',
-    'return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));',
+    'return sanitize(md.renderer.render(tokens, md.options, env));',
     '}']
 
 
 def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     """static/js/render.js holds `sanitize`, the Markdown renderer and its two caps, and `renderHTML`; scripts.js has
     none of them and only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every
-    line is a decision: the renderer is made at the first Markdown post, not when the script runs, so one that failed
-    to load (an old browser, a blocked file) throws inside the card's rendering, which shows that card as plain text
-    (buildMessage's catch), and the rest of the page works; `html` keeps raw HTML for DOMPurify, bare https://, http://
+    line is a decision: a renderer is made at the first Markdown post that needs it, not when the script runs, so one
+    that failed to load (an old browser, a blocked file) throws inside the card's rendering, which shows that card as
+    plain text (buildMessage's catch), and the rest of the page works; two renderers, by `html`: raw HTML is kept for
+    DOMPurify only when the caller passes `rawHTML` as `true` (a board only its owner may post to), and anything else,
+    an argument left out too, shows it as text, so no stranger's raw HTML is parsed by default; bare https://, http://
     and ftp:// addresses and e-mail addresses are linked and a `//host` one is not (linkify-it's `//` schema re-read up
     to 10,000 characters at every `//`: docs/deps.md, markdown-it), a line break is a <br>; TOKENS_MAX is a rule of
     ours, tried first at every block so a post of many padded or dense tables stops at the first block after the tokens
@@ -601,11 +674,12 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    names = r'\b(sanitize|markdownRenderer|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX|DOMPurify)\b'
+    names = (r'\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
+             r'|DOMPurify)\b')
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
-        'div.innerHTML = renderHTML(content, mode);',
-        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode);"]
+        'div.innerHTML = renderHTML(content, mode, rawHTML);',
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);"]
     assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
@@ -639,7 +713,7 @@ JUDGING = [
     "let failed = '', cut = '';",
     'try {',
     "const el = document.createElement('div');",
-    "el.innerHTML = renderHTML(s, 'markdown');",
+    "el.innerHTML = renderHTML(s, 'markdown', true);",
     '} catch (e) {',
     'const cap = e instanceof RangeError && /^Markdown made \\d+ (tokens|characters of attributes), over /.exec(e.message);',
     "if (cap) cut = cap[1] === 'tokens' ? 'tokens' : 'attrs';",
@@ -703,9 +777,9 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
-    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown');"]
-    names = (r'markdownit\(|\b(sanitize|markdownRenderer|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
-             r'|DOMPurify|150000|1048576)\b|1024 \* 1024')
+    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown', true);"]
+    names = (r'markdownit\(|\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX'
+             r'|ATTRS_MAX|DOMPurify|150000|1048576)\b|1024 \* 1024')
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
     assert "const ENGINES = ['webkit', 'chromium', 'firefox'];" in shapes
@@ -722,10 +796,10 @@ def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_renderin
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
-    start = render.index('function renderHTML(content, mode) {')
+    start = render.index('function renderHTML(content, mode, rawHTML) {')
     assert [line for line in render[start:] if 'return ' in line] == [
         "if (mode !== 'markdown') return sanitize(content);",
-        'return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));']
+        'return sanitize(md.renderer.render(tokens, md.options, env));']
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):

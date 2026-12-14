@@ -11,18 +11,19 @@ function sanitize(html) {
 
 // Markdown is rendered by markdown-it, not marked: markdown-it's time grows with the text, and marked's grew faster
 // than the text on shapes anyone can paste to a public board (a list item's long paragraph, deep nesting; docs/deps.md,
-// markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did; `linkify` links bare
-// `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
-// (marked linked it); `breaks` makes a line break a <br>, as before. A `//host` address stays text, as marked left it:
-// linkify-it's `//` schema reads up to 10,000 characters at every `//` before it rejects one that follows `:` or `/`,
-// so `a` and `://a.b/` repeated held a tab (markdown-it's parse, 2026-12-12) 1.2 s at 64 KiB in Chromium, 0.3 s in
-// Firefox, and 32 s at 16 KiB in WebKit, where without the schema it takes 0 to 3 ms in all three; the schema linked 7
-// addresses in 1 of 3,200 real Markdown files, all pieces of one configuration example. Removing it is a workaround
-// (docs/limitations.md): the fix belongs in linkify-it.
-// The renderer is made at the first Markdown post, not when this script runs, so one that failed to load (an old
-// browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain text), and
-// the rest of the page works.
-let markdownRenderer = null;
+// markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did, or shows it as text
+// (`rawHTML` below); `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as
+// `mailto:`), but not a bare `www.` address (marked linked it); `breaks` makes a line break a <br>, as before. A
+// `//host` address stays text, as marked left it: linkify-it's `//` schema reads up to 10,000 characters at every `//`
+// before it rejects one that follows `:` or `/`, so `a` and `://a.b/` repeated held a tab (markdown-it's parse,
+// 2026-12-12) 1.2 s at 64 KiB in Chromium, 0.3 s in Firefox, and 32 s at 16 KiB in WebKit, where without the schema it
+// takes 0 to 3 ms in all three; the schema linked 7 addresses in 1 of 3,200 real Markdown files, all pieces of one
+// configuration example. Removing it is a workaround (docs/limitations.md): the fix belongs in linkify-it.
+// A renderer is made at the first Markdown post that needs it, not when this script runs, so one that failed to load
+// (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain
+// text), and the rest of the page works. Two of them, by their `html` option: markdown-it's own advice (the doc comment
+// of its `set`) for two configurations is two instances, not options changed on the fly.
+const markdownRenderers = new Map();
 // The most tokens a Markdown post may make: the length of markdown-it's `parse` list (a paragraph is three tokens, a
 // table cell three; the inline parts inside them are not counted). It bounds the block elements a post makes (the
 // inline ones, links, emphasis and code, are bounded by the text), and DOMPurify's time follows the elements (a dense
@@ -82,8 +83,8 @@ function attrChars(tokens) {
 	}
 	return sum;
 }
-function makeMarkdownRenderer() {
-	const md = markdownit({ html: true, linkify: true, breaks: true });
+function makeMarkdownRenderer(html) {
+	const md = markdownit({ html: html, linkify: true, breaks: true });
 	md.linkify.add('//', null);
 	// The first rule tried at every block, so a post of many tables stops at the block after the first padded one.
 	md.block.ruler.before('table', 'tokens_max', (state) => {
@@ -92,13 +93,22 @@ function makeMarkdownRenderer() {
 	});
 	return md;
 }
-function renderHTML(content, mode) {
+// `rawHTML`: a Markdown post's raw HTML is kept for DOMPurify only when it is `true`; anything else (left out too)
+// shows it as text (markdown-it's raw HTML rules are off with `html: false`, so the renderer escapes it), and the
+// browser never parses it. scripts.js passes `true` on a board only its owner may post to, where a post that holds the
+// tab is the owner's own (docs/limitations.md); on a board anyone may post to, the browser's parse of raw HTML can hold
+// every visitor's tab for many seconds, or crash it: it rebuilds each formatting element still open in every block, so
+// a Markdown post of `**x**`, then `<p>`, 4,000 `<b class=N>` tags left open and `<p>a` held Chromium 160's page 18 s,
+// and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
+function renderHTML(content, mode, rawHTML) {
 	if (mode !== 'markdown') return sanitize(content);
-	if (!markdownRenderer) markdownRenderer = makeMarkdownRenderer();
+	const html = rawHTML === true;
+	if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));
+	const md = markdownRenderers.get(html);
 	const env = {};
-	const tokens = markdownRenderer.parse(content, env);
+	const tokens = md.parse(content, env);
 	checkTokens(tokens);
 	const attrs = attrChars(tokens);
 	if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);
-	return sanitize(markdownRenderer.renderer.render(tokens, markdownRenderer.options, env));
+	return sanitize(md.renderer.render(tokens, md.options, env));
 }
