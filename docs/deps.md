@@ -539,27 +539,21 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   each checked against the registry's integrity: all MIT but entities, BSD-2-Clause.
 - **Why:** one of the two common Markdown parsers for a browser (marked is the other), taken over marked because
   marked's time grows faster than the text on posts anyone can paste, and a post is rendered in every visitor's tab:
-  no text made of Markdown's own constructs may make a tab wait much longer than a dense 64 KiB table does (raw HTML,
-  in a Markdown post and in an HTML post alike, is outside the bounds below: shown as text on a board anyone may post
-  to, and a known limitation on the others, `docs/limitations.md`).
+  no text made of Markdown's own constructs may make a tab wait much longer than a dense 64 KiB table does (raw HTML's
+  own parse, in a Markdown post and in an HTML post alike, is under none of the bounds below: shown as text on a board
+  anyone may post to, and a known limitation on the others, `docs/limitations.md`).
   Measured 2026-12-13 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, through the page's own `render.js`
-  (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes): in six runs of the check
-  under both renderers (a page of its own for each, REF 150 to 285 ms) the slowest shape took this many times the `table
-  rows` shape of the same run and renderer (a 64 KiB table of two cells a row, a dense table), with raw HTML kept and
-  with raw HTML as text: Chromium 2.1 and 2.2, 1.6 and 2.7; WebKit 1.4 and 2.6, 4.9 and 2.8, 1.8 and 2.5; Firefox 2.5
-  and 2.5. The 4.9 is a run on a loaded host (load average 31) where the table itself ran low, 167 ms, and two shapes of
-  the first renderer took 810 and 709 ms, twice their time in the other runs: `over` named them, and the rerun passed;
-  `over` was empty in the other eleven. The slowest was lines of 49 nested `- ` then padded cells (the slowest post
-  under the token cap) in seven of the twelve rows, 99 nested `>` over lazy lines (the parse) in three, blocks of 99
-  nested `>` with a blank line between in one and a table of empty cells in one: the renderer that shows raw HTML as
-  text has no shape of its own that costs more. Before this change the check ran the first renderer alone: four runs in
-  each engine gave 1.5 to 3.1 (1.5 to 2.1 in Chromium, 2.0 to 2.7 in WebKit, 2.5 to 3.1 in Firefox; the table 152 to 230
-  ms, and 292 and 451 ms in two runs on a loaded host, which gave the lowest ratios in Chromium and WebKit, 1.5 and
-  2.0), and four runs of it made while this change was built gave Chromium 1.9, WebKit 2.5 and Firefox 1.9 and 2.4. In
-  the first four the slowest was, in Chromium and WebKit, nested lists then padded cells in seven of eight, and in Firefox 99
-  nested `>` over lazy lines in all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among
-  the slowest ten in each run whose times were all listed (three in each engine). The times move with the host's load:
-  the ratio to the same run's table holds better than any time.
+  (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes): one set of six runs of
+  the check under both renderers (REF, the `table rows` shape, ran 150 to 285 ms; the first Chromium run and the first
+  WebKit run had both renderers in one page, the later runs a page for each). The slowest shape took this many times
+  the `table rows` shape of the same run and renderer (a 64 KiB table of two cells a row, a dense table), with raw HTML
+  kept and with raw HTML as text: Chromium 2.1 and 2.2, 1.6 and 2.7; WebKit 1.4 and 2.6, 4.9 and 2.8, 1.8 and 2.5;
+  Firefox 2.5 and 2.5. The 4.9 is a run on a loaded host (load average 31) where the table itself ran low, 167 ms, and
+  two shapes of the first renderer took 810 and 709 ms, about twice their time in the other runs (about 400 ms): `over`
+  named them, and the rerun passed; `over` was empty in the other eleven. In the twelve rows, the slowest shape was
+  lines of 49 nested `- ` then padded cells (the slowest post under the token cap) in seven, 99 nested `>` over lazy
+  lines (the parse) in three, blocks of 99 nested `>` with a blank line between in one and a table of empty cells in
+  one. The times move with the host's load: the ratio to the same run's table holds better than any time.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s
   on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of
   the 75 shapes the check had then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes
@@ -575,9 +569,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   What the check judges, and what it can't: the cost of each shape at the 64 KiB bound, which is what a visitor waits
   for, not its growth from 16 to 64 KiB (a linear time grows 4 times and a quadratic one 16; a gate on that was built
   and dropped, as it judged one to three shapes of 86 and the cost at the bound already judges them all). After the
-  parse, the work that a post's Markdown makes is bounded by the two caps below, whatever its text; raw HTML is outside
-  both, in a Markdown post and in an HTML post alike (the browser's parse of formatting tags rebuilds every one still
-  open in each block: shown as text on a board anyone may post to, a known limitation on the others,
+  parse, the work that a post's Markdown makes is bounded by the two caps below, whatever its text; raw HTML's own parse
+  is under neither, in a Markdown post and in an HTML post alike (the browser's parse of formatting tags rebuilds every
+  one still open in each block: shown as text on a board anyone may post to, a known limitation on the others,
   `docs/limitations.md`). The parse is markdown-it's and
   linkify-it's own: the shapes are what was tried, not a proof, and the rescans that remain are capped by their own
   constants (100 levels of nesting, 65,536 padded cells for a table, 10,000 characters of linkify-it's `maxLength`).
@@ -594,7 +588,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   second has no HTML tokens and other rules run on `<`-heavy text, so the first is no superset of its cost (`html
   block, then lines`, one HTML block of 32,765 lines: 7 ms with raw HTML kept, and as text one paragraph of as many
   lines, 32,766 elements: 339 ms in Chromium 160, one run): the two passed it in the three engines on 2026-12-13,
-  above);
+  above, but for one run of the as-text renderer in Firefox, among the first runs of this change (made by hand), which
+  named `> x 99, then lazy b` over (883 ms against REF 180 ms) and passed when run again, its slowest shape 2.72 times
+  REF);
   `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), where
   marked's GFM autolinks also linked a bare `www.` address; a host with non-ASCII characters is linked too, punycoded
   in the `href` for `http://`, `https://` and `mailto:` addresses (an `ftp://` one is percent-encoded instead);
