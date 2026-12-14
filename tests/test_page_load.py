@@ -422,6 +422,19 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'return pre;']
 
 
+def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(client):
+    '''On a board anyone may post to an HTML post shows its source and Show Rendered renders it; on a private or
+    read board HTML renders as it did. The page is one text for both, so the help says both and the compose box
+    promises only what is true on every board: Markdown renders automatically (HTML is not named there).'''
+    slug, _ = new_board(client)
+    for url in ('/', f'/b/{slug}'):
+        page = client.get(url).get_data(as_text=True)
+        assert 'placeholder="Type or paste a message…  Markdown renders automatically."' in page
+        assert ('renders automatically (on a board anyone may post to, HTML shows its source and '
+                '<em>Show Rendered</em> renders it); hit <em>Show Raw</em>') in page
+        assert 'Markdown and HTML render automatically' not in page
+
+
 # --- one date formatter per list ----------------------------------------------------------------------------------
 def test_one_date_formatter_per_list_gives_every_cards_time(client):
     '''A card's time comes from one Intl.DateTimeFormat made for each list answer (in renderMessages, with the options

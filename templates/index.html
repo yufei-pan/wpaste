@@ -70,7 +70,7 @@
       <summary>How to use</summary>
       <ul>
         <li>Paste (<kbd>⌘/Ctrl</kbd>+<kbd>V</kbd>) or drag &amp; drop files anywhere on the page — or type below and Send.</li>
-        <li>Text that is clearly <strong>Markdown</strong> or <strong>HTML</strong> renders automatically; hit <em>Show Raw</em> on a message to see the source.</li>
+        <li>Text that is clearly <strong>Markdown</strong> or <strong>HTML</strong> renders automatically (on a board anyone may post to, HTML shows its source and <em>Show Rendered</em> renders it); hit <em>Show Raw</em> on a message to see the source.</li>
         <li>Each message has <em>Copy</em> (always the original text), <em>Copy Links</em> (URL to the raw file), and <em>Delete</em>. Press <kbd>⌘/Ctrl</kbd>+<kbd>C</kbd> with nothing selected to copy the latest one.</li>
         <li>Images, videos, and any other files are supported, several at once.</li>
         <li>Open a <strong>private board</strong> by name from the top bar — it's protected by an authenticator-app code (TOTP), no password.</li>
@@ -79,7 +79,7 @@
 
     {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
     <form id="messageForm" class="compose" enctype="multipart/form-data"{% if not can_post %} style="display: none"{% endif %}>
-      <textarea id="message" name="message" placeholder="Type or paste a message…  Markdown and HTML render automatically." rows="4"></textarea>
+      <textarea id="message" name="message" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">
         <label class="file-upload" for="image">
