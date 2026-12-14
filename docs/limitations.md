@@ -295,20 +295,37 @@ don't raise these again without new evidence.
 - Revisit when: markdown-it or linkify-it ship fixes: the caps or the `//` removal can go (run
   `tests/markdown_shapes.js` without them, `docs/deps.md`, markdown-it, "Updating it").
 
-### Raw HTML whose formatting tags the browser rebuilds in every block can take seconds to draw
-- Kind: deferred.
-- What the operator sees: an HTML post (or raw HTML in a Markdown post) of `<p>`, 300 `<b class=N>` tags left open and
-  300 `<div>a</div>` blocks (7.4 KB, detected as HTML) makes 90,601 elements and took 4.5 to 4.6 s to draw in Chromium
-  160 (the post alone on a board, 390 px, three runs, 2026-12-13), where a dense 64 KiB table takes 0.4 s. The elements
-  grow with the square of the text: the browser's HTML parser, inside DOMPurify, rebuilds every formatting element
-  still open at each block. Neither cap of `render.js` counts those elements: an HTML post never goes through
-  markdown-it, and in a Markdown post a raw HTML block is one token and has no attributes the cap reads. On main
-  before this branch (marked) the same post made the same 90,601 elements and took 4.3 to 5.1 s (the HTML path,
-  `sanitize`, is unchanged).
-- Why: older than the Markdown renderer's change (found while reviewing it): the two caps bound what Markdown itself
-  makes, and where to bound raw HTML before the DOM work (DOMPurify needs the DOM, so not in a worker) is a design
-  question of its own.
-- Revisit when: the next change: a design check of where to bound it before the DOM work.
+### On a private or read board, raw HTML whose formatting tags the browser rebuilds in every block can hold the tab
+- Kind: known limitation.
+- What the operator sees: on a private or read board (where only someone logged in posts), an HTML post, or raw HTML in
+  a Markdown post, of formatting tags left open holds the tab of everyone who opens the board until it is drawn, and
+  some crash it: the browser's HTML parser rebuilds every formatting element still open at each block. Measured
+  2026-12-13 on the code before the change below (the post alone on a board, 390 px, one run on a public and one on an
+  append board; a private board renders the same way): `<p>`, 300 `<b class=N>` left open and 300 `<div>a</div>` (7.4
+  KB, 90,601 elements) took 4.3 to 4.6 s in Chromium 160 and 1.1 to 1.2 s in Playwright's WebKit 27.2; 700 of each (17.4
+  KB) was not drawn in 60 s in Chromium and took 7.3 to 9.6 s in WebKit; `<p>`, 4,000 `<b class=N>` and `<p>a` (55 KB)
+  28 to 35 s in Chromium, 0.2 to 0.4 s in WebKit; 2,000 `<b class=N><div>` then 2,000 `</b>` (45 KB) crashed Chromium's
+  tab after 11 s and took 2.3 to 4.3 s in WebKit. As raw HTML in a Markdown post (`**x**` and a blank line before each):
+  2.5 to 3.7 s, 57 s or more, 18 s and a crash in Chromium. A board of 20 ordinary posts with the first shape newest
+  drew its first card in 6.2 to 6.3 s in Chromium (0.13 to 0.18 s without it).
+  On a board anyone may post to (the default board, a public or append board) it is closed at the source (2026-12-13):
+  nothing parses a post's raw HTML before a click. An HTML post (a paste that starts with `<`, or a `.html` or `.htm`
+  file) shows its source, with Show Rendered, and Markdown renders with raw HTML as text, Show Rendered too. The same
+  posts draw their card in 52 to 213 ms in Chromium and 62 to 113 ms in WebKit (from navigation until laid out, seven
+  runs of each over the two boards), and the board above in 0.10 to 0.13 s. A click on Show Rendered of such a post then
+  holds that one tab: 3.3 s, 85 s and 20 s in Chromium and a crash for the fourth, 0.7, 4.6, 0.1 and 1.4 s in WebKit. A
+  post made while a board was open is drawn rendered once the board is made private or read and the page is opened again
+  (cards drawn before the change keep what they showed until the page reloads).
+- Why: the cost is the browser's own HTML parser (DOMParser alone took 13.7 to 17.2 s in Chromium on the 4,000-tag
+  post, in two runs of the design check), so a bound before the parse needs a scan of our own that mirrors the
+  parser's rules (the design check prototyped one, about 60 lines, which cut 0.36% of 41,466 real HTML files); on a
+  board only its owner may post to, a post that holds the tab is the owner's own. Chromium's rebuild grows about with
+  the cube of the open tags (a report to Chromium is drafted, not posted).
+- Revisit when: a board lets someone post who is not logged in yet is not counted as open (`openBoard` in
+  `static/js/scripts.js`: the visitor's post permission, public and append), or Chromium fixes its parser's rebuild.
+- Approved: the user's pick 2026-12-13, "Open boards show source (Recommended)": "On a public or append board an HTML
+  post shows its source (Show Rendered renders it on a click) and Markdown shows raw HTML as text; private and read
+  boards unchanged."
 
 ### A long run of mixed-direction letters with no space between them can take seconds to lay out in WebKit
 - Kind: deferred.

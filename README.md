@@ -173,8 +173,12 @@ short rows does, from 1.6 KB with 256 columns to 9 KB with 16: markdown-it pads
 each row to the header's width) or more than 1 MiB of attribute characters (links,
 images and table cells' alignment: a link definition with a long address, used
 thousands of times, does). Raw HTML, in a Markdown post and in an HTML post alike,
-is outside both limits, and a post of formatting tags that the browser rebuilds in
-every block can take seconds to draw (a deferred item, `docs/limitations.md`). A
+is outside both limits. On a board anyone may post to (the public board, a public
+or append board) none of it is parsed before a click: an HTML post (a `.html` file,
+or a paste that starts with `<`, PHP or XML too) shows its source, and Show Rendered
+renders it as HTML; a Markdown post shows raw HTML as text. On a private or read
+board raw HTML renders, and a post of formatting tags that the browser rebuilds in
+every block can take seconds to draw (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep still renders, and takes 1.6 to
 2.7 times as long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A

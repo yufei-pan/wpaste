@@ -540,7 +540,8 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 - **Why:** one of the two common Markdown parsers for a browser (marked is the other), taken over marked because
   marked's time grows faster than the text on posts anyone can paste, and a post is rendered in every visitor's tab:
   no text made of Markdown's own constructs may make a tab wait much longer than a dense 64 KiB table does (raw HTML,
-  in a Markdown post and in an HTML post alike, is outside the bounds below: `docs/limitations.md`, deferred).
+  in a Markdown post and in an HTML post alike, is outside the bounds below: shown as text on a board anyone may post
+  to, and a known limitation on the others, `docs/limitations.md`).
   Measured 2026-12-13 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, through the page's own `render.js`
   (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes, four runs in each
   engine, `over` empty each time): the slowest shape took 1.5 to 3.1 times the `table rows` shape of the same run (a
@@ -569,14 +570,23 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   and dropped, as it judged one to three shapes of 86 and the cost at the bound already judges them all). After the
   parse, the work that a post's Markdown makes is bounded by the two caps below, whatever its text; raw HTML is outside
   both, in a Markdown post and in an HTML post alike (the browser's parse of formatting tags rebuilds every one still
-  open in each block: `docs/limitations.md`, deferred). The parse is markdown-it's and
+  open in each block: shown as text on a board anyone may post to, a known limitation on the others,
+  `docs/limitations.md`). The parse is markdown-it's and
   linkify-it's own: the shapes are what was tried, not a proof, and the rescans that remain are capped by their own
   constants (100 levels of nesting, 65,536 padded cells for a table, 10,000 characters of linkify-it's `maxLength`).
   "Its time grows with the text" is what 102 shapes show, and a shape nobody listed can still be found; it then goes
   into the list, and gets a cap if no other fix is smaller.
-- **What we use:** `markdownit({ html: true, linkify: true, breaks: true })`, its `parse` and `renderer.render` (what
+- **What we use:** `markdownit({ html: html, linkify: true, breaks: true })`, its `parse` and `renderer.render` (what
   its `render` does in two steps), whose HTML goes through DOMPurify (`renderHTML` in `static/js/render.js`, a file
-  of its own that `tests/markdown_shapes.js` loads too). `html` keeps raw HTML for DOMPurify to clean, as marked did;
+  of its own that `tests/markdown_shapes.js` loads too). Two instances, one for each value of `html` (the doc comment
+  of markdown-it's `set` advises separate instances for separate configurations, not options changed on the fly),
+  each made at the first post that needs it: `html: true` keeps raw HTML for DOMPurify to clean, as marked did, on a
+  board only its owner may post to (`renderHTML`'s `rawHTML` is `true`), and `html: false`, on a board anyone may post
+  to, shows it as text (markdown-it's `html_block` and `html_inline` rules check the option at parse time, so the text
+  is escaped and the browser parses none of it; the shapes check runs the first, which has every rule of the second
+  and its raw HTML rules too, and the second passed it by hand on 2026-12-13 in Chromium and WebKit, and in Firefox on
+  the second of two runs: the first had `> x 99, then lazy b` over, 883 ms against a `table rows` of 180, half its
+  time in the other three Firefox runs that day);
   `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), where
   marked's GFM autolinks also linked a bare `www.` address; a host with non-ASCII characters is linked too, punycoded
   in the `href` for `http://`, `https://` and `mailto:` addresses (an `ftp://` one is percent-encoded instead);
@@ -592,12 +602,12 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   deferred).
   The other is one rule, `tokens_max`, added before markdown-it's own `table` rule through its public ruler API
   (`md.block.ruler.before`), which throws when the tokens made so far pass `TOKENS_MAX` (below); `maxNesting` and
-  linkify-it's other options stay at their defaults. The renderer is made once, at the first Markdown post, not when
-  the page's scripts run: one that failed to load (an old browser, a blocked file) throws there, and each Markdown
-  card shows as plain text (`buildMessage`'s catch) while the rest of the page works (blocking `markdown-it.min.js`
-  or `render.js` was tried in the three engines: the Markdown cards, and the HTML ones for `render.js`, show plain and
-  the board draws). `renderHTML` calls `parse`, then the renderer's own `render` on those tokens with the same `env`,
-  so the text is read once.
+  linkify-it's other options stay at their defaults. Each renderer is made once, at the first Markdown post that needs
+  it, not when the page's scripts run: one that failed to load (an old browser, a blocked file) throws there, and each
+  Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page works (blocking
+  `markdown-it.min.js` or `render.js` was tried in the three engines: the Markdown cards, and the HTML ones for
+  `render.js`, show plain and the board draws). `renderHTML` calls `parse`, then the renderer's own `render` on those
+  tokens with the same `env`, so the text is read once.
 - **The bounds:** `renderHTML` throws when a post makes more than `TOKENS_MAX` (150,000) tokens, or when the
   attributes of its parsed tokens and their children come to more than `ATTRS_MAX` (1 MiB: 1,048,576 UTF-16 code
   units, the `String(value).length` of each attribute value, an ordered list's `start` being a number), and that card
