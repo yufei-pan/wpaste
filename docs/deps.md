@@ -543,16 +543,23 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   in a Markdown post and in an HTML post alike, is outside the bounds below: shown as text on a board anyone may post
   to, and a known limitation on the others, `docs/limitations.md`).
   Measured 2026-12-13 in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, through the page's own `render.js`
-  (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes, four runs in each
-  engine, `over` empty each time): the slowest shape took 1.5 to 3.1 times the `table rows` shape of the same run (a
-  64 KiB table of two cells a row, a dense table: 152 to 230 ms, and 292 and 451 ms in two runs on a loaded host), 1.5
-  to 2.1 in Chromium, 2.0 to 2.7 in WebKit and 2.5 to 3.1 in Firefox (the two loaded runs gave the lowest ratios in
-  Chromium and WebKit, 1.5 and 2.0). In Chromium and WebKit the slowest was nested lists then padded cells (the
-  slowest post under the token cap) in seven of eight runs, and in Firefox 99 nested `>` over lazy lines (the parse) in
-  all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among the slowest ten in each run
-  whose times were all listed (three in each engine). Two of those four runs met a shared host that other jobs kept
-  busy, and the times move with its load (a reviewer's runs the same day gave Chromium 2.1 to 2.4 and cut posts up to 99
-  ms): the ratio to the same run's table holds better than any time.
+  (parse, render, DOMPurify, into a detached element; `tests/markdown_shapes.js`, 102 shapes): in six runs of the check
+  under both renderers (a page of its own for each, REF 150 to 285 ms) the slowest shape took this many times the `table
+  rows` shape of the same run and renderer (a 64 KiB table of two cells a row, a dense table), with raw HTML kept and
+  with raw HTML as text: Chromium 2.1 and 2.2, 1.6 and 2.7; WebKit 1.4 and 2.6, 4.9 and 2.8, 1.8 and 2.5; Firefox 2.5
+  and 2.5. The 4.9 is a run on a loaded host (load average 31) where the table itself ran low, 167 ms, and two shapes of
+  the first renderer took 810 and 709 ms, twice their time in the other runs: `over` named them, and the rerun passed;
+  `over` was empty in the other eleven. The slowest was lines of 49 nested `- ` then padded cells (the slowest post
+  under the token cap) in seven of the twelve rows, 99 nested `>` over lazy lines (the parse) in three, blocks of 99
+  nested `>` with a blank line between in one and a table of empty cells in one: the renderer that shows raw HTML as
+  text has no shape of its own that costs more. Before this change the check ran the first renderer alone: four runs in
+  each engine gave 1.5 to 3.1 (1.5 to 2.1 in Chromium, 2.0 to 2.7 in WebKit, 2.5 to 3.1 in Firefox; the table 152 to 230
+  ms, and 292 and 451 ms in two runs on a loaded host, which gave the lowest ratios in Chromium and WebKit, 1.5 and
+  2.0), and four runs of it made while this change was built gave Chromium 1.9, WebKit 2.5 and Firefox 1.9 and 2.4. In
+  the first four the slowest was, in Chromium and WebKit, nested lists then padded cells in seven of eight, and in Firefox 99
+  nested `>` over lazy lines in all four; lines of 49 nested `- ` and blocks of 99 nested `>` (the DOM work) were among
+  the slowest ten in each run whose times were all listed (three in each engine). The times move with the host's load:
+  the ratio to the same run's table holds better than any time.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 1.9 s on `- a` then lazy lines and 7.3 s
   on `*` and `_` ladders at 64 KiB, and threw a RangeError on `> ` or `1. ` repeated to 64 KiB (in Chromium, 19 or 20 of
   the 75 shapes the check had then were over its budget, by run). marked 18.4.1 grows faster than the text on two shapes
@@ -583,10 +590,11 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   each made at the first post that needs it: `html: true` keeps raw HTML for DOMPurify to clean, as marked did, on a
   board only its owner may post to (`renderHTML`'s `rawHTML` is `true`), and `html: false`, on a board anyone may post
   to, shows it as text (markdown-it's `html_block` and `html_inline` rules check the option at parse time, so the text
-  is escaped and the browser parses none of it; the shapes check runs the first, which has every rule of the second
-  and its raw HTML rules too, and the second passed it by hand on 2026-12-13 in Chromium and WebKit, and in Firefox on
-  the second of two runs: the first had `> x 99, then lazy b` over, 883 ms against a `table rows` of 180, half its
-  time in the other three Firefox runs that day);
+  is escaped and the browser parses none of it; the shapes check runs every shape under each of the two, as the
+  second has no HTML tokens and other rules run on `<`-heavy text, so the first is no superset of its cost (`html
+  block, then lines`, one HTML block of 32,765 lines: 7 ms with raw HTML kept, and as text one paragraph of as many
+  lines, 32,766 elements: 339 ms in Chromium 160, one run): the two passed it in the three engines on 2026-12-13,
+  above);
   `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), where
   marked's GFM autolinks also linked a bare `www.` address; a host with non-ASCII characters is linked too, punycoded
   in the `href` for `http://`, `https://` and `mailto:` addresses (an `ftp://` one is percent-encoded instead);
@@ -666,8 +674,8 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
     times it in the three engines. A ratio of attributes to text would not do: quotes nested 99 deep with a blank line
     between come to 26 times their text in HTML and are only slow, while the references' 4,000 times is what held the
     tab.
-  - `tests/markdown_shapes.js` loads `render.js` and draws each shape through its `renderHTML`, so it has no copy of
-    the options, the caps or the sanitizer, and lists each shape in the group of what it must do (`renders`, `tokens`,
+  - `tests/markdown_shapes.js` loads `render.js` and draws each shape through its `renderHTML`, under each of its two
+    renderers (raw HTML kept, and as text), so it has no copy of the options, the caps or the sanitizer, and lists each shape in the group of what it must do (`renders`, `tokens`,
     `attrs`): `over` names a shape that is slow, throws, or is cut when it should render, or is not cut when it should
     be, so the padded tables must be cut, the densest posts must render, and a cap that is too slack or too tight
     shows.
@@ -706,8 +714,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js` and
    `render.js`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to run one
    engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is
-   aborted by the tool while its browser keeps running): `over` empty in WebKit, Chromium and Firefox (a shape whose 16
-   KiB run takes over a second is not run at 64 KiB, and `over` names it: that fails too), `cutByTokens` only the padded
+   aborted by the tool while its browser keeps running): `over` empty under both renderers (it names each row by its
+   renderer) in WebKit, Chromium and Firefox (a shape whose 16 KiB run takes over a second is not run at 64 KiB, and
+   `over` names it: that fails too), `cutByTokens` only the padded
    tables and the table of empty cells (the `tokens` group, which `over` fails when a cap doesn't cut them) and
    `cutByAttrs` only the reference shapes (the `attrs` group). A run on a busy host can meet a GC: run it again before
    calling a shape over.

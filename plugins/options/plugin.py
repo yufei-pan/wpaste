@@ -35,8 +35,10 @@ open, or closed by a line outside the item), the page ends the block at the item
 close, so a line outside the item that closes it for the rule opens a new fence for the page. Either way the lines after
 it can get buttons the page draws as code, or none for a block the page draws. Quotes: the start needs column 0, so a
 block inside a quote is none. HTML blocks are not parsed: their lines are read like any others, so a block inside one
-(an HTML comment, say) gets buttons the page never shows, and a fence line inside one still opens or closes a fence for
-the rule (a hostile shape, bounded by the length limit and the cap).
+(an HTML comment, say) gets buttons the page never shows where it draws raw HTML as HTML (a private or read board; on a
+board anyone may post to it shows an HTML post's source and a Markdown post's raw HTML as text, so those lines show),
+and a fence line inside one still opens or closes a fence for the rule (a hostile shape, bounded by the length limit and
+the cap).
 
 No block: a start of `~~~` or of four backticks, an indented one, one in a list or a quote, or one with another word
 after `options` (the page's Markdown may still draw any of them as code).
