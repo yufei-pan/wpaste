@@ -456,11 +456,16 @@ function isPaste(message) {
 // its content.
 // On an open board (`open`) a paste that starts with `<` is taken for HTML
 // without isHTML's parse, which is itself the browser's slow work on a
-// hostile post (DOMParser alone: 13.7 to 17.2 s in Chromium 160 on `<p>`
-// and 4,000 `<b class=N>` left open, two runs of a design check, 2026-12-13):
-// its card shows the source, and the parse waits for Show Rendered. A text
-// that starts with `<` and is not HTML (PHP, XML, `<int> ...`) shows its
-// source there as it always did, with a Show Rendered that reads it as HTML.
+// hostile post (DOMParser alone: 13.7 s in Chromium 160 on `<p>`, 4,000
+// `<b a=N>` left open and `<p>a`, 2026-12-13): its card shows the source, and
+// the parse waits for Show Rendered. Unless it looks like Markdown: a Markdown
+// paste led by an HTML comment, an autolink or an unknown tag is still
+// Markdown, drawn with its raw HTML as text (nothing parses it), and an HTML
+// paste with a strong Markdown sign shows as Markdown too, its tags as text
+// (10 of 1,107 real HTML files of 1 to 64 KB that start with `<` did,
+// scanned 2026-12-13). A text that starts with `<` and is neither (PHP, XML,
+// `<int> ...`) shows its source, as it did before, and now also has a Show
+// Rendered, which reads it as HTML.
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		const name = message.filename.toLowerCase();
@@ -468,7 +473,7 @@ function detectTextMode(content, message, open) {
 		if (/\.html?$/.test(name)) return 'html';
 		return 'plain';
 	}
-	if (open ? content.trim().startsWith('<') : isHTML(content)) {
+	if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {
 		return 'html';
 	}
 	if (looksLikeMarkdown(content)) {

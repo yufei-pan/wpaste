@@ -11,6 +11,7 @@ import flask
 import pytest
 
 import app as wpaste
+from boards import PERMS, can
 from conftest import ROOT, code_lines, new_board
 
 
@@ -317,6 +318,31 @@ CARD_MODE = [
     "const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, rawHTML: !open };"]
 
 
+HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
+             r'|document\.write|srcdoc|\'template\'')
+OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"
+# What turns text into markup in scripts.js: every line that hands text to an HTML parser. A new one is a new way for a
+# stranger's raw HTML to be parsed, on a board anyone may post to, before a click: it comes here with its reason.
+HTML_SINKS = [
+    'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
+    "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
+    'div.innerHTML = renderHTML(content, mode, rawHTML);',  # buildTextElement: the one place a post's text is parsed
+    "document.getElementById('messages').innerHTML = '';",  # three that empty a container
+    "body.innerHTML = '';",
+    "document.getElementById('modalBody').innerHTML = '';",
+    'container.innerHTML = qr.createImgTag(5, 8);',         # the QR code's own image
+    'node.innerHTML = `',                                   # the page's own panels and strip: a board's name in
+    'node.innerHTML = `',                                   # them goes through esc()
+    'node.innerHTML = `',
+    'panel.innerHTML = `',
+    'ctx.innerHTML = `']
+IS_HTML = [
+    'function isHTML(str) {', 'const s = str.trim();', "if (!s.startsWith('<')) {", 'return false;', '}',
+    "const doc = new DOMParser().parseFromString(s, 'text/html');",
+    "const elements = [...doc.head.querySelectorAll('*'), ...doc.body.querySelectorAll('*')];",
+    'return elements.length > 0 && !elements.some((el) => el instanceof HTMLUnknownElement);', '}']
+
+
 def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_click(client):
     '''The browser's HTML parser rebuilds every formatting element still open in each block, about with the cube of the
     tags: `<p>`, 4,000 `<b class=N>` left open and `<p>a` (55 KB) held Chromium 160's page 28 to 35 s, 2,000 `<b
@@ -325,35 +351,42 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     There nothing parses a post's raw HTML before a click (the user's pick, 2026-12-13, "Open boards show source"):
     - `openBoard` is the visitor's post permission (`can()` in boards.py, logged out: append and public), and canPost
       is it or a login, so the two can't disagree; the board's permission, never the login (the owner of an append
-      board sees what strangers posted there too).
+      board sees what strangers posted there too); the two lines that set `BOARD_PERM` are the page's whole view of it.
     - detectTextMode takes a paste that starts with `<` for HTML without isHTML's parse on such a board (the parse is
-      the slow part), and isHTML, the one DOMParser, is called nowhere else.
+      the slow part) unless it looks like Markdown (then it is Markdown, drawn with its raw HTML as text), and isHTML,
+      the one DOMParser, is called nowhere else; every line of the page that hands text to an HTML parser is listed.
     - The card's first view of an HTML post is its source (plain), with a Show Rendered button, and every rendering
-      (the first, the toggle's, Copy's text/html) carries the card's `rawHTML`, which is false there: Markdown's raw
-      HTML is text, on the toggle too; renderHTML keeps it only for `true` (render.js, pinned above).
+      (the first, the toggle's, Copy's text/html: the Copy button and Ctrl+C) carries the card's `rawHTML`, which is
+      false there: Markdown's raw HTML is text, on the toggle too; renderHTML keeps it only for `true` (render.js,
+      pinned above), and scripts.js makes no Markdown renderer of its own.
     Pinned as statements; what the page does in the browsers was checked by hand (Chromium 160 and WebKit 27.2).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert "function openBoard() { return ['append', 'public'].includes(BOARD_PERM); }" in scripts
+    # The page's rule is the server's: the permissions a visitor who is not logged in may post with.
+    strangers = [perm for perm in PERMS if can(perm, 'post', authed=False)]
+    assert strangers == ['append', 'public']
+    assert f'function openBoard() {{ return {strangers}.includes(BOARD_PERM); }}' in scripts
     assert 'function canPost()   { return BOARD_AUTHED || openBoard(); }' in scripts
+    assert [line for line in scripts if re.search(r'\bBOARD_PERM\s*=[^=]', line)] == [
+        "let BOARD_PERM = BOARD ? 'private' : 'public';", 'BOARD_PERM = state.perm || BOARD_PERM;']
     assert [line for line in scripts if 'openBoard()' in line] == [
-        "function openBoard() { return ['append', 'public'].includes(BOARD_PERM); }",
+        f'function openBoard() {{ return {strangers}.includes(BOARD_PERM); }}',
         'function canPost()   { return BOARD_AUTHED || openBoard(); }', CARD_MODE[0]]
     start = scripts.index(CARD_MODE[0])
     assert scripts[start:start + len(CARD_MODE)] == CARD_MODE
+    # The detection: found by its text, not by its place.
     start = scripts.index('function detectTextMode(content, message, open) {')
-    assert scripts[start + 7:start + 10] == [
-        "if (open ? content.trim().startsWith('<') : isHTML(content)) {", "return 'html';", '}']
-    assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == [
-        'function isHTML(str) {', "if (open ? content.trim().startsWith('<') : isHTML(content)) {"]
+    at = scripts.index(OPEN_HTML, start)
+    assert scripts[at:at + 3] == [OPEN_HTML, "return 'html';", '}']
+    assert scripts[at + 3] == 'if (looksLikeMarkdown(content)) {'
+    assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == ['function isHTML(str) {', OPEN_HTML]
+    start = scripts.index('function isHTML(str) {')
+    assert scripts[start:start + len(IS_HTML)] == IS_HTML
     assert [line for line in scripts if 'detectTextMode(' in line] == [
         'function detectTextMode(content, message, open) {', CARD_MODE[1]]
-    assert [line for line in scripts if 'DOMParser' in line] == [
-        "const doc = new DOMParser().parseFromString(s, 'text/html');"]
-    start = scripts.index('function isHTML(str) {')
-    assert scripts[start + 5] == "const doc = new DOMParser().parseFromString(s, 'text/html');"
-    # The toggle: labelled by what the card shows first, and it renders with the card's rawHTML.
+    assert [line for line in scripts if re.search(HTML_SINK, line)] == HTML_SINKS
+    # The toggle: labelled by what the card shows first, it renders with the card's rawHTML, and it is attached.
     start = scripts.index("if (textMode !== 'plain') {")
-    assert scripts[start:start + 13] == [
+    assert scripts[start:start + 17] == [
         "if (textMode !== 'plain') {",
         "const showRawButton = document.createElement('button');",
         "showRawButton.textContent = view.mode === 'plain' ? 'Show Rendered' : 'Show Raw';",
@@ -366,13 +399,22 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'contentContainer.replaceChild(newElement, view.el);',
         'view.el = newElement;',
         'view.mode = newMode;',
-        "messageElement.setAttribute('data-show-raw', isCurrentlyRaw ? 'false' : 'true');"]
-    # Copy's text/html only while rendered, from the card's own rawHTML (the plain text is the post's, always).
+        "messageElement.setAttribute('data-show-raw', isCurrentlyRaw ? 'false' : 'true');",
+        "showRawButton.textContent = isCurrentlyRaw ? 'Show Raw' : 'Show Rendered';",
+        '};',
+        'buttonsContainer.appendChild(showRawButton);',
+        '}']
+    # Copy's text/html only while rendered, from the card's own rawHTML (the plain text is the post's, always); both
+    # ways to copy hand it the card's view (messageFormats' two callers).
     start = scripts.index('function messageFormats(message, view) {')
     assert scripts[start + 1:start + 5] == [
         "if (message.type === 'text') {", "const formats = { 'text/plain': message.content };",
         "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);",
         'return formats;']
+    assert [line for line in scripts if 'messageFormats(' in line] == [
+        'function messageFormats(message, view) {',
+        "showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');",
+        'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
     start = scripts.index('function buildTextElement(content, mode, rawHTML) {')
     assert scripts[start + 1:start + 5] == [
@@ -675,7 +717,7 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     names = (r'\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
-             r'|DOMPurify)\b')
+             r'|DOMPurify|markdownit)\b')
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
         'div.innerHTML = renderHTML(content, mode, rawHTML);',
@@ -708,12 +750,12 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 JUDGING = [
     "const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };",
-    'const run = (s) => {',
+    'const run = (s, raw) => {',
     'const t = performance.now();',
     "let failed = '', cut = '';",
     'try {',
     "const el = document.createElement('div');",
-    "el.innerHTML = renderHTML(s, 'markdown', true);",
+    "el.innerHTML = renderHTML(s, 'markdown', raw);",
     '} catch (e) {',
     'const cap = e instanceof RangeError && /^Markdown made \\d+ (tokens|characters of attributes), over /.exec(e.message);',
     "if (cap) cut = cap[1] === 'tokens' ? 'tokens' : 'attrs';",
@@ -722,17 +764,18 @@ JUDGING = [
     'return { ms: performance.now() - t, failed, cut };',
     '};',
     'const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];',
+    'const check = (renderer, raw) => {',
     'const rows = [];',
     'for (const [expect, group] of Object.entries(SHAPES)) {',
     'for (const [name, make] of Object.entries(group)) {',
-    'const small = run(make(16384));',
+    'const small = run(make(16384), raw);',
     'if (small.ms > SKIP_MS) {',
     'rows.push({ name, expect, big: Infinity,',
     'notRun: `not run at 64 KiB: ${Math.round(small.ms)} ms at 16 KiB, over ${SKIP_MS}` });',
     'continue;',
     '}',
     'const text = make(65536);',
-    'const runs = [run(text), run(text), run(text)];',
+    'const runs = [run(text, raw), run(text, raw), run(text, raw)];',
     'rows.push({ name, expect, big: median(runs), length: text.length, cut: runs[0].cut,',
     "failed: small.failed || runs.map((r) => r.failed).find((f) => f) || '' });",
     '}',
@@ -740,7 +783,7 @@ JUDGING = [
     'rows.sort((a, b) => b.big - a.big);',
     'const ref = rows.find((r) => r.name === REF).big;',
     'const judged = Number.isFinite(ref);',
-    'const line = (r) => r.notRun ? `${r.name}: not run` : `${r.name}: ${Math.round(r.big)} ms${r.failed}`;',
+    'const line = (r) => r.notRun ? `${renderer}: ${r.name}: not run` : `${renderer}: ${r.name}: ${Math.round(r.big)} ms${r.failed}`;',
     'const problems = (r) => r.notRun ? [r.notRun] : [',
     "judged && r.big > RATIO * ref && `over ${RATIO} times ${REF}`, r.failed && 'throws',",
     "r.length > 65536 && 'longer than 64 KiB',",
@@ -749,25 +792,30 @@ JUDGING = [
     'judged && r.cut && r.big > ref && `cut, but slower than ${REF}`,',
     '].filter((why) => why);',
     'const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);',
-    'return { shapes: rows.length, ref: judged ? `${REF}: ${Math.round(ref)} ms` : `${REF}: not run, no ratio judged`,',
+    'return { shapes: rows.length, ref: judged ? `${renderer}: ${REF}: ${Math.round(ref)} ms` : `${renderer}: ${REF}: not run, no ratio judged`,',
     "slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',",
     "cutByTokens: rows.filter((r) => r.cut === 'tokens').map(line),",
     "cutByAttrs: rows.filter((r) => r.cut === 'attrs').map(line),",
-    'over: [...(judged ? [] : [`${REF} was not run: no ratio was judged`]),',
+    'over: [...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),',
     "...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };",
-    '}, [REF, RATIO, SKIP_MS]);']
+    '};',
+    'return check(renderer, raw);',
+    '}, [REF, RATIO, SKIP_MS, renderer]);']
 
 
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
     """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
     through the page's own `renderHTML`, so it has no copy of the renderer, the caps (by name, and by value as 150000,
     1048576 or `1024 * 1024`) or `sanitize` that could drift (it once had, and pins to keep them the same), and it runs
-    in the three engines. Its budget is RATIO times REF's time, one line, pinned here (a RATIO of 40 would pass
-    everything); each shape is listed in the group of what it must do (`renders`, `tokens`, `attrs`), so a shape renamed
-    keeps its expectation, and the three groups are there. The judging is pinned whole, from WANT
-    to the answer's `over`, since each part of it is a way for the check to pass what it should fail: REF as the
-    row of that name (not the slowest, not the first), the median of three runs, the 16 KiB run that keeps a shape
-    that would hold the check from being run at 64 KiB and reports it as not run, and only as that, `failed` (a
+    in the three engines. It runs every shape under both of the page's renderers, in a page of its own for each
+    (`RENDERERS`: raw HTML kept, which a board only its owner may post to uses, and raw HTML as text, which every
+    stranger's Markdown gets; the second has no HTML tokens, so other rules run on `<`-heavy text, and it was not timed
+    at all before), each judged by the same rules against its own REF. Its budget is RATIO times REF's time, one line,
+    pinned here (a RATIO of 40 would pass everything); each shape is listed in the group of what it must do (`renders`,
+    `tokens`, `attrs`), so a shape renamed keeps its expectation, and the three groups are there. The judging is pinned
+    whole, from WANT to the answer's `over`, since each part of it is a way for the check to pass what it should fail:
+    REF as the row of that name (not the slowest, not the first), the median of three runs, the 16 KiB run that keeps a
+    shape that would hold the check from being run at 64 KiB and reports it as not run, and only as that, `failed` (a
     renderer that throws on a post that must render is reported as that, never taken for a cut or for nothing), the
     length, the group's expectation, a cut that costs more than REF, and `over`, which is the answer: without REF's
     own time no ratio is judged, and `over` says so."""
@@ -777,7 +825,17 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
-    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown', true);"]
+    # Both renderers, each drawn through renderHTML with its own rawHTML (the one `raw` of `check`), never a fixed one.
+    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown', raw);"]
+    assert "const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];" in shapes
+    start = shapes.index('for (const renderer of RENDERERS) {')
+    assert shapes[start - 1:start + 7] == [
+        'out[engine] = {};', 'for (const renderer of RENDERERS) {',
+        'const p = await (await browser.newContext()).newPage();', "await p.goto('about:blank');",
+        'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
+        'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
+        'await p.addScriptTag({ path: `${DIR}/render.js` });',
+        'out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {']
     names = (r'markdownit\(|\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX'
              r'|ATTRS_MAX|DOMPurify|150000|1048576)\b|1024 \* 1024')
     assert not [line for line in shapes if re.search(names, line)]
@@ -786,7 +844,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     assert [line for line in shapes if line in ('renders: {', 'tokens: {', 'attrs: {')] == [
         'renders: {', 'tokens: {', 'attrs: {']
     start = shapes.index(JUDGING[0])
-    assert shapes[start:start + len(JUDGING)] == JUDGING
+    assert shapes[start:start + len(JUDGING) + 1] == JUDGING + ['await p.close();']
 
 
 def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_rendering_goes_through_it(client):

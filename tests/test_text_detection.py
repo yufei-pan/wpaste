@@ -303,9 +303,61 @@ def test_a_named_text_file_is_shown_by_its_name():
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         'const name = message.filename.toLowerCase();', "if (/\\.(md|markdown)$/.test(name)) return 'markdown';",
         "if (/\\.html?$/.test(name)) return 'html';", "return 'plain';", '}',
-        "if (open ? content.trim().startsWith('<') : isHTML(content)) {"]
+        "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"]
     for name, mode in FILE_NAMES.items():
         assert mode_of_name(name) == mode, name
+
+
+def open_board_mode(text):
+    '''detectTextMode's answer for a paste on a board anyone may post to, from the statements pinned above: HTML when the
+    text starts with `<` (no parse) and does not look like Markdown, else Markdown when it does, else plain.'''
+    if text.strip().startswith('<') and not now(text):
+        return 'html'
+    return 'markdown' if now(text) else 'plain'
+
+
+# Pastes that start with `<`, and what a board anyone may post to makes of them: the hostile HTML (no Markdown sign in
+# it, so its source shows and nothing parses it until a click), and the Markdown that an HTML comment, an autolink or
+# an unknown tag leads (a Markdown note that starts with a comment is common), which stays Markdown, drawn with its raw
+# HTML as text. An HTML document with a strong Markdown sign shows as Markdown there too (10 of 1,107 real HTML files
+# of 1 to 64 KB that start with `<`, scanned 2026-12-13).
+OPEN_BOARD_MODES = {
+    'a comment, then bold': ('<!-- x -->\n**b**\n', 'markdown'),
+    'a comment, then a heading and a list': ('<!-- Thanks for the report -->\n## Steps\n\n- one\n- two\n', 'markdown'),
+    'an autolink, then a link': ('<https://example.com>\n\nsee [the docs](https://example.com/x)\n', 'markdown'),
+    'an unknown tag, then a fence': ('<int>\n```\ncode\n```\n', 'markdown'),
+    'an HTML page with a Markdown link': ('<p>see [the docs](https://example.com/x)</p>\n', 'markdown'),
+    'the finding: 4,000 formatting tags left open': ('<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a', 'html'),
+    'a paragraph': ('<p><b>hello</b> world</p>\n', 'html'),
+    'a comment alone': ('<!-- x -->\n', 'html'),
+    'a page': ('<!doctype html><title>t</title><p>hi</p>', 'html'),
+    'a leading blank line': ('\n  <p>hi</p>\n', 'html'),
+    'xml': ('<note>\n  <to>T</to>\n</note>\n', 'html'),
+    'php': ('<?php\necho "hi";\n?>\n', 'html'),
+    'a type parameter': ('<int> is the type parameter here, as in vector<int>.\n', 'html'),
+    'bold, then the finding': ('**x**\n\n<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a', 'markdown'),
+    'plain text': ('hello world\nsecond line\n', 'plain'),
+    'a table': ('| a | b |\n|---|---|\n| 1 | 2 |\n', 'markdown'),
+}
+
+
+@pytest.mark.parametrize('name', OPEN_BOARD_MODES)
+def test_a_paste_that_starts_with_a_tag_on_a_board_anyone_may_post_to(name):
+    '''On a board anyone may post to a paste that starts with `<` is HTML, shown as its source, unless it looks like
+    Markdown (the same looksLikeMarkdown as for every other paste, run here by the patterns the page has); otherwise it
+    is the mode the page gave it before. The hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
+    text, mode = OPEN_BOARD_MODES[name]
+    assert len(text) <= TEXT_MAX
+    assert open_board_mode(text) == mode, name
+
+
+def test_the_hostile_html_has_no_markdown_sign_and_the_markdown_around_it_has_one():
+    '''The shape that holds Chromium's tab (`<p>`, 4,000 `<b class=N>` left open, `<p>a`) is no Markdown to the
+    detection, so on an open board it is HTML and shows as source; the same text after a bold word is Markdown, drawn
+    by markdown-it with its raw HTML as text.'''
+    hostile = '<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a'
+    assert not now(hostile)
+    assert now('**x**\n\n' + hostile)
 
 
 @pytest.mark.parametrize('name', SAMPLES)
