@@ -6,6 +6,8 @@ import re
 import time
 from datetime import datetime
 
+import pytest
+
 import app as wpaste
 from boards import canonical_slug
 from conftest import messages, new_board
@@ -317,3 +319,65 @@ def test_a_big_paste_gets_open_and_open_shows_it_as_text(plugin_dir, client):
     r = client.get(f"/p/preview/{m['id']}")
     assert r.status_code == 200 and r.headers['Content-Type'] == 'text/plain; charset=utf-8'
     assert r.data == text.encode()
+
+
+# A file post's name: at most NAME_MAX_BYTES (255) bytes of UTF-8, its extension kept (clean_name); the stored file is
+# `<id><ext>` with the extension only when EXTENSION allows it.
+def post_named(client, field, name, data=b'# Hi\n'):
+    r = client.post('/message', data={field: (io.BytesIO(data), name)})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return messages(client)[0]          # newest first
+
+
+@pytest.mark.parametrize('field', ['text', 'file', 'video', 'image'])
+def test_a_long_name_is_stored_cut_with_its_extension(client, field):
+    m = post_named(client, field, 'r' * 8000 + '.md')
+    assert m['filename'] == 'r' * 252 + '.md'
+    assert len(m['filename'].encode()) == wpaste.NAME_MAX_BYTES == 255
+    assert m['type'] == {'image': 'file'}.get(field, field)     # not a picture: kept as a file
+    r = client.get(f"/{m['type']}/{m['id']}")
+    assert r.status_code == 200 and 'r' * 252 + '.md' in r.headers['Content-Disposition']
+
+
+@pytest.mark.parametrize('field', ['text', 'file'])
+def test_a_name_at_the_cap_is_kept_and_one_byte_more_is_cut(client, field):
+    at_cap = 'n' * 252 + '.md'
+    assert post_named(client, field, at_cap)['filename'] == at_cap
+    client.post('/delete_all')
+    assert post_named(client, field, 'n' * 253 + '.md')['filename'] == at_cap
+
+
+def test_a_multibyte_name_is_cut_between_characters(client):
+    # 'a' and 83 of the 3-byte '€' are 250 bytes; one more '€' would pass the 252 left beside '.md'.
+    m = post_named(client, 'file', 'a' + '€' * 100 + '.md')
+    assert m['filename'] == 'a' + '€' * 83 + '.md'
+    assert post_named(client, 'text', 'é' * 300)['filename'] == 'é' * 127     # 2 bytes each, no extension: 254
+
+
+def test_a_name_that_is_all_extension_keeps_its_start(client):
+    # A leading dot is no extension (a dot file), and an "extension" past 16 characters is part of the name.
+    assert post_named(client, 'file', '.' + 'x' * 300)['filename'] == '.' + 'x' * 254
+    client.post('/delete_all')
+    assert post_named(client, 'file', 'a.' + 'x' * 300)['filename'] == 'a.' + 'x' * 253
+
+
+@pytest.mark.parametrize('field, disk', [('file', ''), ('text', '.txt')])
+def test_an_extension_too_long_for_a_file_name_is_stored_without_it(client, field, disk):
+    # `<id>.` + 300 characters raised OSError (File name too long): a 500.
+    m = post_named(client, field, 'a.' + 'x' * 300)
+    assert wpaste.mainIndex[m['id']][2].endswith(os.sep + m['id'] + disk)
+    assert client.get(f"/{m['type']}/{m['id']}").data == b'# Hi\n'
+
+
+@pytest.mark.parametrize('name, disk', [
+    ('a.md', '.md'), ('x.mobileprovision', '.mobileprovision'), ('p.sublime-project', '.sublime-project'),
+    ('c.c++', '.c++'), ('a.' + 'x' * 16, '.' + 'x' * 16), ('a.' + 'x' * 17, ''), ('a.ê', ''), ('a.b c', '')])
+def test_the_stored_file_takes_a_real_extension_only(client, name, disk):
+    m = post_named(client, 'file', name)
+    assert m['filename'] == name
+    assert wpaste.mainIndex[m['id']][2].endswith(os.sep + m['id'] + disk)
+
+
+def test_clean_name_counts_a_lone_surrogate_as_three_bytes():
+    assert wpaste.clean_name('\ud800' * 100) == '\ud800' * 85
+    assert wpaste.clean_name('a' * 300 + '\ud800.md') == 'a' * 252 + '.md'

@@ -1417,6 +1417,50 @@ def list_response(entry):
 # ---------------------------------------------------------------------------
 # Routes — messages (default board: bare paths; named boards: /b/<slug>/...)
 # ---------------------------------------------------------------------------
+# A file post's name is stored at most this many bytes of UTF-8: what ext4, XFS and btrfs allow for one file name
+# (NAME_MAX; APFS and NTFS allow 255 characters, never fewer than 255 bytes), so a download saves under the name as
+# stored. Bytes and not characters: it also bounds the page's cost, as one post's name is drawn in every visitor's tab
+# (anyone may post on an open board): a name of letters that alternate between a left-to-right and a right-to-left
+# script holds WebKit about cubically in its length (16,000 characters 5.1 s, 2026-12-13), a right-to-left letter
+# takes 2 bytes, so 255 bytes hold at most 170 alternations, under the 200 that drew at WebKit's floor.
+NAME_MAX_BYTES = 255
+# An extension, kept when a name is cut and used for the stored file `<id><ext>`: a dot and 1 to 16 ASCII letters,
+# digits, `_`, `+` or `-` (the longest real ones, `.mobileprovision` and `.sublime-project`, have 15). Anything else
+# is part of the name: an extension past 255 bytes made the file's own name too long (a 500), and one with a NUL or a
+# lone surrogate can't be a path at all. Nothing reads the stored file's extension: the page, the plugins and a
+# download read the type from the row and the name.
+EXTENSION = re.compile(r'\.[A-Za-z0-9_+-]{1,16}')
+
+
+def name_extension(name):
+    '''The name's extension, as EXTENSION allows one, else ''.'''
+    ext = os.path.splitext(name)[1]
+    return ext if EXTENSION.fullmatch(ext) else ''
+
+
+def cut_utf8(text, limit):
+    '''The longest start of `text` that is at most `limit` bytes of UTF-8, cut between characters (a lone surrogate,
+    which a sent name may hold, counts as the 3 bytes surrogatepass gives it).'''
+    data = text[:limit].encode('utf-8', 'surrogatepass')    # a character is 1 byte or more: limit of them is enough
+    if len(data) <= limit:
+        return text[:limit]
+    cut = limit
+    while data[cut] & 0xC0 == 0x80:                         # a continuation byte: back to its character's first byte
+        cut -= 1
+    return data[:cut].decode('utf-8', 'surrogatepass')
+
+
+def clean_name(name):
+    '''A file post's name as stored: at most NAME_MAX_BYTES of UTF-8, cut from the end of its stem so the extension
+    (name_extension) stays, as the page reads `.md`, `.html` and `.svg` from the name; a name with no such extension
+    keeps its start. Existing posts keep the names they were stored with.'''
+    if len(name.encode('utf-8', 'surrogatepass')) <= NAME_MAX_BYTES:
+        return name
+    ext = name_extension(name)
+    stem = name[:len(name) - len(ext)]
+    return cut_utf8(stem, NAME_MAX_BYTES - len(ext)) + ext
+
+
 def store_paste(state, text):
     '''Store a pasted text on a board, as `<id>.txt` under today's folder, and move its clock. The one way a paste is
     stored: /message and a plugin action's ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is
@@ -1462,7 +1506,8 @@ def post_message(slug):
             continue
         data = upload.stream.read(TEXT_POST_MAX + 1)
         upload.stream.seek(0)
-        extension = os.path.splitext(upload.filename)[1]
+        name = clean_name(upload.filename)
+        extension = name_extension(name)
         is_text = len(data) <= TEXT_POST_MAX and b'\0' not in data and _is_utf8(data)
         msg_type = 'text' if is_text else 'file'
         if msg_type == 'text':
@@ -1471,7 +1516,7 @@ def post_message(slug):
         file_path = os.path.join(dir_path, f"{file_id}{extension}")
         upload.save(file_path)
         print(f"{msg_type.capitalize()} saved to {file_path}")
-        index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, upload.filename]
+        index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
         state.bump()
         stored += 1
 
@@ -1479,7 +1524,8 @@ def post_message(slug):
         for upload in request.files.getlist(field):
             if upload.filename == '':
                 continue
-            msg_type, extension = field, os.path.splitext(upload.filename)[1]
+            name = clean_name(upload.filename)
+            msg_type, extension = field, name_extension(name)
             if field == 'image':
                 # Keep what the sniffer can't confirm as an image (e.g. SVG) as
                 # a plain file rather than refusing it.
@@ -1492,7 +1538,7 @@ def post_message(slug):
             file_path = os.path.join(dir_path, f"{file_id}{extension}")
             upload.save(file_path)
             print(f"{msg_type.capitalize()} saved to {file_path}")
-            index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, upload.filename]
+            index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
             state.bump()
             stored += 1
 
