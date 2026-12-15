@@ -1,15 +1,25 @@
 '''Held polls: a poll of /last-update that names the clock it drew (?wait=<clock>) is held until the board's clock
 differs from it, the server stops, or WAIT_MAX passes, while one of the server's slots is free; past the slots, or with
 no wait, it answers at once as before. The answer is the same in every case: the board's clock as it is then.'''
+import json
+import os
 import re
+import runpy
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
 import threading
 import time
+import types
+import urllib.request
 
-import pyotp
 import pytest
 
 import app as wpaste
-from conftest import new_board
+from conftest import ROOT, new_board
 
 AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (0.3 s in the tests that shorten it), so near it is a hold
 
@@ -335,3 +345,120 @@ def test_slots_are_the_threads_past_eight(client, capsys):
     assert capsys.readouterr().out == 'Held polls: 24 of 32 threads (8 kept for every other request)\n'
     for page in pages:
         assert 'data-wait="25"' in BODY.search(client.get(page).get_data(as_text=True)).group()
+
+
+# --- under gunicorn ---------------------------------------------------------------------------------------------------
+STOP_SIGNALS = signal.SIGTERM, signal.SIGINT, signal.SIGQUIT
+
+
+def test_the_gunicorn_hook_tells_the_app_its_threads_and_chains_the_stop_signals():
+    '''gunicorn.conf.py runs one worker of 32 threads, and its post_worker_init tells the app the thread count (24
+    held polls) and chains the stop signals: each ends every held poll, then runs the handler gunicorn's worker installed
+    before the hook (a stop, a quick stop or a Ctrl+C would otherwise wait out the longest hold).'''
+    conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
+    assert conf['workers'] == 1 and conf['threads'] == 32
+    saved = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
+    got = []
+    try:
+        for sig in STOP_SIGNALS:
+            signal.signal(sig, lambda sig, frame: got.append(sig))     # stands in for the worker's handler
+        conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
+        assert wpaste.held_polls.slots == 24
+        for sig in STOP_SIGNALS:
+            wpaste.held_polls.stopping = False
+            got.clear()
+            signal.getsignal(sig)(sig, None)
+            assert got == [sig]
+            assert wpaste.held_polls.stopping
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def test_under_gunicorn_a_post_ends_a_held_poll_and_a_stop_ends_one_at_once():
+    '''A real gunicorn from gunicorn.conf.py: the page says it holds polls, a held poll answers when a post lands, and
+    a stop (SIGTERM, what systemd and docker send) ends the held poll at once, with the clock it named, and the server
+    exits well inside the example unit's TimeoutStopSec=5, after which systemd kills it (measured: 0.3 s; without the
+    hook's chain 23 s, the longest hold left).'''
+    tmp = tempfile.mkdtemp(prefix='wpaste-gunicorn-')
+    with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:
+        json.dump({'DEBUG': False}, f)
+    port = free_port()
+    base = f'http://127.0.0.1:{port}'
+    log = open(os.path.join(tmp, 'server.log'), 'w+')
+    proc = subprocess.Popen(
+        [sys.executable, '-m', 'gunicorn', '-c', os.path.join(ROOT, 'gunicorn.conf.py'), '--pythonpath', ROOT,
+         '-b', f'127.0.0.1:{port}', 'app:app'],
+        cwd=tmp, env={**os.environ, 'HOME': tmp, 'XDG_RUNTIME_DIR': tmp, 'PYTHONDONTWRITEBYTECODE': '1'},
+        stdout=log, stderr=subprocess.STDOUT)
+    polls = []
+
+    def get(path, timeout=40):
+        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+            return r.status, r.read().decode()
+
+    def hold(path):
+        answer = {}
+
+        def run():
+            status, body = get(path)
+            answer.update(status=status, json=json.loads(body), at=time.monotonic())
+
+        thread = threading.Thread(target=run, daemon=True)
+        polls.append(thread)
+        thread.start()
+        return thread, answer
+
+    def clock():
+        return json.loads(get('/last-update')[1])['last_update']
+
+    try:
+        deadline = time.monotonic() + 30           # it starts in about a second
+        while True:
+            try:
+                page = get('/', timeout=5)[1]
+                break
+            except OSError:
+                assert proc.poll() is None and time.monotonic() < deadline, 'the server did not start'
+                time.sleep(0.1)
+        assert 'data-wait="25"' in page
+        log.seek(0)
+        assert 'Held polls: 24 of 32 threads' in log.read()
+
+        seen = clock()
+        thread, answer = hold(f'/last-update?wait={seen}')
+        time.sleep(1)
+        assert thread.is_alive()
+        request = urllib.request.Request(base + '/message', data=b'message=x', method='POST')
+        posted = time.monotonic()
+        with urllib.request.urlopen(request, timeout=10) as r:
+            assert r.status == 200
+        thread.join(5)
+        assert not thread.is_alive() and answer['status'] == 200
+        assert answer['json']['last_update'] != seen
+        assert answer['at'] - posted < 5
+
+        seen = clock()
+        thread, answer = hold(f'/last-update?wait={seen}')
+        time.sleep(1)
+        assert thread.is_alive()
+        stopped = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+        assert time.monotonic() - stopped < 5
+        thread.join(5)
+        assert answer['status'] == 200 and answer['json'] == {'last_update': seen}
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for thread in polls:
+            thread.join(5)
+        log.close()
+        shutil.rmtree(tmp, ignore_errors=True)

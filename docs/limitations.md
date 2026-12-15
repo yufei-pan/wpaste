@@ -61,7 +61,8 @@ don't raise these again without new evidence.
   rebuilds every board's list after a change; so a `buttons` or `can_preview` that hangs holds the build of that board's
   list: when the background thread was building it, nothing is rebuilt in the background any more, for any board, and
   each later request for that list (that board, that kind of viewer) waits for the build, holding one of the server's
-  threads (4 by `gunicorn.conf.py`, 8 under the example unit); when a request holds that list's build hung, the
+  threads (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them, each for
+  at most 25 s); when a request holds that list's build hung, the
   background thread stops the same way as its round reaches that list (both wait on the list's build lock); a hook of a
   plugin's own page or action holds the thread of the request that runs it. With all of them held, the whole site stops
   answering until a restart, as before the lists were kept. A plugin whose import never returns holds the one request
@@ -70,7 +71,9 @@ don't raise these again without new evidence.
   files can start the load, the first one after a start or a plugin change: a browser's page load, a board poll, a
   list, a plugin's page or action, or a plugin's static file. Its visitor sees, for a page load, a page that draws
   nothing until it is reloaded; for a poll, the live dot reads "offline" from 4 s on (its tooltip says the server timed
-  out; under 600 px only the dot's colour shows), and for a list from 30 s on (a page's first list reads "connecting"
+  out; under 600 px only the dot's colour shows), but for a held poll (a shown tab, where the server holds polls) it
+  stays "live": the held poll fails at its deadline, 29 s, the tab then polls plainly, and its next poll, which finds
+  the load under way, answers; for a list from 30 s on (a page's first list reads "connecting"
   until then), until its next poll answers (a request that finds a load under way goes on at once, with the plugins it
   has); for a plugin's page, action or file, a request that does not answer (for an action, after 30 s a toast reads
   "Action failed" and the button takes taps again). To take the plugin out, run

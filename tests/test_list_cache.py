@@ -852,6 +852,17 @@ def test_the_example_unit_sets_cpuweight_1000():
     assert 'CPUWeight=1000' in service.splitlines()
 
 
+def test_the_example_unit_leaves_the_threads_to_gunicorn_conf():
+    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls); a --threads on the unit's command line
+    would win over it and, at 8 or fewer, turn held polls off.'''
+    with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
+        unit = f.read()
+    service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
+    [start] = [line for line in service.splitlines() if line.startswith('ExecStart=')]
+    assert '--threads' not in start
+    assert '--workers 1' in start
+
+
 # --- the background rebuild ------------------------------------------------------------------------------------------
 def test_the_worker_rebuilds_a_changed_board_before_anyone_asks(client, builds):
     client.post('/message', data={'message': 'one'})

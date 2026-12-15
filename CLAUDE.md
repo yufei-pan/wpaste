@@ -11,7 +11,7 @@ wpaste is a Flask web clipboard for sharing text, HTML, images, video, and arbit
 ```bash
 # Development (auto-reload, debug)
 pip install -r requirements.txt
-flask run            # or: python app.py  (runs app.run(debug=True))
+flask run            # or: python app.py  (runs app.run(debug=True)); neither holds polls (no gunicorn hook)
 
 # Production
 pip install gunicorn
@@ -125,7 +125,7 @@ There is no websocket/SSE. Each board has its own `BoardState.last_update` (ns),
 - `version` string at module top is the canonical version.
 
 ### Deployment constraint
-- **Single worker only.** Per-board `last_update` and kept lists, `mainIndex`, the board registry, the in-memory `RateLimiter`, the lazily-loaded `BoardState`s, the plugin registry (`PluginHost`), and the sweep and list-rebuild threads are all per-process state, so multiple gunicorn workers would diverge and could corrupt the TSVZ files. `gunicorn.conf.py` (auto-loaded by `gunicorn app:app`) pins `workers = 1` and uses threads. Concurrent paths iterate over `list(index)` snapshots; registry mutations are guarded by a lock in `Boards`.
+- **Single worker only.** Per-board `last_update` and kept lists, `mainIndex`, the board registry, the in-memory `RateLimiter`, the lazily-loaded `BoardState`s, the plugin registry (`PluginHost`), and the sweep and list-rebuild threads are all per-process state, so multiple gunicorn workers would diverge and could corrupt the TSVZ files. `gunicorn.conf.py` (auto-loaded by `gunicorn app:app`) pins `workers = 1` and uses threads: `threads = 32`, the user's pick ("Costs: 32 server threads", 2026-12-15), `PLAIN_THREADS` (8, what every request shared before held polls) for every other request and 24 for held polls (Live updates; 24 held cost +712 kB RSS and no CPU we could measure; past them a tab polls every 5 s). A `--threads` on gunicorn's command line wins over the file (the example unit has none), leaving `threads − 8` slots, none at 8 or fewer. Its `post_worker_init(worker)` hook is the only way the thread count reaches the app (`app.serve_held_polls(worker.cfg.threads)`, which logs `Held polls: ...`), and it chains SIGTERM, SIGINT and SIGQUIT: each new handler calls `app.held_polls.end()`, then the handler gunicorn's worker installed before the hook (`init_process` installs them first, read in 27.0.1's `workers/base.py`). Why: gunicorn joins its pool's threads at exit, so a stop with a poll held waited out the hold (23.3 s measured, TERM and INT alike), past the example unit's `TimeoutStopSec=5`, after which systemd kills it; with the chain 0.3 s. The handler may take a board's condition and the registry's lock: Python runs it on the main thread, which in the gthread worker runs only gunicorn's loop, never app code, so it never holds either when the signal lands (both are re-entrant besides); not a thread started from the handler, since the main thread may hold threading's own lock when the signal lands. Concurrent paths iterate over `list(index)` snapshots; registry mutations are guarded by a lock in `Boards`.
 
 ## Conventions
 - `print` is monkey-patched to `functools.partial(print, flush=True)` for unbuffered logging.

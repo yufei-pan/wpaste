@@ -19,7 +19,11 @@ gunicorn app:app
 > multiple workers would not see each other's messages and could corrupt the
 > index. The bundled `gunicorn.conf.py` (auto-loaded when you run `gunicorn
 > app:app` from this directory) pins `workers = 1` and uses threads for
-> concurrency. The example systemd unit (`wpaste.service.example`) also sets
+> concurrency: 32 threads, 8 for every request and up to 24 board polls held
+> open (the `wait` parameter of `/last-update`). A `--threads` on gunicorn's
+> command line wins over the file, and with 8 or fewer the server holds no polls
+> (pages poll every 5 s, as before); `flask run` holds none either. The
+> example systemd unit (`wpaste.service.example`) also sets
 > `CPUWeight=1000`, ten times the default weight (100): when the CPU is
 > contended, wpaste gets ten times the share of a sibling at the default (the
 > other services and containers under the same slice, in cgroup v2). Jobs in
@@ -71,7 +75,7 @@ as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the larges
 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
 and English words (2026-12-13), so the saving depends on the text.
 
-**Upgrading?** Three things change. Brotli is a new requirement: install it into the Python the server runs in before
+**Upgrading?** Four things change. Brotli is a new requirement: install it into the Python the server runs in before
 the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual
 environment made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without
 it the server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A
@@ -81,8 +85,11 @@ it missing or out of date: `flask.request`, `flask.session` and `url_for` raise 
 `SERVER_NAME` for `url_for`), which costs that plugin's buttons (its Open too, for a viewer), logged once per reload;
 use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an outside service
 shows what it decided when its list was last built: at the board's last change, or when its oldest post expired
-(Plugins, Writing one). And a unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
-under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart.
+(Plugins, Writing one). A unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
+under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such
+a unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 32 and leaves the server no thread
+to hold a poll: drop it from `ExecStart`, then `systemctl daemon-reload` and restart, or open boards keep polling every
+5 s (the server's log says `Held polls: none ...` at its start).
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -579,7 +586,8 @@ past the call (in a module variable, a thread or a callback): a kept `ctx` holds
 memory, as anything of yours left in an object outside your module (that logger's handler) holds your module.
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once
-every thread is held (4 by `gunicorn.conf.py`, 8 under the example unit) the site stops until a restart (see
+every thread is held (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them,
+each for at most 25 s) the site stops until a restart (see
 `docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
 every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
 any more, and each request for the list it was building waits for it, holding its own thread; a hook that hangs while
