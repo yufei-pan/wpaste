@@ -988,10 +988,23 @@ RTL_CLASS = re.compile(r'^const RTL_CAPABLE = /(\[[^\]/]*\])/;$', re.M)
 BREAK_NAMES = r'\b(RTL_CAPABLE|MIXED_MAX_PLAIN|MIXED_MAX_RENDERED|mixedChars)\b|break-anywhere'
 
 
+# A comment or a quoted string, whichever starts first: an apostrophe in a comment is no string, a `/*` in a string no
+# comment.
+CSS_COMMENT_OR_STRING = re.compile(r"/\*.*?\*/|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'", re.S)
+
+
 def css_blocks(css):
     """Every {...} block of a stylesheet, comments out, nested ones too: (depth, selector or at-rule, body as written,
-    which holds a nested block's text as well). One parse for every test that asks what the stylesheet says where."""
-    css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+    which holds a nested block's text as well). One parse for every test that asks what the stylesheet says where. It
+    counts braces and semicolons as written, so no quoted string may hold `{`, `}`, `;` or `/*`: one that did would
+    open, close or end a block, or hide a later rule as a comment, and the tests would read the wrong stylesheet."""
+    def keep(match):
+        text = match.group()
+        if text.startswith('/*'):
+            return ''
+        assert not re.search(r'[{};]|/\*', text), f'a quoted string holds a brace, a semicolon or a comment start: {text}'
+        return text
+    css = CSS_COMMENT_OR_STRING.sub(keep, css)
     blocks, stack, start = [], [], 0
     for i, ch in enumerate(css):
         if ch == '{':
@@ -1040,14 +1053,17 @@ def test_the_class_is_the_stylesheets_one_line_break_rule_at_the_top_level_by_it
 def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     """A card whose rendering throws, among them every card when render.js failed to load, is drawn again as plain
     text (buildMessage's fallback). So the plain path, the class's bound and its character class included, must run
-    with nothing render.js or the libraries loaded before it define: these live in scripts.js, and a plain post's lines
-    name none of render.js's names. (Before, a render.js that failed to load threw a ReferenceError in the plain card
-    and in its fallback, and the board drew nothing.)"""
+    with nothing that render.js, theme.js or the libraries (markdown-it, DOMPurify, the QR code's) define: these live
+    in scripts.js, and a plain post's lines name none of those names. (Before, a render.js that failed to load threw a
+    ReferenceError in the plain card and in its fallback, and the board drew nothing.)"""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
+    theme = code_lines(client.get('/static/js/theme.js').get_data(as_text=True))
     names = {name for line in render for name in re.findall(r'^(?:const|let|var|function)\s+(\w+)', line)}
     assert {'sanitize', 'renderHTML', 'TOKENS_MAX', 'makeMarkdownRenderer'} <= names
-    names |= {'markdownit', 'DOMPurify'}
+    theme_names = {name for line in theme for name in re.findall(r'^window\.(\w+)\s*=', line)}
+    assert 'wpasteTheme' in theme_names
+    names |= theme_names | {'markdownit', 'DOMPurify', 'qrcode'}
     start = scripts.index(TEXT_DIRECTION[0])
     plain_path = scripts[start:start + 2] + scripts[scripts.index(BUILD_TEXT_ELEMENT[0]):scripts.index('return pre;') + 1]
     assert len(plain_path) == 8
@@ -1064,24 +1080,31 @@ def test_the_buttons_are_held_to_the_card_by_the_one_max_width_each(client):
     100%`, and every max-width in any rule whose selector holds `.content-container` or `.plugin-button`, at any depth
     (a @media around one would take it off on phones, another value would set it elsewhere), is one of those two."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
-    held = [(depth, selector, re.findall(r'max-width:\s*([^;]*);', body)) for depth, selector, body in css
+    held = [(depth, selector, [value.strip() for value in re.findall(r'(?<![-\w])max-width:\s*([^;]*)', body)])
+            for depth, selector, body in css
             if re.search(r'\.content-container|\.plugin-button', selector) and 'max-width' in body]
     assert held == [(0, '.content-container > a', ['100%']), (0, '.buttons-container .plugin-button', ['100%'])]
+    # A width limit does nothing on an inline box: the download link stays `display: inline-block`.
+    assert [[value.strip() for value in re.findall(r'(?<![-\w])display:\s*([^;]*)', body)]
+            for depth, selector, body in css if selector == '.content-container > a'] == [['inline-block']]
 
 
 def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_among_them(client):
-    """RTL_CAPABLE (scripts.js) is the class of the characters that can make right-to-left text: a bidi paragraph that
-    holds none of them has no right-to-left run (unless its markup sets the direction: raw HTML), so a post without
-    one is not counted. Checked against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
+    """RTL_CAPABLE (scripts.js) is the class of the characters that can make right-to-left text: the right-to-left
+    letters (bidi class R and AL) and the formatting characters that start a right-to-left run (RLM, RLE, RLO, RLI),
+    with the marks, neutrals and unassigned code points of the blocks that hold the letters. The digits and number signs
+    of the basic blocks (bidi AN and EN) are not in it: they are no right-to-left letters, and the class did not speed
+    the text that holds them. Checked against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
     otherwise, and then the ranges need their review) as the page reads it, on each character's UTF-16 code units (no
-    `u` flag: an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE, RLO or RLI matches. What else matches is a
-    neutral or a mark standing in a 256-code-point row that holds an assigned R or AL character (the class is whole
-    blocks, so its marks and unassigned code points match too), never a left-to-right letter or start (L, LRE,
-    LRO, LRI) nor a digit or number sign of the basic blocks (bidi AN and EN below U+10000; the astral blocks match
-    whole, by their high surrogate), and a list of code points just outside its blocks and of the neighbours that a range cut or grown by
-    one would take (Armenian and Devanagari, the Hebrew block's neighbour, the BOM, the general punctuation, emoji)
-    never matches. A range cut short, grown into a left-to-right script or a neutral row, or a changed code point
-    fails one of these."""
+    `u` flag: an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE,
+    RLO or RLI matches. What else matches is a neutral or a mark standing in a 256-code-point row that holds an
+    assigned R or AL letter (the class is whole blocks, so its marks and unassigned code points match too; the four
+    formatting characters are checked apart and make no row, so a range grown into the general punctuation fails),
+    never a left-to-right letter or start (L, LRE, LRO, LRI) nor a digit or number sign of the basic blocks (bidi AN
+    and EN below U+10000; the astral blocks match whole, by their high surrogate), and a list of code points just
+    outside its blocks and of the neighbours that a range cut or grown by one would take (Armenian and Devanagari, the
+    Hebrew block's neighbour, the BOM, the general punctuation, emoji) never matches. A range cut short, grown into a
+    left-to-right script or a neutral row, or a changed code point fails one of these."""
     found = RTL_CLASS.findall(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert len(found) == 1, 'one class literal with no flag: a `u` flag would read an astral character whole'
     rtl = re.compile(found[0])
@@ -1093,12 +1116,13 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
 
     right_to_left = ('R', 'AL', 'RLE', 'RLO', 'RLI')
     left_to_right = ('L', 'LRE', 'LRO', 'LRI')
+    formatting = (0x200F, 0x202B, 0x202E, 0x2067)      # RLM, RLE, RLO, RLI: they say nothing about the row they stand in
     rows, matched = set(), {}
     for cp in range(0x110000):
         if 0xD800 <= cp <= 0xDFFF:
             continue                        # surrogates are no characters
         bidi = unicodedata.bidirectional(chr(cp))
-        if bidi in ('R', 'AL'):
+        if bidi in ('R', 'AL') and cp not in formatting:
             rows.add(cp >> 8)
         matched[cp] = bool(rtl.search(units_of(cp)))
     missed, strong, stray, digits = [], [], [], []
@@ -1115,7 +1139,7 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
     assert not missed, f'{len(missed)} right-to-left characters missed: {missed[:10]}'
     assert not strong, f'{len(strong)} left-to-right characters caught: {strong[:10]}'
     assert not stray, f'{len(stray)} neutrals caught in a row with no right-to-left letter: {stray[:10]}'
-    assert not digits, f'{len(digits)} digits or number signs caught (they make no right-to-left run): {digits[:10]}'
+    assert not digits, f'{len(digits)} digits or number signs caught (they are no right-to-left letters): {digits[:10]}'
     outside = ([0x058F, 0x0900, 0xFB1C, 0xFE6F, 0xFEFF, 0x107FF, 0x11000, 0x1E7FF, 0x1F000, 0x00A0, 0xFE0F, 0x1F600]
                + list(range(0x80)) + list(range(0x2010, 0x2028)) + list(range(0x200B, 0x200F)) + [0x2028, 0x2029])
     assert [f'U+{cp:04X}' for cp in outside if matched[cp]] == []
