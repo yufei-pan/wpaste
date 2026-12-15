@@ -357,26 +357,32 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // original text, whatever is shown.
 // ===========================================================================
 // Text that may run right to left. WebKit lays out text that runs in both directions in time that grows about with the
-// cube of its length, or faster (bug 336117), and no rule we know tells the slow texts from the fast ones. So a text
-// post that holds a character of RTL_CAPABLE gets the class `break-anywhere` (style.css: `line-break: anywhere`, which
-// wraps after any character, mid-word) when the text that holds one comes to more than a bound. The text itself is
-// untouched: Copy gives it as it was posted. This comment is the one place that states the rule's scope (the
-// characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins it, and
-// docs/limitations.md says what the rule is for, what it measured and what a reader sees.
+// cube of its length, or faster (bug 336117), and no rule we know tells the slow texts from the fast ones. So the
+// parts of a text post (its units, below) that hold a character of RTL_CAPABLE get the class `break-anywhere`
+// (style.css: `line-break: anywhere`, which wraps after any character, mid-word) when those parts come to more than a
+// bound. The text itself is untouched: Copy gives it as it was posted. This comment is the one place that states the
+// rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
+// statements below it (the class literal, the bounds, mixedChars, buildTextElement) and checks RTL_CAPABLE against
+// Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
+// operator sees.
 //
-// RTL_CAPABLE: every code point of the Unicode blocks that hold characters of bidi class R and AL, so also those
+// RTL_CAPABLE (Unicode 15.1, Python 3.13's unicodedata): every code point of the ranges below, which hold the
+// characters of bidi class R and AL, so also those
 // blocks' marks, punctuation (the Arabic comma, U+060C) and unassigned code points, and no strong left-to-right
 // letter:
 //   U+0590-08FF   Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic and the Arabic extensions, but not their
 //                 digits and number signs of bidi class AN and EN: U+0600-0605, 0660-0669, 066B-066C, 06DD,
-//                 06F0-06F9, 0890-0891, 08E2. U+0609, 060A and 066A (bidi ET) stay in, and so do the N'Ko digits
-//                 (bidi R).
-//   U+FB1D-FDFF   the Hebrew presentation forms, from the first right-to-left letter, and Arabic Presentation Forms-A
+//                 06F0-06F9, 0890-0891, 08E2. The number signs U+0609, 060A and 066A (bidi ET) stay in with the rest of
+//                 their block (no measured shape holds one), and so do the N'Ko digits (bidi R).
+//   U+FB1D-FDFF   the Hebrew letters of the Alphabetic Presentation Forms block (from U+FB1D: its U+FB00-FB1C are
+//                 Latin and Armenian ligatures, bidi L) and Arabic Presentation Forms-A
 //   U+FE70-FEFE   Arabic Presentation Forms-B, but not U+FEFF (the byte order mark)
-//   U+10800-10FFF and U+1E800-1EFFF   the astral blocks of right-to-left letters, whole, their digits too (Hanifi
-//                 Rohingya's, the Rumi numerals, Adlam's)
+//   U+10800-10FFF and U+1E800-1EFFF   the astral blocks of right-to-left letters, whole, their digits too: the class
+//                 reads only the high surrogate, which cannot tell them from those blocks' letters (Hanifi Rohingya's
+//                 digits and the Rumi numerals, bidi AN; Adlam's digits are R)
 //   U+200F, U+202B, U+202E, U+2067   RLM and the explicit starts of a right-to-left run (RLE, RLO, RLI)
-// The digits and number signs are left out because they are no right-to-left letters and the class did not speed them:
+// The AN and EN digits and number signs above are left out because they are no right-to-left letters and the class
+// did not speed them:
 // `a` and `٣` alternating to the longest text post (TEXT_POST_MAX in app.py, 64 KiB of UTF-8) took WebKit the same time
 // with the class and without it (1.1 s at 1280 px, one run in three 2.1 to 2.2 s), and in the class they only made a
 // long post that holds one (a kaomoji such as ٩(◕‿◕｡)۶) wrap mid-word.
@@ -405,7 +411,7 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // Above isHTML, outside the lines tests/test_text_detection.py reads for the detection's patterns.
 const RTL_CAPABLE = /[\u0590-\u05FF\u0606-\u065F\u066A\u066D-\u06DC\u06DE-\u06EF\u06FA-\u088F\u0892-\u08E1\u08E3-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
 // Each bound is where the texts found just under it draw in no more than about the time of `a` and `ب` alternating at
-// the 64 KiB bound with the class. Playwright's WebKit 27.2, 390 px wide, the post alone on a board, from navigation
+// TEXT_POST_MAX (64 KiB of UTF-8) with the class. Playwright's WebKit 27.2, 390 px wide, the post alone on a board, from navigation
 // until laid out (medians of up to three, a run over 3 s not repeated, 2026-12-14 and 15): that post 0.32 s; without
 // the class, `1` and a Samaritan letter alternating on one line, 1,600 units, 0.31 s (one of the shapes tried); the
 // same letters as a heading in 12 nested quotes, 476 of them, the most that takes no class there, 0.25 s, and 477,

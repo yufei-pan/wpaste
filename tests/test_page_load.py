@@ -996,16 +996,15 @@ def css_blocks(css):
     """Every {...} block of a stylesheet, comments out, nested ones too: (depth, selector or at-rule, body as written,
     which holds a nested block's text as well). One parse for every test that asks what the stylesheet says where. It
     counts braces as written, so no quoted string or unquoted url(...) may hold `{` or `}` (one that did would open or
-    close a block), and a comment never closed fails (it would hide every rule after it). A `;` in a string or a url
-    changes nothing: it only starts the next selector's text a declaration early, and the declaration's own `;` or `}`
-    starts it again."""
+    close a block), and a comment never closed fails (it would hide every rule after it). A `;` in a string or a url is
+    set aside for the parse and put back after it, so it neither ends a declaration nor cuts a selector (`[x="a;b"]`)."""
     def keep(match):
         text = match.group()
         assert text != '/*', 'a comment is never closed'
         if text.startswith('/*'):
             return ''
         assert not re.search(r'[{}]', text), f'a quoted string or a url holds a brace: {text}'
-        return text
+        return text.replace(';', chr(0))
     css = CSS_TOKEN.sub(keep, css)
     blocks, stack, start = [], [], 0
     for i, ch in enumerate(css):
@@ -1019,7 +1018,7 @@ def css_blocks(css):
         elif ch == ';':
             start = i + 1
     assert not stack, 'a { is never closed'
-    return blocks
+    return [(depth, selector.replace(chr(0), ';'), body.replace(chr(0), ';')) for depth, selector, body in blocks]
 
 
 def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client):
@@ -1099,7 +1098,7 @@ CARD_AND_BUTTON_RULES = [
      'background: var(--surface-sunken);')]
 
 
-def test_the_cards_content_box_and_the_plugin_buttons_have_exactly_these_rules(client):
+def test_every_rule_that_names_the_card_box_or_a_plugin_button_is_pinned_whole(client):
     """WebKit sizes a download button's name or a plugin button's label, when its letters alternate in direction, as if
     it could not break, so the card scrolled sideways; both buttons are held to the card by `max-width: 100%`, and the
     download link stays `display: inline-block` (a width limit does nothing on an inline box). Every rule whose
@@ -1121,6 +1120,7 @@ def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does
         (0, 'x', ' background: url(http://e.x/*a); '), (0, 'y', ' c: d ')]
     assert css_blocks('x::before { content: "a;b/*c"; } y { c: d }') == [
         (0, 'x::before', ' content: "a;b/*c"; '), (0, 'y', ' c: d ')]
+    assert css_blocks('.a[x="b;c"] { d: e }') == [(0, '.a[x="b;c"]', ' d: e ')]
     assert css_blocks('@media (min-width: 900px) { x { c: d } }') == [
         (1, 'x', ' c: d '), (0, '@media (min-width: 900px)', ' x { c: d } ')]
     for bad in ('x { c: d } /* never closed y { c: d }', 'x::before { content: "}"; } y { c: d }',
@@ -1180,7 +1180,8 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
                + list(range(0x80)) + list(range(0x2010, 0x2028)) + list(range(0x200B, 0x200F)) + [0x2028, 0x2029])
     assert [f'U+{cp:04X}' for cp in outside if matched[cp]] == []
     inside = [0x0590, 0x05D0, 0x0627, 0x060C, 0x064B, 0x066A, 0x10D30, 0x08FF, 0xFB1D, 0xFDFF, 0xFE70, 0xFEFE, 0x200F,
-              0x202B, 0x202E, 0x2067, 0x10800, 0x10FFF, 0x1E800, 0x1EFFF]
+              0x202B, 0x202E, 0x2067, 0x10800, 0x10FFF, 0x1E800, 0x1EFFF, 0x05FF, 0x0606, 0x065F, 0x066D, 0x06DC,
+              0x06DE, 0x06EF, 0x06FA, 0x088F, 0x0892, 0x08E1, 0x08E3, 0x10BFF, 0x10C00, 0x1EBFF, 0x1EC00]
     assert [f'U+{cp:04X}' for cp in inside if not matched[cp]] == []
 
 

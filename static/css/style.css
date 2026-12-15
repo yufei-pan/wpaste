@@ -434,7 +434,7 @@ textarea#message::placeholder { color: var(--muted); }
        in Chromium. In WebKit, 1.5 s after a find of 11 far strings, the match was still on screen for 4 at 390 px
        and 8 at 1280 (11 without this; at 390 px each was on screen right after its find), and in a separate scroll
        up (40 steps of 150 px from card 300) the page jumped twice at each width, by up to 3,180 px and 1,718. Kept
-       for now: the user checks it, and decides then what to do next. */
+       after the owner found scrolling a long board in Safari fine (2026-12-12). */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 1000px;
 }
