@@ -364,13 +364,14 @@ don't raise these again without new evidence.
 
 ### WebKit's line breaking of mixed-direction text
 - Kind: deferred.
-- What the operator sees: WebKit lays out text that runs in both directions in about the cube of its length (reported
-  upstream as WebKit bug 336117; real Safari was not checked), so a long post of such text holds every WebKit
-  visitor's tab, on any board anyone may post to. In Playwright's WebKit 27.2, the post alone on a board, from
-  navigation until laid out (2026-12-14 and 15, medians of up to three, a run over 3 s not repeated; 390 px wide, then
-  1280 px in brackets): `a` and `ب` alternating took 5.7 s at 4,000 characters (1.2 s), 44 s at 8,000 (17.4 s) and was
-  not drawn in 45 s at the longest text post, `TEXT_POST_MAX` (64 KiB of UTF-8), 43,690 characters of it (not drawn
-  either). Chromium 160 draws the same text in 0.5 s.
+- What the operator sees: WebKit lays out text that runs in both directions in time that grows about with the cube of
+  its length, or faster (reported upstream as WebKit bug 336117; real Safari was not checked), so a long post of such
+  text holds every WebKit visitor's tab, on any board anyone may post to. In Playwright's WebKit 27.2, the post alone
+  on a board, from navigation until laid out (2026-12-14 and 15, medians of up to three, a run over 3 s not repeated;
+  390 px wide, then 1280 px in brackets): `a` and `ب` alternating took 5.7 s at 4,000 characters (1.2 s), 44 s at
+  8,000 (17.4 s) and was not drawn in 45 s at the longest text post, `TEXT_POST_MAX` (64 KiB of UTF-8), 43,690
+  characters of it (not drawn either): doubling from 4,000 to 8,000 characters took 7.7 times as long at 390 px and 14
+  times at 1280 px (the cube would be 8). Chromium 160 draws the same text in 0.5 s.
   The workaround is a class, `break-anywhere` (`line-break: anywhere`), that makes a text post wrap after any
   character, mid-word: the next entry says what the reader sees. `buildTextElement` sets it, on every board, on a text
   post that holds a character of the right-to-left scripts' Unicode blocks (`RTL_CAPABLE`) when the text that holds

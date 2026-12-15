@@ -356,17 +356,17 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // with HTML and Markdown, and must stay plain. Copy always returns the
 // original text, whatever is shown.
 // ===========================================================================
-// Text that may run right to left. WebKit lays out text that runs in both directions in about the cube of its length
-// (bug 336117), and no rule we know tells the slow texts from the fast ones. So a text post that holds a character of
-// RTL_CAPABLE gets the class `break-anywhere` (style.css: `line-break: anywhere`, which wraps after any character,
-// mid-word) when the text that holds one comes to more than a bound. The text itself is untouched: Copy gives it as it
-// was posted. This comment is the one place that states the rule's scope (the characters, the bounds, what is counted,
-// what stays outside); tests/test_page_load.py pins it, and docs/limitations.md says what the rule is for, what it
-// measured and what a reader sees.
+// Text that may run right to left. WebKit lays out text that runs in both directions in time that grows about with the
+// cube of its length, or faster (bug 336117), and no rule we know tells the slow texts from the fast ones. So a text
+// post that holds a character of RTL_CAPABLE gets the class `break-anywhere` (style.css: `line-break: anywhere`, which
+// wraps after any character, mid-word) when the text that holds one comes to more than a bound. The text itself is
+// untouched: Copy gives it as it was posted. This comment is the one place that states the rule's scope (the
+// characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins it, and
+// docs/limitations.md says what the rule is for, what it measured and what a reader sees.
 //
 // RTL_CAPABLE: every code point of the Unicode blocks that hold characters of bidi class R and AL, so also those
-// blocks' marks, neutral punctuation (the Arabic comma, U+060C) and unassigned code points, and no strong
-// left-to-right letter:
+// blocks' marks, punctuation (the Arabic comma, U+060C) and unassigned code points, and no strong left-to-right
+// letter:
 //   U+0590-08FF   Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic and the Arabic extensions, but not their
 //                 digits and number signs of bidi class AN and EN: U+0600-0605, 0660-0669, 066B-066C, 06DD,
 //                 06F0-06F9, 0890-0891, 08E2. U+0609, 060A and 066A (bidi ET) stay in, and so do the N'Ko digits

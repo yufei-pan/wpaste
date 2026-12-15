@@ -1133,9 +1133,10 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
     """RTL_CAPABLE (scripts.js) against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
     otherwise, and then the ranges need their review), as the page reads it: on each character's UTF-16 code units (no
     `u` flag, so an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE,
-    RLO or RLI matches. What else matches is a neutral or a mark standing in a 256-code-point row (U+0500 to U+05FF,
-    say) that holds an assigned R or AL letter (an unassigned code point is not checked), never a left-to-right letter
-    or start (L, LRE, LRO, LRI), and no digit or number sign below U+10000 (bidi AN and EN). RLM, RLE, RLO and RLI are
+    RLO or RLI matches. What else matches is an assigned character that is no letter (a mark, a punctuation sign)
+    standing in a 256-code-point row (U+0500 to U+05FF, say) that holds an assigned R or AL letter (an unassigned code
+    point is not checked), never a left-to-right letter or start (L, LRE, LRO, LRI), and no digit or number sign below
+    U+10000 (bidi AN and EN). RLM, RLE, RLO and RLI are
     checked apart and make no row, so a range grown into the general punctuation fails. A list of code points just outside the ranges, among them the neighbours
     that a range cut or grown by one would take, must not match; a list of code points inside them (each range's ends,
     the Arabic comma, a vowel mark) must. A range cut short, grown into a left-to-right script or into a row with no
