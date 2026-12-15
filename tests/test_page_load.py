@@ -946,11 +946,9 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
 
 
 # --- text that runs in both directions ------------------------------------------------------------------------------
-# What scripts.js holds of it (RTL_CAPABLE, the two bounds, mixedChars: above the detection's patterns, which
-# test_text_detection.py times) and buildTextElement as it is: a plain post's
-# <pre> is one unit, a Markdown post's units are its top-level blocks (the whole div when text with an RTL_CAPABLE
-# character stands outside every block), an HTML post's is its rendered div; a unit takes `break-anywhere` when the
-# units that hold such a character come to more than the bound.
+# The statements of scripts.js that make the rule: RTL_CAPABLE, the two bounds and mixedChars (above the detection's
+# patterns, which test_text_detection.py times), and buildTextElement as it is. Which characters, which bounds and what
+# is counted: the comment above RTL_CAPABLE in scripts.js.
 TEXT_DIRECTION = [
     ('const RTL_CAPABLE = /[\\u0590-\\u05FF\\u0606-\\u065F\\u066A\\u066D-\\u06DC\\u06DE-\\u06EF'
      '\\u06FA-\\u088F\\u0892-\\u08E1\\u08E3-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE'
@@ -988,23 +986,27 @@ RTL_CLASS = re.compile(r'^const RTL_CAPABLE = /(\[[^\]/]*\])/;$', re.M)
 BREAK_NAMES = r'\b(RTL_CAPABLE|MIXED_MAX_PLAIN|MIXED_MAX_RENDERED|mixedChars)\b|break-anywhere'
 
 
-# A comment or a quoted string, whichever starts first: an apostrophe in a comment is no string, a `/*` in a string no
-# comment.
-CSS_COMMENT_OR_STRING = re.compile(r"/\*.*?\*/|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'", re.S)
+# A comment, a comment never closed, a quoted string or an unquoted url(...), whichever starts first: an apostrophe in a
+# comment is no string, a `/*` in a string or a url no comment.
+CSS_TOKEN = re.compile(
+    r"/\*.*?\*/|/\*|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|url\(\s*[^\s\"'()]*\s*\)", re.S | re.I)
 
 
 def css_blocks(css):
     """Every {...} block of a stylesheet, comments out, nested ones too: (depth, selector or at-rule, body as written,
     which holds a nested block's text as well). One parse for every test that asks what the stylesheet says where. It
-    counts braces and semicolons as written, so no quoted string may hold `{`, `}`, `;` or `/*`: one that did would
-    open, close or end a block, or hide a later rule as a comment, and the tests would read the wrong stylesheet."""
+    counts braces as written, so no quoted string or unquoted url(...) may hold `{` or `}` (one that did would open or
+    close a block), and a comment never closed fails (it would hide every rule after it). A `;` in a string or a url
+    changes nothing: it only starts the next selector's text a declaration early, and the declaration's own `;` or `}`
+    starts it again."""
     def keep(match):
         text = match.group()
+        assert text != '/*', 'a comment is never closed'
         if text.startswith('/*'):
             return ''
-        assert not re.search(r'[{};]|/\*', text), f'a quoted string holds a brace, a semicolon or a comment start: {text}'
+        assert not re.search(r'[{}]', text), f'a quoted string or a url holds a brace: {text}'
         return text
-    css = CSS_COMMENT_OR_STRING.sub(keep, css)
+    css = CSS_TOKEN.sub(keep, css)
     blocks, stack, start = [], [], 0
     for i, ch in enumerate(css):
         if ch == '{':
@@ -1021,16 +1023,10 @@ def css_blocks(css):
 
 
 def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client):
-    """WebKit's line breaking of text that runs in both directions grows about with the cube of its length (`a` and `ب`
-    alternating, 4,000 of them: 5.7 s on the real page in Playwright's WebKit 27.2, 8,000: 44 s), and `line-break:
-    anywhere` makes it fast; no rule tells the slow texts from the fast ones, so the class goes on
-    every unit of a text post, on every board, that holds a character of RTL_CAPABLE when the units that hold one come
-    to more than the bound: a plain post is one unit (WebKit lays out a <pre>'s lines together: a mixed line slowed a
-    line of Latin letters below it, cause not known), a Markdown post's units are its top-level blocks, each counted
-    whole, and only a block that holds such a character takes the class, the whole div when text stands outside every
-    block (raw HTML kept on a private or read board: `<br>` and then text with no blank line is not a block), and an
-    HTML post's unit is its rendered div. The text itself is untouched. The class is set in buildTextElement and
-    nowhere else. Pinned as statements; the page in WebKit and Chromium is checked by hand."""
+    """The statements that make the rule are those of scripts.js, in order and unchanged: the class literal, the two
+    bounds and mixedChars, then buildTextElement whole. And no other line of scripts.js names the class, a bound,
+    mixedChars or `break-anywhere`, so the class is set in buildTextElement and nowhere else. What each statement does
+    is in the comment above RTL_CAPABLE; the page in WebKit and Chromium is checked by hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     for pinned in (TEXT_DIRECTION, BUILD_TEXT_ELEMENT):
         start = scripts.index(pinned[0])
@@ -1041,8 +1037,8 @@ def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client
 
 def test_the_class_is_the_stylesheets_one_line_break_rule_at_the_top_level_by_its_own_selector(client):
     """`.break-anywhere { line-break: anywhere; }` is the only rule of style.css that holds `line-break`, and the only
-    one whose selector names the class, at depth 0 (a @media or @supports around it, or a selector added to it or in
-    front of it, would turn it off where the post is read) and with that selector exactly."""
+    one whose selector names the class, at depth 0 and with that selector exactly (a @media or @supports around it, or
+    another selector beside it, would turn it off where the post is read)."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if 'line-break' in body] == [(0, '.break-anywhere', 'line-break: anywhere;')]
@@ -1052,10 +1048,12 @@ def test_the_class_is_the_stylesheets_one_line_break_rule_at_the_top_level_by_it
 
 def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     """A card whose rendering throws, among them every card when render.js failed to load, is drawn again as plain
-    text (buildMessage's fallback). So the plain path, the class's bound and its character class included, must run
-    with nothing that render.js, theme.js or the libraries (markdown-it, DOMPurify, the QR code's) define: these live
-    in scripts.js, and a plain post's lines name none of those names. (Before, a render.js that failed to load threw a
-    ReferenceError in the plain card and in its fallback, and the board drew nothing.)"""
+    text (buildMessage's fallback), so the plain path must run with nothing that render.js defines. The plain path is
+    the class literal, the plain bound and buildTextElement down to `return pre;`: none of its lines names a top-level
+    name of render.js, a name theme.js puts on `window` (`window.X = ...`) or a library's global (`markdownit`,
+    `DOMPurify`, `qrcode`), and the rest of buildTextElement names one of them only in the `renderHTML` line. (Before,
+    a render.js that failed to load threw a ReferenceError in the plain card and in its fallback, and the board drew
+    nothing.)"""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     theme = code_lines(client.get('/static/js/theme.js').get_data(as_text=True))
@@ -1073,38 +1071,75 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
         'div.innerHTML = renderHTML(content, mode, rawHTML);']
 
 
-def test_the_buttons_are_held_to_the_card_by_the_one_max_width_each(client):
-    """WebKit sizes a button by a name or label of letters that alternate in direction as if it could not break (a
-    download button's name: 85 pairs of `a` and `ب` ran 1,665 px wide in a card of 324; a plugin button's label of 200
-    characters 1,784 px in a card of 361), so the card scrolled sideways. Both are held to the card by `max-width:
-    100%`, and every max-width in any rule whose selector holds `.content-container` or `.plugin-button`, at any depth
-    (a @media around one would take it off on phones, another value would set it elsewhere), is one of those two."""
+# Every rule of style.css whose selector holds `.content-container` or `.plugin-button` (at any depth): (depth, selector,
+# declarations with the blanks folded and the comments out).
+CARD_AND_BUTTON_RULES = [
+    (0, '.content-container', 'padding: 1.1rem; overflow-x: auto; overflow-wrap: break-word;'),
+    (0, '.content-container:focus-visible', 'outline-offset: -2px;'),
+    (0, '.content-container > p:first-child',
+     'margin-top: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); word-break: break-all;'),
+    (0, '.content-container > a',
+     'display: inline-block; padding: 0.6em 1.1em; background: var(--accent); color: var(--on-fill); '
+     'text-decoration: none; border-radius: var(--radius-sm); font-weight: 600; font-size: 0.9rem; '
+     'overflow-wrap: anywhere; max-width: 100%;'),
+    (0, '.content-container > a:hover', 'background: var(--accent-ink);'),
+    (0, '.content-container > img + a', 'margin-top: 0.75rem;'),
+    (0, '.content-container > pre.raw-link',
+     'margin: 0; padding: 0.75rem 1rem; background: var(--surface-sunken); border: 1px solid var(--border); '
+     'border-radius: var(--radius-sm); font-family: var(--mono); font-size: 0.82rem; white-space: pre-wrap; '
+     'word-break: break-all; user-select: all;'),
+    (0, '.plugin-buttons', 'display: contents;'),
+    (0, '.buttons-container button, .buttons-container a.plugin-button',
+     'font: inherit; font-weight: 600; font-size: 0.82rem; padding: 0.5em 0.9em; border: 1px solid var(--border-strong); '
+     'border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); cursor: pointer; '
+     'transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;'),
+    (0, '.buttons-container a.plugin-button', 'display: inline-block; text-decoration: none;'),
+    (0, '.buttons-container .plugin-button', 'overflow-wrap: anywhere; max-width: 100%;'),
+    (0, '.buttons-container button:hover, .buttons-container a.plugin-button:hover',
+     'background: var(--surface-sunken);')]
+
+
+def test_the_cards_content_box_and_the_plugin_buttons_have_exactly_these_rules(client):
+    """WebKit sizes a download button's name or a plugin button's label, when its letters alternate in direction, as if
+    it could not break, so the card scrolled sideways; both buttons are held to the card by `max-width: 100%`, and the
+    download link stays `display: inline-block` (a width limit does nothing on an inline box). Every rule whose
+    selector holds `.content-container` or `.plugin-button`, at any depth, is pinned whole (selector, depth and
+    declarations), so a width or a display added, changed or taken away there, in any spelling, in a new rule or in
+    one of these, fails here. A rule that styles the same elements from another selector (`.message a`) is not seen:
+    the page in a browser is the check for that."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
-    held = [(depth, selector, [value.strip() for value in re.findall(r'(?<![-\w])max-width:\s*([^;]*)', body)])
-            for depth, selector, body in css
-            if re.search(r'\.content-container|\.plugin-button', selector) and 'max-width' in body]
-    assert held == [(0, '.content-container > a', ['100%']), (0, '.buttons-container .plugin-button', ['100%'])]
-    # A width limit does nothing on an inline box: the download link stays `display: inline-block`.
-    assert [[value.strip() for value in re.findall(r'(?<![-\w])display:\s*([^;]*)', body)]
-            for depth, selector, body in css if selector == '.content-container > a'] == [['inline-block']]
+    assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
+            if re.search(r'\.content-container|\.plugin-button', selector)] == CARD_AND_BUTTON_RULES
+
+
+def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():
+    """css_blocks is the one parse behind the stylesheet tests: a comment hides what is in it, a quoted string or an
+    unquoted url(...) holds a `/*` or a `;` without a comment or a declaration, a brace in one of them or a comment
+    never closed fails, and a nested block comes out before its parent, one deeper."""
+    assert css_blocks('/* a { b } */ x { c: d }') == [(0, 'x', ' c: d ')]
+    assert css_blocks('x { background: url(http://e.x/*a); } y { c: d }') == [
+        (0, 'x', ' background: url(http://e.x/*a); '), (0, 'y', ' c: d ')]
+    assert css_blocks('x::before { content: "a;b/*c"; } y { c: d }') == [
+        (0, 'x::before', ' content: "a;b/*c"; '), (0, 'y', ' c: d ')]
+    assert css_blocks('@media (min-width: 900px) { x { c: d } }') == [
+        (1, 'x', ' c: d '), (0, '@media (min-width: 900px)', ' x { c: d } ')]
+    for bad in ('x { c: d } /* never closed y { c: d }', 'x::before { content: "}"; } y { c: d }',
+                'x { background: url(a}b); } y { c: d }', 'x { c: d'):
+        with pytest.raises(AssertionError):
+            css_blocks(bad)
 
 
 def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_among_them(client):
-    """RTL_CAPABLE (scripts.js) is the class of the characters that can make right-to-left text: the right-to-left
-    letters (bidi class R and AL) and the formatting characters that start a right-to-left run (RLM, RLE, RLO, RLI),
-    with the marks, neutrals and unassigned code points of the blocks that hold the letters. The digits and number signs
-    of the basic blocks (bidi AN and EN) are not in it: they are no right-to-left letters, and the class did not speed
-    the text that holds them. Checked against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
-    otherwise, and then the ranges need their review) as the page reads it, on each character's UTF-16 code units (no
-    `u` flag: an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE,
-    RLO or RLI matches. What else matches is a neutral or a mark standing in a 256-code-point row that holds an
-    assigned R or AL letter (the class is whole blocks, so its marks and unassigned code points match too; the four
-    formatting characters are checked apart and make no row, so a range grown into the general punctuation fails),
-    never a left-to-right letter or start (L, LRE, LRO, LRI) nor a digit or number sign of the basic blocks (bidi AN
-    and EN below U+10000; the astral blocks match whole, by their high surrogate), and a list of code points just
-    outside its blocks and of the neighbours that a range cut or grown by one would take (Armenian and Devanagari, the
-    Hebrew block's neighbour, the BOM, the general punctuation, emoji) never matches. A range cut short, grown into a
-    left-to-right script or a neutral row, or a changed code point fails one of these."""
+    """RTL_CAPABLE (scripts.js) against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
+    otherwise, and then the ranges need their review), as the page reads it: on each character's UTF-16 code units (no
+    `u` flag, so an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE,
+    RLO or RLI matches. What else matches is a neutral or a mark standing in a 256-code-point row (U+0500 to U+05FF,
+    say) that holds an assigned R or AL letter (an unassigned code point is not checked), never a left-to-right letter
+    or start (L, LRE, LRO, LRI), and no digit or number sign below U+10000 (bidi AN and EN). RLM, RLE, RLO and RLI are
+    checked apart and make no row, so a range grown into the general punctuation fails. A list of code points just outside the ranges, among them the neighbours
+    that a range cut or grown by one would take, must not match; a list of code points inside them (each range's ends,
+    the Arabic comma, a vowel mark) must. A range cut short, grown into a left-to-right script or into a row with no
+    right-to-left letter, or a changed code point fails one of these."""
     found = RTL_CLASS.findall(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert len(found) == 1, 'one class literal with no flag: a `u` flag would read an astral character whole'
     rtl = re.compile(found[0])
@@ -1143,8 +1178,8 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
     outside = ([0x058F, 0x0900, 0xFB1C, 0xFE6F, 0xFEFF, 0x107FF, 0x11000, 0x1E7FF, 0x1F000, 0x00A0, 0xFE0F, 0x1F600]
                + list(range(0x80)) + list(range(0x2010, 0x2028)) + list(range(0x200B, 0x200F)) + [0x2028, 0x2029])
     assert [f'U+{cp:04X}' for cp in outside if matched[cp]] == []
-    inside = [0x0590, 0x05D0, 0x0627, 0x066A, 0x10D30, 0x08FF, 0xFB1D, 0xFDFF, 0xFE70, 0xFEFE, 0x200F, 0x202B, 0x202E, 0x2067, 0x10800,
-              0x10FFF, 0x1E800, 0x1EFFF]
+    inside = [0x0590, 0x05D0, 0x0627, 0x060C, 0x064B, 0x066A, 0x10D30, 0x08FF, 0xFB1D, 0xFDFF, 0xFE70, 0xFEFE, 0x200F,
+              0x202B, 0x202E, 0x2067, 0x10800, 0x10FFF, 0x1E800, 0x1EFFF]
     assert [f'U+{cp:04X}' for cp in inside if not matched[cp]] == []
 
 
