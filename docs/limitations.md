@@ -435,8 +435,8 @@ don't raise these again without new evidence.
   of 370 beside 60,000 unspaced Latin letters took 0.54 s without the rule (0.60 s) and 58 ms with it (0.34 s).
   One workaround, in these places: `RTL_CAPABLE`, the two bounds and `mixedChars` in `static/js/scripts.js` above
   `isHTML` (not in `render.js`: the comment above `RTL_CAPABLE` says why), the lines of `buildTextElement` that set the class,
-  `.break-anywhere` in `static/css/style.css`, and, for what WebKit sizes wrongly in the same way, `max-width: 100%`
-  on the download button and on a plugin button. A file post's name is stored at most 255 bytes of UTF-8 since the
+  `.break-anywhere` in `static/css/style.css`, and, for what WebKit sizes wrongly in the same way (reported as WebKit
+  bug 336291), `max-width: 100%` on the download button and on a plugin button. A file post's name is stored at most 255 bytes of UTF-8 since the
   file name cap (at most 170 characters of alternating letters). WebKit sized the download button by such a name as if
   it could not break: a name posted as 85 pairs of `a` and `ب` and `.bin`, which the cap cut to 167 such letters and
   `.bin`, ran 1,665 px wide (1,738 for `1` and `ب`), in a card whose content is 324 px wide at 390 px and 803 at 1280
