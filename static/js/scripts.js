@@ -368,18 +368,20 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // one after it in its initial form (Chromium keeps the forms the whole word has). The fault is WebKit's (bug 336117),
 // this is the one workaround for it, and docs/limitations.md holds the shapes, their times and what it costs.
 // RTL_CAPABLE: the characters that can make right-to-left text, by Unicode block: every code point of the blocks that
-// hold bidi classes R and AL (their digits, marks and unassigned code points too, and no strong left-to-right letter),
-// U+200F (RLM) and the three explicit starts of a right-to-left run (RLE, RLO, RLI). A bidi paragraph that holds none
-// of them has no right-to-left run, unless the markup sets its direction (raw HTML: a private or read board's post
-// renders it, and a Show Rendered click on an HTML post does on every board). The Arabic-Indic digits are in it as
-// part of their block, though in a left-to-right paragraph they make no right-to-left run: `a` and `٣` alternating to
-// 64 KiB took WebKit 1.0 s at 1280 px (0.07 s at 390) with the class and without it, so they are not why a post is
-// slow, and they are why a post holding one of them (a kaomoji such as ٩(◕‿◕｡)۶) wraps mid-word once it is long. It
-// reads a string's UTF-16 code units (no `u` flag): an astral character is found by its high surrogate, U+10800-10FFF
+// hold bidi classes R and AL (their marks and unassigned code points too, and no strong left-to-right letter) but
+// the digits and number signs the basic blocks hold (bidi AN and EN: U+0600-0605, 0660-0669, 066B-066C, 06DD,
+// 06F0-06F9, 0890-0891, 08E2), U+200F (RLM) and the three explicit starts of a right-to-left run (RLE, RLO, RLI). A
+// bidi paragraph that holds none of them has no right-to-left run, unless the markup sets its direction (raw HTML: a
+// private or read board's post renders it, and a Show Rendered click on an HTML post does on every board). The
+// digits are left out because in a left-to-right paragraph they make no right-to-left run and the class does not
+// speed them: `a` and `٣` alternating to 64 KiB took WebKit 1.0 s at 1280 px (0.07 s at 390) with the class and
+// without it; in the class they only made a long post holding one (a kaomoji such as ٩(◕‿◕｡)۶) wrap mid-word. The
+// astral blocks are taken whole, by their high surrogate, so their few digits (Hanifi Rohingya's, the Rumi numerals)
+// stay in. It reads a string's UTF-16 code units (no `u` flag): an astral character is found by its high surrogate, U+10800-10FFF
 // by D802 and D803, U+1E800-1EFFF by D83A and D83B. tests/test_page_load.py checks it against Unicode.
 // Defined here, not in render.js: a plain post's card runs this and nothing of render.js, so a render.js that failed
 // to load costs the Markdown and HTML posts their rendering (the fallback in buildMessage) and a plain post nothing.
-const RTL_CAPABLE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
+const RTL_CAPABLE = /[\u0590-\u05FF\u0606-\u065F\u066A\u066D-\u06DC\u06DE-\u06EF\u06FA-\u088F\u0892-\u08E1\u08E3-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
 // The most UTF-16 code units (`.length`) a post may hold and still wrap as usual, counted over the units that hold an
 // RTL_CAPABLE character, each unit whole as `textContent` reads it (the newlines the renderer writes between nested
 // blocks count): a plain post is one unit (its <pre>, whose width no post sets; this is also the view of Show Raw and

@@ -367,8 +367,10 @@ don't raise these again without new evidence.
 - What the operator sees: a text post that holds much text that can run right to left wraps after any character,
   mid-word, in Chromium and in WebKit (Firefox and real Safari not checked). "Can run right to left" is one character
   of `RTL_CAPABLE` (`static/js/scripts.js`) anywhere in a unit: every code point of the Unicode blocks that hold bidi
-  classes R and AL (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and the rest, so their digits, marks
-  and unassigned code points too, the Arabic-Indic digits among them), U+200F (RLM), and the starts RLE, RLO and RLI.
+  classes R and AL (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and the rest, so their marks and
+  unassigned code points too) but the digits and number signs of the basic blocks (bidi AN and EN, the Arabic-Indic
+  digits among them: in a left-to-right paragraph they make no right-to-left run), U+200F (RLM), and the starts RLE,
+  RLO and RLI.
   "Much" is a bound in UTF-16 code units (`.length`, an astral character counts two). A plain post is one unit, counted
   whole, and wraps past 1,600 (`MIXED_MAX_PLAIN`); that rule also governs Show Raw of a Markdown or HTML post and an
   open board's HTML post, which shows its source first. A Markdown post's units are its top-level blocks, each counted
@@ -406,9 +408,9 @@ don't raise these again without new evidence.
   space) 0.23 to 0.25 s at 1280 px in five runs, 0.44 s the first time, and 0.39 s without the rule (three runs of such a post
   under a heavier load, in another measurement, took 0.43 to 0.86 s, so about 0.9 s is the worst seen at 1280 px; at 390 px
   50 ms); the
-  Arabic-Indic digits, which stand in the class only as part of their block: `a` and `٣` at the 64 KiB bound took 1.0
+  Arabic-Indic digits, which the class leaves out (it would not speed them): `a` and `٣` at the 64 KiB bound took 1.0
   to 1.1 s at 1280 px and 0.07 s at 390 px, `a` and `۶` 1.0 to 1.8 s at 1280 px, the kaomoji `٩(◕‿◕｡)۶` repeated to
-  64 KiB 0.5 to 1.0 s at 1280 px, on both trees alike (the class does not speed them).
+  64 KiB 0.5 to 1.0 s at 1280 px, with the class and without it alike (measured while the class held them).
   Outside the rule: raw HTML that sets its own direction holds no such character, so the rule never sees it: `<p
   dir="rtl">` and `1!` repeated, as a post on a private board (the whole page load at 390 px, WebKit 27.2) took 0.5 to
   0.8 s at 2,000 times, 3.8 to 4.4 s at 4,000, 29 to 30 s at 8,000 and was not drawn in 45 s at 16,000, with the rule

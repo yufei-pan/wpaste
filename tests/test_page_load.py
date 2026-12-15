@@ -952,7 +952,8 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
 # character stands outside every block), an HTML post's is its rendered div; a unit takes `break-anywhere` when the
 # units that hold such a character come to more than the bound.
 TEXT_DIRECTION = [
-    ('const RTL_CAPABLE = /[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE'
+    ('const RTL_CAPABLE = /[\\u0590-\\u05FF\\u0606-\\u065F\\u066A\\u066D-\\u06DC\\u06DE-\\u06EF'
+     '\\u06FA-\\u088F\\u0892-\\u08E1\\u08E3-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE'
      '\\u200F\\u202B\\u202E\\u2067\\uD802\\uD803\\uD83A\\uD83B]/;'),
     'const MIXED_MAX_PLAIN = 1600;',
     'const MIXED_MAX_RENDERED = 500;',
@@ -1075,8 +1076,9 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
     otherwise, and then the ranges need their review) as the page reads it, on each character's UTF-16 code units (no
     `u` flag: an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE, RLO or RLI matches. What else matches is a
     neutral or a mark standing in a 256-code-point row that holds an assigned R or AL character (the class is whole
-    blocks, so its digits, marks and unassigned code points match too), never a left-to-right letter or start (L, LRE,
-    LRO, LRI), and a list of code points just outside its blocks and of the neighbours that a range cut or grown by
+    blocks, so its marks and unassigned code points match too), never a left-to-right letter or start (L, LRE,
+    LRO, LRI) nor a digit or number sign of the basic blocks (bidi AN and EN below U+10000; the astral blocks match
+    whole, by their high surrogate), and a list of code points just outside its blocks and of the neighbours that a range cut or grown by
     one would take (Armenian and Devanagari, the Hebrew block's neighbour, the BOM, the general punctuation, emoji)
     never matches. A range cut short, grown into a left-to-right script or a neutral row, or a changed code point
     fails one of these."""
@@ -1099,22 +1101,25 @@ def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_a
         if bidi in ('R', 'AL'):
             rows.add(cp >> 8)
         matched[cp] = bool(rtl.search(units_of(cp)))
-    missed, strong, stray = [], [], []
+    missed, strong, stray, digits = [], [], [], []
     for cp, hit in matched.items():
         bidi = unicodedata.bidirectional(chr(cp))
         if bidi in right_to_left and not hit:
             missed.append(f'U+{cp:04X} {bidi}')
         elif hit and bidi in left_to_right:
             strong.append(f'U+{cp:04X} {bidi}')
+        elif hit and bidi in ('AN', 'EN') and cp <= 0xFFFF:
+            digits.append(f'U+{cp:04X} {bidi}')
         elif hit and bidi and bidi not in right_to_left and cp >> 8 not in rows:
             stray.append(f'U+{cp:04X} {bidi}')
     assert not missed, f'{len(missed)} right-to-left characters missed: {missed[:10]}'
     assert not strong, f'{len(strong)} left-to-right characters caught: {strong[:10]}'
     assert not stray, f'{len(stray)} neutrals caught in a row with no right-to-left letter: {stray[:10]}'
+    assert not digits, f'{len(digits)} digits or number signs caught (they make no right-to-left run): {digits[:10]}'
     outside = ([0x058F, 0x0900, 0xFB1C, 0xFE6F, 0xFEFF, 0x107FF, 0x11000, 0x1E7FF, 0x1F000, 0x00A0, 0xFE0F, 0x1F600]
                + list(range(0x80)) + list(range(0x2010, 0x2028)) + list(range(0x200B, 0x200F)) + [0x2028, 0x2029])
     assert [f'U+{cp:04X}' for cp in outside if matched[cp]] == []
-    inside = [0x0590, 0x05D0, 0x0627, 0x08FF, 0xFB1D, 0xFDFF, 0xFE70, 0xFEFE, 0x200F, 0x202B, 0x202E, 0x2067, 0x10800,
+    inside = [0x0590, 0x05D0, 0x0627, 0x066A, 0x10D30, 0x08FF, 0xFB1D, 0xFDFF, 0xFE70, 0xFEFE, 0x200F, 0x202B, 0x202E, 0x2067, 0x10800,
               0x10FFF, 0x1E800, 0x1EFFF]
     assert [f'U+{cp:04X}' for cp in inside if not matched[cp]] == []
 
