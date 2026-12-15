@@ -138,7 +138,8 @@ const RTL_CAPABLE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\
 // from navigation until laid out (medians of three, 2026-12-14, host load 3 to 8), that post took 317 to 367 ms; the
 // line above, the slowest per code unit of 33 shapes of two to four characters repeated, 300 to 313 ms at 1,600 (and
 // cheaper split into lines or followed by Latin letters, 1,600 in all) and 351 at 1,700; a heading in 12 nested quotes
-// of the same, 223 at 450 and 285 to 298 at 500 (with its 24 newlines, 524 counted: over), 370 to 398 at 550.
+// of the same, 223 at 450 and 285 to 298 at 500 (with its 24 newlines, 524 counted: over), 370 to 398 at 550. A
+// text's first load takes about twice as long, the 64 KiB post's too (628 ms at 1,600, 615 for that post).
 const MIXED_MAX_PLAIN = 1600;
 const MIXED_MAX_RENDERED = 500;
 // The characters of those `parts` that hold an RTL_CAPABLE character.

@@ -384,10 +384,12 @@ don't raise these again without new evidence.
   rule).
   What still takes time: a post just under a bound takes up to about what the 64 KiB post takes with the rule (1,600
   characters of `1` and a Samaritan letter alternating on one line 0.32 s; a heading of 476 such in 12 nested quotes
-  0.25 s); `ب`, a space and 65,530 of `1!` 0.6 to 1.4 s with the rule (not drawn in 45 s before); and raw HTML that sets
-  its own direction holds no such character, so the rule never sees it: `<p dir="rtl">` and `1!` repeated took 1.9 s at
-  8,000 and 14.5 s at 16,000 before and after, where raw HTML renders: a post on a board only its owner may post to, or
-  a Show Rendered click (the entry on raw HTML above).
+  0.25 s); `ب`, a space and 65,530 of `1!` 0.6 to 1.4 s with the rule (not drawn in 45 s before); at 1280 px, one such
+  character on a line of its own and 63,000 Latin letters with no space on the next 0.25 to 0.5 s with the rule, about
+  what they took without it (0.47 s in the same run; the class added 10 to 30 ms to such long posts there, nothing at
+  390 px); and raw HTML that sets its own direction holds no such character, so the rule never sees it: `<p dir="rtl">`
+  and `1!` repeated took 1.9 s at 8,000 and 14.5 s at 16,000 before and after, where raw HTML renders: a post on a board
+  only its owner may post to, or a Show Rendered click (the entry on raw HTML above).
   Posts that wrap mid-word that a reader may not expect: long Arabic, Hebrew or bilingual prose (3,000 to 4,000
   characters: legible, "tha|nks"); a long plain post with one such character anywhere (2,375 characters of Chinese chat
   with a kaomoji that holds `و`: its English lines wrap mid-word and its punctuation may start a line; a script of
