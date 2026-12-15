@@ -1040,8 +1040,8 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     """A card whose rendering throws, among them every card when render.js failed to load, is drawn again as plain
     text (buildMessage's fallback). So the plain path, the class's bound and its character class included, must run
     with nothing render.js or the libraries loaded before it define: these live in scripts.js, and a plain post's lines
-    name none of render.js's names. (A render.js that fails to load threw a ReferenceError in the plain card and in its
-    fallback, and the board drew nothing: found by the review of this change.)"""
+    name none of render.js's names. (Before, a render.js that failed to load threw a ReferenceError in the plain card
+    and in its fallback, and the board drew nothing.)"""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     names = {name for line in render for name in re.findall(r'^(?:const|let|var|function)\s+(\w+)', line)}
