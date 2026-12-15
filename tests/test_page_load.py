@@ -1016,14 +1016,19 @@ def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client
     whole, and only a block that holds such a character takes the class, the whole div when text stands outside every
     block (raw HTML kept on a private or read board: `<br>` and then text with no blank line is not a block), and an
     HTML post's unit is its rendered div. The text itself is untouched. The class is set in buildTextElement and
-    nowhere else, and is the stylesheet's one `line-break`, at the top level and by its own selector (a @media around
-    it would turn it off on phones). Pinned as statements; the page in WebKit and Chromium is checked by hand."""
+    nowhere else. Pinned as statements; the page in WebKit and Chromium is checked by hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     for pinned in (TEXT_DIRECTION, BUILD_TEXT_ELEMENT):
         start = scripts.index(pinned[0])
         assert scripts[start:start + len(pinned)] == pinned
     assert [line for line in scripts if re.search(BREAK_NAMES, line)] == [
         line for line in TEXT_DIRECTION + BUILD_TEXT_ELEMENT if re.search(BREAK_NAMES, line)]
+
+
+def test_the_class_is_the_stylesheets_one_line_break_rule_at_the_top_level_by_its_own_selector(client):
+    """`.break-anywhere { line-break: anywhere; }` is the only rule of style.css that holds `line-break`, and the only
+    one whose selector names the class, at depth 0 (a @media or @supports around it, or a selector added to it or in
+    front of it, would turn it off where the post is read) and with that selector exactly."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if 'line-break' in body] == [(0, '.break-anywhere', 'line-break: anywhere;')]
