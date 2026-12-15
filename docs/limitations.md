@@ -364,84 +364,68 @@ don't raise these again without new evidence.
 
 ### WebKit's line breaking of mixed-direction text
 - Kind: deferred.
-- What the operator sees: WebKit (so likely Safari; real Safari not checked) lays out text that runs in both
-  directions in about the cube of its length (WebKit bug 336117), so a long post of such text holds every WebKit
+- What the operator sees: WebKit lays out text that runs in both directions in about the cube of its length (reported
+  upstream as WebKit bug 336117; real Safari was not checked), so a long post of such text holds every WebKit
   visitor's tab, on any board anyone may post to. In Playwright's WebKit 27.2, the post alone on a board, from
-  navigation until laid out (2026-12-14 and 15, host load average 8 to 10, medians of up to three, a run over 3 s not
-  repeated; the lists below give 390 px wide, then 1280 px in brackets): `a` and `ب` alternating took 5.7 s at 4,000
-  characters (1.2 s), 44 s at 8,000 (17.4 s) and was not drawn in 45 s at the 64 KiB bound, 43,690 characters (not
-  drawn either). Chromium 160 draws the same 64 KiB in 0.5 s.
-  The workaround is a class, `break-anywhere` (`line-break: anywhere`), that wraps a post after any character,
-  mid-word: see the next entry for what the reader sees. It goes on a unit of a text post, on every board, that holds
-  one character of `RTL_CAPABLE` (`static/js/scripts.js`) when the units that hold one come to more than a bound, in
-  UTF-16 code units (`.length`; an astral character counts two). `RTL_CAPABLE` is every code point of the Unicode
-  blocks that hold bidi classes R and AL (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and the
-  rest, so their marks, their neutral punctuation such as U+060C and their unassigned code points too), U+200F (RLM)
-  and the formatting characters RLE, RLO and RLI, but not the digits and number signs of the blocks below U+10000
-  (bidi AN and EN, the Arabic-Indic digits among them: they are no right-to-left letters, and in WebKit `a` and `٣`
-  alternating to the 64 KiB bound took the same time with the class and without it, 2026-12-15). The 41 astral digits
-  and numerals (Hanifi Rohingya, Rumi, by their blocks) and the N'Ko and Adlam digits (bidi R) stay in.
-  A plain post is one unit, counted whole, and wraps past 1,600 (`MIXED_MAX_PLAIN`); that rule also governs Show Raw
-  of a Markdown or HTML post and an open board's HTML post, which shows its source first. A Markdown post's units are
-  its top-level blocks, each counted whole as `textContent` reads it (the newlines the renderer writes between nested
-  blocks count too): the blocks that hold such a character wrap when together they come to more than 500
-  (`MIXED_MAX_RENDERED`), the others as before; when text with such a character stands outside every block (raw HTML
-  kept on a private or read board: `<br>`, then text with no blank line) the whole post is one unit, as an HTML post
-  is. An HTML post as rendered (its whole div) wraps past 500. A table's cell wraps with the rest, instead of
-  scrolling sideways, once the post is over the bound.
-  With the rule: `a` and `ب` alternating 48 ms at 4,000 characters (50 ms), 68 ms at 8,000 (80 ms) and 0.32 s at the
-  64 KiB bound (0.36 s). Nine other pairs (an Arabic letter and an Arabic-Indic digit, `1` and `ب`, `a` and an RLM,
-  `ب` and an LRM, `a` with an RLO run, Braille and `ب`, `a` and an Adlam letter, `a` and a Samaritan letter, `a` and a
-  Hebrew alef) took 0.6 to 7.5 s at 4,000 characters without it (0.3 to 1.4 s), 41 to 49 ms with it (44 to 50 ms), and
-  78 to 331 ms at their 64 KiB lengths (86 to 338 ms). Spaced words of 2, 10 and 50 such letters to 64 KiB took 4.6,
-  8.7 and 15.2 s without it (10.2, 17.1 and 22.5 s) and 0.33 to 0.35 s with it (0.31 to 0.36 s); `ب`, a space and `1!`
-  repeated 3.9 s at 8,000 times (0.9 s), then 45 ms (48 to 62 ms), and not drawn in 45 s at 65,530 times, then 0.65 to
-  0.70 s (0.67 to 0.70 s); Markdown of 4,000 such letters (a paragraph, a heading, a list item, a code block) 5.7 to
-  9.7 s (1.1 to 3.8 s), then 31 to 55 ms (46 to 53 ms), and of 43,500 to 43,600 letters (paragraph, table cell,
-  heading in 12 nested quotes) 0.32 to 0.43 s (0.33 to 0.34 s); a heading of 1,000 in 12 nested quotes 3.4 s (0.1 s),
-  then 36 to 52 ms (47 to 52 ms); a table cell of 4,000 0.19 s (0.17 s), scrolling sideways, then 52 to 55 ms (47 to
-  51 ms), wrapped.
+  navigation until laid out (2026-12-14 and 15, medians of up to three, a run over 3 s not repeated; 390 px wide, then
+  1280 px in brackets): `a` and `ب` alternating took 5.7 s at 4,000 characters (1.2 s), 44 s at 8,000 (17.4 s) and was
+  not drawn in 45 s at the longest text post, `TEXT_POST_MAX` (64 KiB of UTF-8), 43,690 characters of it (not drawn
+  either). Chromium 160 draws the same text in 0.5 s.
+  The workaround is a class, `break-anywhere` (`line-break: anywhere`), that makes a text post wrap after any
+  character, mid-word: the next entry says what the reader sees. `buildTextElement` sets it, on every board, on a text
+  post that holds a character of the right-to-left scripts' Unicode blocks (`RTL_CAPABLE`) when the text that holds
+  one comes to more than a bound. The exact characters, the two bounds, what is counted and what stays outside are
+  stated once, in the comment above `RTL_CAPABLE` in `static/js/scripts.js`; this entry holds what the rule measured
+  and why it is shaped so.
+  With the rule (the same setup): `a` and `ب` alternating 48 ms at 4,000 characters (50 ms), 68 ms at 8,000 (80 ms)
+  and 0.32 s at 43,690 (0.36 s). Nine other pairs (an Arabic letter and an Arabic-Indic digit, `1` and `ب`, `a` and an
+  RLM, `ب` and an LRM, `a` with an RLO run, Braille and `ب`, `a` and an Adlam letter, `a` and a Samaritan letter, `a`
+  and a Hebrew alef) took 0.6 to 7.5 s at 4,000 characters without it (0.3 to 1.5 s), 41 to 49 ms with it (44 to 50
+  ms), and 78 to 331 ms at their 64 KiB lengths (86 to 338 ms). Spaced words of 2, 10 and 50 such letters to 64 KiB
+  took 4.6, 8.7 and 15.2 s without it (10.2, 17.1 and 22.5 s) and 0.33 to 0.35 s with it (0.31 to 0.36 s). `ب` and a
+  space once, then `1!` repeated, the slowest shape measured that takes the class: 3.9 s at 8,000 characters (0.9 s),
+  then 45 ms (48 to 62 ms), and not drawn in 45 s at 65,530 characters, then 0.65 to 0.70 s (0.67 to 0.70 s). Markdown
+  of 4,000 such letters (a paragraph, a heading, a list item, a code block) 5.7 to 9.7 s (1.1 to 3.8 s), then 31 to 55
+  ms (46 to 53 ms), and of 43,500 to 43,600 letters (paragraph, table cell, heading in 12 nested quotes) 0.32 to 0.43
+  s (0.33 to 0.34 s); a heading of 1,000 in 12 nested quotes 3.4 s (0.1 s), then 36 to 52 ms (47 to 52 ms); a table
+  cell of 4,000 0.19 s (0.17 s), scrolling sideways, then 52 to 55 ms (47 to 51 ms), wrapped. A post just under a
+  bound takes no more than about 0.3 s without the class (the shapes tried are beside the bounds in `scripts.js`).
   Chromium 160 draws nothing slower with the rule (every shape above at both widths, three runs: within 40 ms of the
   same post without it). Its 64 KiB shapes took 0.4 to 0.6 s with the rule and without it, but for `ب`, a space and
   `1!` (0.87 to 0.92 s on both: the class changes nothing there) and a Markdown table cell of 43,500 such letters (2.1
   s without the rule, 0.47 to 0.49 s with it, at both widths).
-  What still takes time with the rule (the same setup): a post just under a bound takes up to about what the 64 KiB
-  post takes with the rule (without the class, 1,600 code units of `1` and a Samaritan letter alternating on one line
-  0.31 s (0.16 s); a heading of 476 of those letters in 12 nested quotes, which count 500, 0.25 s (0.05 s), against
-  0.26 s and 0.05 s for 477, which count 501 and take the class); `ب`, a space and `1!` repeated to 65,530 0.65 to
-  0.70 s; a post of 1,600 `1` and Samaritan letters alternating above 60,800 Latin letters with no space 10 s without
-  the rule (4.6 s) and 47 to 74 ms with it (0.25 s, 0.44 s on the slower of two runs); four such lines of 370 beside
-  60,000 unspaced Latin letters 0.36 to 0.71 s without it (0.43 to 0.77 s) and 46 to 70 ms with it (0.24 to 0.44 s).
-  Measured unchanged by the rule, in line boxes, in both engines at both widths (2026-12-14): English, short Arabic,
-  Hebrew and mixed texts (400 to 800 characters), Chinese, a URL, a path, base64, code and README.md. Show Raw and an
-  open board's HTML source follow the plain rule.
-- Why: the fault is WebKit's line breaking (https://bugs.webkit.org/show_bug.cgi?id=336117). `line-break: anywhere` is
-  the only CSS we tried that made it fast (`overflow-wrap: normal` took 183 ms at 4,000 but then the text doesn't
-  wrap, and `word-break: break-all` was as slow as without it; 2026-12-13), and no rule we could state tells the slow
-  texts from the fast ones (a digit and an Arabic letter are slow; `a`, `٣`, `!` and `٣` is fast and `a`, `٣`, `-` and
-  `٣` is not; `ب` once among `1!` makes the line slow), so a post is counted by its size. A plain post is counted
-  whole, not by its lines: in one `<pre>`, a line of 1,600 code units of `1` and a Samaritan letter alternating (0.3 s
-  alone) above a line of 60,800 Latin letters with no space took 10 s at 390 px without the rule (4.6 s at 1280 px),
-  and a count per line gives that shape no class (the sum over its right-to-left lines is 1,600, not over): a slow
-  line and a long unspaced line in one `<pre>` slow each other, cause not known, and with the whole post counted it
-  took 47 to 74 ms. One workaround, in these places: `RTL_CAPABLE`, the two bounds and `mixedChars` in
-  `static/js/scripts.js` above `isHTML` (outside the lines `tests/test_text_detection.py` reads for the detection's
-  patterns; each number's reason beside it; not in `render.js`: a plain post's card needs nothing of it, so a
-  `render.js` that failed to load costs the posts it renders their rendering and a plain post nothing), the lines of
-  `buildTextElement` that set the class, `.break-anywhere` in `static/css/style.css`, and for what WebKit sizes
-  wrongly in the same way `max-width: 100%` on the download button and on a plugin button. The proper fix is WebKit's.
-  A file post's name is stored at most 255 bytes of UTF-8 since the file name cap (at most 170 such characters of
-  alternating letters; in WebKit at 390 px a board holding a file named by 40,000 alternating letters drew in 17,911
-  ms before the cap and in 299 ms after it: the name cap's figures, 2026-12-13). WebKit sized the download button by
-  such a name as if it could not break: 85 pairs of `a` and `ب` ran 1,665 px wide (1,738 for `1` and `ب`), in a card
-  whose content is 324 px wide at 390 px and 803 at 1280 px, and the card scrolled sideways; a plugin button's label
-  of 200 characters (the options plugin's cap, `OPTION_CHARS_MAX`) ran 1,784 px, in a card 361 px wide with 324 px of
-  content at 390 px. Both buttons are held to the card (`max-width: 100%`) and wrap there: the name's button 324 px
-  wide at 390 px and 803 at 1280, the label's 324 and 803. The seven real names (Arabic and Hebrew with underscores,
-  mixed with hyphens, Arabic and English with spaces, English with underscores, short Arabic) and ten real labels
-  (English, Arabic, Hebrew, Chinese, a path) took the same size and line boxes as before, in both engines at both
-  widths (2026-12-15). Chromium sized the hostile ones to the card on main already. The name line above a text post
-  already wrapped such a name (`word-break: break-all`).
+  Measured unchanged by the rule, in line boxes, in both engines at both widths (2026-12-14): sample English, short
+  Arabic, Hebrew and mixed texts, Chinese, a URL, a path, base64, code and README.md. In WebKit a word split at a
+  mid-word break is shaped as two, the letter before the break in its final form and the one after it in its initial
+  form (seen in one Arabic word, Playwright's WebKit 27.2 and Chromium 160, 2026-12-14; Chromium keeps the forms the
+  whole word has).
+- Why: the fault is WebKit's line breaking (https://bugs.webkit.org/show_bug.cgi?id=336117), and the proper fix is
+  WebKit's. `line-break: anywhere` is the only CSS we tried that makes it fast (`overflow-wrap: normal` leaves a long
+  word unwrapped, and `word-break: break-all` was as slow as without it; tried 2026-12-13, the times were not kept).
+  No rule we could state tells the slow texts from the fast ones: `1` and `ب` alternating took 6.8 s at 4,000
+  characters at 390 px, and at 1280 px, without the class, 64 KiB of `a`, `٣`, `!` and `٣` drew in 0.05 s where `a`,
+  `٣`, `-` and `٣` took 1.1 s. So a post is counted by its size. A plain post is counted whole, not by its lines: in
+  one `<pre>`, a line of `1` and a Samaritan letter alternating (0.3 s alone) above a line of 60,800 Latin letters
+  with no space took 10 s at 390 px without the rule (4.6 s at 1280 px), and a count per line gives that shape no
+  class (the sum over its right-to-left lines is under the bound); a slow line and a long unspaced line in one `<pre>`
+  slow each other, cause not known, and with the whole post counted that shape took 47 to 74 ms (0.25 s, 0.44 s on the
+  slower of two runs). Four such lines of 370 beside 60,000 unspaced Latin letters took 0.36 to 0.71 s without the
+  rule (0.43 to 0.77 s) and 46 to 70 ms with it (0.24 to 0.44 s).
+  One workaround, in these places: `RTL_CAPABLE`, the two bounds and `mixedChars` in `static/js/scripts.js` above
+  `isHTML` (not in `render.js`: the comment there says why), the lines of `buildTextElement` that set the class,
+  `.break-anywhere` in `static/css/style.css`, and, for what WebKit sizes wrongly in the same way, `max-width: 100%`
+  on the download button and on a plugin button. A file post's name is stored at most 255 bytes of UTF-8 since the
+  file name cap (at most 170 characters of alternating letters). WebKit sized the download button by such a name as if
+  it could not break: a name posted as 85 pairs of `a` and `ب` and `.bin`, which the cap cut to 167 such letters and
+  `.bin`, ran 1,665 px wide (1,738 for `1` and `ب`), in a card whose content is 324 px wide at 390 px and 803 at 1280
+  px, and the card scrolled sideways; a plugin button's label of 200 characters (the options plugin's cap,
+  `OPTION_CHARS_MAX`) ran 1,784 px, in a card 361 px wide with 324 px of content at 390 px. Both buttons are held to
+  the card and wrap there: the name's button 324 px wide at 390 px and 803 at 1280, the label's 324 and 803. Seven
+  sample names (Arabic and Hebrew with underscores, mixed with hyphens, Arabic and English with spaces, English with
+  underscores, short Arabic) and ten sample labels (short and long English, long Arabic and Hebrew, a URL, Chinese,
+  one with a single Arabic letter and a word of 150 letters) took the same size and line boxes as before, in both
+  engines at both widths (2026-12-15). Chromium sized the hostile ones to the card on main already. The name line
+  above a text post already wrapped such a name (`word-break: break-all`).
 - Revisit when: WebKit fixes its line breaking (bug 336117) and the fix ships: take the rule out (`RTL_CAPABLE`, the
   bounds, `mixedChars` and the lines of `buildTextElement` that set the class in `static/js/scripts.js`,
   `.break-anywhere` in `static/css/style.css`, and the tests that pin them), and draw the shapes above again, in
@@ -449,16 +433,15 @@ don't raise these again without new evidence.
 
 ### A text post that holds that much right-to-left text wraps mid-word
 - Kind: known limitation.
-- What the reader sees: a text post that holds that much right-to-left text wraps after any character, mid-word, in
-  every browser (Chromium and WebKit checked), where it wrapped at spaces before: long Arabic, Hebrew and bilingual
-  prose (2,900 to 3,800 characters in the samples measured; legible, "tha|nks"), a Markdown block, list item or code
-  block of such text, and a Markdown table whose cell holds such text, which wraps instead of scrolling sideways. Copy
-  gives the text as it was posted. In WebKit a word split at a mid-word break is shaped as two, the letter before the
-  break in its final form and the one after it in its initial form (one Arabic word, Playwright's WebKit 27.2 and
-  Chromium 160, 2026-12-14; Chromium keeps the forms the whole word has). Short texts, English, Chinese, a URL, a
-  path, base64 and code are unchanged.
+- What the operator sees: a text post that holds that much right-to-left text (the characters and the bounds: the
+  comment above `RTL_CAPABLE` in `static/js/scripts.js`) wraps after any character, mid-word, in Chromium and WebKit
+  (Firefox not measured), where it wrapped at spaces before: long Arabic and Hebrew prose, a Markdown paragraph,
+  heading, list item or code block of such text, and a Markdown table cell of such text, which wraps instead of
+  scrolling sideways. Copy gives the text as it was posted. Short texts, English, Chinese, a URL, a path, base64 and
+  code that hold none of those characters are unchanged.
 - Why: wrapping after any character is what makes such text fast in WebKit, and no other CSS we tried did (the entry
   above holds the measured times and the places of the workaround).
 - Revisit when: WebKit's fix ships (the wrap goes with the rule), or a reader says the wrapped text reads badly.
-- Approved: 2026-12-14, the user's pick "Every board (Recommended)": "One rule; it also covers an accidental paste on
-  a private board. Costs nothing unless a post holds that much right-to-left text."
+- Approved: 2026-12-14, the user's pick of the option "Every board (Recommended)", in the question that showed the
+  mid-word wrap ("wraps after any character, mid-word ("tha|nks"), still legible"); the option's text: "One rule; it
+  also covers an accidental paste on a private board. Costs nothing unless a post holds that much right-to-left text."
