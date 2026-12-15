@@ -378,9 +378,9 @@ don't raise these again without new evidence.
   blocks that hold bidi classes R and AL (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and the
   rest, so their marks, their neutral punctuation such as U+060C and their unassigned code points too), U+200F (RLM)
   and the formatting characters RLE, RLO and RLI, but not the digits and number signs of the blocks below U+10000
-  (bidi AN and EN, the Arabic-Indic digits among them: they are no right-to-left letters, and the class did not speed
-  them, see below). The 41 astral digits and numerals (Hanifi Rohingya, Rumi) and the N'Ko and Adlam digits, which are
-  right-to-left letters, stay in.
+  (bidi AN and EN, the Arabic-Indic digits among them: they are no right-to-left letters, and in WebKit `a` and `٣`
+  alternating to the 64 KiB bound took the same time with the class and without it, 2026-12-15). The 41 astral digits
+  and numerals (Hanifi Rohingya, Rumi, by their blocks) and the N'Ko and Adlam digits (bidi R) stay in.
   A plain post is one unit, counted whole, and wraps past 1,600 (`MIXED_MAX_PLAIN`); that rule also governs Show Raw
   of a Markdown or HTML post and an open board's HTML post, which shows its source first. A Markdown post's units are
   its top-level blocks, each counted whole as `textContent` reads it (the newlines the renderer writes between nested
@@ -412,11 +412,6 @@ don't raise these again without new evidence.
   0.70 s; a post of 1,600 `1` and Samaritan letters alternating above 60,800 Latin letters with no space 10 s without
   the rule (4.6 s) and 47 to 74 ms with it (0.25 s, 0.44 s on the slower of two runs); four such lines of 370 beside
   60,000 unspaced Latin letters 0.36 to 0.71 s without it (0.43 to 0.77 s) and 46 to 70 ms with it (0.24 to 0.44 s).
-  What the rule leaves alone: the Arabic-Indic digits. `a` and `٣`, `1` and `٣`, `a` and `۶` alternating to the 64 KiB
-  bound took 1.0 to 1.1 s at 1280 px (0.07 s at 390 px; one run in three 2.1 to 2.2 s), the kaomoji `٩(◕‿◕｡)۶`
-  repeated 3,600 times 0.5 s (0.06 s; one run in three 1.0 s), without the class, with the digits in it and with them
-  out of it alike, so the class did not speed them; `a`, `٣`, `!` and `٣` repeated to the bound took 0.05 s and `a`,
-  `٣`, `-` and `٣` 1.1 s at 1280 px (2026-12-15, host load average about 13).
   Measured unchanged by the rule, in line boxes, in both engines at both widths (2026-12-14): English, short Arabic,
   Hebrew and mixed texts (400 to 800 characters), Chinese, a URL, a path, base64, code and README.md. Show Raw and an
   open board's HTML source follow the plain rule.
