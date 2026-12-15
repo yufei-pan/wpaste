@@ -356,6 +356,35 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // with HTML and Markdown, and must stay plain. Copy always returns the
 // original text, whatever is shown.
 // ===========================================================================
+// WebKit lays out text that runs in both directions in about the cube of its length, and no rule we could state tells
+// the slow texts from the fast ones, so a post that holds much text that may run right to left gets the class
+// `break-anywhere` (style.css: `line-break: anywhere`, fast at any length we measured), which wraps it after any
+// character, mid-word; the text itself is untouched (Copy gives it as it was posted). The fault is WebKit's (bug
+// 336117), this is the one workaround for it, and docs/limitations.md holds the shapes, their times and what it costs.
+// RTL_CAPABLE: the characters that can make right-to-left text, by Unicode block: every code point of the blocks that
+// hold bidi classes R and AL (their digits, marks and unassigned code points too, and no strong left-to-right letter),
+// U+200F (RLM) and the three explicit starts of a right-to-left run (RLE, RLO, RLI). A bidi paragraph that holds none
+// of them has no right-to-left run, unless the markup sets its direction (raw HTML: a private or read board's post
+// renders it, and a Show Rendered click does anywhere). It reads a string's UTF-16 code units (no `u` flag): an
+// astral character is found by its high surrogate, U+10800-10FFF by D802 and D803, U+1E800-1EFFF by D83A and D83B.
+// tests/test_page_load.py checks it against Unicode.
+// Defined here, not in render.js: a plain post's card runs this and nothing of render.js, so a render.js that failed
+// to load costs the Markdown and HTML posts their rendering (the fallback in buildMessage) and a plain post nothing.
+const RTL_CAPABLE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
+// The most UTF-16 code units (`.length`) a post may hold and still wrap as usual, counted over the units that hold an
+// RTL_CAPABLE character, each unit whole: a plain post is one unit (its <pre>, whose width no post sets), a Markdown
+// post's units are its top-level blocks, an HTML post's is its rendered div. Each bound is where the slowest text found
+// just under it draws in about the time of `a` and `ب` alternating at the 64 KiB bound with the class (docs/limitations.md
+// has the measurements).
+const MIXED_MAX_PLAIN = 1600;
+const MIXED_MAX_RENDERED = 500;
+// The code units of those `parts` that hold an RTL_CAPABLE character.
+function mixedChars(parts) {
+	let sum = 0;
+	for (const part of parts) if (RTL_CAPABLE.test(part)) sum += part.length;
+	return sum;
+}
+
 function isHTML(str) {
 	const s = str.trim();
 	if (!s.startsWith('<')) {
@@ -442,10 +471,11 @@ function buildTextElement(content, mode, rawHTML) {
 	}
 	div.innerHTML = renderHTML(content, mode, rawHTML);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
-	// A post that may hold much text that runs in both directions breaks anywhere (render.js, RTL_CAPABLE): plain text
-	// whole, above, and here a Markdown post's top-level blocks (only those that hold such a character take the class),
-	// an HTML post whole.
-	const units = mode === 'markdown' ? Array.from(div.children) : [div];
+	// A Markdown post's units are its top-level blocks; an HTML post's is the whole div, and so is a Markdown post's
+	// when text stands outside every block with an RTL_CAPABLE character in it (raw HTML kept on a private or read
+	// board: `<br>` and then text with no blank line, which markdown-it passes through as it is).
+	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
+	const units = mode === 'markdown' && !strayText ? Array.from(div.children) : [div];
 	if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {
 		for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');
 	}

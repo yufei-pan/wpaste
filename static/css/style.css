@@ -481,9 +481,10 @@ textarea#message::placeholder { color: var(--muted); }
     overflow-wrap: break-word;
 }
 .content-container:focus-visible { outline-offset: -2px; }
-/* A post that holds much text that may run right to left (scripts.js, buildTextElement; render.js, RTL_CAPABLE)
-   breaks after any character: WebKit's line breaking of text that runs in both directions grows about with the cube
-   of its length, and with this it is fast at any length. It wraps mid-word. */
+/* A post that holds much text that may run right to left (scripts.js, buildTextElement; RTL_CAPABLE) breaks after any
+   character, mid-word. WebKit's line breaking of text that runs in both directions grows about with the cube of its
+   length, and with this it was fast in every shape we measured (docs/limitations.md has them and what still takes
+   time). */
 .break-anywhere { line-break: anywhere; }
 .content-container > p:first-child {
     margin-top: 0;
@@ -600,7 +601,14 @@ textarea#message::placeholder { color: var(--muted); }
    one with no break in it, 200 characters long, ran 835 px past a 390 px card,
    cut off by the card (measured 2026-12-13). `anywhere`, as the download
    button's file name has it (break-word would not narrow the button). */
-.buttons-container .plugin-button { overflow-wrap: anywhere; }
+.buttons-container .plugin-button {
+    overflow-wrap: anywhere;
+    /* WebKit sizes the button by a label of letters that alternate in direction as if it could not break, so a
+       200-character label of `a` and `ب` ran 1,784 px wide in a card of 361 (390 px wide, Playwright's WebKit 27.2);
+       held to the card it wraps there, as the download button's name does (`.content-container > a`, above). A label that
+       fits already changes nothing. */
+    max-width: 100%;
+}
 .buttons-container button:hover,
 .buttons-container a.plugin-button:hover { background: var(--surface-sunken); }
 /* A plugin's action button while its POST is in flight (it ignores taps until the answer). */
