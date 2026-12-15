@@ -988,8 +988,9 @@ def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client
     of RTL_CAPABLE (render.js, where the bounds' reasons are): a plain post counted whole (WebKit lays out a <pre>'s
     lines together: a mixed line slowed a line of Latin letters below it 17-fold), a Markdown post's top-level blocks,
     each counted whole, summed, and only those that hold such a character take the class, an HTML post whole. The
-    text itself is untouched (Copy, selection, shaping). The class is set here only, and is the stylesheet's one
-    `line-break`. Pinned as statements; the page in WebKit and Chromium is checked by hand.'''
+    text itself is untouched (Copy, selection, shaping). The class is set here only, is the stylesheet's one
+    `line-break`, and the file card's button is held to the card (WebKit sized it by a name of letters alternating in
+    direction as if it could not break). Pinned as statements; the page in WebKit and Chromium is checked by hand.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(BREAK_ANYWHERE[0])
     assert scripts[start:start + len(BREAK_ANYWHERE)] == BREAK_ANYWHERE
@@ -998,6 +999,8 @@ def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client
     css = re.sub(r'/\*.*?\*/', '', client.get('/static/css/style.css').get_data(as_text=True), flags=re.S)
     assert [line.strip() for line in css.splitlines() if re.search(r'break-anywhere|line-break', line)] == [
         '.break-anywhere { line-break: anywhere; }']
+    (button,) = re.findall(r'^\.content-container > a \{([^}]*)\}', css, re.M)
+    assert 'max-width: 100%;' in [line.strip() for line in button.splitlines()]
 
 
 def test_rtl_capable_holds_every_character_that_can_make_right_to_left_text_and_no_left_to_right_one(client):
