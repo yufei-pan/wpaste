@@ -357,47 +357,59 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // original text, whatever is shown.
 // ===========================================================================
 // Text that may run right to left. WebKit lays out text that runs in both directions in about the cube of its length
-// (bug 336117): `a` and `ب` alternating, in a card wrapped by .content-container's `overflow-wrap: break-word`, took
-// Playwright's WebKit 27.2 5.7 s at 4,000 characters (390 px wide, the post alone on a board) and 44 s at 8,000, and 64 KiB
-// of it was not drawn in 45 s. No rule we know tells the slow texts from the fast ones: `a`, `٣`, `!` and `٣` repeated to
-// 64 KiB drew in 0.05 s at 1280 px, `a`, `٣`, `-` and `٣` in 1.1 s. `line-break: anywhere` takes the cost away: the same
-// 64 KiB of `a` and `ب` drew in 0.32 s, and the slowest shape measured that takes the class took 0.65 to 0.70 s (`ب`, a
-// space and `1!` repeated to the 64 KiB bound). So a post that holds a character that can make right-to-left text, in a unit over a
-// bound (below), gets the class `break-anywhere` (style.css), which wraps it after any character, mid-word. The text
-// itself is untouched (Copy gives it as it was posted); in WebKit a word split at a break is shaped as two, the letter
-// before the break in its final form and the one after it in its initial form (Chromium keeps the forms the whole word
-// has). The fault is WebKit's, this is the one workaround for it, and docs/limitations.md holds the shapes, their times
-// and what it costs.
-// RTL_CAPABLE: the characters that can make right-to-left text, by Unicode block: every code point of the blocks that
-// hold bidi classes R and AL (their marks, their neutral punctuation such as U+060C, and unassigned code points too, and
-// no strong left-to-right letter) but the digits and number signs the basic blocks (those below U+10000) hold (bidi AN
-// and EN: U+0600-0605, 0660-0669, 066B-066C, 06DD, 06F0-06F9, 0890-0891, 08E2), and U+200F (RLM) and the three explicit
-// starts of a right-to-left run (RLE, RLO, RLI), which are formatting characters. A text with none of them holds no
-// right-to-left letter; it may still run right to left where a neutral stands between two Arabic-Indic digits (UAX #9,
-// N1) or where raw HTML sets the direction (a private or read board's post renders it, and a Show Rendered click on an
-// HTML post does on every board). The digits are left out because they are no right-to-left letters and the class did
-// not speed them: `a` and `٣` alternating to the 64 KiB bound took WebKit the same 1.1 s at 1280 px (one run in three 2.1 to
-// 2.2 s) with the class and without it, and in the class they only made a long post holding one (a kaomoji
-// such as ٩(◕‿◕｡)۶) wrap mid-word. The astral blocks are taken whole, by their high surrogate, so their 41 digits
-// and numerals (Hanifi Rohingya's, the Rumi numerals) stay in, as do the N'Ko and Adlam digits, which are right-to-left
-// letters.
-// It reads a string's UTF-16 code units (no `u` flag): an astral character is found by its high surrogate,
-// U+10800-10FFF by D802 and D803, U+1E800-1EFFF by D83A and D83B. tests/test_page_load.py checks it against Unicode.
+// (bug 336117), and no rule we know tells the slow texts from the fast ones. So a text post that holds a character of
+// RTL_CAPABLE gets the class `break-anywhere` (style.css: `line-break: anywhere`, which wraps after any character,
+// mid-word) when the text that holds one comes to more than a bound. The text itself is untouched: Copy gives it as it
+// was posted. This comment is the one place that states the rule's scope (the characters, the bounds, what is counted,
+// what stays outside); tests/test_page_load.py pins it, and docs/limitations.md says what the rule is for, what it
+// measured and what a reader sees.
+//
+// RTL_CAPABLE: every code point of the Unicode blocks that hold characters of bidi class R and AL, so also those
+// blocks' marks, neutral punctuation (the Arabic comma, U+060C) and unassigned code points, and no strong
+// left-to-right letter:
+//   U+0590-08FF   Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic and the Arabic extensions, but not their
+//                 digits and number signs of bidi class AN and EN: U+0600-0605, 0660-0669, 066B-066C, 06DD,
+//                 06F0-06F9, 0890-0891, 08E2. U+0609, 060A and 066A (bidi ET) stay in, and so do the N'Ko digits
+//                 (bidi R).
+//   U+FB1D-FDFF   the Hebrew presentation forms, from the first right-to-left letter, and Arabic Presentation Forms-A
+//   U+FE70-FEFE   Arabic Presentation Forms-B, but not U+FEFF (the byte order mark)
+//   U+10800-10FFF and U+1E800-1EFFF   the astral blocks of right-to-left letters, whole, their digits too (Hanifi
+//                 Rohingya's, the Rumi numerals, Adlam's)
+//   U+200F, U+202B, U+202E, U+2067   RLM and the explicit starts of a right-to-left run (RLE, RLO, RLI)
+// The digits and number signs are left out because they are no right-to-left letters and the class did not speed them:
+// `a` and `٣` alternating to the longest text post (TEXT_POST_MAX in app.py, 64 KiB of UTF-8) took WebKit the same time
+// with the class and without it (1.1 s at 1280 px, one run in three 2.1 to 2.2 s), and in the class they only made a
+// long post that holds one (a kaomoji such as ٩(◕‿◕｡)۶) wrap mid-word.
+//
+// RTL_CAPABLE reads a string's UTF-16 code units (no `u` flag): an astral character is found by its high surrogate,
+// D802 and D803 for U+10800-10FFF, D83A and D83B for U+1E800-1EFFF. The bounds count code units too (`.length`: an
+// astral character counts two), of the units that hold such a character, each unit whole as `textContent` reads it
+// (the newlines the renderer writes between nested blocks count):
+//   - a plain post is one unit, its <pre>, and wraps past MIXED_MAX_PLAIN; Show Raw of a Markdown or HTML post, and an
+//     open board's HTML post, which shows its source first, follow the same rule;
+//   - a Markdown post's units are its top-level blocks: when the blocks that hold such a character come to more than
+//     MIXED_MAX_RENDERED together, each of those takes the class and a block with none does not (a table's cell then
+//     wraps with the rest, instead of scrolling sideways); when text that holds one stands outside every block (raw
+//     HTML kept on a private or read board: `<br>`, then text with no blank line, which markdown-it passes through as
+//     it is) the whole div is the one unit;
+//   - an HTML post's unit is its rendered div, past MIXED_MAX_RENDERED.
+// Outside the rule: a text with none of these characters, though it may still run right to left (a neutral between
+// two Arabic-Indic digits does, UAX #9 rule N1; raw HTML can set the direction, `dir`: a private or read board's
+// post renders its raw HTML, and a Show Rendered click renders an HTML post's on every board); and the raw HTML of a
+// poster logged in to a private or read board beyond the stray text above, which is that poster's own markup (an inline
+// element at the top level beside long text, markup that sets the direction), as raw HTML there already is for the
+// known limitation "On a private or read board, raw HTML whose formatting tags the browser rebuilds in every block can
+// hold the tab" (docs/limitations.md).
 // Defined here, not in render.js: a plain post's card runs this and nothing of render.js, so a render.js that failed
 // to load costs the Markdown and HTML posts their rendering (the fallback in buildMessage) and a plain post nothing.
 // Above isHTML, outside the lines tests/test_text_detection.py reads for the detection's patterns.
 const RTL_CAPABLE = /[\u0590-\u05FF\u0606-\u065F\u066A\u066D-\u06DC\u06DE-\u06EF\u06FA-\u088F\u0892-\u08E1\u08E3-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
-// The most UTF-16 code units (`.length`) a post may hold and still wrap as usual, counted over the units that hold an
-// RTL_CAPABLE character, each unit whole as `textContent` reads it (the newlines the renderer writes between nested
-// blocks count): a plain post is one unit (its <pre>, whose width no post sets; this is also the view of Show Raw and
-// of an open board's HTML post), a Markdown post's units are its top-level blocks, an HTML post's is its rendered
-// div. Each bound is where the slowest text found just under it draws in about the time of `a` and `ب` alternating at
+// Each bound is where the texts found just under it draw in no more than about the time of `a` and `ب` alternating at
 // the 64 KiB bound with the class. Playwright's WebKit 27.2, 390 px wide, the post alone on a board, from navigation
-// until laid out (medians of up to three, a run over 3 s not repeated, 2026-12-14, host load average 8 to 10): that
-// post 0.32 s; without the class, `1` and a Samaritan letter alternating on one line, 1,600 units, 0.31 s (the slowest
-// per unit of the shapes tried; the list of them was not kept); the same letters as a heading in 12 nested quotes (the
-// narrowest column), 476 letters, which count 500, 0.25 s, and 477, which count 501 and take the class, 0.26 s without
-// it and 0.05 s with it.
+// until laid out (medians of up to three, a run over 3 s not repeated, 2026-12-14 and 15): that post 0.32 s; without
+// the class, `1` and a Samaritan letter alternating on one line, 1,600 units, 0.31 s (one of the shapes tried); the
+// same letters as a heading in 12 nested quotes, 476 of them, the most that takes no class there, 0.25 s, and 477,
+// which takes the class, 0.26 s without it and 0.05 s with it.
 const MIXED_MAX_PLAIN = 1600;
 const MIXED_MAX_RENDERED = 500;
 // The code units of those `parts` that hold an RTL_CAPABLE character.
@@ -493,9 +505,7 @@ function buildTextElement(content, mode, rawHTML) {
 	}
 	div.innerHTML = renderHTML(content, mode, rawHTML);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
-	// A Markdown post's units are its top-level blocks; an HTML post's is the whole div, and so is a Markdown post's
-	// when text stands outside every block with an RTL_CAPABLE character in it (raw HTML kept on a private or read
-	// board: `<br>` and then text with no blank line, which markdown-it passes through as it is).
+	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
 	const units = mode === 'markdown' && !strayText ? Array.from(div.children) : [div];
 	if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {
