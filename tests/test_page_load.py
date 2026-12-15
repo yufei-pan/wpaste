@@ -1008,8 +1008,8 @@ def css_blocks(css):
 
 def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client):
     """WebKit's line breaking of text that runs in both directions grows about with the cube of its length (`a` and `ب`
-    alternating, 4,000 of them: seconds on the real page in Playwright's WebKit 27.2; 8,000 were not drawn in 45 s),
-    and `line-break: anywhere` makes it fast; no rule tells the slow texts from the fast ones, so the class goes on
+    alternating, 4,000 of them: 5.7 s on the real page in Playwright's WebKit 27.2, 8,000: 44 s), and `line-break:
+    anywhere` makes it fast; no rule tells the slow texts from the fast ones, so the class goes on
     every unit of a text post, on every board, that holds a character of RTL_CAPABLE when the units that hold one come
     to more than the bound: a plain post is one unit (WebKit lays out a <pre>'s lines together: a mixed line slowed a
     line of Latin letters below it, cause not known), a Markdown post's units are its top-level blocks, each counted
@@ -1070,10 +1070,10 @@ def test_the_buttons_are_held_to_the_card_by_the_one_max_width_each(client):
 
 def test_rtl_capable_is_unicode_15_1s_right_to_left_characters_and_what_stands_among_them(client):
     """RTL_CAPABLE (scripts.js) is the class of the characters that can make right-to-left text: a bidi paragraph that
-    holds none of them has no right-to-left run, so a post without one is not counted. Checked against Python's
-    unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say otherwise, and then the ranges need their
-    review) as the page reads it, on each character's UTF-16 code units (no `u` flag: an astral character matches by
-    its high surrogate). Every assigned character of bidi class R, AL, RLE, RLO or RLI matches. What else matches is a
+    holds none of them has no right-to-left run (unless its markup sets the direction: raw HTML), so a post without
+    one is not counted. Checked against Python's unicodedata (Unicode 15.1 in Python 3.13; a newer Python may say
+    otherwise, and then the ranges need their review) as the page reads it, on each character's UTF-16 code units (no
+    `u` flag: an astral character matches by its high surrogate). Every assigned character of bidi class R, AL, RLE, RLO or RLI matches. What else matches is a
     neutral or a mark standing in a 256-code-point row that holds an assigned R or AL character (the class is whole
     blocks, so its digits, marks and unassigned code points match too), never a left-to-right letter or start (L, LRE,
     LRO, LRI), and a list of code points just outside its blocks and of the neighbours that a range cut or grown by

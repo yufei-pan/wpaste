@@ -356,26 +356,42 @@ document.getElementById('clearButton').addEventListener('click', function() {
 // with HTML and Markdown, and must stay plain. Copy always returns the
 // original text, whatever is shown.
 // ===========================================================================
-// WebKit lays out text that runs in both directions in about the cube of its length, and no rule we could state tells
-// the slow texts from the fast ones, so a post that holds much text that may run right to left gets the class
-// `break-anywhere` (style.css: `line-break: anywhere`, fast at any length we measured), which wraps it after any
-// character, mid-word; the text itself is untouched (Copy gives it as it was posted). The fault is WebKit's (bug
-// 336117), this is the one workaround for it, and docs/limitations.md holds the shapes, their times and what it costs.
+// Text that may run right to left. WebKit lays out text that runs in both directions in about the cube of its length:
+// `a` and `ب` alternating, in a card wrapped by .content-container's `overflow-wrap: break-word`, took Playwright's WebKit
+// 27.2 5.7 s at 4,000 characters (390 px wide, the post alone on a board) and 44 s at 8,000, and 64 KiB of it was not
+// drawn in 45 s. No rule we know tells the slow texts from the fast ones (`1` and a Samaritan letter, a digit and an Arabic
+// letter, `ب` once among `1!`: slow; an Arabic-Indic digit and `!`: not). `line-break: anywhere` takes the cost away: the
+// same 64 KiB drew in 0.32 s, and the slowest shape measured with it took 0.65 to 1.3 s (`ب`, a space and `1!` repeated
+// to the 64 KiB bound). So a post that holds much text that may run right to left gets the class `break-anywhere`
+// (style.css), which wraps it after any character, mid-word. The text itself is untouched (Copy gives it as it was
+// posted); in WebKit a word split at a break is shaped as two, the letter before the break in its final form and the
+// one after it in its initial form (Chromium keeps the forms the whole word has). The fault is WebKit's (bug 336117),
+// this is the one workaround for it, and docs/limitations.md holds the shapes, their times and what it costs.
 // RTL_CAPABLE: the characters that can make right-to-left text, by Unicode block: every code point of the blocks that
 // hold bidi classes R and AL (their digits, marks and unassigned code points too, and no strong left-to-right letter),
 // U+200F (RLM) and the three explicit starts of a right-to-left run (RLE, RLO, RLI). A bidi paragraph that holds none
 // of them has no right-to-left run, unless the markup sets its direction (raw HTML: a private or read board's post
-// renders it, and a Show Rendered click does anywhere). It reads a string's UTF-16 code units (no `u` flag): an
-// astral character is found by its high surrogate, U+10800-10FFF by D802 and D803, U+1E800-1EFFF by D83A and D83B.
-// tests/test_page_load.py checks it against Unicode.
+// renders it, and a Show Raw or Show Rendered click does anywhere). The Arabic-Indic digits are in it as part of their
+// block, though in a left-to-right paragraph they make no right-to-left run: `a` and `٣` alternating to 64 KiB took
+// WebKit 1.0 s at 1280 px (0.07 s at 390) with the class and without it, so they are not why a post is slow, and they
+// are why a post holding one of them (a kaomoji such as ٩(◕‿◕｡)۶) wraps mid-word once it is long. It reads a string's
+// UTF-16 code units (no `u` flag): an astral character is found by its high surrogate, U+10800-10FFF by D802 and D803,
+// U+1E800-1EFFF by D83A and D83B. tests/test_page_load.py checks it against Unicode.
 // Defined here, not in render.js: a plain post's card runs this and nothing of render.js, so a render.js that failed
 // to load costs the Markdown and HTML posts their rendering (the fallback in buildMessage) and a plain post nothing.
 const RTL_CAPABLE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
 // The most UTF-16 code units (`.length`) a post may hold and still wrap as usual, counted over the units that hold an
-// RTL_CAPABLE character, each unit whole: a plain post is one unit (its <pre>, whose width no post sets), a Markdown
-// post's units are its top-level blocks, an HTML post's is its rendered div. Each bound is where the slowest text found
-// just under it draws in about the time of `a` and `ب` alternating at the 64 KiB bound with the class (docs/limitations.md
-// has the measurements).
+// RTL_CAPABLE character, each unit whole as `textContent` reads it (the newlines the renderer writes between nested
+// blocks count): a plain post is one unit (its <pre>, whose width no post sets; this is also the view of Show Raw and
+// of an open board's HTML post), a Markdown post's units are its top-level blocks, an HTML post's is its rendered
+// div. Each bound is where the slowest text found just under it draws in about the time of `a` and `ب` alternating at
+// the 64 KiB bound with the class. Playwright's WebKit 27.2, 390 px wide, the post alone on a board, from navigation
+// until laid out (medians of three, 2026-12-14, host load average 8 to 10): that post 0.33 s; without the class,
+// `1` and a Samaritan letter alternating on one line (among the slowest per code unit of the 33 repeated shapes of two
+// to four characters that were tried; that table was not kept, this shape was measured again) 0.31 to 0.32 s at 1,600,
+// 0.37 s at 1,700 and 0.58 s at 2,000; the same letters as a heading in 12 nested quotes (the narrowest column) 0.22 s
+// at 450, 0.25 s at 476, which counts 500, 0.29 s at 500 and 0.37 to 0.39 s at 550. A text's first load takes about
+// twice as long, the 64 KiB post's too.
 const MIXED_MAX_PLAIN = 1600;
 const MIXED_MAX_RENDERED = 500;
 // The code units of those `parts` that hold an RTL_CAPABLE character.

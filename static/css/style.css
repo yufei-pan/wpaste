@@ -481,10 +481,10 @@ textarea#message::placeholder { color: var(--muted); }
     overflow-wrap: break-word;
 }
 .content-container:focus-visible { outline-offset: -2px; }
-/* A post that holds much text that may run right to left (scripts.js, buildTextElement; RTL_CAPABLE) breaks after any
-   character, mid-word. WebKit's line breaking of text that runs in both directions grows about with the cube of its
-   length, and with this it was fast in every shape we measured (docs/limitations.md has them and what still takes
-   time). */
+/* A post that holds much text that may run right to left (scripts.js, RTL_CAPABLE and buildTextElement) breaks after
+   any character, mid-word. WebKit's line breaking of text that runs in both directions grows about with the cube of its
+   length; with this the slowest shape measured took about a second at the 64 KiB bound (docs/limitations.md has the
+   shapes, their times and what still takes time). */
 .break-anywhere { line-break: anywhere; }
 .content-container > p:first-child {
     margin-top: 0;
@@ -551,8 +551,9 @@ textarea#message::placeholder { color: var(--muted); }
     font-size: 0.9rem;
     overflow-wrap: anywhere;     /* a long file name wraps inside the button (break-word would not narrow it) */
     /* WebKit sizes the button by a name of letters that alternate in direction as if it could not break (85 pairs of
-       `a` and `ب`: 1,665 px wide in a card of 324, Playwright's WebKit 27.2); held to the card, it wraps there. A name
-       that fits already changes nothing (every other name measured broke where it did, in WebKit and Chromium). */
+       `a` and `ب`: 1,665 px wide in a card of 324 at 390 px, Playwright's WebKit 27.2); held to the card, it wraps
+       there. A name that fits already changes nothing (the seven real names measured, Arabic, Hebrew, mixed and
+       English, broke where they did, in WebKit and Chromium at 390 and 1280 px). */
     max-width: 100%;
 }
 .content-container > a:hover { background: var(--accent-ink); }
@@ -606,7 +607,8 @@ textarea#message::placeholder { color: var(--muted); }
     /* WebKit sizes the button by a label of letters that alternate in direction as if it could not break, so a
        200-character label of `a` and `ب` ran 1,784 px wide in a card of 361 (390 px wide, Playwright's WebKit 27.2);
        held to the card it wraps there, as the download button's name does (`.content-container > a`, above). A label that
-       fits already changes nothing. */
+       fits already changes nothing (ten real labels, English, Arabic, Hebrew, Chinese and a path, measured the same in
+       WebKit and Chromium at 390 and 1280 px). */
     max-width: 100%;
 }
 .buttons-container button:hover,
