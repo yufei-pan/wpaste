@@ -400,7 +400,8 @@ A plugin is a folder `plugins/<name>/` beside `app.py` (beside its real file, wh
 (`/p/<name>/...`). Folders starting with `.` or `_` are skipped, so install a plugin whole: copy it to
 `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by deleting its folder (or renaming it back to
 `.<name>`). Nothing needs a restart: the server notices at its next board poll, list, page load or plugin request
-(`/last-update`, `/messages`, the page, `/p/...`), so an open board shows the change within one poll (5 s). Only plugin
+(`/last-update`, `/messages`, the page, `/p/...`), so an open board shows the change within one poll: 5 s, or up to 25 s
+where the server holds polls. Only plugin
 folders and `plugins.disabled` reload live: a pull or any other change to wpaste itself (`app.py`, its pages and
 scripts) needs a restart of the server, since a running server keeps its own code and its cached page and would serve
 them beside newer files.

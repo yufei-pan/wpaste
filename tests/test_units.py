@@ -96,10 +96,13 @@ def page_skips_the_list(scripts, polled, drawn):
 
 def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
     """The page skips the list only when the board's clock it polls is the one it drew: a later clock and an earlier
-    one both fetch it. A check of the page's statements: no test runs the page's scripts."""
+    one both fetch it. (A held poll names the clock it drew, and the server answers when its clock differs from it.) A
+    check of the page's statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {',
+        "response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
+        "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);",
         'if (data.last_update === lastKnownUpdate) return;',
         'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
         'lastKnownUpdate = result.last_update;']

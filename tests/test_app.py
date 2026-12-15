@@ -687,10 +687,9 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     # caught (it would hold the poll) and a long list over a slow link still loads (a deadline on the whole answer
     # aborted it every time). What it raises, a deadline's AbortError too, is markFetchError's (offline, timed out);
     # the answer it gives holds its body in memory, so "bad response" is left to a body that isn't JSON.
-    start = scripts.index('async function fetchFresh(url, ms) {')
-    assert scripts[start:start + 20] == [
-        'async function fetchFresh(url, ms) {',
-        'const ctrl = new AbortController();',
+    start = scripts.index('async function fetchFresh(url, ms, ctrl = new AbortController()) {')
+    assert scripts[start:start + 19] == [
+        'async function fetchFresh(url, ms, ctrl = new AbortController()) {',
         'let timer;',
         'const idle = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };',
         'idle();',
@@ -710,17 +709,20 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
         '}',
     ]
+    poll = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
+            "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
     assert [line for line in scripts if 'fetchFresh(' in line] == [
-        'async function fetchFresh(url, ms) {',
-        "response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
+        'async function fetchFresh(url, ms, ctrl = new AbortController()) {', poll,
         "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"]
-    for call, caught in (("response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);",
-                          ['markFetchError(e);', 'return;']),
-                         ("response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), "
-                          "LIST_TIMEOUT);", ['if (dropped()) return;', 'markFetchError(e);', 'return;'])):
-        start = scripts.index(call)
-        assert scripts[start - 2:start + 3 + len(caught)] == [
-            'let response;', 'try {', call, '} catch (e) {', *caught, '}'], call
+    # The clock's poll: what a held poll's failure does is test_page_load's (held polls); a plain poll's is today's.
+    start = scripts.index(poll)
+    assert scripts[start - 1:start + 7] == [
+        'try {', poll, '} catch (e) {', "if (ctrl.signal.reason === 'ended') return;",
+        'if (held()) { waitFailed = true; pollAgain = true; return; }', 'markFetchError(e);', 'return;', '} finally {']
+    call = "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"
+    start = scripts.index(call)
+    assert scripts[start - 2:start + 6] == [
+        'let response;', 'try {', call, '} catch (e) {', 'if (dropped()) return;', 'markFetchError(e);', 'return;', '}']
     assert "setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');" in scripts
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the

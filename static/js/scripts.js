@@ -120,9 +120,29 @@ let lastContact = 0;            // Date.now() of the last response from the serv
 let pollTimer = null;
 let pollBusy = false;
 let pollAgain = false;
+// Held polls (app.py, HeldPolls): a poll that names the clock the page drew
+// (?wait=) is held by the server until the board changes, at most WAIT_MAX,
+// so a post shows at once and an idle tab asks about once in WAIT_MAX. The
+// server's own number (data-wait, in s), in ms; 0 when it holds no polls,
+// and every poll is then plain, as before. One held poll at a time: the
+// loop below (setInterval, pollBusy/pollAgain) is unchanged, so a tick
+// during a hold makes the next hold go at once when it ends, and a poll
+// answered at once (a change, or no slot free) waits for the tick: no spin.
+const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
+// A held poll the path cut (a proxy's response timeout under WAIT_MAX): the
+// tab polls plainly until it is shown again, back online, or reloaded.
+let waitFailed = false;
+let waitCtrl = null;            // the held poll's controller while one is in flight
+let connState = 'connecting';   // the live dot's state, as setConnState last set it
 
 function stopPolling() {
 	if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+// Ends the held poll in flight, by a reason of the page's own: pollOnce tells
+// it by its signal's reason, never by an error's name, and returns quietly.
+function endWait() {
+	if (waitCtrl) waitCtrl.abort('ended');
 }
 
 // A GET of the board's clock or its list: no caching, so the indicator
@@ -135,8 +155,8 @@ function stopPolling() {
 // to reach the server or to read its answer, a deadline's AbortError too,
 // rejects here (markFetchError), and the answer it gives holds its body in
 // memory: its json() fails only on a body that isn't JSON ("bad response").
-async function fetchFresh(url, ms) {
-	const ctrl = new AbortController();
+// A caller that may end the request itself hands in its own controller.
+async function fetchFresh(url, ms, ctrl = new AbortController()) {
 	let timer;
 	const idle = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };
 	idle();
@@ -164,13 +184,14 @@ async function fetchFresh(url, ms) {
 const CONN_LABELS = { connecting: 'connecting', live: 'live', offline: 'offline', error: 'error', missing: 'no board', locked: 'locked' };
 
 function setConnState(state, detail) {
+	connState = state;
 	const el = document.getElementById('liveDot');
 	if (!el) return;
 	if (state === 'live') lastContact = Date.now();
 	const since = lastContact ? ' Last contact ' + new Date(lastContact).toLocaleTimeString() + '.' : '';
 	el.title = {
 		connecting: 'Connecting to the server…',
-		live: 'Connected — checking for new messages every ' + (POLL_INTERVAL / 1000) + ' seconds.',
+		live: WAIT_MAX && !waitFailed ? 'Connected — new messages show as they come.' : 'Connected — checking for new messages every ' + (POLL_INTERVAL / 1000) + ' seconds.',
 		offline: "Can't reach the server (" + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
 		error: 'The server answered with an error (' + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
 		missing: "Connected, but this board doesn't exist yet.",
@@ -226,13 +247,33 @@ async function pollOnce() {
 		await fetchMessages();
 		return;
 	}
+	// A held poll only from a tab that is shown (a hidden one's would hold a
+	// server slot and a connection for a page nobody looks at, and iOS freezes
+	// such a page mid-request) and whose last poll answered (after a failure the
+	// next poll is plain, so the dot reads live as soon as the server answers,
+	// not after a hold). Its deadline is the hold and a plain poll's together:
+	// a hung server then reads as offline only after it.
 	let response;
+	const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';
+	const ctrl = new AbortController();
+	const sent = Date.now();
+	// A held poll that fails after a plain poll would have answered or failed
+	// may have been cut on the way: the tab turns to plain polls, and polls
+	// again at once, plainly, which tells whether the server is there; the dot
+	// is left as it was. A failure within POLL_TIMEOUT is today's.
+	const held = () => wait && Date.now() - sent > POLL_TIMEOUT;
+	if (wait) waitCtrl = ctrl;
 	try {
-		response = await fetchFresh(api('/last-update'), POLL_TIMEOUT);
+		response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);
 	} catch (e) {
+		if (ctrl.signal.reason === 'ended') return;    // endWait: the page ended it (hidden, shown, online)
+		if (held()) { waitFailed = true; pollAgain = true; return; }
 		markFetchError(e);
 		return;
+	} finally {
+		waitCtrl = null;
 	}
+	if (response.status >= 500 && held()) { waitFailed = true; pollAgain = true; return; }
 	if (response.status === 401) {   // private board, not authed: drawn at once, a hold or not (runPluginAction)
 		stopPolling();               // don't keep hammering a board we can't read
 		await takeDenial(response);
@@ -278,10 +319,15 @@ pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);
 
 // Background tabs get their timers throttled (to once a minute in Chrome), so
 // re-check as soon as the tab is visible again or the network comes back.
+// Either way the held poll in flight is ended (a hidden tab holds none, and a
+// shown one's may be dead: a page frozen mid-request), and the tab may ask to
+// hold again (waitFailed).
 document.addEventListener('visibilitychange', function() {
+	endWait();
+	waitFailed = false;
 	if (!document.hidden && pollTimer) checkForUpdates();
 });
-window.addEventListener('online', function() { if (pollTimer) checkForUpdates(); });
+window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });
 window.addEventListener('offline', function() { if (pollTimer) setConnState('offline', 'browser is offline'); });
 
 // ===========================================================================
