@@ -27,8 +27,10 @@
    (index() in app.py decides them by the server's own permission matrix), so its first frame is already right.
    data-board-state: a named board's state as /messages answers it (board, perm, authed, display, retention), which
    scripts.js takes to draw the same again and keep it current; none for the default board or a board that doesn't
-   exist. tojson is safe in a single-quoted attribute. #}
-<body data-board="{{ board }}"{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
+   exist. tojson is safe in a single-quoted attribute.
+   data-wait: the most the server holds a poll of /last-update, in s (app.py, WAIT_MAX); none when it holds none.
+   scripts.js asks for held polls only when it is there. #}
+<body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
   <div class="container">
     <header class="topbar">
       <div class="brand">

@@ -712,3 +712,31 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Lesson: a value from outside that is drawn for every visitor, or becomes part of a path, is cut where it comes in, to
   what its real uses need (here what a file system allows one name), keeping the part that carries its meaning (the
   extension).
+
+## 2026-12-15 /last-update holds a poll that names the board's clock
+- Changed: `GET /last-update` (and `/b/<slug>/last-update`) takes `?wait=<clock>`: ASCII digits, the whitespace around
+  them trimmed, compared with the board's clock as doubles (the clock is nanoseconds, past 2^53, and a page holds it as
+  a JSON double and sends back its own digits for it). While the clock equals it and one of the server's slots is free,
+  the answer is held until the clock moves (each board's `BoardState.changed`, which `bump()` notifies), the server
+  stops, or 25 s pass; then, and in every other case (no `wait`, another clock, no slot free, a `wait` that is not ASCII
+  digits), it is today's answer, `{"last_update": <clock now>}`, status 200, never a 400. The slots are the threads
+  gunicorn runs past the 8 every request shared before (`gunicorn.conf.py` runs 32: 24 slots), told to the app by a
+  `post_worker_init` hook; with no hook (`flask run`, `python app.py`) or 8 threads or fewer there are none, and every
+  poll is plain. At the server's stop the hook's signal handlers end every held poll, answered as a hold that ran out.
+  Deleting a board moves its clock, so a poll held on it answers. The page asks to wait only from a visible tab whose
+  last poll answered, when the page says the server holds polls (`data-wait` on `body`), and polls plainly after a held
+  poll that the path cut.
+- Why we had to change: the user found the 5 s poll "bit talky" and a post took up to 5 s to show on another open page.
+  Each open tab sent a poll every 5 s, 17,280 a day, about 6.6 MB a day over HTTPS (a packet capture, 2026-12-14); held,
+  a visible tab sends about one every 25 s while nothing changes, and a post from another client showed on the page in
+  5 to 10 ms (a prototype of this design, 2026-12-14). Server-sent events were weighed and dropped: a second endpoint and
+  a second state machine in the page, `EventSource` reports a 401 as a network error, a stream must check the login again
+  itself, and a client that left held its thread 47 s (measured at a 25 s heartbeat), where a held poll frees it within
+  25 s.
+- Original design was wrong because: a fixed interval makes every client choose between how late a change shows and how
+  much it talks, while the poll's own answer already named the clock the client drew, all the server needed to know
+  when to answer.
+- Lesson: a poll that names the version it holds can be held until the version moves, bounded under the shortest
+  response timeout on the path; the server holds only as many as its threads spare and answers the rest at once in the
+  same shape, so no client learns a new case; the server's stop ends the held ones the way a hold that ran out ends; and
+  the client falls back to plain polls by itself when the path cuts the hold.

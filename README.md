@@ -148,6 +148,18 @@ With `?limit=N` (a whole number of 1 or more, at most 4,300 digits, with whitesp
 a `400`) `messages` holds only the newest N posts, and `truncated` says whether posts were left out; every other field
 is the whole list's.
 
+`/last-update` answers `{"last_update": <clock>}`, the board's clock alone: an integer of nanoseconds that every change
+of the board moves. With `?wait=<clock>`, the value it last gave as ASCII digits, the server may hold the answer until
+the clock differs, at most 25 s, then answers the same way. A JSON reader that holds the clock as a double, as
+JavaScript does, may send its own digits for it: the two are compared as doubles. The server holds a poll only while it
+has a slot free (under gunicorn with more than 8 threads: `gunicorn.conf.py`'s 32 give 24), else it answers at once;
+any other `wait` is the same as none, never an error.
+
+```bash
+c=$(curl -s https://host/last-update | python3 -c 'import json,sys; print(json.load(sys.stdin)["last_update"])')
+curl -s "https://host/last-update?wait=$c"           # answers when the board changes, or after 25 s
+```
+
 ```bash
 curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages | length'
 curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' | jq '.truncated'

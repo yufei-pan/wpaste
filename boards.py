@@ -217,12 +217,19 @@ class BoardState:
         self.lists = dict.fromkeys((False,) if slug is None else (True, False))
         self.build_locks = {authed: threading.Lock() for authed in self.lists}
         self.on_bump = on_bump        # called with this state after each move of the clock (app.py: the lists' rebuild)
+        # Notified at each move of the clock: a poll that names the clock it drew waits on it (app.py, HeldPolls). One
+        # per board, so a change of one board wakes only the polls held on it.
+        self.changed = threading.Condition()
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one
         it drew (scripts.js pollOnce), so a clock set back (the server's own stepped back, or a restart after that)
-        still brings every open page the change. Then on_bump, which queues the board's lists for a rebuild.'''
-        self.last_update = time.time_ns()
+        still brings every open page the change. The clock is set under `changed`, which every poll held on the board
+        is woken by (app.py, HeldPolls): its wait reads the clock under the same lock, so no change is missed. Then
+        on_bump, outside it (no lock held across the rebuild's queue), which queues the board's lists for a rebuild.'''
+        with self.changed:
+            self.last_update = time.time_ns()
+            self.changed.notify_all()
         if self.on_bump is not None:
             self.on_bump(self)
 

@@ -1135,7 +1135,8 @@ def index(slug):
                            board_state=(board_fields(cslug, perm, authed) if m else None),
                            display=((m and m['display']) or cslug), perm=perm, authed=authed,
                            can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
-                           locked=bool(m) and not can(perm, 'read', authed))
+                           locked=bool(m) and not can(perm, 'read', authed),
+                           wait=(WAIT_MAX if held_polls.slots else 0))
 
 @app.route('/favicon.ico')
 def favicon():
@@ -1559,12 +1560,98 @@ def post_message(slug):
 @app.route('/last-update', methods=['GET'], defaults={'slug': None})
 @app.route('/b/<slug>/last-update', methods=['GET'])
 def get_last_update(slug):
+    '''The board's clock. With ?wait=<clock> (parse_wait) the answer may be held until the clock differs from it
+    (HeldPolls.hold), then given the same way: a client that sends no wait gets today's answer at once.'''
     state, perm, authed = resolve(slug, 'read')
     plugins.take()          # an open page polls only this: a plugin change must reach it here, and moves the clock
+    # resolve and take() run once, at entry, never again after a hold: every end of a login moves the board's clock
+    # (a logout of a live session, a login that evicts one, a permission change), so a poll held across it answers at
+    # once and the page's next request, its list, meets the 401; a check again here would count a headless code
+    # (X-TOTP) gone stale during the hold as a failed attempt against the board (board_authed). A plugin change
+    # reaches an open board within one hold (WAIT_MAX).
+    seen = parse_wait(request.args.get('wait'))
+    if seen is not None:
+        held_polls.hold(state, seen)
     return jsonify({"last_update": state.last_update})
 
 
-LIMIT_DIGITS = re.compile('[0-9]+')       # fullmatch: ASCII digits only (str.isdigit takes other scripts' digits)
+# ---------------------------------------------------------------------------
+# Held polls: an open page's poll of /last-update names the clock it drew (?wait=<clock>), and the answer waits until
+# the board's clock differs from it, so a post shows on every open page as soon as it is stored, with one request
+# every WAIT_MAX instead of one every 5 s. The answer is the same as a plain poll's whenever it comes.
+# ---------------------------------------------------------------------------
+# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half the shortest response
+# timeout measured on a live path (a reverse proxy's plain-HTTP cut at 60.0 s). It also bounds how late a plugin
+# change reaches an open board (take() runs at the poll's entry), and the page's deadline for a held poll (scripts.js).
+WAIT_MAX = 25
+# The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
+# held polls, which take only the threads past these (serve_held_polls).
+PLAIN_THREADS = 8
+
+
+def parse_wait(value):
+    '''?wait=<clock>: ASCII digits, the whitespace around them trimmed (as `limit`'s), read as a double; None for no
+    value and anything else, which is a plain poll, never a 400 (wait only asks for a hold, and an odd client still gets
+    the clock). A double because the clock is nanoseconds, past 2**53: a page holds it as a JSON double and sends back
+    JavaScript's digits for it (1797372149750636300 for 1797372149750636345), which are not the server's integer; as
+    doubles they are equal. No cap on the digits: float() reads any length (past 1e308 it is inf, which matches no
+    clock), and the request line is bounded by the server.'''
+    digits = (value or '').strip()
+    return float(digits) if ASCII_DIGITS.fullmatch(digits) else None
+
+
+class HeldPolls:
+    '''The server's held polls: at most `slots` at a time (a BoundedSemaphore, taken without waiting), one thread each
+    for up to WAIT_MAX; past them a poll answers at once, as a plain poll, and the page polls at its 5 s tick. The slots
+    come from the threads gunicorn runs (serve_held_polls); with no gunicorn hook there are none, and every poll is
+    plain. `stopping` is set by end(), at the server's stop.'''
+    def __init__(self, slots):
+        self.slots = slots
+        self.stopping = False
+        self._free = threading.BoundedSemaphore(slots)
+
+    def hold(self, state, seen):
+        '''Hold this request until the board's clock differs from `seen`, the server stops, or WAIT_MAX passes, while a
+        slot is free; else return at once. A slot is taken only when the clock still equals `seen` (a poll that would
+        answer at once takes none). The wait reads the clock under the board's condition, the lock bump() sets it under,
+        so a change between the entry check and the wait is never missed.'''
+        if float(state.last_update) != seen or not self._free.acquire(blocking=False):
+            return
+        try:
+            with state.changed:
+                state.changed.wait_for(lambda: self.stopping or float(state.last_update) != seen, timeout=WAIT_MAX)
+        finally:
+            self._free.release()
+
+    def end(self):
+        '''The server is stopping (gunicorn.conf.py's signal handlers): every held poll answers now, with the clock as it
+        is, as a hold that ran out answers, and none holds after. Without it a stop waits out the longest hold (the pool's
+        threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python runs the handler
+        on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code, so it
+        never holds a board's condition or the registry's lock when the signal lands (both are re-entrant besides).'''
+        self.stopping = True
+        for state in [default_board, *boards.loaded_states()]:
+            with state.changed:
+                state.changed.notify_all()
+
+
+held_polls = HeldPolls(0)       # none until gunicorn's hook tells the app its threads (flask run, python app.py: none)
+
+
+def serve_held_polls(threads):
+    '''Called by gunicorn.conf.py's post_worker_init with the worker's thread count: the threads past PLAIN_THREADS
+    hold polls. Logs one line, and returns the slot count.'''
+    global held_polls
+    held_polls = HeldPolls(max(0, threads - PLAIN_THREADS))
+    if held_polls.slots:
+        print(f'Held polls: {held_polls.slots} of {threads} threads ({PLAIN_THREADS} kept for every other request)')
+    else:
+        print(f'Held polls: none ({threads} threads; held polls need more than {PLAIN_THREADS}, and a --threads on '
+              f"gunicorn's command line wins over gunicorn.conf.py)")
+    return held_polls.slots
+
+
+ASCII_DIGITS = re.compile('[0-9]+')       # fullmatch: ASCII digits only (str.isdigit takes other scripts' digits)
 BAD_LIMIT = 'limit must be a whole number, 1 or more'
 
 
@@ -1572,7 +1659,7 @@ def parse_limit(value):
     '''?limit=N: ASCII digits, the whitespace around them trimmed (all of it, as str.strip reads it), 1 or more; else
     ValueError (int() raises one past its 4,300 digits too).'''
     digits = value.strip()
-    if not LIMIT_DIGITS.fullmatch(digits):
+    if not ASCII_DIGITS.fullmatch(digits):
         raise ValueError(BAD_LIMIT)
     n = int(digits)
     if n < 1:
@@ -2288,6 +2375,9 @@ def board_delete(slug):
     state, perm, authed = resolve(slug, 'admin')
     cslug = state.slug
     boards.delete(cslug)
+    # The deleted board's clock moves, so a poll held on it answers now (and its page's next request meets the 404);
+    # the rebuild the bump queues leaves a deleted board (_refresh).
+    state.bump()
     _clear_session(cslug)
     return jsonify({"success": True})
 
