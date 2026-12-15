@@ -458,12 +458,35 @@ don't raise these again without new evidence.
   heading, list item or code block of such text, and a Markdown table cell of such text, which wraps instead of
   scrolling sideways. Copy gives the text as it was posted. Short texts, English, Chinese, a URL, a path, base64 and
   code that hold none of those characters are unchanged.
-- Why: wrapping after any character is what makes such text fast in WebKit, and no other CSS we tried both wraps the text and is fast (the entry
-  above holds the measured times and the places of the workaround).
+  A plain post is counted whole, so one such character is enough: a plain post longer than `MIXED_MAX_PLAIN` (1,600
+  UTF-16 code units) that holds a single one wraps mid-word from end to end, where it wrapped at spaces before. Such
+  posts: a chat pasted as plain text with a kaomoji such as `(๑•̀ㅂ•́)و✧` (its `و` is an Arabic letter), a code paste
+  or a plain-text report that quotes one Arabic or Hebrew letter. English words split, and Chinese or Japanese
+  punctuation may start a line (`line-break: anywhere` sets aside the rules that keep it off a line's start; not
+  measured).
+  On a private or read board, a Markdown post whose raw HTML leaves text holding one outside every block (a `<br>`,
+  then a line of it with no blank line before) is counted whole too: an English note of 3,043 characters with one
+  Arabic line of 13 after a `<br>` takes the class on all of it (measured 2026-12-15: 186 line boxes became
+  192); with that line as its own paragraph, only the paragraph is counted, and the note is unchanged.
+  On a live board of 569 posts, most of them Chinese, no post took the class (2026-12-15).
+- Why: wrapping after any character is what makes such text fast in WebKit, and no other CSS we tried both wraps the
+  text and is fast (the entry above holds the measured times and the places of the workaround). The plain post is
+  counted whole because the narrower counts leave slow shapes: counted line by line, a mixed line beside a long unspaced
+  Latin line in one `<pre>` gets no class and held WebKit 10 s (the entry above); counted whole only when one
+  right-to-left line passes 200 characters, its worst shape found took 1.3 times what `a` and `ب` alternating take at
+  the longest text post with the class at 390 px, and 2 to 3 times at 1280 px, and the 200 rests on a WebKit behaviour
+  nobody has explained.
 - Revisit when: WebKit's fix ships (the wrap goes with the rule), or a reader says the wrapped text reads badly.
 - Approved: 2026-12-14, the user's pick of the option "Every board (Recommended)", in the question that showed the
   mid-word wrap ("wraps after any character, mid-word ("tha|nks"), still legible"); the option's text: "One rule; it
   also covers an accidental paste on a private board. Costs nothing unless a post holds that much right-to-left text."
+  The plain post's one-character case: 2026-12-15, the user's pick of the option "Whole post, as built (Recommended)",
+  in the question that named it (any plain post over 1,600 characters holding even one right-to-left character wraps
+  mid-word; its example a long Chinese chat pasted with a kaomoji that holds one Arabic letter) and said it goes past
+  the pick of 2026-12-14; the option's text: "No measured hole and the simplest rule. Those long posts wrap mid-word,
+  written down as a known limitation. Nothing more to build; the deploy follows." The Markdown case after a `<br>`:
+  chief's decision C840, 2026-12-15, which widens that pick (its question did not name this case); undo words: "count
+  the text a raw <br> leaves outside every block as a part of its own".
 
 ### Open on a text file of mixed-direction letters can hold the tab of the visitor who opened it, in WebKit
 - Kind: known limitation.
