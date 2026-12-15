@@ -362,6 +362,25 @@ don't raise these again without new evidence.
   "On a public or append board an HTML post shows its source (Show Rendered renders it on a click) and Markdown shows
   raw HTML as text; private and read boards unchanged."
 
+### On a private or read board, raw HTML a logged-in poster writes can hold a WebKit tab past the right-to-left rule
+- Kind: known limitation.
+- What the operator sees: on a private or read board (only logged-in people post there), a Markdown or HTML post whose
+  own markup sets a direction, or that puts long text beside an inline element holding one right-to-left letter,
+  holds that board's tabs in WebKit while it draws, on every load. In Playwright's WebKit 27.2, the post alone on a
+  private board, from navigation until laid out (2026-12-15, medians of three, one run when over 10 s; 390 px wide,
+  1280 px in brackets): `**a**`, a blank line, then `<p dir="rtl">` and 8,000 characters of `1` and `!` alternating
+  took 2.0 s (1.1 s) and 16,000 of them 30 s (13 s); `**a**`, a blank line, a line holding only `<br>`, then
+  `<span>ب</span>` and 8,000 such characters on the next line 2.4 s (2.2 s), and 16,000 35 s (13 s). Chromium 160 drew
+  each in 0.05 to 0.12 s. None takes the class, so each draws as before the rule. The right-to-left rule (the entry below) counts a post's text,
+  and the text a raw `<br>` leaves outside every block, but not what a poster's own markup does; on a public or append
+  board raw HTML is shown as source or as text, so a stranger's post does not do this. A board switched from public or
+  append to read renders the strangers' raw HTML already on it at its next load (delete such a post to clear it).
+- Why: the same class as the entry above (on a board only logged-in people post to, a post that holds the tab is a
+  poster's own); counting more of a poster's markup met the next shape each time it was tried.
+- Revisit when: a board where strangers post renders raw HTML, or a real post meets it.
+- Approved: 2026-12-15, chief's decision (C789), option "Known limitation (Recommended)"; undo words: "count raw HTML's
+  inline nodes and direction-setting markup too".
+
 ### WebKit's line breaking of mixed-direction text
 - Kind: deferred.
 - What the operator sees: WebKit lays out text that runs in both directions in time that grows about with the cube of
@@ -445,3 +464,33 @@ don't raise these again without new evidence.
 - Approved: 2026-12-14, the user's pick of the option "Every board (Recommended)", in the question that showed the
   mid-word wrap ("wraps after any character, mid-word ("tha|nks"), still legible"); the option's text: "One rule; it
   also covers an accidental paste on a private board. Costs nothing unless a post holds that much right-to-left text."
+
+### Open on a text file of mixed-direction letters can hold the tab of the visitor who opened it, in WebKit
+- Kind: known limitation.
+- What the operator sees: a text file post (a log, or a paste over 64 KiB) of letters alternating between a
+  left-to-right and a right-to-left script, opened with Open (the browser's own plain-text page), holds that tab in
+  WebKit while it lays the page out. In Playwright's WebKit 27.2, from navigation until the page was laid out
+  (2026-12-15, medians of three, one run when over 10 s; 390 px wide, 1280 px in brackets): `a` and `ب` alternating
+  took 2.1 s at 4,000 characters (0.66 s), 16 s at 8,000 (5.0 s), and was not drawn in 45 s at 43,690 (64 KiB),
+  at either width. Chromium 160 drew them in 0.1 to 1.1 s. The board's own card of such a post is covered by the
+  right-to-left rule; only the visitor who opens the file waits, as with Show Rendered on an HTML post.
+- Why: the browser draws its own plain-text page, which wpaste's style can't reach; covering it means the text viewer
+  serving a page of its own, with the rule, under its own policy.
+- Revisit when: a real file meets it, or WebKit's fix (bug 336117) ships.
+- Approved: 2026-12-15, chief's decision (C790), option "Known limitation (Recommended)"; undo words: "have the text
+  viewer serve its own page with the rule".
+
+### A 64 KiB post of two scripts' letters alternating takes WebKit up to about 2 s at desktop width
+- Kind: known limitation.
+- What the operator sees: in WebKit at 1280 px, a 64 KiB text post of Latin letters alternating with Devanagari,
+  Bengali or Thai letters, or with an Arabic-Indic digit, takes about a second to draw, on every board. In Playwright's
+  WebKit 27.2, the post alone on a board, from navigation until laid out (2026-12-15, medians of three, host load
+  average 5 to 21): `a` alternating with `क` 0.69 s, with `ক` 1.0 s, with `ก` 0.62 s, with `٣` 1.1 s, the slowest
+  single runs 2.6 s and 2.2 s; at 390 px 0.09 to 0.11 s; Chromium 160 0.1 to 0.4 s. None takes the class (none holds a right-to-left
+  letter), so each draws as before the right-to-left rule; with one `ب` added the rule takes the post
+  and `a` with `٣` drew in 0.38 s.
+- Why: it is WebKit's own line breaking, of the same family as bug 336117, bounded by the 64 KiB text post bound,
+  and only deliberate shapes reach it; the class the rule uses does not speed these.
+- Revisit when: a real post meets it, or WebKit's fix ships.
+- Approved: 2026-12-15, chief's decision (C791), option "Known limitation (Recommended)"; undo words: "run a design
+  check on a bound for such layouts".
