@@ -433,6 +433,7 @@ function buildTextElement(content, mode, rawHTML) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
+		if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');
 		return pre;
 	}
 	const div = document.createElement('div');
@@ -441,6 +442,13 @@ function buildTextElement(content, mode, rawHTML) {
 	}
 	div.innerHTML = renderHTML(content, mode, rawHTML);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
+	// A post that may hold much text that runs in both directions breaks anywhere (render.js, RTL_CAPABLE): plain text
+	// whole, above, and here a Markdown post's top-level blocks (only those that hold such a character take the class),
+	// an HTML post whole.
+	const units = mode === 'markdown' ? Array.from(div.children) : [div];
+	if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {
+		for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');
+	}
 	return div;
 }
 

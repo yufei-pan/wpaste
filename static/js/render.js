@@ -112,3 +112,38 @@ function renderHTML(content, mode, rawHTML) {
 	if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);
 	return sanitize(md.renderer.render(tokens, md.options, env));
 }
+
+// WebKit's line breaking of text that runs in both directions grows about with the cube of its length (`a` and `ب`
+// alternating, wrapped by .content-container's `overflow-wrap: break-word`: 4,000 of them took Playwright's WebKit 27.2
+// about 3 s, 8,000 20 to 33 s, and a 12 KB paste was not drawn in 45 s), and no rule we could state tells the slow
+// texts from the fast ones. With `line-break: anywhere` it is fast at any length (`.break-anywhere`, style.css), so a
+// post that holds much text that may run right to left gets that class (scripts.js, buildTextElement): it wraps
+// mid-word, and its text is untouched (Copy, selection and shaping as before). The fault is WebKit's (bug 336117); this
+// is the one workaround (docs/limitations.md).
+// The characters that can make right-to-left text: every code point of the blocks that hold Unicode's bidi classes R
+// and AL (so their digits, marks and unassigned code points too, and no strong left-to-right one), U+200F (RLM) and the
+// three explicit starts of a right-to-left run (RLE, RLO, RLI). A bidi paragraph that holds none of them has no
+// right-to-left run (unless its markup sets its direction: raw HTML, which only a board's owner's post renders). An
+// astral one is found by its high surrogate: no `u` flag, so the class reads a string's UTF-16 code units, and
+// U+10800-10FFF are D802 and D803, U+1E800-1EFFF D83A and D83B. tests/test_page_load.py checks it against Unicode.
+const RTL_CAPABLE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u200F\u202B\u202E\u2067\uD802\uD803\uD83A\uD83B]/;
+// The most characters (UTF-16 code units, `.length`) a post may hold and still wrap as usual, counted over the blocks
+// that hold an RTL_CAPABLE character, each block whole: a plain post's <pre> (whose width no post sets), a rendered
+// post's top-level blocks (with the newlines between their elements; nested quotes or lists narrow a block to a
+// character a line from 12 deep at 390 px, where the same text takes far longer). Whole, as WebKit lays out a block's
+// lines together: a line of 1,600 of `1` and a Samaritan letter alternating took 0.3 s, and with a line of 60,800 Latin
+// letters and no space below it 5.0 s, a line of `x` between them too; that line in a paragraph of its own (Markdown)
+// cost nothing more. Each bound is where the slowest text found just under it draws in about the time of `a` and `ب`
+// alternating at the 64 KiB bound with the class: in Playwright's WebKit 27.2, the post alone on a board, 390 px wide,
+// from navigation until laid out (medians of three, 2026-12-14, host load 3 to 8), that post took 317 to 367 ms; the
+// line above, the slowest per code unit of 33 shapes of two to four characters repeated, 300 to 313 ms at 1,600 (and
+// cheaper split into lines or followed by Latin letters, 1,600 in all) and 351 at 1,700; a heading in 12 nested quotes
+// of the same, 223 at 450 and 285 to 298 at 500 (with its 24 newlines, 524 counted: over), 370 to 398 at 550.
+const MIXED_MAX_PLAIN = 1600;
+const MIXED_MAX_RENDERED = 500;
+// The characters of those `parts` that hold an RTL_CAPABLE character.
+function mixedChars(parts) {
+	let sum = 0;
+	for (const part of parts) if (RTL_CAPABLE.test(part)) sum += part.length;
+	return sum;
+}

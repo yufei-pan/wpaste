@@ -481,6 +481,10 @@ textarea#message::placeholder { color: var(--muted); }
     overflow-wrap: break-word;
 }
 .content-container:focus-visible { outline-offset: -2px; }
+/* A post that holds much text that may run right to left (scripts.js, buildTextElement; render.js, RTL_CAPABLE)
+   breaks after any character: WebKit's line breaking of text that runs in both directions grows about with the cube
+   of its length, and with this it is fast at any length. It wraps mid-word. */
+.break-anywhere { line-break: anywhere; }
 .content-container > p:first-child {
     margin-top: 0;
     font-family: var(--mono);

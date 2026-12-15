@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import shutil
+import unicodedata
 
 import flask
 import pytest
@@ -423,8 +424,9 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
     start = scripts.index('function buildTextElement(content, mode, rawHTML) {')
-    assert scripts[start + 1:start + 5] == [
+    assert scripts[start + 1:start + 6] == [
         "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
+        "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
         'return pre;']
 
 
@@ -738,6 +740,15 @@ RENDER_CODE = [
     'const attrs = attrChars(tokens);',
     'if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);',
     'return sanitize(md.renderer.render(tokens, md.options, env));',
+    '}',
+    ('const RTL_CAPABLE = /[\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE'
+     '\\u200F\\u202B\\u202E\\u2067\\uD802\\uD803\\uD83A\\uD83B]/;'),
+    'const MIXED_MAX_PLAIN = 1600;',
+    'const MIXED_MAX_RENDERED = 500;',
+    'function mixedChars(parts) {',
+    'let sum = 0;',
+    'for (const part of parts) if (RTL_CAPABLE.test(part)) sum += part.length;',
+    'return sum;',
     '}']
 
 
@@ -899,7 +910,7 @@ def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_renderin
     assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
     start = render.index('function renderHTML(content, mode, rawHTML) {')
-    assert [line for line in render[start:] if 'return ' in line] == [
+    assert [line for line in render[start:render.index('}', start)] if 'return ' in line] == [
         "if (mode !== 'markdown') return sanitize(content);",
         'return sanitize(md.renderer.render(tokens, md.options, env));']
 
@@ -941,6 +952,79 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
     assert [line for line in scripts if 'pendingCopy' in line] == [
         'let pendingCopy = null;', 'pendingCopy = formats;', 'pendingCopy = null;', 'if (pendingCopy) {',
         'for (const [type, data] of Object.entries(pendingCopy)) {']
+
+
+# --- text that runs in both directions ------------------------------------------------------------------------------
+# buildTextElement as it is: a plain post's <pre> and a rendered post's top-level blocks (an HTML post whole) take
+# `break-anywhere` when they hold much text that may run right to left.
+BREAK_ANYWHERE = [
+    'function buildTextElement(content, mode, rawHTML) {',
+    "if (mode === 'plain') {",
+    "const pre = document.createElement('pre');",
+    'pre.textContent = content;',
+    "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
+    'return pre;',
+    '}',
+    "const div = document.createElement('div');",
+    "if (mode === 'markdown') {",
+    "div.classList.add('markdown-body');",
+    '}',
+    'div.innerHTML = renderHTML(content, mode, rawHTML);',
+    "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
+    "const units = mode === 'markdown' ? Array.from(div.children) : [div];",
+    'if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {',
+    "for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');",
+    '}',
+    'return div;',
+    '}']
+RTL_CLASS = re.compile(r'^const RTL_CAPABLE = /(\[[^\]/]*\])/;$', re.M)
+
+
+def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client):
+    '''WebKit's line breaking of text that runs in both directions grows about with the cube of its length (4,000 `a`
+    and `ب` alternating held Playwright's WebKit 27.2 about 6 s on the real page, 8,000 were not drawn in 45 s), and
+    `line-break: anywhere` makes it fast at any length; no rule tells the slow texts from the fast ones, so the class
+    goes on every text block, on every board, that holds more than its bound of text in a block that holds a character
+    of RTL_CAPABLE (render.js, where the bounds' reasons are): a plain post counted whole (WebKit lays out a <pre>'s
+    lines together: a mixed line slowed a line of Latin letters below it 17-fold), a Markdown post's top-level blocks,
+    each counted whole, summed, and only those that hold such a character take the class, an HTML post whole. The
+    text itself is untouched (Copy, selection, shaping). The class is set here only, and is the stylesheet's one
+    `line-break`. Pinned as statements; the page in WebKit and Chromium is checked by hand.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index(BREAK_ANYWHERE[0])
+    assert scripts[start:start + len(BREAK_ANYWHERE)] == BREAK_ANYWHERE
+    names = r'\b(RTL_CAPABLE|MIXED_MAX_PLAIN|MIXED_MAX_RENDERED|mixedChars)\b|break-anywhere'
+    assert [line for line in scripts if re.search(names, line)] == [BREAK_ANYWHERE[4]] + BREAK_ANYWHERE[14:16]
+    css = re.sub(r'/\*.*?\*/', '', client.get('/static/css/style.css').get_data(as_text=True), flags=re.S)
+    assert [line.strip() for line in css.splitlines() if re.search(r'break-anywhere|line-break', line)] == [
+        '.break-anywhere { line-break: anywhere; }']
+
+
+def test_rtl_capable_holds_every_character_that_can_make_right_to_left_text_and_no_left_to_right_one(client):
+    '''RTL_CAPABLE (render.js) is the class of the characters that can make right-to-left text: a bidi paragraph that
+    holds none of them has no right-to-left run, so a post without one is never counted, and one with one is. Checked
+    against Python's unicodedata (Unicode 15.1 in Python 3.13) as the page reads it, on each character's UTF-16 code
+    units (no `u` flag: an astral character matches by its high surrogate): every character of bidi class R, AL, RLE,
+    RLO or RLI matches, and no strong left-to-right one (class L) does, so a range cut short or grown into a
+    left-to-right script fails. Python's `re` reads the class's \\uXXXX escapes as JavaScript does.'''
+    found = RTL_CLASS.findall(client.get('/static/js/render.js').get_data(as_text=True))
+    assert len(found) == 1, 'one class literal with no flag: a `u` flag would read an astral character whole'
+    rtl = re.compile(found[0])
+    missed, caught = [], []
+    for cp in range(0x110000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue                        # surrogates are no characters
+        if cp > 0xFFFF:
+            units = chr(0xD800 + ((cp - 0x10000) >> 10)) + chr(0xDC00 + ((cp - 0x10000) & 0x3FF))
+        else:
+            units = chr(cp)
+        bidi = unicodedata.bidirectional(chr(cp))
+        if bidi in ('R', 'AL', 'RLE', 'RLO', 'RLI') and not rtl.search(units):
+            missed.append(f'U+{cp:04X} {bidi}')
+        elif bidi == 'L' and rtl.search(units):
+            caught.append(f'U+{cp:04X}')
+    assert not missed, f'{len(missed)} right-to-left characters missed: {missed[:10]}'
+    assert not caught, f'{len(caught)} left-to-right characters caught: {caught[:10]}'
 
 
 # --- what a template puts into the page's markup ------------------------------------------------------------------
