@@ -239,6 +239,21 @@ don't raise these again without new evidence.
   starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
   a known limitation with a README line."
 
+### A post whose file name is not UTF-8 is refused whole
+- Kind: known limitation.
+- What the operator sees: a client that sends an upload's file name in an encoding other than UTF-8 (curl `-F` on a
+  system whose file names are Latin-1, say a file named `caf\xe9.md`) gets `400 {"success": false, "error": "nothing to
+  post"}`, and nothing of that POST is stored: its other files and its message neither. Browsers send file names in
+  UTF-8 (the HTML standard's form encoding; RFC 7578 calls UTF-8 typical), so the page never meets it.
+- Why: wpaste reads uploads with Werkzeug (3.1.9, and its main branch on 2026-12-13), which decodes each part's
+  headers as strict UTF-8 and, on that error, hands the app an empty form (`FormDataParser.parse` catches the
+  `ValueError`), so the app never sees the parts to store them. A workaround would subclass Werkzeug's private
+  multipart decoder (`_parse_headers`), which can change in any release; such clients are rare, and the failure is
+  loud, not silent.
+- Revisit when: a real client meets it, or Werkzeug changes how it reads a part's headers.
+- Approved: 2026-12-13, chief's decision (C720), option "Known limitation (Recommended)"; undo words: "read a part's
+  headers as Latin-1 when they are not UTF-8".
+
 ### A 64 KiB post of deeply nested lists or quotes takes 1.6 to 2.7 times as long to draw as a dense table
 - Kind: known limitation.
 - What the operator sees: a Markdown post of lines of 49 nested `- `, or of blocks of quotes 99 deep with a blank line

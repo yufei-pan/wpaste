@@ -197,7 +197,8 @@ Open when the text viewer reads it. Pasted text (`message`) is shown by what it
 looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
 parts are `image`, `video` and `file`. A file's name is stored at most 255 bytes of UTF-8 (what ext4, XFS and btrfs
 allow one name, so a download saves under it); a longer one is cut, keeping its extension (`report-….md` still
-shows as Markdown, `….tar.gz` still unpacks). A POST that stores nothing (a blank
+shows as Markdown, `….tar.gz` still unpacks). A file name must be sent in UTF-8, as browsers do: a part whose
+name isn't makes the whole POST store nothing (a known limitation, `docs/limitations.md`). A POST that stores nothing (a blank
 message, a `text` value that is not a file, a part with no file name) answers
 `400 {"success": false, "error": "nothing to post"}`.
 
