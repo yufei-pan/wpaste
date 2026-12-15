@@ -124,11 +124,16 @@ let pollAgain = false;
 // (?wait=) is held by the server until the board changes, at most WAIT_MAX,
 // so a post shows at once and an idle tab asks about once in WAIT_MAX. The
 // server's own number (data-wait, in s), in ms; 0 when it holds no polls,
-// and every poll is then plain, as before. One held poll at a time: the
-// loop below (setInterval, pollBusy/pollAgain) is unchanged, so a tick
-// during a hold makes the next hold go at once when it ends, and a poll
-// answered at once (a change, or no slot free) waits for the tick: no spin.
+// and every poll is then plain, as before. One held poll at a time, by the
+// loop below (setInterval, pollBusy/pollAgain): a tick during a hold makes
+// the next hold go at once when it ends; so does the first whole list (the
+// first hold starts when it is drawn, not at the first tick); so does a
+// change a held poll brought, once per tick (rearm: a post and its
+// follow-up show at once, and a board that changes all the time costs about
+// two lists per tick). A poll answered at once for any other reason (no
+// slot free) waits for the tick: no spin.
 const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
+let rearm = true;               // set by each tick, taken by the first change a held poll brings in it
 // A held poll the path cut (a proxy's response timeout under WAIT_MAX): the
 // tab polls plainly until it is shown again, back online, or reloaded.
 let waitFailed = false;
@@ -191,7 +196,7 @@ function setConnState(state, detail) {
 	const since = lastContact ? ' Last contact ' + new Date(lastContact).toLocaleTimeString() + '.' : '';
 	el.title = {
 		connecting: 'Connecting to the server…',
-		live: WAIT_MAX && !waitFailed ? 'Connected — new messages show as they come.' : 'Connected — checking for new messages every ' + (POLL_INTERVAL / 1000) + ' seconds.',
+		live: 'Connected — watching for new messages.',
 		offline: "Can't reach the server (" + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
 		error: 'The server answered with an error (' + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
 		missing: "Connected, but this board doesn't exist yet.",
@@ -221,7 +226,7 @@ async function checkForUpdates() {
 		do {
 			pollAgain = false;
 			await pollOnce();
-		} while (pollAgain);
+		} while (pollAgain && pollTimer);       // nothing is sent once stopPolling has run (a 401)
 	} finally {
 		pollBusy = false;
 	}
@@ -245,6 +250,8 @@ async function pollOnce() {
 		if (actionHolds.size) return;
 		if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);
 		await fetchMessages();
+		// The first hold starts as the first whole list is handed over, not at the first tick.
+		if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;
 		return;
 	}
 	// A held poll only from a tab that is shown (a hidden one's would hold a
@@ -297,6 +304,8 @@ async function pollOnce() {
 	// refresh its end runs (runPluginAction), which also brings what the
 	// action did: fetched now, it would be fetched again then.
 	if (actionHolds.size) return;
+	// A change a held poll brought: the next hold goes at once, the first one in each tick.
+	if (wait && rearm) { rearm = false; pollAgain = true; }
 	// The clock moves only once a list has come and been handed over to be drawn
 	// (fetchMessages), so a failed fetch is retried on the next poll instead of
 	// leaving the list stale.
@@ -315,7 +324,7 @@ function pulseLive() {
 	afterNextFrame().then(() => el.classList.add('pulse'));
 }
 
-pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);
+pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);
 
 // Background tabs get their timers throttled (to once a minute in Chrome), so
 // re-check as soon as the tab is visible again or the network comes back.

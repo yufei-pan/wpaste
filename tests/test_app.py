@@ -18,7 +18,7 @@ import pyotp
 import pytest
 
 import app as wpaste
-from conftest import ROOT, WHATWG_JAVASCRIPT_TYPES, code_lines, messages, new_board, upload
+from conftest import POLL_LINE, ROOT, WHATWG_JAVASCRIPT_TYPES, code_lines, messages, new_board, upload
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
 
@@ -709,22 +709,21 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
         '}',
     ]
-    poll = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
-            "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
     assert [line for line in scripts if 'fetchFresh(' in line] == [
-        'async function fetchFresh(url, ms, ctrl = new AbortController()) {', poll,
+        'async function fetchFresh(url, ms, ctrl = new AbortController()) {', POLL_LINE,
         "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"]
-    # The clock's poll: what a held poll's failure does is test_page_load's (held polls); a plain poll's is today's.
-    start = scripts.index(poll)
-    assert scripts[start - 1:start + 7] == [
-        'try {', poll, '} catch (e) {', "if (ctrl.signal.reason === 'ended') return;",
-        'if (held()) { waitFailed = true; pollAgain = true; return; }', 'markFetchError(e);', 'return;', '} finally {']
+    # The clock's poll (test_page_load's held-poll tests pin what it does when it fails); the list's: today's.
     call = "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);"
     start = scripts.index(call)
     assert scripts[start - 2:start + 6] == [
         'let response;', 'try {', call, '} catch (e) {', 'if (dropped()) return;', 'markFetchError(e);', 'return;', '}']
     assert "setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');" in scripts
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
+    # POLL_INTERVAL, 5 s, is today's plain poll and the tick of held polls: the one in which a change a held poll
+    # brought is followed by a hold at once (rearm), so a board that changes all the time costs about two lists per
+    # tick, and a hold a tick cut short is asked again at the tick. POLL_TIMEOUT stays under it, so a hung server reads
+    # as offline before the next tick. Changing it changes both costs: the numbers in README and CLAUDE.md follow it.
+    assert 'const POLL_INTERVAL = 5000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
     # strip, the cards. Each wait of an answer is followed by the check that drops it (dropped), a failure's too.
     start = scripts.index('result = await response.json();', scripts.index('async function fetchMessages(limit) {'))
@@ -751,10 +750,11 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     # fetches it, once. Three calls fetch the list, this one and the first poll's two (below), and nothing else hands
     # it over to be drawn: no other line calls the functions that draw the list, a card or a card's buttons.
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
-    assert scripts[start:start + 5] == [
+    assert scripts[start:start + 6] == [
         "setConnState('live');",
         'if (data.last_update === lastKnownUpdate) return;',
         'if (actionHolds.size) return;',
+        'if (wait && rearm) { rearm = false; pollAgain = true; }',
         'await fetchMessages();',
         '}',
     ]
@@ -764,10 +764,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();',
         'await fetchMessages();', 'async function fetchMessages(limit) {']
     start = scripts.index('async function pollOnce() {')
-    assert scripts[start:start + 8] == [
+    assert scripts[start:start + 9] == [
         'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
-        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', 'return;', '}',
-        'let response;']
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();',
+        'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;', 'return;', '}', 'let response;']
     assert [line for line in scripts if 'renderMessages(' in line] == [
         'renderMessages(result.messages);', 'function renderMessages(list) {']
     assert [line for line in scripts if 'buildMessage(' in line] == [
@@ -781,7 +781,10 @@ def test_a_401_stops_the_poll_for_good(client):
     """A 401 to the board's clock or its whole list (the session ended, or the board was made private elsewhere) stops
     the poll before it draws the locked panel, and stopping clears pollTimer, which `fetchMessages`'s `dropped` and the
     page's other readers of it check (a hold's end, the tab shown again, the network back or gone), so none of those
-    polls a board the page can't read until a login reloads the page. Five callers do not read it: an upload's end
+    polls a board the page can't read until a login reloads the page. The loop of `checkForUpdates` reads it too
+    (`while (pollAgain && pollTimer)`): a poll a tick asked for during a hold (pollAgain) is not sent once a 401 has
+    stopped the polling, where it would meet a second 401 or, on a server that fails, set the dot to offline over the
+    locked panel. Five callers do not read it: an upload's end
     (two), a delete, Delete all and saved settings each ask for one poll, whose own 401 stops again. A short list's 401
     after a whole list was handed over is dropped (`fetchMessages`'s `dropped`), and the next poll's own stops it. The
     panel is drawn under a strip in the perm the 401 carries (`takeDenial`: a private board shown as "public" otherwise)
@@ -807,6 +810,7 @@ def test_a_401_stops_the_poll_for_good(client):
         assert scripts[start:start + 7] == [
             'if (response.status === 401) {', 'stopPolling();', 'await takeDenial(response);',
             "setConnState('locked');", 'renderLocked();', denied, '}'], function
+    assert [line for line in scripts if 'while (pollAgain' in line] == ['} while (pollAgain && pollTimer);']
 
 
 def page_body(client, path, **kw):

@@ -11,7 +11,7 @@ import pytest
 
 import app as wpaste
 import boards
-from conftest import code_lines
+from conftest import POLL_LINE, code_lines
 from boards import PERMS, RateLimiter, can, canonical_slug
 
 
@@ -101,8 +101,8 @@ def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'lastKnownUpdate' in line] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {',
-        "response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
-        "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);",
+        'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;',
+        POLL_LINE,
         'if (data.last_update === lastKnownUpdate) return;',
         'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
         'lastKnownUpdate = result.last_update;']

@@ -14,7 +14,7 @@ import pytest
 
 import app as wpaste
 from boards import PERMS, can
-from conftest import ROOT, code_lines, new_board
+from conftest import POLL_LINE, ROOT, code_lines, new_board
 
 
 # --- the list starts at once ------------------------------------------------------------------------------------
@@ -60,17 +60,21 @@ def test_the_first_poll_fetches_the_list_at_once(client):
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
     the short one first and not waited for (test_the_two_lists_of_the_first_poll): the clock and the pulse are the whole
-    list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a whole list.'''
+    list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a whole list.
+    Where the server holds polls, the first whole list handed over asks for the next poll at once (pollAgain), so the
+    first hold starts as the list is drawn and not at the first tick, up to 5 s after the load (test_the_first_hold_
+    starts_when_the_first_whole_list_is_drawn).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'window.onload' in line]
     assert scripts[-2:] == ['if (BOARD_LOCKED) renderLocked(); else applyPermUI();', 'checkForUpdates();']
     start = scripts.index('async function pollOnce() {')
-    assert scripts[start:start + 8] == [
+    assert scripts[start:start + 9] == [
         'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
-        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', 'return;', '}',
-        'let response;']
-    assert [line for line in scripts if 'lastKnownUpdate' in line] == [
-        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', REQUEST,
+        'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();', FIRST_HOLD, 'return;',
+        '}', 'let response;']
+    # (The held poll's request names the clock it drew, and is pinned with the held polls, below.)
+    assert [line for line in scripts if 'lastKnownUpdate' in line and line != POLL_LINE] == [
+        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', FIRST_HOLD,
         'if (data.last_update === lastKnownUpdate) return;',
         'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
         'lastKnownUpdate = result.last_update;']
@@ -115,7 +119,7 @@ def test_the_two_lists_of_the_first_poll(client):
         'function stopPolling() {', 'stopPolling();', 'stopPolling();']
     assert [line for line in scripts if 'pollTimer' in line] == [
         'let pollTimer = null;', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }',
-        'pollTimer = setInterval(checkForUpdates, POLL_INTERVAL);',
+        '} while (pollAgain && pollTimer);', TICK,
         'if (!document.hidden && pollTimer) checkForUpdates();', ONLINE,
         "window.addEventListener('offline', function() {"
         " if (pollTimer) setConnState('offline', 'browser is offline'); });",
@@ -166,9 +170,10 @@ def test_the_two_lists_of_the_first_poll(client):
 def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
     '''checkForUpdates folds its callers (a post's refresh, a hold's end, the timer, the tab shown again) into one poll
     in flight and at most one more: a call that finds a poll running asks for the one more (`pollAgain`), and the loop
-    runs it when the poll in flight is done (do ... while). Without either, a refresh asked for during a poll (the
-    visitor's own post, which the poll in flight may have missed) waits for the timer, 5 s later. A check of whole
-    statements, as the page's scripts are not run here.'''
+    runs it when the poll in flight is done (do ... while), while the board is still polled (pollTimer: stopPolling,
+    called by a 401 and nothing else, ends the loop, so nothing is sent to a board the page can't read). Without either,
+    a refresh asked for during a poll (the visitor's own post, which the poll in flight may have missed) waits for the
+    timer, 5 s later. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('async function checkForUpdates() {')
     assert scripts[start:start + 13] == [
@@ -179,7 +184,7 @@ def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
         'do {',
         'pollAgain = false;',
         'await pollOnce();',
-        '} while (pollAgain);',
+        '} while (pollAgain && pollTimer);',
         '} finally {',
         'pollBusy = false;',
         '}',
@@ -188,9 +193,9 @@ def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
 
 
 # --- held polls -----------------------------------------------------------------------------------------------------
-# The poll of the board's clock, as the page sends it: held (?wait=, with the deadline of a held poll) or plain.
-REQUEST = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
-           "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
+FIRST_HOLD = 'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;'
+REARM = 'if (wait && rearm) { rearm = false; pollAgain = true; }'
+TICK = 'pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);'
 WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';"
 ONLINE = "window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });"
 
@@ -206,7 +211,7 @@ def test_a_visible_tab_whose_last_poll_answered_asks_the_server_to_hold_its_poll
     as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;' in scripts
-    assert WAIT in scripts and REQUEST in scripts
+    assert WAIT in scripts and POLL_LINE in scripts
     start = scripts.index('function setConnState(state, detail) {')
     assert scripts[start + 1] == 'connState = state;'
     assert [line for line in scripts if 'connState' in line] == ["let connState = 'connecting';", 'connState = state;', WAIT]
@@ -221,12 +226,12 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
     back online (or reloaded): nothing else clears waitFailed. A check of whole statements, as the page's scripts are not
     run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    start = scripts.index(REQUEST) - 1
+    start = scripts.index(POLL_LINE) - 1
     assert scripts[start - 5:start] == [
         WAIT, 'const ctrl = new AbortController();', 'const sent = Date.now();',
         'const held = () => wait && Date.now() - sent > POLL_TIMEOUT;', 'if (wait) waitCtrl = ctrl;']
     assert scripts[start:start + 14] == [
-        'try {', REQUEST,
+        'try {', POLL_LINE,
         '} catch (e) {',
         "if (ctrl.signal.reason === 'ended') return;",
         'if (held()) { waitFailed = true; pollAgain = true; return; }',
@@ -250,6 +255,37 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
         'waitFailed = false;', ONLINE]
 
 
+def test_the_first_hold_starts_when_the_first_whole_list_is_drawn(client):
+    '''Where the server holds polls (WAIT_MAX > 0), the first whole list handed over (lastKnownUpdate is no longer 0)
+    asks for the next poll at once (pollAgain), which is held: the first hold starts as the list is drawn, not at the
+    first tick, up to 5 s after the load, during which a post would show only at the tick. A first list that failed
+    (lastKnownUpdate still 0) asks for nothing: the next tick fetches it again. Where the server holds none, no extra
+    poll goes. A check of whole statements, as the page's scripts are not run here.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('await fetchMessages();', scripts.index('async function pollOnce() {'))
+    assert scripts[start:start + 3] == ['await fetchMessages();', FIRST_HOLD, 'return;']
+    assert [line for line in scripts if 'pollAgain = true' in line] == [
+        'if (pollBusy) { pollAgain = true; return; }', FIRST_HOLD,
+        'if (held()) { waitFailed = true; pollAgain = true; return; }',
+        'if (response.status >= 500 && held()) { waitFailed = true; pollAgain = true; return; }', REARM]
+
+
+def test_a_change_a_held_poll_brought_is_followed_by_a_hold_at_once_the_first_in_each_tick(client):
+    '''After a held poll brings a change, the next held poll goes at once, once in each tick: the tick sets `rearm`, the
+    first change a held poll brings in it takes it (and asks for the next poll, pollAgain), so a post and its follow-up
+    both show at once, and a board that changes all the time costs a tab about two lists per tick, never one per change.
+    It follows the check of an action button's hold (a poll during one fetches no list, and asks for none again), and a
+    poll that was not held (a plain poll: no slot free, a hidden tab, after a failure) asks for nothing: it waits for
+    the tick. rearm starts true: a post right after the load shows at once, and the change after it too. A check of
+    whole statements, as the page's scripts are not run here.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert [line for line in scripts if 'rearm' in line] == ['let rearm = true;', REARM, TICK]
+    start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
+    assert scripts[start:start + 6] == [
+        "setConnState('live');", 'if (data.last_update === lastKnownUpdate) return;', 'if (actionHolds.size) return;',
+        REARM, 'await fetchMessages();', '}']
+
+
 def test_the_page_ends_its_held_poll_by_its_own_signal(client):
     '''On hide, show and online the page ends the held poll in flight by the reason it hands its own controller
     (\'ended\'), and pollOnce tells that end by the signal it handed in, never by an error's name: a hidden tab holds no
@@ -266,12 +302,15 @@ def test_the_page_ends_its_held_poll_by_its_own_signal(client):
     assert [line for line in scripts if 'endWait()' in line] == ['function endWait() {', 'endWait();', ONLINE]
 
 
-def test_the_live_dot_says_whether_the_tab_holds_polls(client):
-    '''While the tab holds its polls, the live dot's tooltip says new messages show as they come; otherwise it names the
-    5 s poll, as before. A check of whole statements, as the page's scripts are not run here.'''
+def test_the_live_dots_tooltip_promises_no_timing(client):
+    '''The tooltip of a live dot says the same whether this tab's poll is held or plain (a held tab with no slot free, or
+    after a failure, polls every 5 s, and the page can't tell the reader which it is doing): it says the page is
+    connected and watching, and names no interval. The offline and error ones name the 5 s retry, which is true of
+    both. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert ("live: WAIT_MAX && !waitFailed ? 'Connected \u2014 new messages show as they come.' : "
-            "'Connected \u2014 checking for new messages every ' + (POLL_INTERVAL / 1000) + ' seconds.',") in scripts
+    assert "live: 'Connected \u2014 watching for new messages.'," in scripts
+    assert [line for line in scripts if line.startswith('live:')] == [
+        "live: 'Connected \u2014 watching for new messages.',"]
 
 
 # --- the first screenful first, the rest in chunks ---------------------------------------------------------------

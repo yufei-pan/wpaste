@@ -28,6 +28,11 @@ WHATWG_JAVASCRIPT_TYPES = (
     'text/x-ecmascript', 'text/x-javascript',
 )
 
+# The poll of the board's clock as the page sends it (scripts.js pollOnce): held (?wait=, with the deadline of a held
+# poll) or plain. Tests that pin the page's statements name it here, once.
+POLL_LINE = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
+             "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
+
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
 os.chdir(WORKDIR)
 with open('wpaste.config.json', 'w') as f:
