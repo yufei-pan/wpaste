@@ -401,7 +401,11 @@ don't raise these again without new evidence.
   0.9 s on both trees, the class changes nothing there, and `ب`, a space and `1 ` repeated to 65,000 0.84 to 0.93 s in
   Chromium and 0.65 s in WebKit, on both trees alike); at 1280 px a line with one such letter and 63,000 Latin letters
   with no space 0.24 s without the rule and 0.26 s with it, within the spread between runs (the first load of a text takes
-  about twice as long, 0.46 to 0.50 s); the
+  about twice as long, 0.46 to 0.50 s); a post of long unspaced lines beside lines that hold such characters, 60 KiB in
+  all (8 lines of 200 `1` and a Samaritan letter alternating, each followed by a line of 7,400 Latin letters with no
+  space) 0.23 to 0.25 s at 1280 px in five runs, 0.44 s the first time, and 0.39 s without the rule (a reviewer's three
+  runs of such a post under a heavier load took 0.43 to 0.86 s, so about 0.9 s is the worst seen at 1280 px; at 390 px
+  50 ms); the
   Arabic-Indic digits, which stand in the class only as part of their block: `a` and `٣` at the 64 KiB bound took 1.0
   to 1.1 s at 1280 px and 0.07 s at 390 px, `a` and `۶` 1.0 to 1.8 s at 1280 px, the kaomoji `٩(◕‿◕｡)۶` repeated to
   64 KiB 0.5 to 1.0 s at 1280 px, on both trees alike (the class does not speed them).
