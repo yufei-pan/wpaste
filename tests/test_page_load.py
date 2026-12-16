@@ -14,7 +14,7 @@ import pytest
 
 import app as wpaste
 from boards import PERMS, can
-from conftest import POLL_LINE, ROOT, code_lines, new_board
+from conftest import DROPPED_LINE, POLL_LINE, ROOT, code_lines, new_board
 
 
 # --- the list starts at once ------------------------------------------------------------------------------------
@@ -62,8 +62,8 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     the short one first and not waited for (test_the_two_lists_of_the_first_poll): the clock and the pulse are the whole
     list's alone, so a poll after a short list alone still fetches the whole one; every later fetch is a whole list.
     Where the server holds polls, the first whole list handed over asks for the next poll at once (pollAgain), so the
-    first hold starts as the list is drawn and not at the first tick, up to 5 s after the load (test_the_first_hold_
-    starts_when_the_first_whole_list_is_drawn).'''
+    first hold starts as the list is drawn and not at the first tick, up to 5 s after the load
+    (test_the_first_hold_starts_when_the_first_whole_list_is_drawn).'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'window.onload' in line]
     assert scripts[-2:] == ['if (BOARD_LOCKED) renderLocked(); else applyPermUI();', 'checkForUpdates();']
@@ -76,11 +76,11 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     assert [line for line in scripts if 'lastKnownUpdate' in line and line != POLL_LINE] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', FIRST_HOLD,
         'if (data.last_update === lastKnownUpdate) return;',
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        DROPPED_LINE,
         'lastKnownUpdate = result.last_update;']
     start = scripts.index('async function fetchMessages(limit) {')
     assert "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);" in \
-        scripts[start:start + 5]
+        scripts[start:start + 6]
     start = scripts.index('await actionHoldsEnded();', start)
     assert scripts[start:start + 9] == [
         'await actionHoldsEnded();', 'if (dropped()) return;', 'takeBoardState(result);',
@@ -123,11 +123,12 @@ def test_the_two_lists_of_the_first_poll(client):
         'if (!document.hidden && pollTimer) checkForUpdates();', ONLINE,
         "window.addEventListener('offline', function() {"
         " if (pollTimer) setConnState('offline', 'browser is offline'); });",
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);', 'if (pollTimer) checkForUpdates();']
+        STORAGE_GUARD, DROPPED_LINE, 'if (pollTimer) checkForUpdates();']
     start = scripts.index('async function fetchMessages(limit) {')
-    assert scripts[start:start + 38] == [
+    assert scripts[start:start + 39] == [
         'async function fetchMessages(limit) {',
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        MINE_LINE,
+        DROPPED_LINE,
         'let response;',
         'try {',
         "response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);",
@@ -171,7 +172,7 @@ def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
     '''checkForUpdates folds its callers (a post's refresh, a hold's end, the timer, the tab shown again) into one poll
     in flight and at most one more: a call that finds a poll running asks for the one more (`pollAgain`), and the loop
     runs it when the poll in flight is done (do ... while), while the board is still polled (pollTimer: stopPolling,
-    called by a 401 and nothing else, ends the loop, so nothing is sent to a board the page can't read). Without either,
+    called by a 401 and nothing else, ends the loop: it sends nothing more once a 401 has stopped it). Without either,
     a refresh asked for during a poll (the visitor's own post, which the poll in flight may have missed) waits for the
     timer, 5 s later. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -198,6 +199,8 @@ REARM = 'if (wait && rearm) { rearm = false; pollAgain = true; }'
 TICK = 'pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);'
 WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';"
 ONLINE = "window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });"
+MINE_LINE = 'const mine = limit ? 0 : ++listSeq;'
+STORAGE_GUARD = 'if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;'
 
 
 def test_a_visible_tab_whose_last_poll_answered_asks_the_server_to_hold_its_poll(client):
@@ -257,8 +260,8 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
 
 def test_the_first_hold_starts_when_the_first_whole_list_is_drawn(client):
     '''Where the server holds polls (WAIT_MAX > 0), the first whole list handed over (lastKnownUpdate is no longer 0)
-    asks for the next poll at once (pollAgain), which is held: the first hold starts as the list is drawn, not at the
-    first tick, up to 5 s after the load, during which a post would show only at the tick. A first list that failed
+    asks for the next poll at once (pollAgain), which is held (in a shown tab): the first hold starts as the list is
+    drawn, not at the first tick, up to 5 s after the load, during which a post would show only at the tick. A first list that failed
     (lastKnownUpdate still 0) asks for nothing: the next tick fetches it again. Where the server holds none, no extra
     poll goes. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -275,8 +278,10 @@ def test_a_change_a_held_poll_brought_is_followed_by_a_hold_at_once_the_first_in
     first change a held poll brings in it takes it (and asks for the next poll, pollAgain), so a post and its follow-up
     both show at once, and a board that changes all the time costs a tab about two lists per tick, never one per change.
     It follows the check of an action button's hold (a poll during one fetches no list, and asks for none again), and a
-    poll that was not held (a plain poll: no slot free, a hidden tab, after a failure) asks for nothing: it waits for
-    the tick. rearm starts true: a post right after the load shows at once, and the change after it too. A check of
+    poll the page sent plain (a hidden tab, after a failure) asks for nothing: it waits for the tick. A poll the server
+    answered at once for want of a slot was sent as a held one (`wait` is true whenever the server says it holds polls),
+    so a change it brings takes the tick's re-arm like any, once in each tick, and one that brings none asks for
+    nothing: no spin. rearm starts true: a post right after the load shows at once, and the change after it too. A check of
     whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'rearm' in line] == ['let rearm = true;', REARM, TICK]
@@ -299,16 +304,65 @@ def test_the_page_ends_its_held_poll_by_its_own_signal(client):
         'let waitCtrl = null;', 'if (wait) waitCtrl = ctrl;', 'waitCtrl = null;']
     assert scripts[scripts.index('waitCtrl = null;') - 1] == '} finally {'
     assert 'async function fetchFresh(url, ms, ctrl = new AbortController()) {' in scripts
-    assert [line for line in scripts if 'endWait()' in line] == ['function endWait() {', 'endWait();', ONLINE]
+    # Its callers: hide and show, online, and a login in another tab (the storage handler, pinned with the login's).
+    assert [line for line in scripts if 'endWait()' in line] == [
+        'function endWait() {', 'endWait();', ONLINE, 'endWait();']
+
+
+def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draws_nothing(client):
+    '''A login moves the board's clock before the browser has the session cookie it answers with, so a tab whose held poll
+    answered at once fetched its list without the cookie, drew it logged out, and its next held poll, at the same clock,
+    held on it (reproduced: 4 of 20 tries in Chromium and 1 of 10 in WebKit under CPU load, 1 of 10 over a jittery link).
+    The page fixes it where it knows: the tab that logs in writes a localStorage key of the board once its login answer
+    is in (announceLogin: the cookie is stored by then), and another tab of that board, on the `storage` event, ends its
+    held poll, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its
+    way, and an older one's answer draws nothing (`mine` against `listSeq` in `dropped`: a stale list landing after it
+    would otherwise draw logged out over it); a short list takes no number, so the first poll's two lists are as before.
+    Only the login writes the key (a setup moves no clock, and a logout revokes the session on the server before the
+    clock moves), the tab that wrote it gets no event of its own, a tab locked by a 401 (pollTimer is null) does nothing,
+    and with storage blocked nothing is written. A check of whole statements, as the page's scripts are not run here.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert [line for line in scripts if 'listSeq' in line] == [
+        'let listSeq = 0;', MINE_LINE, DROPPED_LINE]
+    start = scripts.index("const LOGIN_KEY = 'wpaste-login:';")
+    assert scripts[start:start + 7] == [
+        "const LOGIN_KEY = 'wpaste-login:';", "window.addEventListener('storage', function(e) {", STORAGE_GUARD,
+        'endWait();', 'fetchMessages();', 'checkForUpdates();', '});']
+    assert [line for line in scripts if "addEventListener('storage'" in line] == [
+        "window.addEventListener('storage', function(e) {"]
+    start = scripts.index('function announceLogin(slug) {')
+    assert scripts[start:start + 3] == [
+        'function announceLogin(slug) {',
+        "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }", '}']
+    assert [line for line in scripts if 'LOGIN_KEY' in line or 'announceLogin' in line] == [
+        "const LOGIN_KEY = 'wpaste-login:';", STORAGE_GUARD, 'function announceLogin(slug) {',
+        "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }",
+        "if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }"]
+    # The setup's own success, which logs in too but moves no clock, and the logout, write nothing.
+    assert scripts.count("if (r.ok) { window.location = '/b/' + slug; return; }") == 1
 
 
 def test_the_live_dots_tooltip_promises_no_timing(client):
     '''The tooltip of a live dot says the same whether this tab's poll is held or plain (a held tab with no slot free, or
     after a failure, polls every 5 s, and the page can't tell the reader which it is doing): it says the page is
-    connected and watching, and names no interval. The offline and error ones name the 5 s retry, which is true of
-    both. A check of whole statements, as the page's scripts are not run here.'''
+    connected and watching, and names no interval. The offline and error ones name the 5 s retry, the tick (POLL_INTERVAL:
+    the first retry after a list that failed right after a re-arm comes at once, and the ones after it every tick). The
+    whole table is pinned, from its opener `el.title = {` to its lookup `}[state];`, so no text is put in front of the
+    lookup (a held-only one chosen by WAIT_MAX, say), and the retry texts are the ones named here. A check of whole
+    statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert "live: 'Connected \u2014 watching for new messages.'," in scripts
+    start = scripts.index('el.title = {')
+    assert scripts.count('el.title = {') == 1
+    retry = "' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',"
+    assert scripts[start:start + 8] == [
+        'el.title = {',
+        "connecting: 'Connecting to the server\u2026',",
+        "live: 'Connected \u2014 watching for new messages.',",
+        'offline: "Can\'t reach the server (" + detail + \').\' + since + ' + retry,
+        "error: 'The server answered with an error (' + detail + ').' + since + " + retry,
+        'missing: "Connected, but this board doesn\'t exist yet.",',
+        "locked: 'Not updating \u2014 this board needs a code to read.',",
+        '}[state];']
     assert [line for line in scripts if line.startswith('live:')] == [
         "live: 'Connected \u2014 watching for new messages.',"]
 

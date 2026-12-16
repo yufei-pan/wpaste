@@ -33,6 +33,10 @@ WHATWG_JAVASCRIPT_TYPES = (
 POLL_LINE = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
              "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
 
+# fetchMessages' test of an answer that can no longer change the page (scripts.js): the page was locked by a 401, or a
+# short list's whole one was handed over, or a whole list's newer whole one was asked for (listSeq).
+DROPPED_LINE = 'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || (!limit && mine !== listSeq);'
+
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
 os.chdir(WORKDIR)
 with open('wpaste.config.json', 'w') as f:

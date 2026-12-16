@@ -11,7 +11,7 @@ import pytest
 
 import app as wpaste
 import boards
-from conftest import POLL_LINE, code_lines
+from conftest import DROPPED_LINE, POLL_LINE, code_lines
 from boards import PERMS, RateLimiter, can, canonical_slug
 
 
@@ -104,7 +104,7 @@ def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
         'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;',
         POLL_LINE,
         'if (data.last_update === lastKnownUpdate) return;',
-        'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);',
+        DROPPED_LINE,
         'lastKnownUpdate = result.last_update;']
     drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
     assert page_skips_the_list(scripts, drawn, drawn)

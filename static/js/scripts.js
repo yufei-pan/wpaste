@@ -108,7 +108,9 @@ showSwitch();
 // Live updates (poll the board's own update clock).
 // ===========================================================================
 const POLL_INTERVAL = 5000;
-const POLL_TIMEOUT = 4000;      // < POLL_INTERVAL so a hung server reads as offline
+// A plain poll's deadline: under POLL_INTERVAL, so a hung server reads as offline before the next tick. A held poll's
+// is this and WAIT_MAX together (pollOnce).
+const POLL_TIMEOUT = 4000;
 // The list's idle deadline: 30 s with nothing from the server is a stall. The
 // server builds a list before it sends its headers, in a few ms for a list of
 // ~1 MB, and a slow link still brings its body chunk by chunk: that list
@@ -116,6 +118,7 @@ const POLL_TIMEOUT = 4000;      // < POLL_INTERVAL so a hung server reads as off
 // 2026-12-08, the second in Chromium).
 const LIST_TIMEOUT = 30000;
 let lastKnownUpdate = 0;
+let listSeq = 0;                // the number of the newest whole-list request (fetchMessages)
 let lastContact = 0;            // Date.now() of the last response from the server
 let pollTimer = null;
 let pollBusy = false;
@@ -130,8 +133,9 @@ let pollAgain = false;
 // first whole list (the first hold starts when it is drawn, not at the first
 // tick); so does a change a held poll brought, once per tick (rearm: a post
 // and its follow-up show at once, and a board that changes all the time costs
-// about two lists per tick). A poll answered at once for any other reason (no
-// slot free) waits for the tick: no spin.
+// about two lists per tick). A poll the server answers at once for want of a
+// slot is a held one to the page: a change it brings takes the tick's re-arm
+// like any, and one that brings none asks for nothing before the tick: no spin.
 const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
 let rearm = true;               // set by each tick, taken by the first change a held poll brings in it
 // A held poll the path cut (a proxy's response timeout under WAIT_MAX): the
@@ -338,6 +342,19 @@ document.addEventListener('visibilitychange', function() {
 });
 window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });
 window.addEventListener('offline', function() { if (pollTimer) setConnState('offline', 'browser is offline'); });
+
+// A login in another tab of this browser (openLoginModal writes the key once the session cookie is stored) moves the
+// board's clock before the browser has the cookie, so a list this tab fetched just then was drawn logged out, and its
+// held poll at the new clock would hold on it. The tab fetches its list again, a newer request than any still in
+// flight (listSeq: an older answer that lands after it draws nothing), and asks afresh. With storage blocked nothing
+// is written, and the tab goes on as before.
+const LOGIN_KEY = 'wpaste-login:';       // + the board's name
+window.addEventListener('storage', function(e) {
+	if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;
+	endWait();
+	fetchMessages();
+	checkForUpdates();
+});
 
 // ===========================================================================
 // Compose / upload
@@ -622,11 +639,15 @@ function detectTextMode(content, message, open) {
 // is dropped, whatever it is (a list, an error), once it can no longer change
 // the page: a short list once a whole one was handed over (the whole list
 // holds every card it would draw, and a failure of the short one tells nothing
-// the whole one hasn't), and any list once a 401 has locked the page
-// (stopPolling: pollTimer is null from then until a login reloads the page).
+// the whole one hasn't), any list once a 401 has locked the page
+// (stopPolling: pollTimer is null from then until a login reloads the page),
+// and a whole list once a newer whole list was asked for (listSeq: a login in
+// another tab fetches the list again, and the answer of one fetched before the
+// browser had the session cookie, drawn logged out, must not land after it).
 // The check comes after every wait.
 async function fetchMessages(limit) {
-    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0);
+    const mine = limit ? 0 : ++listSeq;
+    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || (!limit && mine !== listSeq);
     let response;
     try {
         response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
@@ -1447,6 +1468,12 @@ function openSetupModal(slug, display, secret, otpauth) {
 	};
 }
 
+// Tells the other tabs of this browser that the session cookie for `slug` is stored (their storage handler, above):
+// a new value each time, as a write of the value already there fires nothing. Nothing with storage blocked.
+function announceLogin(slug) {
+	try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }
+}
+
 function openLoginModal(slug, display) {
 	const node = document.createElement('div');
 	node.innerHTML = `
@@ -1465,7 +1492,7 @@ function openLoginModal(slug, display) {
 		const fd = new FormData();
 		fd.append('code', code);
 		const r = await fetch('/b/' + slug + '/login', { method: 'POST', body: fd });
-		if (r.ok) { window.location = '/b/' + slug; return; }
+		if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};

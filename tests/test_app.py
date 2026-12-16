@@ -592,7 +592,11 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     ]
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'localStorage.getItem' in line or 'wpasteTheme' in line]
-    assert not [line for line in scripts if "addEventListener('storage'" in line or "addEventListener('pageshow'" in line
+    # (Its one storage listener is the login's, pinned by test_a_login_in_another_tab_fetches_the_list_again_...: it
+    # reads one key of its own, `wpaste-login:<board>`, never the theme's.)
+    assert [line for line in scripts if "addEventListener('storage'" in line] == [
+        "window.addEventListener('storage', function(e) {"]
+    assert not [line for line in scripts if "addEventListener('pageshow'" in line
                 or "addEventListener('change'" in line and 'deviceDark' in line]
     # The switch stores under the key wpasteTheme() reads, and the device's scheme is the one theme.js asks for.
     assert [line for line in scripts if line.startswith('const THEME_KEY')] == ["const THEME_KEY = 'wpaste-theme';"]
@@ -723,8 +727,9 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # POLL_INTERVAL, 5 s, is today's plain poll and the tick of held polls: the one in which a change a held poll
     # brought is followed by a hold at once (rearm), so a board that changes all the time costs about two lists per
-    # tick, and a hold a tick cut short is asked again at the tick. POLL_TIMEOUT stays under it, so a hung server reads
-    # as offline before the next tick. Changing it changes both costs: the numbers in README and CLAUDE.md follow it.
+    # tick, and a tick during a hold makes the next hold go at once when that one ends. POLL_TIMEOUT stays under it, so
+    # a plain poll's hung server reads as offline before the next tick (a held poll's deadline is POLL_TIMEOUT +
+    # WAIT_MAX). Changing it changes both costs: the numbers in README and CLAUDE.md follow it.
     assert 'const POLL_INTERVAL = 5000;' in scripts
     # The list waits for open holds after its answer has come, before anything of it is drawn: the board's state, the
     # strip, the cards. Each wait of an answer is followed by the check that drops it (dropped), a failure's too.
@@ -749,8 +754,9 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '}',
     ]
     # A poll that finds the board changed fetches the list, unless a hold is open: then the refresh its end runs
-    # fetches it, once. Three calls fetch the list, this one and the first poll's two (below), and nothing else hands
-    # it over to be drawn: no other line calls the functions that draw the list, a card or a card's buttons.
+    # fetches it, once. Four calls fetch the list, this one, the first poll's two (below) and the storage handler's (a
+    # login in another tab: test_page_load), and nothing else hands it over to be drawn: no other line calls the
+    # functions that draw the list, a card or a card's buttons.
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
     assert scripts[start:start + 6] == [
         "setConnState('live');",
@@ -764,7 +770,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     # it too fetches none while a hold is open): the newest posts and the whole list together.
     assert [line for line in scripts if 'fetchMessages(' in line] == [
         'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();',
-        'await fetchMessages();', 'async function fetchMessages(limit) {']
+        'await fetchMessages();', 'fetchMessages();', 'async function fetchMessages(limit) {']
     start = scripts.index('async function pollOnce() {')
     assert scripts[start:start + 9] == [
         'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
