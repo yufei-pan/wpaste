@@ -639,6 +639,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     (fetchMessages), after its answer has come and before anything of it is drawn, and each later chunk of a long list
     waits too (drawRest, before it draws), so no redraw puts another button under a second tap (a new reply card
     pushing the tapped card down, or the card's row drawn anew); only a 401's locked panel is drawn at once.
+    The page's requests of the clock and of the list both go through fetchFresh, whose body and signature (it takes
+    the held poll's own controller) are pinned here; what a held poll's failure does is test_page_load's.
     A check of whole statements: no test runs the page's scripts."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts

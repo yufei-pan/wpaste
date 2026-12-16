@@ -639,7 +639,7 @@ def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_en
         time.sleep(1)
         assert all(thread.is_alive() for thread, _ in polls)
         start = time.monotonic()
-        status, body = server.get(f'/last-update?wait={seen}')
+        status, body = server.get(f'/last-update?wait={seen}', timeout=10)
         assert status == 200 and json.loads(body) == {'last_update': seen}
         for path in ('/', '/messages', '/last-update'):
             assert server.get(path, timeout=10)[0] == 200
