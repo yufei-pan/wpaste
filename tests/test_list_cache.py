@@ -853,13 +853,17 @@ def test_the_example_unit_sets_cpuweight_1000():
 
 
 def test_the_example_unit_leaves_the_threads_to_gunicorn_conf():
-    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls); a --threads on the unit's command line
-    would win over it and, at 8 or fewer, turn held polls off.'''
+    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls). gunicorn takes a thread count from the
+    configuration file, then GUNICORN_CMD_ARGS, then its command line, each winning over the one before (27.0.1's
+    `app/base.py`), so no line of the unit's [Service] may set one: not `--threads` on ExecStart, and not an
+    `Environment=GUNICORN_CMD_ARGS=...` (at 8 or fewer either turns held polls off). And the unit keeps `--workers 1`:
+    the state is per process.'''
     with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
         unit = f.read()
     service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
-    [start] = [line for line in service.splitlines() if line.startswith('ExecStart=')]
-    assert '--threads' not in start
+    lines = [line for line in service.splitlines() if line.strip() and not line.lstrip().startswith('#')]
+    assert not [line for line in lines if '--threads' in line or 'GUNICORN_CMD_ARGS' in line]
+    [start] = [line for line in lines if line.startswith('ExecStart=')]
     assert '--workers 1' in start
 
 

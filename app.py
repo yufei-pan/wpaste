@@ -1580,9 +1580,10 @@ def get_last_update(slug):
 # the board's clock differs from it, so a post shows on every open page as soon as it is stored, with one request
 # every WAIT_MAX instead of one every 5 s. The answer is the same as a plain poll's whenever it comes.
 # ---------------------------------------------------------------------------
-# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half the shortest response
-# timeout measured on a live path (a reverse proxy's plain-HTTP cut at 60.0 s). It also bounds how late a plugin
-# change reaches an open board (take() runs at the poll's entry), and the page's deadline for a held poll (scripts.js).
+# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half of 60 s, frp's default response
+# timeout for plain HTTP (measured 2026-12-14 on a local pair of frp 0.72.1: it cut a held request at 60.0 s). It also
+# bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the page's deadline for
+# a held poll (scripts.js).
 WAIT_MAX = 25
 # The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
 # held polls, which take only the threads past these (serve_held_polls).
@@ -1625,12 +1626,15 @@ class HeldPolls:
 
     def end(self):
         '''The server is stopping (gunicorn.conf.py's signal handlers): every held poll answers now, with the clock as it
-        is, as a hold that ran out answers, and none holds after. Without it a stop waits out the longest hold (the pool's
-        threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python runs the handler
-        on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code, so it
-        never holds a board's condition or the registry's lock when the signal lands (both are re-entrant besides).'''
+        is, as a hold that ran out answers, and none holds after: a hold that enters after `stopping` is set returns at
+        once by its predicate, and one that began before it is woken here. Without it a stop waits out the longest hold
+        (the pool's threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python runs
+        it on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code, so it
+        holds no board's condition when the signal lands (a re-entrant lock besides); and it takes no lock that a request
+        thread holds for long, which is why the boards come from loaded_states_now (no registry lock, held across the
+        load of a board's index) and not loaded_states.'''
         self.stopping = True
-        for state in [default_board, *boards.loaded_states()]:
+        for state in [default_board, *boards.loaded_states_now()]:
             with state.changed:
                 state.changed.notify_all()
 
@@ -1647,7 +1651,7 @@ def serve_held_polls(threads):
         print(f'Held polls: {held_polls.slots} of {threads} threads ({PLAIN_THREADS} kept for every other request)')
     else:
         print(f'Held polls: none ({threads} threads; held polls need more than {PLAIN_THREADS}, and a --threads on '
-              f"gunicorn's command line wins over gunicorn.conf.py)")
+              f"gunicorn's command line or in GUNICORN_CMD_ARGS wins over gunicorn.conf.py)")
     return held_polls.slots
 
 
@@ -2376,7 +2380,7 @@ def board_delete(slug):
     cslug = state.slug
     boards.delete(cslug)
     # The deleted board's clock moves, so a poll held on it answers now (and its page's next request meets the 404);
-    # the rebuild the bump queues leaves a deleted board (_refresh).
+    # its rebuild skips a deleted board (_refresh).
     state.bump()
     _clear_session(cslug)
     return jsonify({"success": True})

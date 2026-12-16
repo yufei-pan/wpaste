@@ -15,12 +15,13 @@
 #
 # Threads: 32. An open board's poll of /last-update may be held until the
 # board changes, at most 25 s (app.py, HeldPolls), one thread each: the 8
-# threads every request shared before held polls stay kept for every other
-# request, and the 24 past them hold polls, one per visible tab of the site
-# (past them a tab polls every 5 s, as before). 24 held polls cost under
-# 1 MiB of memory (measured: +712 kB) and no CPU we could measure. A --threads
-# on gunicorn's command line wins over this file: the app then holds
-# threads - 8 polls, and none at 8 or fewer.
+# threads every request shared before held polls stay kept for every request
+# that is not a held poll, and the 24 past them hold polls, one per visible tab
+# of the site (past them a tab polls every 5 s, as before). 24 held polls cost
+# +712 kB of the worker's VmRSS (measured 2026-12-15 in a throwaway container,
+# host load 4 to 8) and no CPU we could measure. A --threads on gunicorn's
+# command line, or in GUNICORN_CMD_ARGS, wins over this file: the app then
+# holds threads - 8 polls, and none at 8 or fewer.
 
 workers = 1
 threads = 32
@@ -30,21 +31,31 @@ bind = "127.0.0.1:8000"
 def post_worker_init(worker):
     '''Runs in the worker once the app is loaded. The thread count reaches the
     app only this way (serve_held_polls; without it, as under flask run, no
-    poll is held). And a stop ends every held poll at once: gunicorn joins its
-    threads at exit, so a stop would otherwise wait out the longest hold (23 s
-    measured), past systemd's kill after the example unit's TimeoutStopSec=5.
+    poll is held). And a stop ends every held poll at once. Without it a stop
+    waits for the rest of a hold, up to 25 s: under TERM the worker's graceful
+    stop waits for every open connection (up to graceful_timeout), and under
+    INT and QUIT the worker leaves by sys.exit and Python joins the pool's
+    threads. Measured 2026-12-15 (one poll held, from the signal to the
+    container's end): 0.3 to 0.4 s with the chain, 24 s (INT) and 30 s (TERM)
+    without it, past systemd's kill after the example unit's TimeoutStopSec=5.
     TERM (systemd's and docker's stop), INT (Ctrl+C) and QUIT (a quick stop)
-    each run app.held_polls.end(), then the handler gunicorn's worker installed
-    before this hook.'''
+    each run app.held_polls.end(), then, whatever end() did, the handler
+    gunicorn's worker installed before this hook (it raises SystemExit for
+    INT and QUIT, so it has to come second). With no slots (--threads 8 or
+    fewer on gunicorn's command line or in GUNICORN_CMD_ARGS) no poll is held,
+    there is nothing to end, and the handlers stay gunicorn's.'''
     import signal
     import app          # the module gunicorn has just loaded as app:app
 
-    app.serve_held_polls(worker.cfg.threads)
+    if not app.serve_held_polls(worker.cfg.threads):
+        return
 
     def chain(previous):
         def stop(sig, frame):
-            app.held_polls.end()
-            previous(sig, frame)
+            try:
+                app.held_polls.end()
+            finally:
+                previous(sig, frame)
         return stop
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):

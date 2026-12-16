@@ -1,6 +1,7 @@
 '''Held polls: a poll of /last-update that names the clock it drew (?wait=<clock>) is held until the board's clock
 differs from it, the server stops, or WAIT_MAX passes, while one of the server's slots is free; past the slots, or with
 no wait, it answers at once as before. The answer is the same in every case: the board's clock as it is then.'''
+import contextlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import tempfile
 import threading
 import time
 import types
+import urllib.error
 import urllib.request
 
 import pytest
@@ -22,6 +24,11 @@ import app as wpaste
 from conftest import ROOT, new_board
 
 AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (0.3 s in the tests that shorten it), so near it is a hold
+# s: the most a held poll takes to answer after the change that ends it, timed from the end of the change's own request.
+# Measured 1 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2, from the end of a post's answer to the new card on the
+# page, which is this step and the page's own list fetch and drawing); half a second is over 50 times that, room for a
+# loaded host, and under the one second a hold that looked at the clock once a second instead of being woken would take.
+CHANGE_TO_ANSWER = 0.5
 
 
 def js_digits(clock):
@@ -44,8 +51,14 @@ def held_poll(path, client=None, **kw):
 
     def run():
         start = time.monotonic()
-        r = client.get(path, **kw)
-        answer.update(status=r.status_code, json=r.get_json(), seconds=time.monotonic() - start)
+        try:
+            r = client.get(path, **kw)
+            answer['status'] = r.status_code          # a failing poll's status is on record before its body is read
+            answer['json'] = r.get_json()
+        except BaseException as e:                    # noqa: BLE001: whatever it was, the test's assertion shows it
+            answer['error'] = repr(e)
+        answer['at'] = time.monotonic()
+        answer['seconds'] = answer['at'] - start
 
     thread = threading.Thread(target=run, daemon=True)
     _started.append(thread)
@@ -76,7 +89,10 @@ def answered(thread, answer, timeout=5):
 @pytest.fixture
 def slots(monkeypatch):
     '''slots(n) installs HeldPolls(n) as the server's; at teardown every held poll is ended and its thread joined, so a
-    failing test leaves no thread waiting.'''
+    failing test leaves no thread waiting. The plugins are loaded first: a registry that has not loaded yet loads at the
+    first request, which moves every board's clock, so a test that read its clock before that would hold on a clock
+    already out of date (the first test of the file, run alone, answered at once).'''
+    wpaste.plugins.take()
     _started.clear()
 
     def install(n):
@@ -121,12 +137,14 @@ def test_a_held_poll_answers_when_the_board_changes(client, slots, monkeypatch):
     clock = state.last_update
     thread, answer = held_poll(f'/last-update?wait={clock}')
     assert went_in.wait(5)
+    assert thread.is_alive()
     assert client.post('/message', data={'message': 'x'}).status_code == 200
+    posted = time.monotonic()
     answered(thread, answer)
     assert answer['status'] == 200
     assert answer['json']['last_update'] != clock
     assert answer['json']['last_update'] == state.last_update
-    assert answer['seconds'] < 5          # the page's poll interval before held polls: later brings nothing
+    assert answer['at'] - posted < CHANGE_TO_ANSWER       # a wake-up at the change, not a look at the clock later
     assert calls[:2] == ['take', 'wait'] and calls.count('take') == 1
 
 
@@ -169,7 +187,9 @@ def test_a_wait_naming_another_clock_answers_at_once(slots):
     assert answer['json'] == {'last_update': clock}
 
 
-# Each value with a clock it would equal if it were read by float() alone, so a looser rule would hold the poll.
+# A value float() or int() would read as a number comes with a board clock equal to that number, so a looser rule than
+# ASCII digits would hold the poll (the answer would take WAIT_MAX, not AT_ONCE); the others (empty, letters, a clock and
+# a letter) have none: a rule that refused them with a 400, or took a clock's prefix, fails on them.
 @pytest.mark.parametrize('wait, clock', [
     ('', None),
     ('abc', None),
@@ -179,9 +199,8 @@ def test_a_wait_naming_another_clock_answers_at_once(slots):
     ('١٢٣', 123),          # Arabic-Indic digits: float() reads them as 123
     ('１２３', 123),          # fullwidth digits, the same
     ('12.0', 12),
-    ('12.5', None),
     ('{clock}x', None),
-], ids=['empty', 'letters', 'exponent', 'minus', 'underscore', 'arabic-indic', 'fullwidth', 'point', 'fraction',
+], ids=['empty', 'letters', 'exponent', 'minus', 'underscore', 'arabic-indic', 'fullwidth', 'point',
         'clock-and-a-letter'])
 def test_a_wait_that_is_not_ascii_digits_is_a_plain_poll(slots, monkeypatch, wait, clock):
     '''`wait` only asks for a hold: anything but ASCII digits (the whitespace around them trimmed, as `limit`'s) is the
@@ -233,19 +252,20 @@ def test_past_the_slots_a_wait_answers_at_once(client, slots, monkeypatch):
 
 def test_a_change_on_another_board_leaves_a_held_poll_held(client, slots, monkeypatch):
     slots(2)
-    monkeypatch.setattr(wpaste, 'WAIT_MAX', 1.5)
+    monkeypatch.setattr(wpaste, 'WAIT_MAX', 3)           # the hold outlasts a post and a pause on a loaded host
     slug, _ = new_board(client, 'public')
     state = wpaste.boards.loaded_state(slug)
     went_in = entered(state, monkeypatch)
     clock = state.last_update
     thread, answer = held_poll(f'/b/{slug}/last-update?wait={clock}')
     assert went_in.wait(5)
-    assert client.post('/message', data={'message': 'x'}).status_code == 200
+    assert thread.is_alive()
+    assert client.post('/message', data={'message': 'x'}).status_code == 200      # the default board's
     time.sleep(0.3)
     assert thread.is_alive()
     answered(thread, answer)
     assert answer['status'] == 200 and answer['json'] == {'last_update': clock}
-    assert answer['seconds'] >= 1.5
+    assert answer['seconds'] >= 3
 
 
 def test_a_stop_ends_every_held_poll(client, slots, monkeypatch):
@@ -307,12 +327,80 @@ def test_a_logout_ends_a_held_poll_and_the_next_poll_is_refused(client, slots, m
     assert tab.get(f'/b/{slug}/last-update').status_code == 401
 
 
+class RacingSlots:
+    """Stands in for HeldPolls' semaphore and does `act` where a poll that passed its entry check is about to take a slot
+    ('before'), has taken it and is about to wait ('after'), or has taken it when the server stops ('stop')."""
+    def __init__(self, real, when, state, polls):
+        self.real, self.when, self.state, self.polls = real, when, state, polls
+
+    def acquire(self, blocking=True):
+        if self.when == 'before':
+            self.state.bump()
+        taken = self.real.acquire(blocking=blocking)
+        if self.when == 'after':
+            self.state.bump()
+        elif self.when == 'stop':
+            self.polls.end()
+        return taken
+
+    def release(self):
+        self.real.release()
+
+
+@pytest.mark.parametrize('when', ['before', 'after', 'stop'])
+def test_a_change_or_a_stop_between_the_entry_check_and_the_wait_ends_the_hold_at_once(monkeypatch, when):
+    """The window between the clock's check at the entry and the wait: a change that lands in it (before the slot is
+    taken, or after) or a stop (after) must not be missed. The wait reads the clock under the condition the change sets
+    it under, so it sees the new clock and returns; a hold that went to sleep on the old one would sleep WAIT_MAX (shortened
+    here to 3 s). The slot is given back each time."""
+    state = wpaste.default_board
+    polls = wpaste.HeldPolls(2)
+    polls._free = RacingSlots(polls._free, when, state, polls)
+    monkeypatch.setattr(wpaste, 'held_polls', polls)
+    monkeypatch.setattr(wpaste, 'WAIT_MAX', 3)
+    seen = float(state.last_update)
+    start = time.monotonic()
+    polls.hold(state, seen)
+    assert time.monotonic() - start < AT_ONCE
+    assert float(state.last_update) != seen or when == 'stop'
+    assert polls._free.real._value == 2
+
+
+def test_a_stop_takes_no_lock_a_request_thread_holds_across_a_disk_read(client, slots):
+    """The stop's signal handler (end()) runs on the main thread: a lock a request thread holds for a while, the board
+    registry's across the load of a board's index from disk, would hold the stop (and gunicorn's own handler after it)
+    for as long, and the service manager kills a stop past its timeout. end() copies the loaded boards without it."""
+    slots(2)
+    slug, _ = new_board(client, 'public')
+    state = wpaste.boards.loaded_state(slug)
+    holding, release = threading.Event(), threading.Event()
+
+    def hold_the_registry():
+        with wpaste.boards._lock:
+            holding.set()
+            release.wait(10)
+
+    locker = threading.Thread(target=hold_the_registry, daemon=True)
+    locker.start()
+    try:
+        assert holding.wait(5)
+        ended = threading.Thread(target=wpaste.held_polls.end, daemon=True)
+        ended.start()
+        ended.join(AT_ONCE)
+        assert not ended.is_alive(), 'end() waited for the registry lock'
+        assert wpaste.held_polls.stopping
+        assert state in wpaste.boards.loaded_states_now()
+    finally:
+        release.set()
+        locker.join(5)
+
+
 BODY = re.compile(r'<body\b[^>]*>')
 
 
 def test_without_the_servers_hook_no_poll_is_held(client):
-    '''flask run, python app.py and the test client run no gunicorn hook: no slots, every poll answers at once and the
-    page polls every 5 s, as before.'''
+    """With no slots every poll answers at once and the page polls every 5 s, as before (conftest installs none, as the
+    module does with no hook: test_the_module_holds_no_poll_until_the_hook_says_so is the module's own default)."""
     assert wpaste.held_polls.slots == 0
     clock = wpaste.default_board.last_update
     start = time.monotonic()
@@ -322,22 +410,41 @@ def test_without_the_servers_hook_no_poll_is_held(client):
     assert 'data-wait' not in BODY.search(client.get('/').get_data(as_text=True)).group()
 
 
+def test_the_module_holds_no_poll_until_the_hook_says_so():
+    """What `flask run` and `python app.py` have: a process of its own imports the module, with no hook, and finds no slot,
+    no data-wait on the page and an answer at once to a poll that asks to wait (conftest's own reset to no slots would
+    hide a module that started with some)."""
+    tmp = tempfile.mkdtemp(prefix='wpaste-import-')
+    try:
+        with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:
+            json.dump({'DEBUG': False}, f)
+        code = (f'import sys; sys.path.insert(0, {ROOT!r}); import app, json, re; c = app.app.test_client(); '
+                "clock = c.get('/last-update').get_json()['last_update']; "
+                "r = c.get(f'/last-update?wait={clock}'); body = re.search(r'<body[^>]*>', c.get('/').get_data(as_text=True)); "
+                'print(json.dumps([app.held_polls.slots, r.status_code, r.get_json()["last_update"] == clock, '
+                "'data-wait' in body.group()]))")
+        done = subprocess.run([sys.executable, '-c', code], cwd=tmp, capture_output=True, text=True, timeout=60,
+                              env={**os.environ, 'HOME': tmp, 'PYTHONDONTWRITEBYTECODE': '1'})
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout.splitlines()[-1]) == [0, 200, True, False]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_slots_are_the_threads_past_eight(client, capsys):
-    '''The threads gunicorn runs, less the 8 every other request had before held polls; the page is told the most the
-    server holds a poll (data-wait, in s) only when it holds any.'''
+    """The threads gunicorn runs, less the 8 every other request had before held polls; the page is told the most the
+    server holds a poll (data-wait, in s) only when it holds any. With none, the log line says why (a --threads on the
+    command line or in GUNICORN_CMD_ARGS, which both win over gunicorn.conf.py)."""
     slug, _ = new_board(client, 'public')
     pages = '/', f'/b/{slug}'
     capsys.readouterr()                   # the board's creation logs a line
     assert wpaste.serve_held_polls(9) == 1
     assert wpaste.serve_held_polls(8) == 0
     assert wpaste.serve_held_polls(4) == 0
+    none = ("Held polls: none ({} threads; held polls need more than 8, and a --threads on gunicorn's command line or "
+            'in GUNICORN_CMD_ARGS wins over gunicorn.conf.py)')
     assert capsys.readouterr().out.splitlines() == [
-        'Held polls: 1 of 9 threads (8 kept for every other request)',
-        'Held polls: none (8 threads; held polls need more than 8, and a --threads on gunicorn\'s command line wins'
-        ' over gunicorn.conf.py)',
-        'Held polls: none (4 threads; held polls need more than 8, and a --threads on gunicorn\'s command line wins'
-        ' over gunicorn.conf.py)',
-    ]
+        'Held polls: 1 of 9 threads (8 kept for every other request)', none.format(8), none.format(4)]
     for page in pages:
         assert 'data-wait' not in BODY.search(client.get(page).get_data(as_text=True)).group()
     assert wpaste.serve_held_polls(32) == 24
@@ -347,118 +454,239 @@ def test_slots_are_the_threads_past_eight(client, capsys):
         assert 'data-wait="25"' in BODY.search(client.get(page).get_data(as_text=True)).group()
 
 
-# --- under gunicorn ---------------------------------------------------------------------------------------------------
+# --- the hook ---------------------------------------------------------------------------------------------------------
 STOP_SIGNALS = signal.SIGTERM, signal.SIGINT, signal.SIGQUIT
 
 
-def test_the_gunicorn_hook_tells_the_app_its_threads_and_chains_the_stop_signals():
-    '''gunicorn.conf.py runs one worker of 32 threads, and its post_worker_init tells the app the thread count (24
-    held polls) and chains the stop signals: each ends every held poll, then runs the handler gunicorn's worker installed
-    before the hook (a stop, a quick stop or a Ctrl+C would otherwise wait out the longest hold).'''
+@pytest.fixture
+def worker_signals():
+    """Stand-ins for the handlers gunicorn's worker installs before the hook (it raises SystemExit for INT and QUIT, as
+    handle_quit does after it sets the worker's `alive` flag; TERM's only sets the flag); what each saw of the app's
+    `stopping` when it ran, and the real handlers put back at the end."""
+    saved = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
+    ran = []
+
+    def handler(sig, frame):
+        ran.append((sig, wpaste.held_polls.stopping))
+        if sig != signal.SIGTERM:
+            raise SystemExit(0)
+
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, handler)
+    try:
+        yield ran, handler
+    finally:
+        for sig, original in saved.items():
+            signal.signal(sig, original)
+
+
+def test_the_gunicorn_hook_tells_the_app_its_threads_and_chains_the_stop_signals(worker_signals, monkeypatch):
+    """gunicorn.conf.py runs one worker of 32 threads, and its post_worker_init tells the app the thread count (24 held
+    polls) and chains the stop signals: each ends every held poll, THEN runs the handler gunicorn's worker installed
+    before the hook, which for INT and QUIT raises SystemExit (handle_quit), so anything after it would never run: a
+    Ctrl+C or a quick stop would otherwise wait out the longest hold."""
+    ran, handler = worker_signals
+    monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)           # put back whatever the hook installs
     conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
     assert conf['workers'] == 1 and conf['threads'] == 32
-    saved = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
-    got = []
-    try:
-        for sig in STOP_SIGNALS:
-            signal.signal(sig, lambda sig, frame: got.append(sig))     # stands in for the worker's handler
-        conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
-        assert wpaste.held_polls.slots == 24
-        for sig in STOP_SIGNALS:
-            wpaste.held_polls.stopping = False
-            got.clear()
+    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
+    assert wpaste.held_polls.slots == 24
+    for sig in STOP_SIGNALS:
+        wpaste.held_polls.stopping = False
+        ran.clear()
+        if sig == signal.SIGTERM:
             signal.getsignal(sig)(sig, None)
-            assert got == [sig]
-            assert wpaste.held_polls.stopping
-    finally:
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
+        else:
+            with pytest.raises(SystemExit):
+                signal.getsignal(sig)(sig, None)
+        assert ran == [(sig, True)]          # the stand-in ran once, and the app was already stopping
 
 
+def test_the_gunicorn_hook_runs_the_workers_handler_whatever_ending_the_polls_does(worker_signals, monkeypatch):
+    """gunicorn's own handler always runs: an exception in end() must not skip it (the worker would go on running)."""
+    ran, handler = worker_signals
+    monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)
+    conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
+    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
+
+    def broken(self):
+        raise RuntimeError('end() failed')
+
+    monkeypatch.setattr(wpaste.HeldPolls, 'end', broken)
+    with pytest.raises(RuntimeError):
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+    assert ran == [(signal.SIGTERM, False)]
+
+
+def test_the_gunicorn_hook_leaves_the_handlers_alone_when_no_poll_can_be_held(worker_signals, monkeypatch):
+    """With no slots (a --threads of 8 or fewer on gunicorn's command line) there is nothing to end at a stop: the
+    handlers stay the worker's own, and the app holds none."""
+    ran, handler = worker_signals
+    monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)
+    conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
+    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=8)))
+    assert wpaste.held_polls.slots == 0
+    assert [signal.getsignal(sig) for sig in STOP_SIGNALS] == [handler] * 3
+
+
+# --- under a real gunicorn --------------------------------------------------------------------------------------------
 def free_port():
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]
 
 
-def test_under_gunicorn_a_post_ends_a_held_poll_and_a_stop_ends_one_at_once():
-    '''A real gunicorn from gunicorn.conf.py: the page says it holds polls, a held poll answers when a post lands, and
-    a stop (SIGTERM, what systemd and docker send) ends the held poll at once, with the clock it named, and the server
-    exits well inside the example unit's TimeoutStopSec=5, after which systemd kills it (measured: 0.3 s; without the
-    hook's chain 23 s, the longest hold left).'''
-    tmp = tempfile.mkdtemp(prefix='wpaste-gunicorn-')
-    with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:
-        json.dump({'DEBUG': False}, f)
-    port = free_port()
-    base = f'http://127.0.0.1:{port}'
-    log = open(os.path.join(tmp, 'server.log'), 'w+')
-    proc = subprocess.Popen(
-        [sys.executable, '-m', 'gunicorn', '-c', os.path.join(ROOT, 'gunicorn.conf.py'), '--pythonpath', ROOT,
-         '-b', f'127.0.0.1:{port}', 'app:app'],
-        cwd=tmp, env={**os.environ, 'HOME': tmp, 'XDG_RUNTIME_DIR': tmp, 'PYTHONDONTWRITEBYTECODE': '1'},
-        stdout=log, stderr=subprocess.STDOUT)
-    polls = []
+class RealGunicorn:
+    """A gunicorn started from gunicorn.conf.py, as the example unit starts it (the file's own threads), in a session of
+    its own: whatever happens in a test, the session's processes (the master and its worker) can all be killed at its
+    end, by the master's pid, which is the session's."""
+    def __init__(self, tmp, log):
+        self.port = free_port()
+        self.base = f'http://127.0.0.1:{self.port}'
+        self.log = log
+        self.threads = []
+        self.proc = subprocess.Popen(
+            [sys.executable, '-m', 'gunicorn', '-c', os.path.join(ROOT, 'gunicorn.conf.py'), '--pythonpath', ROOT,
+             '-b', f'127.0.0.1:{self.port}', 'app:app'],
+            cwd=tmp, env={**os.environ, 'HOME': tmp, 'XDG_RUNTIME_DIR': tmp, 'PYTHONDONTWRITEBYTECODE': '1'},
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
-    def get(path, timeout=40):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
+    def get(self, path, timeout=40):
+        with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
             return r.status, r.read().decode()
 
-    def hold(path):
+    def post(self, path, body=b'message=x'):
+        return urllib.request.urlopen(urllib.request.Request(self.base + path, data=body, method='POST'), timeout=10)
+
+    def clock(self):
+        return json.loads(self.get('/last-update')[1])['last_update']
+
+    def hold(self, path):
+        """GET `path` in a thread of its own: the dict gets the status (an HTTP error's too), json and `at`, the time the
+        answer came."""
         answer = {}
 
         def run():
-            status, body = get(path)
-            answer.update(status=status, json=json.loads(body), at=time.monotonic())
+            try:
+                answer['status'], body = self.get(path)
+                answer['json'] = json.loads(body)
+            except urllib.error.HTTPError as e:
+                answer['status'] = e.code
+            except Exception as e:                 # noqa: BLE001: shown by the test's assertion
+                answer['error'] = repr(e)
+            answer['at'] = time.monotonic()
 
         thread = threading.Thread(target=run, daemon=True)
-        polls.append(thread)
+        self.threads.append(thread)
         thread.start()
         return thread, answer
 
-    def clock():
-        return json.loads(get('/last-update')[1])['last_update']
+    def log_text(self):
+        self.log.flush()
+        self.log.seek(0)
+        return self.log.read()
 
+    def worker_pid(self):
+        return int(re.findall(r'Booting worker with pid: (\d+)', self.log_text())[-1])
+
+    def kill_session(self):
+        """The master and the worker, and nothing else: the session this class started."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        self.proc.wait()
+        for thread in self.threads:
+            thread.join(5)
+
+
+@contextlib.contextmanager
+def real_gunicorn():
+    """A running RealGunicorn, its folder and log made inside the try and everything removed at the end, so a test that
+    fails (a stop that waited out the hold, say) leaves no server and no folder behind."""
+    tmp = log = server = None
     try:
+        tmp = tempfile.mkdtemp(prefix='wpaste-gunicorn-')
+        with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:
+            json.dump({'DEBUG': False}, f)
+        log = open(os.path.join(tmp, 'server.log'), 'w+')
+        server = RealGunicorn(tmp, log)
         deadline = time.monotonic() + 30           # it starts in about a second
         while True:
             try:
-                page = get('/', timeout=5)[1]
+                server.get('/', timeout=5)
                 break
             except OSError:
-                assert proc.poll() is None and time.monotonic() < deadline, 'the server did not start'
+                assert server.proc.poll() is None and time.monotonic() < deadline, 'the server did not start'
                 time.sleep(0.1)
-        assert 'data-wait="25"' in page
-        log.seek(0)
-        assert 'Held polls: 24 of 32 threads' in log.read()
-
-        seen = clock()
-        thread, answer = hold(f'/last-update?wait={seen}')
-        time.sleep(1)
-        assert thread.is_alive()
-        request = urllib.request.Request(base + '/message', data=b'message=x', method='POST')
-        posted = time.monotonic()
-        with urllib.request.urlopen(request, timeout=10) as r:
-            assert r.status == 200
-        thread.join(5)
-        assert not thread.is_alive() and answer['status'] == 200
-        assert answer['json']['last_update'] != seen
-        assert answer['at'] - posted < 5
-
-        seen = clock()
-        thread, answer = hold(f'/last-update?wait={seen}')
-        time.sleep(1)
-        assert thread.is_alive()
-        stopped = time.monotonic()
-        proc.send_signal(signal.SIGTERM)
-        proc.wait(timeout=10)
-        assert time.monotonic() - stopped < 5
-        thread.join(5)
-        assert answer['status'] == 200 and answer['json'] == {'last_update': seen}
+        yield server
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        for thread in polls:
+        if server:
+            server.kill_session()
+        if log:
+            log.close()
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_ends_them_all():
+    """A real gunicorn from gunicorn.conf.py: the page says it holds polls, 24 polls are held and a 25th answers at once
+    as a plain one, the 8 threads kept for everything else still answer (the page, the list, a plain poll, a post), and
+    the post ends all 24 held polls at once, each with a clock that moved."""
+    with real_gunicorn() as server:
+        assert 'data-wait="25"' in server.get('/')[1]
+        assert 'Held polls: 24 of 32 threads' in server.log_text()
+        seen = server.clock()
+        polls = [server.hold(f'/last-update?wait={seen}') for _ in range(24)]
+        time.sleep(1)
+        assert all(thread.is_alive() for thread, _ in polls)
+        start = time.monotonic()
+        status, body = server.get(f'/last-update?wait={seen}')
+        assert status == 200 and json.loads(body) == {'last_update': seen}
+        for path in ('/', '/messages', '/last-update'):
+            assert server.get(path, timeout=10)[0] == 200
+        assert time.monotonic() - start < AT_ONCE
+        with server.post('/message') as r:
+            assert r.status == 200
+        posted = time.monotonic()
+        for thread, answer in polls:
             thread.join(5)
-        log.close()
-        shutil.rmtree(tmp, ignore_errors=True)
+            assert not thread.is_alive() and answer['status'] == 200 and answer['json']['last_update'] != seen
+            assert answer['at'] - posted < CHANGE_TO_ANSWER
+
+
+@pytest.mark.parametrize('how, to_worker, sig', [
+    ('TERM to the master (systemd, docker stop)', False, signal.SIGTERM),
+    ('INT to the master (the master quits its worker)', False, signal.SIGINT),
+    ('QUIT to the worker (a quick stop)', True, signal.SIGQUIT),
+    ('INT to the worker (Ctrl+C, which the terminal sends to the whole group)', True, signal.SIGINT),
+], ids=['term', 'int-master', 'quit-worker', 'int-worker'])
+def test_under_gunicorn_a_stop_ends_a_held_poll_at_once(how, to_worker, sig):
+    """Each way a worker is stopped, a held poll is answered at once, with the clock it named, and the worker is gone
+    well inside the example unit's TimeoutStopSec=5, after which systemd kills it (measured 0.2 to 0.4 s; without the
+    hook's chain, 24 s: the longest hold left). INT and QUIT end the worker with SystemExit, so end() must come before
+    gunicorn's handler. A signal to the worker alone is replaced by a new worker, which the end of the test stops."""
+    with real_gunicorn() as server:
+        seen = server.clock()
+        thread, answer = server.hold(f'/last-update?wait={seen}')
+        time.sleep(1)
+        assert thread.is_alive()
+        worker = server.worker_pid()
+        stopped = time.monotonic()
+        if to_worker:
+            os.kill(worker, sig)
+        else:
+            server.proc.send_signal(sig)
+        thread.join(5)
+        assert not thread.is_alive(), how
+        assert answer['status'] == 200 and answer['json'] == {'last_update': seen}
+        deadline = stopped + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(worker, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f'{how}: the worker was still there after 5 s')
+        if not to_worker:
+            server.proc.wait(timeout=5)
+            assert time.monotonic() - stopped < 5

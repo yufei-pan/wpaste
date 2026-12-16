@@ -308,6 +308,13 @@ class Boards:
         with self._lock:
             return list(self._states.values())
 
+    def loaded_states_now(self):
+        '''The boards loaded so far, copied with no lock taken: for the stop's signal handler (app.py, HeldPolls.end),
+        which must not wait for the registry's lock, held by a request thread across the load of a board's index from
+        disk. dict.copy() is one atomic call (the free-threaded build's too), so the copy is whole; a board loaded after
+        it holds no poll that began before the stop.'''
+        return list(self._states.copy().values())
+
     def loaded_state(self, slug):
         '''The board's state when it is loaded, else None; never loads it (state() would make a deleted board's folder
         again).'''
