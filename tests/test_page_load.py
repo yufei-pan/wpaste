@@ -54,8 +54,8 @@ def test_the_lists_clock_is_read_before_the_list_is_built(client, monkeypatch):
 
 def test_the_first_poll_fetches_the_list_at_once(client):
     '''The page polls as soon as its script runs, not at window.onload (which waits for every file the page loads),
-    and while no whole list has been handed over (lastKnownUpdate is 0: the first poll, or one after a first whole list
-    that failed) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries,
+    and while no whole list has been handed over (lastKnownUpdate is 0: the first poll, one after a first whole list
+    that failed, or one after a login in another tab cleared it) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries,
     set where the list is drawn; the live dot pulses there too.
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
@@ -76,6 +76,7 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     assert [line for line in scripts if 'lastKnownUpdate' in line and line != POLL_LINE] == [
         'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {', FIRST_HOLD,
         'if (data.last_update === lastKnownUpdate) return;',
+        CLEAR_CLOCK,                                  # the storage handler's (a login in another tab, below)
         DROPPED_LINE,
         'lastKnownUpdate = result.last_update;']
     start = scripts.index('async function fetchMessages(limit) {')
@@ -103,10 +104,12 @@ def test_the_two_lists_of_the_first_poll(client):
       can no longer change the page: a short list's once a whole list was handed over (a failure of the short one then
       changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling, which nothing
       but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would otherwise draw cards and unlock
-      the page (takeBoardState) while no poll runs. The check follows each wait of a list answer that can still
-      change the page (the fetch, its body, the holds), a failure of each too; the 401's takeDenial has none after
-      it, as a 401 that is not dropped locks the page whatever came before it (a short list's after a whole list was
-      handed over is dropped, and the next poll's own 401 stops the poll).
+      the page (takeBoardState) while no poll runs, and a whole list's once a newer whole list was asked for (`mine`
+      against `listSeq`: a tab asks for its list again when another tab logs in, and the answer of one fetched
+      before the browser had the cookie, drawn logged out, must not land after it). The check follows each wait of a
+      list answer that can still change the page (the fetch, its body, the holds), a failure of each too; the 401's
+      takeDenial has none after it, as a 401 that is not dropped locks the page whatever came before it (a short
+      list's after a whole list was handed over is dropped, and the next poll's own 401 stops the poll).
     - The short list sets neither the clock nor the pulse (`if (limit) return;`).
 
     The poll's own window, where the two lists start (the short one with no `await`, so that a short request that
@@ -198,9 +201,11 @@ FIRST_HOLD = 'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;'
 REARM = 'if (wait && rearm) { rearm = false; pollAgain = true; }'
 TICK = 'pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);'
 WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';"
-ONLINE = "window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });"
+ONLINE = ("window.addEventListener('online', "
+          "function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });")
 MINE_LINE = 'const mine = limit ? 0 : ++listSeq;'
 STORAGE_GUARD = 'if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;'
+CLEAR_CLOCK = 'lastKnownUpdate = 0;'
 
 
 def test_a_visible_tab_whose_last_poll_answered_asks_the_server_to_hold_its_poll(client):
@@ -217,17 +222,18 @@ def test_a_visible_tab_whose_last_poll_answered_asks_the_server_to_hold_its_poll
     assert WAIT in scripts and POLL_LINE in scripts
     start = scripts.index('function setConnState(state, detail) {')
     assert scripts[start + 1] == 'connState = state;'
-    assert [line for line in scripts if 'connState' in line] == ["let connState = 'connecting';", 'connState = state;', WAIT]
+    assert [line for line in scripts if 'connState' in line] == [
+        "let connState = 'connecting';", 'connState = state;', WAIT]
 
 
 def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_online(client):
     '''A held poll that fails after more than POLL_TIMEOUT (when a plain poll would have answered or failed), by a
-    network error, its deadline or a 5xx, may have been cut by the path (a proxy's response timeout under the hold):
-    the tab turns to plain polls (waitFailed) and polls again at once, plainly, which tells whether the server is there;
-    the dot is left as it was. A poll the page ended itself (endWait, its own signal's reason) ends quietly. A failure
+    network error, its deadline or a 5xx, may have been cut by the path (a proxy's response timeout under the hold): the
+    tab turns to plain polls (waitFailed) and polls again at once, plainly, which tells whether the server is there; the
+    dot is left as it was. A poll the page ended itself (endWait, its own signal's reason) ends quietly. A failure
     within POLL_TIMEOUT is today's (markFetchError, markHttpError). The tab asks to hold again once it is shown again or
-    back online (or reloaded): nothing else clears waitFailed. A check of whole statements, as the page's scripts are not
-    run here.'''
+    back online (or reloaded): nothing else clears waitFailed. A check of whole statements, as the page's scripts are
+    not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(POLL_LINE) - 1
     assert scripts[start - 5:start] == [
@@ -261,9 +267,9 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
 def test_the_first_hold_starts_when_the_first_whole_list_is_drawn(client):
     '''Where the server holds polls (WAIT_MAX > 0), the first whole list handed over (lastKnownUpdate is no longer 0)
     asks for the next poll at once (pollAgain), which is held (in a shown tab): the first hold starts as the list is
-    drawn, not at the first tick, up to 5 s after the load, during which a post would show only at the tick. A first list that failed
-    (lastKnownUpdate still 0) asks for nothing: the next tick fetches it again. Where the server holds none, no extra
-    poll goes. A check of whole statements, as the page's scripts are not run here.'''
+    drawn, not at the first tick, up to 5 s after the load, during which a post would show only at the tick. A first
+    list that failed (lastKnownUpdate still 0) asks for nothing: the next tick fetches it again. Where the server holds
+    none, no extra poll goes. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('await fetchMessages();', scripts.index('async function pollOnce() {'))
     assert scripts[start:start + 3] == ['await fetchMessages();', FIRST_HOLD, 'return;']
@@ -276,13 +282,14 @@ def test_the_first_hold_starts_when_the_first_whole_list_is_drawn(client):
 def test_a_change_a_held_poll_brought_is_followed_by_a_hold_at_once_the_first_in_each_tick(client):
     '''After a held poll brings a change, the next held poll goes at once, once in each tick: the tick sets `rearm`, the
     first change a held poll brings in it takes it (and asks for the next poll, pollAgain), so a post and its follow-up
-    both show at once, and a board that changes all the time costs a tab about two lists per tick, never one per change.
-    It follows the check of an action button's hold (a poll during one fetches no list, and asks for none again), and a
-    poll the page sent plain (a hidden tab, after a failure) asks for nothing: it waits for the tick. A poll the server
-    answered at once for want of a slot was sent as a held one (`wait` is true whenever the server says it holds polls),
-    so a change it brings takes the tick's re-arm like any, once in each tick, and one that brings none asks for
-    nothing: no spin. rearm starts true: a post right after the load shows at once, and the change after it too. A check of
-    whole statements, as the page's scripts are not run here.'''
+    both show at once, and a board that changes all the time costs a tab two to three lists per tick, never one per
+    change. It follows the check of an action button's hold (a poll during one fetches no list, and asks for none
+    again), and a poll the page sent plain (a hidden tab, after a failure) asks for nothing: it waits for the tick. A
+    poll the server answered at once for want of a slot was sent as a held one (`wait` is true for a tab that is shown,
+    live and not cut whenever the server says it holds polls, and nothing in the answer tells a held poll from one
+    answered at once), so a change it brings takes the tick's re-arm like any, once in each tick, and one that brings
+    none asks for nothing: no spin. rearm starts true: a post right after the load shows at once, and the change after
+    it too. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'rearm' in line] == ['let rearm = true;', REARM, TICK]
     start = scripts.index("setConnState('live');", scripts.index('async function pollOnce() {'))
@@ -292,11 +299,12 @@ def test_a_change_a_held_poll_brought_is_followed_by_a_hold_at_once_the_first_in
 
 
 def test_the_page_ends_its_held_poll_by_its_own_signal(client):
-    '''On hide, show and online the page ends the held poll in flight by the reason it hands its own controller
-    (\'ended\'), and pollOnce tells that end by the signal it handed in, never by an error's name: a hidden tab holds no
-    poll, and a shown one's may be dead (a frozen page). The held poll's controller is the page's, handed to fetchFresh
-    (whose idle deadline aborts the same one), set only while a held poll is in flight. A check of whole statements, as
-    the page's scripts are not run here.'''
+    '''On hide, show and online, and on a login in another tab, the page ends the held poll in flight by the reason it
+    hands its own controller (\'ended\'), and pollOnce tells that end by the signal it handed in, never by an error's
+    name: a hidden tab holds no poll, a shown one's may be dead (a frozen page), and one held at the clock before a
+    login is held on a list drawn logged out. The held poll's controller is the page's, handed to fetchFresh (whose idle
+    deadline aborts the same one), set only while a held poll is in flight. A check of whole statements, as the page's
+    scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function endWait() {')
     assert scripts[start:start + 3] == ['function endWait() {', "if (waitCtrl) waitCtrl.abort('ended');", '}']
@@ -310,25 +318,30 @@ def test_the_page_ends_its_held_poll_by_its_own_signal(client):
 
 
 def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draws_nothing(client):
-    '''A login moves the board's clock before the browser has the session cookie it answers with, so a tab whose held poll
-    answered at once fetched its list without the cookie, drew it logged out, and its next held poll, at the same clock,
-    held on it (measured 2026-12-15 before this: 1 of 20 tabs under CPU load in Chromium, 10 of 10 in each engine with
-    the login's answer held back 300 ms; CLAUDE.md, Live updates, has the runs).
-    The page fixes it where it knows: the tab that logs in writes a localStorage key of the board once its login answer
-    is in (announceLogin: the cookie is stored by then), and another tab of that board, on the `storage` event, ends its
-    held poll, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its
-    way, and an older one's answer draws nothing (`mine` against `listSeq` in `dropped`: a stale list landing after it
-    would otherwise draw logged out over it); a short list takes no number, so the first poll's two lists are as before.
+    '''A login moves the board's clock before the browser has the session cookie it answers with, so a tab whose held
+    poll answered at once fetched its list without the cookie, drew it logged out, and its next held poll, at the same
+    clock, held on it (measured 2026-12-15 before this: 1 of 20 tabs under CPU load in Chromium, 10 of 10 in each engine
+    with the login's answer held back 300 ms; CLAUDE.md, Live updates, has the runs). The page fixes it where it knows:
+    the tab that logs in writes a localStorage key of the board once its login answer is in (announceLogin: the cookie
+    is stored by then), and another tab of that board, on the `storage` event, ends its held poll, clears the clock it
+    drew, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its way,
+    and an older one's answer draws nothing (`mine` against `listSeq` in `dropped`: a stale list landing after it would
+    otherwise draw logged out over it); a short list takes no number, so the first poll's two lists are as before. The
+    clock is cleared because the page's own rule fetches the list itself, at each tick, until one whole list has been
+    handed over (the first poll's rule): were it kept, a fetch that failed would leave the list drawn logged out
+    standing until the board's next change (measured 2026-12-15 in Chromium 160 and WebKit 27.2, with every list request
+    that carried the cookie failed for 3 s: 3 of 3 tabs logged out for 35 s before, logged in by the next tick after).
     Only the login writes the key (a setup moves no clock, and a logout revokes the session on the server before the
-    clock moves), the tab that wrote it gets no event of its own, a tab locked by a 401 (pollTimer is null) does nothing,
-    and with storage blocked nothing is written. A check of whole statements, as the page's scripts are not run here.'''
+    clock moves), the tab that wrote it gets no event of its own, a tab locked by a 401 (pollTimer is null) does
+    nothing, and with storage blocked nothing is written. A check of whole statements, as the page's scripts are not run
+    here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'listSeq' in line] == [
         'let listSeq = 0;', MINE_LINE, DROPPED_LINE]
     start = scripts.index("const LOGIN_KEY = 'wpaste-login:';")
-    assert scripts[start:start + 7] == [
+    assert scripts[start:start + 8] == [
         "const LOGIN_KEY = 'wpaste-login:';", "window.addEventListener('storage', function(e) {", STORAGE_GUARD,
-        'endWait();', 'fetchMessages();', 'checkForUpdates();', '});']
+        'endWait();', CLEAR_CLOCK, 'fetchMessages();', 'checkForUpdates();', '});']
     assert [line for line in scripts if "addEventListener('storage'" in line] == [
         "window.addEventListener('storage', function(e) {"]
     start = scripts.index('function announceLogin(slug) {')
@@ -343,17 +356,17 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     assert scripts.count("if (r.ok) { window.location = '/b/' + slug; return; }") == 1
 
 
-def test_the_live_dots_tooltip_promises_no_timing(client):
-    '''The tooltip of a live dot says the same whether this tab's poll is held or plain (a held tab with no slot free, or
-    after a failure, polls every 5 s, and the page can't tell the reader which it is doing): it says the page is
-    connected and watching, and names no interval. The offline and error ones name the 5 s retry, the tick (POLL_INTERVAL:
-    the first retry after a list that failed right after a re-arm comes at once, and the ones after it every tick). The
-    whole table is pinned, from its opener `el.title = {` to its lookup `}[state];`, so no text is put in front of the
-    lookup (a held-only one chosen by WAIT_MAX, say), and the retry texts are the ones named here. A check of whole
-    statements, as the page's scripts are not run here.'''
+def test_the_live_dots_tooltip_is_one_table_for_held_and_plain_polls(client):
+    '''The tooltip of a live dot says the same whether this tab's poll is held or plain (a held tab with no slot free,
+    or after a failure, polls every 5 s, and the page can't tell the reader which it is doing): it says the page is
+    connected and watching, and names no interval. The offline and error ones name the 5 s retry, the tick
+    (POLL_INTERVAL: the first retry after a list that failed right after a re-arm comes at once, and the ones after it
+    every tick). The whole table is pinned, from its opener `el.title = {` to its lookup `}[state];`, so no text is put
+    in front of the lookup (a held-only one chosen by WAIT_MAX, say), and the retry texts are the ones named here. A
+    check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('el.title = {')
-    assert scripts.count('el.title = {') == 1
+    assert [line for line in scripts if 'el.title' in line] == ['el.title = {']      # no other text is ever put there
     retry = "' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',"
     assert scripts[start:start + 8] == [
         'el.title = {',

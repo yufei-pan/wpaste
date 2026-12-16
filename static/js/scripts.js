@@ -133,7 +133,7 @@ let pollAgain = false;
 // first whole list (the first hold starts when it is drawn, not at the first
 // tick); so does a change a held poll brought, once per tick (rearm: a post
 // and its follow-up show at once, and a board that changes all the time costs
-// about two lists per tick). A poll the server answers at once for want of a
+// two to three lists per tick). A poll the server answers at once for want of a
 // slot is a held one to the page: a change it brings takes the tick's re-arm
 // like any, and one that brings none asks for nothing before the tick: no spin.
 const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
@@ -238,8 +238,9 @@ async function checkForUpdates() {
 
 async function pollOnce() {
 	// The list carries the board's clock (last_update, read before it was built). So until a whole list has been handed
-	// over (lastKnownUpdate is 0: the page's first poll, or one after a first whole list that failed) a poll fetches the
-	// list itself: the first cards wait for no /last-update round trip.
+	// over (lastKnownUpdate is 0: the page's first poll, one after a first whole list that failed, or one after the
+	// storage handler cleared the clock) a poll fetches the list itself: the first cards wait for no /last-update
+	// round trip.
 	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
 	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
 	// (the option the user picked estimated about 150 ms sooner from far away, the plan a 55 ms round trip to a far
@@ -346,12 +347,15 @@ window.addEventListener('offline', function() { if (pollTimer) setConnState('off
 // A login in another tab of this browser (openLoginModal writes the key once the session cookie is stored) moves the
 // board's clock before the browser has the cookie, so a list this tab fetched just then was drawn logged out, and its
 // held poll at the new clock would hold on it. The tab fetches its list again, a newer request than any still in
-// flight (listSeq: an older answer that lands after it draws nothing), and asks afresh. With storage blocked nothing
-// is written, and the tab goes on as before.
+// flight (listSeq: an older answer that lands after it draws nothing), and asks afresh. The clock it drew is cleared
+// first: until a whole list is handed over the poll fetches the list itself, as a first poll does, so a fetch that
+// fails is made again at each tick, where the list drawn logged out would otherwise stand until the board's next
+// change. With storage blocked nothing is written, and the tab goes on as before.
 const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
 	if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;
 	endWait();
+	lastKnownUpdate = 0;
 	fetchMessages();
 	checkForUpdates();
 });
@@ -1615,6 +1619,7 @@ function renderBoardContext() {
 // answer (40-60 ms sooner on an emulated 40 ms link): Playwright's WebKit 27.2
 // never did, whatever the options (plain, no-store, no-cache, with a signal,
 // with credentials, without crossorigin), and fetched the list twice (measured
-// 2026-12-09); real Safari is not checked.
+// when the first poll was moved here, commit 57ba39e; the output was not kept);
+// real Safari is not checked.
 if (BOARD_LOCKED) renderLocked(); else applyPermUI();
 checkForUpdates();

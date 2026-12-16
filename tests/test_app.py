@@ -564,9 +564,10 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     """theme.js defines the theme rule once, as wpasteTheme() (the stored choice when it is light or dark, else the
     device's own scheme), applies it at load, and again on the device's change, another tab's storage event and
     pageshow, firing `wpaste-theme` on window only when what shows changes (the storage event comes for every key
-    another tab writes); so any page that loads it follows the theme. The board page's scripts.js keeps only the
-    switch: it shows what is showing at load and on that event, which a click fires too, and reads no stored choice
-    of its own.
+    another tab writes); so any page that loads it follows the theme. The board page's scripts.js keeps the switch: it
+    shows what is showing at load and on that event, which a click fires too, and reads no stored choice of its own
+    (its click writes the choice, below). The one storage listener it holds is the login's, which reads the key
+    `wpaste-login:<board>` and never the theme's; a login writes that key.
     A check of whole statements: no test runs the page's scripts (the browser checks are by hand)."""
     r = client.get('/static/js/theme.js')
     assert r.status_code == 200
@@ -592,6 +593,11 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     ]
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'localStorage.getItem' in line or 'wpasteTheme' in line]
+    # The page writes two keys, whole lines: the theme's (the switch, below) and the login's (a login announces itself
+    # to the board's other tabs, test_page_load).
+    assert [line for line in scripts if 'localStorage.setItem' in line] == [
+        'else localStorage.setItem(THEME_KEY, theme);',
+        "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }"]
     # (Its one storage listener is the login's, pinned by test_a_login_in_another_tab_fetches_the_list_again_...: it
     # reads one key of its own, `wpaste-login:<board>`, never the theme's.)
     assert [line for line in scripts if "addEventListener('storage'" in line] == [
@@ -766,8 +772,9 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'await fetchMessages();',
         '}',
     ]
-    # The other calls are the first poll's (no list drawn yet, or only a short one, whose cards may carry a button:
-    # it too fetches none while a hold is open): the newest posts and the whole list together.
+    # The calls, in the file's order: the first poll's two (no list drawn yet, or only a short one, whose cards may
+    # carry a button: it too fetches none while a hold is open): the newest posts and the whole list together; the one
+    # above; and the storage handler's (a login in another tab: a whole list again, beside the cleared clock).
     assert [line for line in scripts if 'fetchMessages(' in line] == [
         'if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);', 'await fetchMessages();',
         'await fetchMessages();', 'fetchMessages();', 'async function fetchMessages(limit) {']

@@ -33,8 +33,9 @@ WHATWG_JAVASCRIPT_TYPES = (
 POLL_LINE = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
              "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
 
-# fetchMessages' test of an answer that can no longer change the page (scripts.js): the page was locked by a 401, or a
-# short list's whole one was handed over, or a whole list's newer whole one was asked for (listSeq).
+# fetchMessages' test of an answer that can no longer change the page (scripts.js): the page was locked by a 401, or it
+# is the short list's answer and a whole list was handed over, or it is a whole list's answer and a newer whole list was
+# asked for (listSeq).
 DROPPED_LINE = 'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || (!limit && mine !== listSeq);'
 
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
@@ -76,7 +77,7 @@ def fresh_state(monkeypatch):
     monkeypatch.setattr(wpaste, 'board_lists', wpaste.BoardLists())     # nothing queued outlives a test
     monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)
-    monkeypatch.setattr(wpaste, 'held_polls', wpaste.HeldPolls(0))      # no slots, not stopping: as with no gunicorn hook
+    monkeypatch.setattr(wpaste, 'held_polls', wpaste.HeldPolls(0))   # no slots, not stopping: as with no gunicorn hook
 
 
 @pytest.fixture

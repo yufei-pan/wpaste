@@ -104,6 +104,7 @@ def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
         'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;',
         POLL_LINE,
         'if (data.last_update === lastKnownUpdate) return;',
+        'lastKnownUpdate = 0;',                    # a login in another tab: the page then fetches the whole list itself
         DROPPED_LINE,
         'lastKnownUpdate = result.last_update;']
     drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
