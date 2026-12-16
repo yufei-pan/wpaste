@@ -36,8 +36,11 @@ def post_worker_init(worker):
     stop waits for every open connection (up to graceful_timeout), and under
     INT and QUIT the worker leaves by sys.exit and Python joins the pool's
     threads. Measured 2026-12-15 (one poll held, from the signal to the
-    container's end): 0.3 to 0.4 s with the chain, 24 s (INT) and 30 s (TERM)
-    without it, past systemd's kill after the example unit's TimeoutStopSec=5.
+    container's end): TERM 0.3 s and INT 0.4 s with the chain, and 2.2 s for
+    TERM with a browser page open on the server (a stopping gthread worker
+    keeps idle kept-alive connections for up to STOP_KEEPALIVE_LINGER, 2.0 s);
+    without the chain 24 s (INT) and 30 s (TERM), past systemd's kill after
+    the example unit's TimeoutStopSec=5.
     TERM (systemd's and docker's stop), INT (Ctrl+C) and QUIT (a quick stop)
     each run app.held_polls.end(), then, whatever end() did, the handler
     gunicorn's worker installed before this hook (it raises SystemExit for

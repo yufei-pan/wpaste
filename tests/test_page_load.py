@@ -312,7 +312,8 @@ def test_the_page_ends_its_held_poll_by_its_own_signal(client):
 def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draws_nothing(client):
     '''A login moves the board's clock before the browser has the session cookie it answers with, so a tab whose held poll
     answered at once fetched its list without the cookie, drew it logged out, and its next held poll, at the same clock,
-    held on it (reproduced: 4 of 20 tries in Chromium and 1 of 10 in WebKit under CPU load, 1 of 10 over a jittery link).
+    held on it (measured 2026-12-15 before this: 1 of 20 tabs under CPU load in Chromium, 10 of 10 in each engine with
+    the login's answer held back 300 ms; CLAUDE.md, Live updates, has the runs).
     The page fixes it where it knows: the tab that logs in writes a localStorage key of the board once its login answer
     is in (announceLogin: the cookie is stored by then), and another tab of that board, on the `storage` event, ends its
     held poll, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its

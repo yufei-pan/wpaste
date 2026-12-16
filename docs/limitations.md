@@ -55,29 +55,29 @@ don't raise these again without new evidence.
 
 ### A plugin that hangs (a hook or its import) holds a server thread
 - Kind: known limitation.
-- What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`, say)
-  holds the thread that called it. A board's list is built after a change for each kind of viewer that may read it,
+- What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`,
+  say) holds the thread that called it. A board's list is built after a change for each kind of viewer that may read it,
   and kept, by a request that finds it missing or out of date or by `wpaste-lists`, the one background thread that
-  rebuilds every board's list after a change; so a `buttons` or `can_preview` that hangs holds the build of that
-  board's list: when the background thread was building it, nothing is rebuilt in the background any more, for any
-  board, and each later request for that list (that board, that kind of viewer) waits for the build, holding one of
-  the server's threads (32 by `gunicorn.conf.py`, which the example unit uses; the board polls the server holds are
-  not hooks that never return: each ends on a change or within 25 s); when a request holds that list's build hung, the
-  background thread stops the same way as its round reaches that list (both wait on the list's build lock); a hook of
-  a plugin's own page or action holds the thread of the request that runs it. With all of them held, the whole site
-  stops answering until a restart, as before the lists were kept. A plugin whose import never returns holds the one
-  request thread that started the load, and the reload with it: the site goes on with the plugins already loaded
-  (none, at the first load after a start), no later plugin change loads, and nothing is logged. Any request that
-  checks the plugin files can start the load, the first one after a start or a plugin change: a browser's page load, a
-  board poll, a list, a plugin's page or action, or a plugin's static file. Its visitor sees, for a page load, a page
-  that draws nothing until it is reloaded; for a poll, the live dot reads "offline" from 4 s on (its tooltip says the
-  server timed out; at 600 px and below only the dot's colour shows), but for a held poll (a shown tab, where the
-  server holds polls) it stays "live": the held poll fails at its deadline, 29 s, the tab then polls plainly, and its
-  next poll, which finds the load under way, answers; for a list from 30 s on (a page's first list reads "connecting"
+  rebuilds every board's list after a change; so a `buttons` or `can_preview` that hangs holds the build of that board's
+  list: when the background thread was building it, nothing is rebuilt in the background any more, for any board, and
+  each later request for that list (that board, that kind of viewer) waits for the build, holding one of the server's
+  threads (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them, each for at
+  most 25 s); when a request holds that list's build hung, the
+  background thread stops the same way as its round reaches that list (both wait on the list's build lock); a hook of a
+  plugin's own page or action holds the thread of the request that runs it. With all of them held, the whole site stops
+  answering until a restart, as before the lists were kept. A plugin whose import never returns holds the one request
+  thread that started the load, and the reload with it: the site goes on with the plugins already loaded (none, at the
+  first load after a start), no later plugin change loads, and nothing is logged. Any request that checks the plugin
+  files can start the load, the first one after a start or a plugin change: a browser's page load, a board poll, a
+  list, a plugin's page or action, or a plugin's static file. Its visitor sees, for a page load, a page that draws
+  nothing until it is reloaded; for a poll, the live dot reads "offline" from 4 s on (its tooltip says the server timed
+  out; at 600 px and below only the dot's colour shows), but for a held poll (a shown tab, where the server holds
+  polls) it stays "live": the held poll fails at its deadline, 29 s, the tab then polls plainly, and its next poll,
+  which finds the load under way, answers; for a list from 30 s on (a page's first list reads "connecting"
   until then), until its next poll answers (a request that finds a load under way goes on at once, with the plugins it
   has); for a plugin's page, action or file, a request that does not answer (for an action, after 30 s a toast reads
-  "Action failed" and the button takes taps again). To take the plugin out, run `admin plugins disable NAME` or remove
-  its folder; then restart.
+  "Action failed" and the button takes taps again). To take the plugin out, run
+  `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
   README tells plugin writers where their functions and their import run (the request threads, and `buttons` and
   `can_preview` on the list rebuild's thread too) and that they must not block.
@@ -442,13 +442,12 @@ don't raise these again without new evidence.
   the cap cut to 167 such letters and `.bin`, ran 1,665 px wide (1,738 for `1` and `ب`), in a card whose content is
   324 px wide at 390 px and 803 at 1280 px, and the card scrolled sideways; a plugin button's label of 200 characters
   (the options plugin's cap, `OPTION_CHARS_MAX`) ran 1,784 px, in a card 361 px wide with 324 px of content at 390 px.
-  Both buttons are held to
-  the card and wrap there: the name's button 324 px wide at 390 px and 803 at 1280, the label's 324 and 803. Seven
-  sample names (Arabic and Hebrew with underscores, mixed with hyphens, Arabic and English with spaces, English with
-  underscores, short Arabic) and ten sample labels (short and long English, long Arabic and Hebrew, a URL, Chinese,
-  one with a single Arabic letter and a word of 150 letters) took the same size and line boxes as before, in both
-  engines at both widths (2026-12-15). Chromium sized the hostile ones to the card on main already. The name line
-  above a text post already wrapped such a name (`word-break: break-all`).
+  Both buttons are held to the card and wrap there: the name's button 324 px wide at 390 px and 803 at 1280, the
+  label's 324 and 803. Seven sample names (Arabic and Hebrew with underscores, mixed with hyphens, Arabic and English
+  with spaces, English with underscores, short Arabic) and ten sample labels (short and long English, long Arabic and
+  Hebrew, a URL, Chinese, one with a single Arabic letter and a word of 150 letters) took the same size and line boxes
+  as before, in both engines at both widths (2026-12-15). Chromium sized the hostile ones to the card on main already.
+  The name line above a text post already wrapped such a name (`word-break: break-all`).
 - Revisit when: WebKit fixes its line breaking (bug 336117) and the fix ships: take the rule out (`RTL_CAPABLE`, the
   bounds, `mixedChars` and the lines of `buildTextElement` that set the class in `static/js/scripts.js`,
   `.break-anywhere` in `static/css/style.css`, and the tests that pin them), and draw the shapes above again, in
