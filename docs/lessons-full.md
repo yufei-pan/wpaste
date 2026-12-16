@@ -737,8 +737,8 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   changes, and a post from another client showed on the page in 5 to 10 ms (a prototype of this design, 2026-12-14).
   Server-sent events were weighed and dropped: a second endpoint and a second state machine in the page, `EventSource`
   reports a 401 as a network error, a stream must check the login again itself, and a client that left held its thread
-  47 s (2026-12-14, in a spike of that design with a 25 s heartbeat; its output was not kept), where a held poll frees
-  it within 25 s.
+  longer than a held poll does (a spike of that design with a 25 s heartbeat, 2026-12-14; its output was not kept),
+  where a held poll frees it within 25 s.
 - Original design was wrong because: a fixed interval makes every client choose between how late a change shows and how
   much it talks, while the poll's own answer already named the clock the client drew, all the server needed to know when
   to answer.

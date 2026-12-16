@@ -1401,10 +1401,10 @@ def list_response(entry):
     '''A kept list as the answer: its brotli when the request accepts br, else its gzip when it accepts gzip, else the
     plain JSON (none under COMPRESS_MIN). A coding the request lists with a weight above 0 is acceptable (RFC 9110
     12.5.3), and any acceptable one may be sent; the RFC prefers the highest weight among acceptable codings of one
-    purpose, which is not weighed here (browsers send no weights, and every acceptable coding decodes). Browsers send
-    br over HTTPS only (measured 2026-12-15 in Chromium 160 and WebKit 27.2: plain HTTP "gzip, deflate"; HTTPS adds br,
-    and in Chromium zstd), so a page over plain HTTP gets the gzip. The Content-Encoding set here tells compress_answer
-    that the body is already encoded; it still adds Vary.'''
+    purpose, which is not weighed here (browsers send no weights, and every acceptable coding decodes). Chromium and
+    WebKit send br over HTTPS only (measured 2026-12-15 in Chromium 160 and WebKit 27.2: plain HTTP "gzip, deflate";
+    HTTPS adds br, and in Chromium zstd), so a page over plain HTTP gets the gzip there. The Content-Encoding set here
+    tells compress_answer that the body is already encoded; it still adds Vary.'''
     if entry.br is not None and request.accept_encodings.quality('br') > 0:
         data, coding = entry.br, 'br'
     elif entry.gz is not None and accepts_gzip():
@@ -1581,11 +1581,11 @@ def get_last_update(slug):
 # the board's clock differs from it, so a post shows on every open page as soon as it is stored, with one request
 # every WAIT_MAX instead of one every 5 s. The answer is the same as a plain poll's whenever it comes.
 # ---------------------------------------------------------------------------
-# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half of 60 s, frp's default
-# response timeout for plain HTTP (measured 2026-12-14 on a local pair of frp 0.72.1: it cut a held request at 60.0 s;
-# the output was not kept, a live route's own idle cut is not measured
-# here). It also bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the
-# page's deadline for a held poll (scripts.js).
+# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half of 60 s, a reverse proxy's
+# cut of a plain-HTTP request (a local pair of frp 0.72.1, with its default response timeout, cut a held request at
+# 60.0 s, measured 2026-12-14; the output was not kept). A live route's own idle cut is not measured here. It also
+# bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the page's deadline for
+# a held poll (scripts.js).
 WAIT_MAX = 25
 # The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
 # held polls, which take only the threads past these (serve_held_polls).

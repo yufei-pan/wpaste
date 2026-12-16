@@ -111,9 +111,9 @@ don't raise these again without new evidence.
 - Kind: known limitation.
 - What the operator sees: a browser opens at most six HTTP/1.1 connections to one site, and every visible tab of a board
   holds one of them for up to 25 s, so with six visible tabs of the site open in one browser over plain HTTP, a seventh
-  tab's page waits for a hold to end before it loads: 22.8 s in Chromium 160 and 22.6 s in Playwright's WebKit 27.2
-  (six visible tabs of one board, each holding its poll, 2026-12-15). Over HTTP/2 or 3 the requests share one
-  connection and it does not arise.
+  tab's page waits for a hold to end before it loads: 17.9 s in Chromium 160 and 17.6 s in Playwright's WebKit 27.2,
+  measured on this version with the seventh tab opened 7 s after the six, each holding its poll (2026-12-15). Over
+  HTTP/2 or 3 the requests share one connection and it does not arise.
 - Why: the six-connection limit is the browser's; the fix (hold polls only when the page came over HTTP/2 or 3, read
   from the page's own navigation timing) adds a part, untested in Safari, for a setup that few run with seven tabs.
 - Revisit when: someone reports it.
