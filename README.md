@@ -19,10 +19,11 @@ gunicorn app:app
 > multiple workers would not see each other's messages and could corrupt the
 > index. The bundled `gunicorn.conf.py` (auto-loaded when you run `gunicorn
 > app:app` from this directory) pins `workers = 1` and uses threads for
-> concurrency: 32 threads, 8 for every request and up to 24 board polls held
-> open (the `wait` parameter of `/last-update`). A `--threads` on gunicorn's
-> command line wins over the file, and with 8 or fewer the server holds no polls
-> (pages poll every 5 s, as before); `flask run` holds none either. The
+> concurrency: 32 threads, 8 kept for every request that is not a held poll and
+> up to 24 board polls held open (the `wait` parameter of `/last-update`). A
+> `--threads` on gunicorn's command line, or in `GUNICORN_CMD_ARGS`, wins over
+> the file, and with 8 or fewer the server holds no polls (pages poll every
+> 5 s, as before); `flask run` holds none either. The
 > example systemd unit (`wpaste.service.example`) also sets
 > `CPUWeight=1000`, ten times the default weight (100): when the CPU is
 > contended, wpaste gets ten times the share of a sibling at the default (the
@@ -70,10 +71,11 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
 not) that may read it (changes made before the background rebuild runs are one build, and a request that finds its list
-missing or out of date builds one itself), and sent to a browser that accepts `br` (browsers ask for it over HTTPS only,
-as of 2016; not rechecked): smaller than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8
-JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from CJK characters
-and English words (2026-12-13), so the saving depends on the text.
+missing or out of date, or that read the board's clock just before a change, builds one itself, not kept), and sent to a
+browser that accepts `br` (browsers ask for it over HTTPS only, as of 2016; not rechecked): smaller than its gzip by 16%
+on a copy of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of
+538 posts whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the
+text.
 
 **Upgrading?** Four things change. Brotli is a new requirement: install it into the Python the server runs in before
 the restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual
@@ -86,10 +88,15 @@ it missing or out of date: `flask.request`, `flask.session` and `url_for` raise 
 use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from the time of day or an outside service
 shows what it decided when its list was last built: at the board's last change, or when its oldest post expired
 (Plugins, Writing one). A unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
-under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such
-a unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 32 and leaves the server no thread
-to hold a poll: drop it from `ExecStart`, then `systemctl daemon-reload` and restart, or open boards keep polling every
-5 s (the server's log says `Held polls: none ...` at its start).
+under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such a
+unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 32 and leaves the server no thread to
+hold a poll, so open boards keep polling every 5 s. To change that: pull this version first (an old `gunicorn.conf.py`
+says 4 threads, so `--threads 8` taken out under old code leaves 4, not 8); then take `--threads 8` out of `ExecStart`
+in the unit file itself (`/etc/systemd/system/wpaste.service`), because a drop-in cannot remove one word of a line, and
+a drop-in that sets `ExecStart=` must put an empty `ExecStart=` line before it, or systemd refuses the unit (two
+`ExecStart=` lines); then `systemctl daemon-reload` and restart. The server's log says `Held polls: 24 of 32 threads (8
+kept for every other request)` at its start; `Held polls: none ...` there means a `--threads` of 8 or fewer, on the
+command line or in `GUNICORN_CMD_ARGS`, still wins.
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -586,8 +593,8 @@ past the call (in a module variable, a thread or a callback): a kept `ctx` holds
 memory, as anything of yours left in an object outside your module (that logger's handler) holds your module.
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once
-every thread is held (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them,
-each for at most 25 s) the site stops until a restart (see
+every thread is held by hooks that never return (32 by `gunicorn.conf.py`, which the example unit uses; the board polls
+the server holds are not such hooks: each ends on a change or within 25 s) the site stops until a restart (see
 `docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
 every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
 any more, and each request for the list it was building waits for it, holding its own thread; a hook that hangs while

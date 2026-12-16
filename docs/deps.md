@@ -16,7 +16,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   (`gunicorn.conf.py`: its state is per process). We also use its `post_worker_init` hook: it reads the worker's thread
   count (`worker.cfg.threads`) for the app's held polls, and chains the worker's SIGTERM, SIGINT and SIGQUIT handlers
   (the worker installs them before it calls the hook, read in 27.0.1's `workers/base.py`, `init_process`) so a stop
-  first ends every held poll. The pitfall: a `--threads` on the command line wins over `gunicorn.conf.py`.
+  first ends every held poll. The pitfall: gunicorn takes a setting from `gunicorn.conf.py`, then `GUNICORN_CMD_ARGS`,
+  then its command line, each winning over the one before, so a `--threads` on the command line or in that variable
+  wins over the file (and turns held polls off at 8 or fewer).
 - **TSVZ** (`requirements.txt`, 3.39 or later): our own tool (same author): the TSV-backed indexes and the board
   registry. The pitfall: before 3.39 a single-key delete came back after a reload, and the tombstones those versions
   wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion").

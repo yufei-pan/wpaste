@@ -122,15 +122,15 @@ let pollBusy = false;
 let pollAgain = false;
 // Held polls (app.py, HeldPolls): a poll that names the clock the page drew
 // (?wait=) is held by the server until the board changes, at most WAIT_MAX,
-// so a post shows at once and an idle tab asks about once in WAIT_MAX. The
-// server's own number (data-wait, in s), in ms; 0 when it holds no polls,
-// and every poll is then plain, as before. One held poll at a time, by the
-// loop below (setInterval, pollBusy/pollAgain): a tick during a hold makes
-// the next hold go at once when it ends; so does the first whole list (the
-// first hold starts when it is drawn, not at the first tick); so does a
-// change a held poll brought, once per tick (rearm: a post and its
-// follow-up show at once, and a board that changes all the time costs about
-// two lists per tick). A poll answered at once for any other reason (no
+// so a post made while a poll is held shows at once, and an idle tab asks
+// about once in WAIT_MAX. The server's own number (data-wait, in s), in ms; 0
+// when it holds no polls, and every poll is then plain, as before. One held
+// poll at a time, by the loop below (setInterval, pollBusy/pollAgain): a tick
+// during a hold makes the next hold go at once when it ends; so does the
+// first whole list (the first hold starts when it is drawn, not at the first
+// tick); so does a change a held poll brought, once per tick (rearm: a post
+// and its follow-up show at once, and a board that changes all the time costs
+// about two lists per tick). A poll answered at once for any other reason (no
 // slot free) waits for the tick: no spin.
 const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
 let rearm = true;               // set by each tick, taken by the first change a held poll brings in it
@@ -255,7 +255,7 @@ async function pollOnce() {
 		return;
 	}
 	// A held poll only from a tab that is shown (a hidden one's would hold a
-	// server slot and a connection for a page nobody looks at, and iOS freezes
+	// server slot and a connection for a page nobody looks at, and iOS may freeze
 	// such a page mid-request) and whose last poll answered (after a failure the
 	// next poll is plain, so the dot reads live as soon as the server answers,
 	// not after a hold). Its deadline is the hold and a plain poll's together:

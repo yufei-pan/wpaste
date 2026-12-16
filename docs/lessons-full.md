@@ -724,10 +724,11 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   `post_worker_init` hook; with no hook (`flask run`, `python app.py`) or 8 threads or fewer there are none, and every
   poll is plain. At the server's stop the hook's signal handlers end every held poll, answered as a hold that ran out.
   Deleting a board moves its clock, so a poll held on it answers. The page asks to wait only from a visible tab whose
-  last poll answered, when the page says the server holds polls (`data-wait` on `body`), and polls plainly after a held
-  poll that the path cut.
-- Why we had to change: the user found the 5 s poll "bit talky" and a post took up to 5 s to show on another open page.
-  Each open tab sent a poll every 5 s, 17,280 a day, about 6.6 MB a day over HTTPS (a packet capture, 2026-12-14); held,
+  last poll answered, when the page says the server holds polls (`data-wait` on `body`), asks again at once after a
+  change a held poll brought (once in each tick of 5 s), and polls plainly after a held poll that the path cut.
+- Why we had to change: the user thought the 5 s poll "might be bit talky" (and a post took up to 5 s to show on another
+  open page). Each open tab sent a poll every 5 s, 17,280 a day: about 6.6 MB a day over HTTPS, one poll's 380 bytes on
+  the wire (a packet capture, 2026-12-14) times 17,280; held,
   a visible tab sends about one every 25 s while nothing changes, and a post from another client showed on the page in
   5 to 10 ms (a prototype of this design, 2026-12-14). Server-sent events were weighed and dropped: a second endpoint and
   a second state machine in the page, `EventSource` reports a 401 as a network error, a stream must check the login again
