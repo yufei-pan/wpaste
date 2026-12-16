@@ -26,7 +26,8 @@ from conftest import ROOT, new_board
 AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (shortened to 0.3 s or 3 s in the tests that wait it
                    # out), so an answer near it is a hold
 # s: the most a held poll takes to answer after the change that ends it, timed from the end of the change's own request.
-# Measured 2 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2, from the end of a post's answer to the new card on the
+# Measured 1 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2: 3, 6 and 4 ms in Chromium and 1, 2 and 3 in WebKit in
+# a first run, 2 to 9 ms in later runs at host load 5 to 10; each from the end of a post's answer to the new card on the
 # page, which is this step and the page's own list fetch and drawing); half a second is over 50 times that, room for a
 # loaded host, and under the one second a hold that looked at the clock once a second instead of being woken would take.
 CHANGE_TO_ANSWER = 0.5
@@ -35,6 +36,12 @@ CHANGE_TO_ANSWER = 0.5
 # took at most 3.5 ms (a probe, 2026-12-15): half a second sat on the edge of such a host, 2 s is five times that and
 # still far under the 25 s a poll whose thread is never woken would hold (the 0.5 s above stays in-process).
 CHANGE_TO_ANSWER_UNDER_GUNICORN = 2.0
+# s: from a stop signal to the end of the worker, with the poll answered. Measured 0.10 to 0.20 s on a whole CPU and
+# 0.52 to 0.72 s in a container held to 5% of one (probes of 2026-12-15): 2 s is about three times the slower, under
+# the 2.2 s a stop takes with a browser's kept-alive connection open (this test's client leaves none) and far under
+# the 24 s a hold that nothing ended leaves, so a stop that waits for the hold, or for a timer of a second or two,
+# fails.
+STOP_TO_GONE = 2.0
 
 
 def js_digits(clock):
@@ -202,8 +209,8 @@ def test_a_wait_naming_another_clock_answers_at_once(slots):
 
 
 # A value float() or int() would read as a number comes with a board clock equal to that number, so a looser rule than
-# ASCII digits would hold the poll (the answer would take WAIT_MAX, not AT_ONCE); the others (empty, letters, a clock and
-# a letter) have none: a rule that refused them with a 400, or took a clock's prefix, fails on them.
+# ASCII digits would hold the poll (the answer would take WAIT_MAX, not AT_ONCE); the others (empty, letters, a clock
+# and a letter) have none: a rule that refused them with a 400, or took a clock's prefix, fails on them.
 @pytest.mark.parametrize('wait, clock', [
     ('', None),
     ('abc', None),
@@ -366,8 +373,8 @@ class RacingSlots:
 def test_a_change_or_a_stop_between_the_entry_check_and_the_wait_ends_the_hold_at_once(monkeypatch, when):
     """The window between the clock's check at the entry and the wait: a change that lands in it (before the slot is
     taken, or after) or a stop (after) must not be missed. The wait reads the clock under the condition the change sets
-    it under, so it sees the new clock and returns; a hold that went to sleep on the old one would sleep WAIT_MAX (shortened
-    here to 3 s). The slot is given back each time."""
+    it under, so it sees the new clock and returns; a hold that went to sleep on the old one would sleep WAIT_MAX
+    (shortened here to 3 s). The slot is given back each time."""
     state = wpaste.default_board
     polls = wpaste.HeldPolls(2)
     polls._free = RacingSlots(polls._free, when, state, polls)
@@ -426,8 +433,8 @@ def test_without_the_servers_hook_no_poll_is_held(client):
 
 
 def test_the_module_holds_no_poll_until_the_hook_says_so():
-    """What `flask run` and `python app.py` have: a process of its own imports the module, with no hook, and finds no slot,
-    no data-wait on the page and an answer at once to a poll that asks to wait (conftest's own reset to no slots would
+    """What `flask run` and `python app.py` have: a process of its own imports the module, with no hook, and finds no
+    slot, no data-wait on the page and an answer at once to a poll that asks to wait (conftest's own reset to no slots would
     hide a module that started with some)."""
     tmp = tempfile.mkdtemp(prefix='wpaste-import-')
     try:
@@ -435,7 +442,8 @@ def test_the_module_holds_no_poll_until_the_hook_says_so():
             json.dump({'DEBUG': False}, f)
         code = (f'import sys; sys.path.insert(0, {ROOT!r}); import app, json, re; c = app.app.test_client(); '
                 "clock = c.get('/last-update').get_json()['last_update']; "
-                "r = c.get(f'/last-update?wait={clock}'); body = re.search(r'<body[^>]*>', c.get('/').get_data(as_text=True)); "
+                "r = c.get(f'/last-update?wait={clock}'); "
+                "body = re.search(r'<body[^>]*>', c.get('/').get_data(as_text=True)); "
                 'print(json.dumps([app.held_polls.slots, r.status_code, r.get_json()["last_update"] == clock, '
                 "'data-wait' in body.group()]))")
         done = subprocess.run([sys.executable, '-c', code], cwd=tmp, capture_output=True, text=True, timeout=60,
@@ -553,9 +561,10 @@ def free_port():
 
 
 class RealGunicorn:
-    """A gunicorn started from gunicorn.conf.py, as the example unit starts it (the file's own threads), in a session of
-    its own: whatever happens in a test, the session's processes (the master and its worker) can all be killed at its
-    end, by the master's pid, which is the session's."""
+    """A gunicorn started from gunicorn.conf.py (`-c`, with the file's own threads and its `workers = 1`; the example
+    unit's `--workers 1 -t 0` are not given here, and a test of the unit only parses them), in a session of its own:
+    whatever happens in a test, the session's processes (the master and its worker) can all be killed at its end, by
+    the master's pid, which is the session's."""
     def __init__(self, tmp, log):
         self.port = free_port()
         self.base = f'http://127.0.0.1:{self.port}'
@@ -578,8 +587,8 @@ class RealGunicorn:
         return json.loads(self.get('/last-update')[1])['last_update']
 
     def hold(self, path):
-        """GET `path` in a thread of its own: the dict gets the status (an HTTP error's too), json and `at`, the time the
-        answer came."""
+        """GET `path` in a thread of its own: the dict gets the status (an HTTP error's too), json and `at`, the time
+        the answer came."""
         answer = {}
 
         def run():
@@ -676,15 +685,17 @@ def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_en
     ('INT to the worker (Ctrl+C, which the terminal sends to the whole group)', True, signal.SIGINT),
 ], ids=['term', 'int-master', 'quit-worker', 'int-worker'])
 def test_under_gunicorn_a_stop_ends_a_held_poll_at_once(how, to_worker, sig):
-    """Each way a worker is stopped, a held poll is answered at once, with the clock it named, and the worker is gone
-    well inside the example unit's TimeoutStopSec=5, after which systemd kills it. Measured 2026-12-15 with one poll
-    held, from the signal to the container's end: TERM 0.3 s and INT 0.4 s with no browser connection open; with a
-    browser page open on the server TERM took 2.2 s, as gunicorn 27.0.1's gthread worker keeps a stopping worker's
-    idle kept-alive connections for up to STOP_KEEPALIVE_LINGER (2.0 s); INT or QUIT to the worker alone, 0.16 s.
-    Without the hook's chain, INT took 24 s (the hold left) and TERM 30 s (the hold, then the client's next request on
-    its kept-alive connection, up to gunicorn's graceful_timeout). INT and QUIT end the worker with SystemExit, so
-    end() must come before gunicorn's handler. A signal to the worker alone is replaced by a new worker, which the end
-    of the test stops."""
+    """Each way a worker is stopped, a held poll is answered at once (within AT_ONCE of the signal), with the clock it
+    named, and the worker is gone within STOP_TO_GONE, well inside the example unit's TimeoutStopSec=5, after which
+    systemd kills it. Measured 2026-12-15 with one poll held, from the signal to the container's end, by a client that
+    leaves no connection open (this test's, which closes its own): TERM 0.3 s and INT 0.4 s. With a browser page open on
+    the server TERM took 2.2 s, as gunicorn 27.0.1's gthread worker keeps a stopping worker's idle kept-alive
+    connections for up to STOP_KEEPALIVE_LINGER (2.0 s); INT or QUIT to the worker alone took 0.16 s. Without the hook's
+    chain the same client waited 24 s for INT and for TERM (the hold left); a client that asks again at once on a
+    kept-alive connection waited 24 s for INT and 30 s for TERM (the hold, then that next request, which holds the
+    graceful stop up to gunicorn's graceful_timeout). INT and QUIT end the worker with SystemExit, so end() must come
+    before gunicorn's handler. A signal to the worker alone is replaced by a new worker, which the end of the test
+    stops."""
     with real_gunicorn() as server:
         seen = server.clock()
         thread, answer = server.hold(f'/last-update?wait={seen}')
@@ -699,7 +710,8 @@ def test_under_gunicorn_a_stop_ends_a_held_poll_at_once(how, to_worker, sig):
         thread.join(5)
         assert not thread.is_alive(), how
         assert answer['status'] == 200 and answer['json'] == {'last_update': seen}
-        deadline = stopped + 5
+        assert answer['at'] - stopped < AT_ONCE, how
+        deadline = stopped + STOP_TO_GONE
         while time.monotonic() < deadline:
             try:
                 os.kill(worker, 0)
@@ -707,7 +719,7 @@ def test_under_gunicorn_a_stop_ends_a_held_poll_at_once(how, to_worker, sig):
                 break
             time.sleep(0.05)
         else:
-            raise AssertionError(f'{how}: the worker was still there after 5 s')
+            raise AssertionError(f'{how}: the worker was still there after {STOP_TO_GONE} s')
         if not to_worker:
             server.proc.wait(timeout=5)
             assert time.monotonic() - stopped < 5

@@ -856,8 +856,8 @@ def test_the_example_unit_sets_cpuweight_1000():
 
 def service_settings(unit):
     '''The [Service] section of a unit file as systemd reads it (systemd.syntax(7)): lines starting with `#` or `;` are
-    comments, a line ending in a backslash is joined to the next one with a space, and a setting splits at its first `=`,
-    the blanks around the name and the value dropped. A list of (name, value), in order.'''
+    comments, a line ending in a backslash is joined to the next one with a space, and a setting splits at its first
+    `=`, the blanks around the name and the value dropped. A list of (name, value), in order.'''
     joined, lines = '', []
     for raw in unit.splitlines():
         text = raw.strip()
@@ -879,32 +879,47 @@ def service_settings(unit):
 
 
 def unit_problems(unit):
-    '''What is wrong with a unit that runs wpaste under gunicorn: a thread count set where it would win over
-    gunicorn.conf.py's (gunicorn takes a setting from the configuration file, then GUNICORN_CMD_ARGS, then its command
-    line, each winning over the one before: 27.0.1's `app/base.py`), or not one worker (the state is per process). The
-    command line is read by gunicorn's own parser, which takes `--thread 8` for `--threads 8` and lets a later `-w 2`
-    win over an earlier `--workers 1`; GUNICORN_CMD_ARGS only by name, in any setting.'''
+    '''What is wrong with a unit that runs wpaste under gunicorn, read from the [Service] lines of that one file (its
+    drop-ins and the host's environment are not read): a thread count set where it would win over gunicorn.conf.py's
+    (gunicorn takes a setting from the configuration file, then GUNICORN_CMD_ARGS, then its command line, each winning
+    over the one before: 27.0.1's `app/base.py`), not one worker (the state is per process; the unit says so itself,
+    though gunicorn.conf.py gives 1), and what makes gunicorn read something other than gunicorn.conf.py and this
+    command line: `-c` or `--config` on it (gunicorn then reads that file), a `$` in it (systemd expands `$NAME` from
+    Environment= before gunicorn sees it), and any EnvironmentFile line (a file that may set GUNICORN_CMD_ARGS, or what
+    a `$` expands to, and is not read here). The command line is read by gunicorn's own parser, which takes `--thread 8`
+    for `--threads 8` and lets a later `-w 2` win over an earlier `--workers 1`; GUNICORN_CMD_ARGS only by name, in any
+    setting. An empty `ExecStart=` is systemd's reset of the lines before it.'''
     settings = service_settings(unit)
-    problems = [f'{name}={value}' for name, value in settings if 'GUNICORN_CMD_ARGS' in name + value]
-    starts = [value for name, value in settings if name == 'ExecStart']
+    problems = [f'{name}={value}' for name, value in settings if 'GUNICORN_CMD_ARGS' in name + value
+                or name == 'EnvironmentFile']
+    starts = []
+    for name, value in settings:
+        if name == 'ExecStart':
+            starts = starts + [value] if value else []
     if len(starts) != 1:
         return problems + [f'{len(starts)} ExecStart lines']
+    if '$' in starts[0]:        # what it expands to is not known here: the command line is not read at all
+        return problems + ['ExecStart holds a $, which systemd expands from Environment=']
     words = shlex.split(starts[0])
     at = [i for i, word in enumerate(words) if os.path.basename(word) == 'gunicorn']
     if not at:
         return problems + ['ExecStart does not run gunicorn']
     args = Config().parser().parse_args(words[at[0] + 1:])
+    if args.config is not None:
+        problems.append(f'ExecStart names a configuration file, {args.config}: gunicorn reads it, not gunicorn.conf.py')
     if args.threads is not None:
         problems.append(f'ExecStart sets threads to {args.threads}')
     if args.workers != 1:
-        problems.append(f'ExecStart does not set workers to 1 (gunicorn reads {args.workers})')
+        problems.append(f'ExecStart does not set workers to 1 (its command line reads {args.workers})')
     return problems
 
 
 def test_the_example_unit_leaves_the_threads_to_gunicorn_conf():
     '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls), and the unit runs one worker: no
     setting of the unit's [Service] sets threads on ExecStart or by GUNICORN_CMD_ARGS (at 8 or fewer either turns held
-    polls off), and ExecStart's gunicorn arguments, read as gunicorn reads them, give one worker.'''
+    polls off), ExecStart's gunicorn arguments, read as gunicorn reads them, give one worker, and nothing in it makes
+    gunicorn read another configuration file than gunicorn.conf.py (no `-c`, no `$` for systemd to expand, no
+    EnvironmentFile).'''
     with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
         unit = f.read()
     assert unit_problems(unit) == []
@@ -916,24 +931,49 @@ EXEC = '/opt/wpaste/venv/bin/python3 -m gunicorn app:app'
 
 
 @pytest.mark.parametrize('unit, problems', [
-    # What systemd and gunicorn read as fine: a `;` comment, a comment that names what it forbids, spaces around the `=`,
-    # a setting wrapped over lines, the short form of the option, and a name that is not a setting of the unit.
+    # What systemd and gunicorn read as fine: a `;` comment, a comment that names what it forbids, spaces around the
+    # `=`, a setting wrapped over lines, the short form of the option, a name that is not a setting of the unit, a `$`
+    # or an EnvironmentFile outside the [Service] section, and an empty ExecStart= (systemd's reset) before the one
+    # that counts.
     (f'[Service]\n; --threads 8\n# GUNICORN_CMD_ARGS\nExecStart = {EXEC} --workers 1\n', []),
     (f'[Service]\nExecStart={EXEC} \\\n    --workers 1 \\\n    -t 0\n', []),
     (f'[Service]\nExecStart={EXEC} -w 1\n[Install]\nWantedBy=GUNICORN_CMD_ARGS\n', []),
+    (f'[Service]\nExecStart={EXEC} --workers 1\n[Install]\nEnvironmentFile=/etc/wpaste.env\nAlso=$x.service\n', []),
+    (f'[Service]\nExecStart=/usr/bin/true\nExecStart=\nExecStart={EXEC} --workers 1\n', []),
     # What is wrong: a prefix of --threads (argparse takes it), a later -w that wins over --workers 1, the thread count
-    # wrapped onto the next line, the variable set by any setting, no or two ExecStart lines, and not gunicorn.
+    # wrapped onto the next line, the variable set by any setting, no or two ExecStart lines (a reset leaves none, or
+    # the lines after it), a configuration file named on the command line (either form, and as a prefix of the option),
+    # a `$` that systemd expands, an EnvironmentFile (the file is not read here, and may set the variable), and not
+    # gunicorn.
     (f'[Service]\nExecStart={EXEC} --workers 1 --thread 8\n', ['ExecStart sets threads to 8']),
     (f'[Service]\nExecStart={EXEC} --workers 1 --thr=8\n', ['ExecStart sets threads to 8']),
-    (f'[Service]\nExecStart={EXEC} --workers 1 -w 2\n', ['ExecStart does not set workers to 1 (gunicorn reads 2)']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 -w 2\n',
+     ['ExecStart does not set workers to 1 (its command line reads 2)']),
     (f'[Service]\nExecStart={EXEC} --workers 1 \\\n  --threads 4\n', ['ExecStart sets threads to 4']),
     (f'[Service]\nExecStart={EXEC} --workers 1\nEnvironment="GUNICORN_CMD_ARGS=--threads 4"\n',
      ['Environment="GUNICORN_CMD_ARGS=--threads 4"']),
-    (f'[Service]\nExecStart={EXEC}\n', ['ExecStart does not set workers to 1 (gunicorn reads None)']),
+    (f'[Service]\nExecStart={EXEC}\n', ['ExecStart does not set workers to 1 (its command line reads None)']),
     (f'[Service]\nExecStart={EXEC} --workers 1\nExecStart={EXEC} --workers 1\n', ['2 ExecStart lines']),
+    (f'[Service]\nExecStart={EXEC} --workers 1\nExecStart=\n', ['0 ExecStart lines']),
+    (f'[Service]\nExecStart={EXEC} --workers 1\nExecStart=\nExecStart={EXEC} --workers 1\nExecStart={EXEC} -w 1\n',
+     ['2 ExecStart lines']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 -c /etc/other.conf.py\n',
+     ['ExecStart names a configuration file, /etc/other.conf.py: gunicorn reads it, not gunicorn.conf.py']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 --config=/etc/other.conf.py\n',
+     ['ExecStart names a configuration file, /etc/other.conf.py: gunicorn reads it, not gunicorn.conf.py']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 --conf /etc/other.conf.py\n',
+     ['ExecStart names a configuration file, /etc/other.conf.py: gunicorn reads it, not gunicorn.conf.py']),
+    (f'[Service]\nEnvironment=WPASTE_ARGS="--threads 4"\nExecStart={EXEC} --workers 1 $WPASTE_ARGS\n',
+     ['ExecStart holds a $, which systemd expands from Environment=']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 -b ${{BIND}}\n',
+     ['ExecStart holds a $, which systemd expands from Environment=']),
+    (f'[Service]\nEnvironmentFile=-/etc/default/wpaste\nExecStart={EXEC} --workers 1\n',
+     ['EnvironmentFile=-/etc/default/wpaste']),
     ('[Service]\nExecStart=/usr/bin/sleep 5\n', ['ExecStart does not run gunicorn']),
-], ids=['semicolon-comment', 'wrapped', 'short-form', 'thread-prefix', 'thr-equals', 'later-w', 'wrapped-threads',
-        'environment', 'no-workers', 'two-execstarts', 'not-gunicorn'])
+], ids=['semicolon-comment', 'wrapped', 'short-form', 'other-sections', 'reset-then-one', 'thread-prefix', 'thr-equals',
+        'later-w', 'wrapped-threads', 'environment', 'no-workers', 'two-execstarts', 'reset-leaves-none',
+        'reset-leaves-two', 'config-short', 'config-equals', 'config-prefix', 'dollar-name', 'dollar-braces',
+        'environment-file', 'not-gunicorn'])
 def test_the_example_units_check_reads_a_unit_as_systemd_and_gunicorn_do(unit, problems):
     assert unit_problems(unit) == problems
 
