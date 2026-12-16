@@ -1402,7 +1402,8 @@ def list_response(entry):
     plain JSON (none under COMPRESS_MIN). A coding the request lists with a weight above 0 is acceptable (RFC 9110
     12.5.3), and any acceptable one may be sent; the RFC prefers the highest weight among acceptable codings of one
     purpose, which is not weighed here (browsers send no weights, and every acceptable coding decodes). Browsers send
-    br over HTTPS only, so a page over plain HTTP gets the gzip. The Content-Encoding set here tells compress_answer
+    br over HTTPS only (measured 2026-12-15 in Chromium 160 and WebKit 27.2: plain HTTP "gzip, deflate"; HTTPS adds br,
+    and in Chromium zstd), so a page over plain HTTP gets the gzip. The Content-Encoding set here tells compress_answer
     that the body is already encoded; it still adds Vary.'''
     if entry.br is not None and request.accept_encodings.quality('br') > 0:
         data, coding = entry.br, 'br'
@@ -1580,10 +1581,11 @@ def get_last_update(slug):
 # the board's clock differs from it, so a post shows on every open page as soon as it is stored, with one request
 # every WAIT_MAX instead of one every 5 s. The answer is the same as a plain poll's whenever it comes.
 # ---------------------------------------------------------------------------
-# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half of 60 s, frp's default response
-# timeout for plain HTTP (measured 2026-12-14 on a local pair of frp 0.72.1: it cut a held request at 60.0 s). It also
-# bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the page's deadline for
-# a held poll (scripts.js).
+# The most a poll is held, in s: the user's pick ("at most 25 s", 2026-12-15), under half of 60 s, frp's default
+# response timeout for plain HTTP (measured 2026-12-14 on a local pair of frp 0.72.1: it cut a held request at 60.0 s;
+# the output was not kept, a live route's own idle cut is not measured
+# here). It also bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the
+# page's deadline for a held poll (scripts.js).
 WAIT_MAX = 25
 # The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
 # held polls, which take only the threads past these (serve_held_polls).
@@ -1625,14 +1627,14 @@ class HeldPolls:
             self._free.release()
 
     def end(self):
-        '''The server is stopping (gunicorn.conf.py's signal handlers): every held poll answers now, with the clock as it
-        is, as a hold that ran out answers, and none holds after: a hold that enters after `stopping` is set returns at
-        once by its predicate, and one that began before it is woken here. Without it a stop waits out the longest hold
-        (the pool's threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python runs
-        it on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code, so it
-        holds no board's condition when the signal lands (a re-entrant lock besides); and it takes no lock that a request
-        thread holds for long, which is why the boards come from loaded_states_now (no registry lock, held across the
-        load of a board's index) and not loaded_states.'''
+        '''The server is stopping (gunicorn.conf.py's signal handlers): every held poll answers now, with the clock as
+        it is, as a hold that ran out answers, and none holds after: a hold that enters after `stopping` is set returns
+        at once by its predicate, and one that began before it is woken here. Without it a stop waits out the longest
+        hold (the pool's threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python
+        runs it on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code,
+        so it holds no board's condition when the signal lands (a re-entrant lock besides); and it takes no lock that a
+        request thread holds for long, which is why the boards come from loaded_states_now (no registry lock, held
+        across the load of a board's index) and not loaded_states.'''
         self.stopping = True
         for state in [default_board, *boards.loaded_states_now()]:
             with state.changed:

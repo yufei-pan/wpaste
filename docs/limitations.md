@@ -87,7 +87,38 @@ don't raise these again without new evidence.
   decision C580 (option 1 of Q-P5; the user may reverse it: "load plugins with a time limit"). Corrected 2026-12-13 by
   chief's decision C682 (the kept lists: a hung hook holds a list's build; undo words: "give a plugin's hooks a time
   limit"). The page-load clause (a browser's page load may start the load and then draws nothing until reloaded)
-  accepted 2026-12-13 by chief's decision C685 (undo words: "revert the page-load plugin load").
+  accepted 2026-12-13 by chief's decision C685 (undo words: "revert the page-load plugin load"). Corrected 2026-12-15 by
+  chief's decision C870 (held polls: 32 threads, up to 24 held for at most 25 s each; the live dot of a tab that holds
+  its polls); undo words: "leave the plugin-hang entry's facts as approved".
+
+### A stranger can take every held-poll slot, and every open board then polls every 5 s
+- Kind: known limitation.
+- What the operator sees: anyone who may read a board (on the public default board, anyone) can hold every held-poll
+  slot (24 with gunicorn.conf.py's 32 threads) by sending that many `GET /last-update?wait=<clock>` requests and sending
+  them again every 25 s; each connection may be closed at once, since the server sees a client leave only when its hold
+  ends. Meanwhile every visible tab on every board of that server, private boards too, polls every 5 s as before held
+  polls, so a post shows up to 5 s late; nothing stops: the other 8 threads stay free. Measured 2026-12-15 on a real
+  gunicorn of this branch: 24 bare requests sent in 1.3 ms held all 24 slots for 25.1 s; a tab's `?wait=` then answered
+  at once (1 ms), and plain polls beside the 24 answered in a median of 0.38 ms. A tab hidden or closed during a hold
+  keeps its slot the same way, until the hold ends (at most 25 s).
+- Why: the worst case is the polling every board had before held polls; a fix adds parts (a share of the slots kept for
+  logged-in viewers, or a cap per client address, which needs `TRUSTED_PROXY_HOPS` right on every install).
+- Revisit when: it is seen, or a board's owner needs held polls while someone floods the slots.
+- Approved: 2026-12-15, chief's decision (C868), option "Known limitation (Recommended)"; undo words: "keep part of the
+  held-poll slots for logged-in viewers".
+
+### Over plain HTTP, a seventh visible tab of the site waits up to 25 s to load
+- Kind: known limitation.
+- What the operator sees: a browser opens at most six HTTP/1.1 connections to one site, and every visible tab of a board
+  holds one of them for up to 25 s, so with six visible tabs of the site open in one browser over plain HTTP, a seventh
+  tab's page waits for a hold to end before it loads: 22.8 s in Chromium 160 and 22.6 s in Playwright's WebKit 27.2
+  (six visible tabs of one board, each holding its poll, 2026-12-15). Over HTTP/2 or 3 the requests share one
+  connection and it does not arise.
+- Why: the six-connection limit is the browser's; the fix (hold polls only when the page came over HTTP/2 or 3, read
+  from the page's own navigation timing) adds a part, untested in Safari, for a setup that few run with seven tabs.
+- Revisit when: someone reports it.
+- Approved: 2026-12-15, chief's decision (C869), option "Known limitation (Recommended)"; undo words: "hold polls only
+  when the page came over HTTP/2 or 3".
 
 ### An EPUB book with obfuscated fonts doesn't open over plain HTTP
 - Kind: known limitation.

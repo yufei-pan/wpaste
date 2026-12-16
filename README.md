@@ -71,11 +71,11 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
 not) that may read it (changes made before the background rebuild runs are one build, and a request that finds its list
-missing or out of date builds and keeps one itself; one that read the board's clock just before a change builds one that
-is not kept), and sent to a browser that accepts `br` (Chromium 160 and Playwright's WebKit 27.2 ask for it over HTTPS
-and not over plain HTTP, measured 2026-12-15): smaller than its gzip by 16% on a copy of the largest live board's list
-(716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at random from
-CJK characters and English words (2026-12-13), so the saving depends on the text.
+missing or out of date builds and keeps one itself), and once more, not kept, for each request that read the board's
+clock before a change and builds after it; it is sent to a browser that accepts `br` (Chromium 160 and Playwright's
+WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15): smaller than its gzip by 16% on a copy
+of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts
+whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the text.
 
 **Upgrading?** Four things change. Brotli is a new requirement: install it into the Python the server runs in before the
 restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual environment
@@ -91,12 +91,13 @@ shows what it decided when its list was last built: at the board's last change, 
 under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such a
 unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 32 and leaves the server no thread to
 hold a poll, so open boards keep polling every 5 s. To change that: pull this version first (a `gunicorn.conf.py` from
-before the commit that set `threads = 32` says 4 threads, so `--threads 8` taken out under old code leaves 4, not 8);
-then take `--threads 8` out of `ExecStart` in the unit file itself (`/etc/systemd/system/wpaste.service`), because a
-drop-in cannot remove one word of a line, and a drop-in that sets `ExecStart=` must put an empty `ExecStart=` line
+before commit 43d5c95, which set `threads = 32`, says 4 threads, so `--threads 8` taken out under old code leaves 4, not
+8); then take `--threads 8` out of `ExecStart` in the unit file itself (`/etc/systemd/system/wpaste.service`), because
+a drop-in cannot remove one word of a line, and a drop-in that sets `ExecStart=` must put an empty `ExecStart=` line
 before it, or systemd refuses the unit (two `ExecStart=` lines); then `systemctl daemon-reload` and restart. The
 server's log says `Held polls: 24 of 32 threads (8 kept for every other request)` at its start; `Held polls: none ...`
-there means a `--threads` of 8 or fewer, on the command line or in `GUNICORN_CMD_ARGS`, still wins.
+there means 8 threads or fewer: a `--threads` of 8 or fewer, on the command line or in `GUNICORN_CMD_ARGS`, still wins,
+or a `gunicorn.conf.py` from before 43d5c95 is in use (it says 4).
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
@@ -167,7 +168,9 @@ of the board moves. With `?wait=<clock>`, the value it last gave as ASCII digits
 the clock differs, at most 25 s, then answers the same way. A JSON reader that holds the clock as a double, as
 JavaScript does, may send its own digits for it: the two are compared as doubles. The server holds a poll only while it
 has a slot free (under gunicorn with more than 8 threads: `gunicorn.conf.py`'s 32 give 24), else it answers at once;
-any other `wait` is the same as none, never an error.
+any other `wait` is the same as none, never an error. Two known limitations of held polls are in `docs/limitations.md`:
+a stranger can hold every slot, and every open board then polls every 5 s as before; and over plain HTTP a seventh
+visible tab of the site waits up to 25 s to load.
 
 ```bash
 c=$(curl -s https://host/last-update | python3 -c 'import json,sys; print(json.load(sys.stdin)["last_update"])')
@@ -593,14 +596,15 @@ past the call (in a module variable, a thread or a callback): a kept `ctx` holds
 memory, as anything of yours left in an object outside your module (that logger's handler) holds your module.
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once every
-thread is held (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them, each for
-at most 25 s) the site stops until a restart (see `docs/limitations.md`). `buttons` and `can_preview` run on
-`wpaste-lists` too, the one background thread that rebuilds every board's list after a change: a hook that hangs there
-holds that thread, so nothing is rebuilt in the background any more, and each request for the list it was building waits
-for it, holding its own thread; a hook that hangs while a request builds a list holds that request's thread, and the
-background thread too once its round reaches that list (both wait for that list's build). Your import runs on the thread
-of the request that found the change (a page load, a board poll, a list, or a plugin's page, action or file): one that
-never returns holds the reload, so no later plugin change loads until you take the plugin out and restart.
+thread is held by hooks that never return (32 by `gunicorn.conf.py`, which the example unit uses; the board polls the
+server holds are not such hooks: each ends on a change or within 25 s) the site stops until a restart (see
+`docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
+every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
+any more, and each request for the list it was building waits for it, holding its own thread; a hook that hangs while a
+request builds a list holds that request's thread, and the background thread too once its round reaches that list (both
+wait for that list's build). Your import runs on the thread of the request that found the change (a page load, a board
+poll, a list, or a plugin's page, action or file): one that never returns holds the reload, so no later plugin change
+loads until you take the plugin out and restart.
 
 The whole `pdf` plugin, as an example:
 

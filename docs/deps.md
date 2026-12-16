@@ -71,12 +71,13 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   Python loop on the main thread kept 99% of its speed while quality 11 ran on another, measured 2026-12-12; the build's
   Python work around it does hold the GIL). A `Compressor` refuses use from two threads at once
   (`brotli: encoder concurrent access`): never share one; `compress` doesn't. Browsers send `br` in `Accept-Encoding`
-  over HTTPS only (as of 2016: Chromium's Intent to Ship for Brotli, not rechecked; Mozilla bug 1218924,
-  `Accept-Encoding: "br" only sent for https requests`, filed against Firefox 44 and closed WONTFIX), so a page over
-  plain HTTP gets the gzip. `brotli.compress`'s default quality is 11, 30 times as slow as 9 on the list: always pass
-  `quality`. Where no wheel fits, pip builds the sdist, which compiles the C library it carries (a C compiler needed). A
-  plain `import brotli`: a server without it stops at start (`No module named 'brotli'`); a virtual environment made
-  without pip takes `uv pip install --python <its python> Brotli`.
+  over HTTPS only (measured 2026-12-15: Chromium 160 and Playwright's WebKit 27.2 sent `gzip, deflate` over plain HTTP,
+  and over HTTPS added `br`, and `zstd` in Chromium; as of 2016, Chromium's Intent to Ship for Brotli and Mozilla bug
+  1218924, `Accept-Encoding: "br" only sent for https requests`, filed against Firefox 44 and closed WONTFIX), so a page
+  over plain HTTP gets the gzip. `brotli.compress`'s default quality is 11, 30 times as slow as 9 on the list: always
+  pass `quality`. Where no wheel fits, pip builds the sdist, which compiles the C library it carries (a C compiler
+  needed). A plain `import brotli`: a server without it stops at start (`No module named 'brotli'`); a virtual
+  environment made without pip takes `uv pip install --python <its python> Brotli`.
 - **Updating it:** run the suite (it decodes what it sends), read `compress` and `compress_stream` in the new version's
   `python/_brotli.c` for the GIL release, and time `BROTLI_QUALITY` on a list of the long board's shape (the sizes and
   times above) before taking a version that changes the encoder.
