@@ -26,21 +26,26 @@ from conftest import ROOT, new_board
 AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (shortened to 0.3 s or 3 s in the tests that wait it
                    # out), so an answer near it is a hold
 # s: the most a held poll takes to answer after the change that ends it, timed from the end of the change's own request.
-# Measured 1 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2: 3, 6 and 4 ms in Chromium and 1, 2 and 3 in WebKit in
-# a first run, 2 to 9 ms in later runs at host load 5 to 10; each from the end of a post's answer to the new card on the
-# page, which is this step and the page's own list fetch and drawing); half a second is over 50 times that, room for a
-# loaded host, and under the one second a hold that looked at the clock once a second instead of being woken would take.
+# Measured 2026-12-15 in Chromium 160 and WebKit 27.2, each from the end of a post's answer to the new card on the page,
+# which is this step and the page's own list fetch and drawing, in two sets of runs: 1 to 9 ms in the first (3, 6 and 4
+# ms in Chromium and 1, 2 and 3 in WebKit in its first run, 2 to 9 ms in the later runs, host load average 5 to 10), and
+# 12 to 26 ms in the second (host load average 6 to 16: 12 to 22 after a load and for pairs of posts, the 26 the second
+# post of a triple in WebKit). Half a second is about 19 times the worst of them, 26 ms, room for a loaded host, and
+# under the one second a hold that looked at the clock once a second instead of being woken would take.
 CHANGE_TO_ANSWER = 0.5
 # s: the same, for 24 polls held by a real gunicorn, each answered by its own thread. In a container held to 5% of a CPU
-# the slowest of 144 answers took 398 ms, in steps of about 100 ms (the scheduler's quota period), where the whole CPU
-# took at most 3.5 ms (a probe, 2026-12-15): half a second sat on the edge of such a host, 2 s is five times that and
-# still far under the 25 s a poll whose thread is never woken would hold (the 0.5 s above stays in-process).
+# the slowest of 144 answers (6 rounds of 24) took 398 ms in one probe and 299 ms in a second (host load average 1.6 to
+# 1.8), in steps of about 100 ms (the scheduler's quota period), where the whole CPU took at most 3.5 and 4.0 ms (probes
+# of 2026-12-15): half a second sat on the edge of such a host, 2 s is five times the 398 and still far under the 25 s a
+# poll whose thread is never woken would hold (the 0.5 s above stays in-process).
 CHANGE_TO_ANSWER_UNDER_GUNICORN = 2.0
 # s: from a stop signal to the end of the worker, with the poll answered. Measured 0.10 to 0.20 s on a whole CPU and
-# 0.52 to 0.72 s in a container held to 5% of one (probes of 2026-12-15): 2 s is about three times the slower, under
-# the 2.2 s a stop takes with a browser's kept-alive connection open (this test's client leaves none) and far under
-# the 24 s a hold that nothing ended leaves, so a stop that waits for the hold, or for a timer of a second or two,
-# fails.
+# 0.42 to 1.22 s in a container held to 5% of one (probes of 2026-12-15, the four stops of the test: 0.52 to 1.22 s in
+# one set, the load not noted, and 0.42 to 0.60 s in another at host load average 1.5 to 1.6): 2 s is about 1.6 times the
+# slowest, under the 2.2 s a stop takes with a browser's kept-alive connection open (this test's client leaves none)
+# and far under the 24 s a hold that nothing ended leaves. A stop that waits before it answers, for the hold or for a
+# timer, fails the answer's AT_ONCE; one that answers at once and then waits is caught only by this bound, from a wait
+# of about two seconds.
 STOP_TO_GONE = 2.0
 
 
@@ -434,8 +439,8 @@ def test_without_the_servers_hook_no_poll_is_held(client):
 
 def test_the_module_holds_no_poll_until_the_hook_says_so():
     """What `flask run` and `python app.py` have: a process of its own imports the module, with no hook, and finds no
-    slot, no data-wait on the page and an answer at once to a poll that asks to wait (conftest's own reset to no slots would
-    hide a module that started with some)."""
+    slot, no data-wait on the page and an answer at once to a poll that asks to wait (conftest's own reset to no slots
+    would hide a module that started with some)."""
     tmp = tempfile.mkdtemp(prefix='wpaste-import-')
     try:
         with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:

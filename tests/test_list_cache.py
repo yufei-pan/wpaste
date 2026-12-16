@@ -880,15 +880,17 @@ def service_settings(unit):
 
 def unit_problems(unit):
     '''What is wrong with a unit that runs wpaste under gunicorn, read from the [Service] lines of that one file (its
-    drop-ins and the host's environment are not read): a thread count set where it would win over gunicorn.conf.py's
-    (gunicorn takes a setting from the configuration file, then GUNICORN_CMD_ARGS, then its command line, each winning
-    over the one before: 27.0.1's `app/base.py`), not one worker (the state is per process; the unit says so itself,
-    though gunicorn.conf.py gives 1), and what makes gunicorn read something other than gunicorn.conf.py and this
-    command line: `-c` or `--config` on it (gunicorn then reads that file), a `$` in it (systemd expands `$NAME` from
-    Environment= before gunicorn sees it), and any EnvironmentFile line (a file that may set GUNICORN_CMD_ARGS, or what
-    a `$` expands to, and is not read here). The command line is read by gunicorn's own parser, which takes `--thread 8`
-    for `--threads 8` and lets a later `-w 2` win over an earlier `--workers 1`; GUNICORN_CMD_ARGS only by name, in any
-    setting. An empty `ExecStart=` is systemd's reset of the lines before it.'''
+    drop-ins and the host's environment are not read, and WorkingDirectory is not checked: gunicorn finds
+    gunicorn.conf.py in the folder it starts in, which must be the one that holds this file): a thread count set where
+    it would win over gunicorn.conf.py's (gunicorn takes a setting from the configuration file, then
+    GUNICORN_CMD_ARGS, then its command line, each winning over the one before: 27.0.1's `app/base.py`), not one
+    worker (the state is per process; the unit says so itself, though gunicorn.conf.py gives 1), and what makes
+    gunicorn read something other than gunicorn.conf.py and this command line: `-c` or `--config` on it (gunicorn then
+    reads that file), a `$` in it (systemd expands `$NAME` from Environment= before gunicorn sees it), and any
+    EnvironmentFile line (a file that may set GUNICORN_CMD_ARGS, or what a `$` expands to, and is not read here). The
+    command line is read by gunicorn's own parser, which takes `--thread 8` for `--threads 8` and lets a later `-w 2`
+    win over an earlier `--workers 1`; GUNICORN_CMD_ARGS only by name, in any setting. An empty `ExecStart=` is
+    systemd's reset of the lines before it.'''
     settings = service_settings(unit)
     problems = [f'{name}={value}' for name, value in settings if 'GUNICORN_CMD_ARGS' in name + value
                 or name == 'EnvironmentFile']
