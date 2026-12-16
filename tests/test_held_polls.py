@@ -23,12 +23,18 @@ import pytest
 import app as wpaste
 from conftest import ROOT, new_board
 
-AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (0.3 s in the tests that shorten it), so near it is a hold
+AT_ONCE = 1.0      # s: "at once" for an answer; the hold is 25 s (shortened to 0.3 s or 3 s in the tests that wait it
+                   # out), so an answer near it is a hold
 # s: the most a held poll takes to answer after the change that ends it, timed from the end of the change's own request.
-# Measured 1 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2, from the end of a post's answer to the new card on the
+# Measured 2 to 9 ms (2026-12-15, in Chromium 160 and WebKit 27.2, from the end of a post's answer to the new card on the
 # page, which is this step and the page's own list fetch and drawing); half a second is over 50 times that, room for a
 # loaded host, and under the one second a hold that looked at the clock once a second instead of being woken would take.
 CHANGE_TO_ANSWER = 0.5
+# s: the same, for 24 polls held by a real gunicorn, each answered by its own thread. In a container held to 5% of a CPU
+# the slowest of 144 answers took 398 ms, in steps of about 100 ms (the scheduler's quota period), where the whole CPU
+# took at most 3.5 ms (a probe, 2026-12-15): half a second sat on the edge of such a host, 2 s is five times that and
+# still far under the 25 s a poll whose thread is never woken would hold (the 0.5 s above stays in-process).
+CHANGE_TO_ANSWER_UNDER_GUNICORN = 2.0
 
 
 def js_digits(clock):
@@ -53,7 +59,7 @@ def held_poll(path, client=None, **kw):
         start = time.monotonic()
         try:
             r = client.get(path, **kw)
-            answer['status'] = r.status_code          # a failing poll's status is on record before its body is read
+            answer['status'] = r.status_code
             answer['json'] = r.get_json()
         except BaseException as e:                    # noqa: BLE001: whatever it was, the test's assertion shows it
             answer['error'] = repr(e)
@@ -86,13 +92,21 @@ def answered(thread, answer, timeout=5):
     return answer
 
 
+@pytest.fixture(autouse=True)
+def plugins_loaded():
+    '''The app's plugins are loaded before each test, whichever test runs first: a registry that has not loaded yet
+    loads at the first request that takes the plugins, which moves every board's clock and logs a line. A test that
+    read a board's clock before that request would then hold or answer on a clock already out of date (the first
+    request of test_without_the_servers_hook_no_poll_is_held), and one that reads the log
+    (test_slots_are_the_threads_past_eight) would find the load line in it; run after any other test of the process,
+    both passed. Each test of this file passes run alone.'''
+    wpaste.plugins.take()
+
+
 @pytest.fixture
 def slots(monkeypatch):
     '''slots(n) installs HeldPolls(n) as the server's; at teardown every held poll is ended and its thread joined, so a
-    failing test leaves no thread waiting. The plugins are loaded first: a registry that has not loaded yet loads at the
-    first request, which moves every board's clock, so a test that read its clock before that would hold on a clock
-    already out of date (the first test of the file, run alone, answered at once).'''
-    wpaste.plugins.take()
+    failing test leaves no thread waiting.'''
     _started.clear()
 
     def install(n):
@@ -328,8 +342,9 @@ def test_a_logout_ends_a_held_poll_and_the_next_poll_is_refused(client, slots, m
 
 
 class RacingSlots:
-    """Stands in for HeldPolls' semaphore and does `act` where a poll that passed its entry check is about to take a slot
-    ('before'), has taken it and is about to wait ('after'), or has taken it when the server stops ('stop')."""
+    """Stands in for HeldPolls' semaphore and, where `when` says, moves the board's clock (`state.bump()`) or stops the
+    server (`polls.end()`): where a poll that passed its entry check is about to take a slot ('before': a change),
+    has taken it and is about to wait ('after': a change), or has taken it when the server stops ('stop')."""
     def __init__(self, real, when, state, polls):
         self.real, self.when, self.state, self.polls = real, when, state, polls
 
@@ -460,9 +475,10 @@ STOP_SIGNALS = signal.SIGTERM, signal.SIGINT, signal.SIGQUIT
 
 @pytest.fixture
 def worker_signals():
-    """Stand-ins for the handlers gunicorn's worker installs before the hook (it raises SystemExit for INT and QUIT, as
-    handle_quit does after it sets the worker's `alive` flag; TERM's only sets the flag); what each saw of the app's
-    `stopping` when it ran, and the real handlers put back at the end."""
+    """Stand-ins for the handlers gunicorn's gthread worker installs before the hook: TERM's (handle_exit) sets the
+    worker's `alive` flag and wakes its poller, and returns; INT's and QUIT's (handle_quit) shut the thread pool down
+    without waiting, set the flag and leave by SystemExit. The stand-ins record what each saw of the app's `stopping`
+    when it ran, and raise SystemExit for INT and QUIT; the real handlers are put back at the end."""
     saved = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
     ran = []
 
@@ -650,7 +666,7 @@ def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_en
         for thread, answer in polls:
             thread.join(5)
             assert not thread.is_alive() and answer['status'] == 200 and answer['json']['last_update'] != seen
-            assert answer['at'] - posted < CHANGE_TO_ANSWER
+            assert answer['at'] - posted < CHANGE_TO_ANSWER_UNDER_GUNICORN
 
 
 @pytest.mark.parametrize('how, to_worker, sig', [
@@ -661,9 +677,14 @@ def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_en
 ], ids=['term', 'int-master', 'quit-worker', 'int-worker'])
 def test_under_gunicorn_a_stop_ends_a_held_poll_at_once(how, to_worker, sig):
     """Each way a worker is stopped, a held poll is answered at once, with the clock it named, and the worker is gone
-    well inside the example unit's TimeoutStopSec=5, after which systemd kills it (measured 0.2 to 0.4 s; without the
-    hook's chain, 24 s: the longest hold left). INT and QUIT end the worker with SystemExit, so end() must come before
-    gunicorn's handler. A signal to the worker alone is replaced by a new worker, which the end of the test stops."""
+    well inside the example unit's TimeoutStopSec=5, after which systemd kills it. Measured 2026-12-15 with one poll
+    held, from the signal to the container's end: TERM 0.3 s and INT 0.4 s with no browser connection open; with a
+    browser page open on the server TERM took 2.2 s, as gunicorn 27.0.1's gthread worker keeps a stopping worker's
+    idle kept-alive connections for up to STOP_KEEPALIVE_LINGER (2.0 s); INT or QUIT to the worker alone, 0.16 s.
+    Without the hook's chain, INT took 24 s (the hold left) and TERM 30 s (the hold, then the client's next request on
+    its kept-alive connection, up to gunicorn's graceful_timeout). INT and QUIT end the worker with SystemExit, so
+    end() must come before gunicorn's handler. A signal to the worker alone is replaced by a new worker, which the end
+    of the test stops."""
     with real_gunicorn() as server:
         seen = server.clock()
         thread, answer = server.hold(f'/last-update?wait={seen}')

@@ -5,12 +5,14 @@ The clock is read first, before the permission, the login and everything else a 
 import gzip
 import json
 import os
+import shlex
 import threading
 import time
 
 import brotli
 import pyotp
 import pytest
+from gunicorn.config import Config
 
 import app as wpaste
 from conftest import messages, new_board, upload
@@ -852,19 +854,88 @@ def test_the_example_unit_sets_cpuweight_1000():
     assert 'CPUWeight=1000' in service.splitlines()
 
 
+def service_settings(unit):
+    '''The [Service] section of a unit file as systemd reads it (systemd.syntax(7)): lines starting with `#` or `;` are
+    comments, a line ending in a backslash is joined to the next one with a space, and a setting splits at its first `=`,
+    the blanks around the name and the value dropped. A list of (name, value), in order.'''
+    joined, lines = '', []
+    for raw in unit.splitlines():
+        text = raw.strip()
+        if text[:1] in ('#', ';'):
+            continue
+        if text.endswith('\\'):
+            joined += text[:-1] + ' '
+            continue
+        lines.append(joined + text)
+        joined = ''
+    section, settings = None, []
+    for line in lines:
+        if line.startswith('[') and line.endswith(']'):
+            section = line[1:-1]
+        elif section == 'Service' and '=' in line:
+            name, _, value = line.partition('=')
+            settings.append((name.strip(), value.strip()))
+    return settings
+
+
+def unit_problems(unit):
+    '''What is wrong with a unit that runs wpaste under gunicorn: a thread count set where it would win over
+    gunicorn.conf.py's (gunicorn takes a setting from the configuration file, then GUNICORN_CMD_ARGS, then its command
+    line, each winning over the one before: 27.0.1's `app/base.py`), or not one worker (the state is per process). The
+    command line is read by gunicorn's own parser, which takes `--thread 8` for `--threads 8` and lets a later `-w 2`
+    win over an earlier `--workers 1`; GUNICORN_CMD_ARGS only by name, in any setting.'''
+    settings = service_settings(unit)
+    problems = [f'{name}={value}' for name, value in settings if 'GUNICORN_CMD_ARGS' in name + value]
+    starts = [value for name, value in settings if name == 'ExecStart']
+    if len(starts) != 1:
+        return problems + [f'{len(starts)} ExecStart lines']
+    words = shlex.split(starts[0])
+    at = [i for i, word in enumerate(words) if os.path.basename(word) == 'gunicorn']
+    if not at:
+        return problems + ['ExecStart does not run gunicorn']
+    args = Config().parser().parse_args(words[at[0] + 1:])
+    if args.threads is not None:
+        problems.append(f'ExecStart sets threads to {args.threads}')
+    if args.workers != 1:
+        problems.append(f'ExecStart does not set workers to 1 (gunicorn reads {args.workers})')
+    return problems
+
+
 def test_the_example_unit_leaves_the_threads_to_gunicorn_conf():
-    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls). gunicorn takes a thread count from the
-    configuration file, then GUNICORN_CMD_ARGS, then its command line, each winning over the one before (27.0.1's
-    `app/base.py`), so no line of the unit's [Service] may set one: not `--threads` on ExecStart, and not an
-    `Environment=GUNICORN_CMD_ARGS=...` (at 8 or fewer either turns held polls off). And the unit keeps `--workers 1`:
-    the state is per process.'''
+    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls), and the unit runs one worker: no
+    setting of the unit's [Service] sets threads on ExecStart or by GUNICORN_CMD_ARGS (at 8 or fewer either turns held
+    polls off), and ExecStart's gunicorn arguments, read as gunicorn reads them, give one worker.'''
     with open(os.path.join(ROOT, 'wpaste.service.example')) as f:
         unit = f.read()
-    service = unit.split('[Service]\n', 1)[1].split('\n[', 1)[0]
-    lines = [line for line in service.splitlines() if line.strip() and not line.lstrip().startswith('#')]
-    assert not [line for line in lines if '--threads' in line or 'GUNICORN_CMD_ARGS' in line]
-    [start] = [line for line in lines if line.startswith('ExecStart=')]
-    assert '--workers 1' in start
+    assert unit_problems(unit) == []
+    assert ('ExecStart', '/opt/wpaste/venv/bin/python3 -m gunicorn app:app --workers 1 -t 0 -b 127.0.0.1:18000') \
+        in service_settings(unit)
+
+
+EXEC = '/opt/wpaste/venv/bin/python3 -m gunicorn app:app'
+
+
+@pytest.mark.parametrize('unit, problems', [
+    # What systemd and gunicorn read as fine: a `;` comment, a comment that names what it forbids, spaces around the `=`,
+    # a setting wrapped over lines, the short form of the option, and a name that is not a setting of the unit.
+    (f'[Service]\n; --threads 8\n# GUNICORN_CMD_ARGS\nExecStart = {EXEC} --workers 1\n', []),
+    (f'[Service]\nExecStart={EXEC} \\\n    --workers 1 \\\n    -t 0\n', []),
+    (f'[Service]\nExecStart={EXEC} -w 1\n[Install]\nWantedBy=GUNICORN_CMD_ARGS\n', []),
+    # What is wrong: a prefix of --threads (argparse takes it), a later -w that wins over --workers 1, the thread count
+    # wrapped onto the next line, the variable set by any setting, no or two ExecStart lines, and not gunicorn.
+    (f'[Service]\nExecStart={EXEC} --workers 1 --thread 8\n', ['ExecStart sets threads to 8']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 --thr=8\n', ['ExecStart sets threads to 8']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 -w 2\n', ['ExecStart does not set workers to 1 (gunicorn reads 2)']),
+    (f'[Service]\nExecStart={EXEC} --workers 1 \\\n  --threads 4\n', ['ExecStart sets threads to 4']),
+    (f'[Service]\nExecStart={EXEC} --workers 1\nEnvironment="GUNICORN_CMD_ARGS=--threads 4"\n',
+     ['Environment="GUNICORN_CMD_ARGS=--threads 4"']),
+    (f'[Service]\nExecStart={EXEC}\n', ['ExecStart does not set workers to 1 (gunicorn reads None)']),
+    (f'[Service]\nExecStart={EXEC} --workers 1\nExecStart={EXEC} --workers 1\n', ['2 ExecStart lines']),
+    ('[Service]\nExecStart=/usr/bin/sleep 5\n', ['ExecStart does not run gunicorn']),
+], ids=['semicolon-comment', 'wrapped', 'short-form', 'thread-prefix', 'thr-equals', 'later-w', 'wrapped-threads',
+        'environment', 'no-workers', 'two-execstarts', 'not-gunicorn'])
+def test_the_example_units_check_reads_a_unit_as_systemd_and_gunicorn_do(unit, problems):
+    assert unit_problems(unit) == problems
 
 
 # --- the background rebuild ------------------------------------------------------------------------------------------
