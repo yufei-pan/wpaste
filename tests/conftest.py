@@ -34,9 +34,9 @@ POLL_LINE = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + last
              "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
 
 # fetchMessages' test of an answer that can no longer change the page (scripts.js): the page was locked by a 401, or it
-# is the short list's answer and a whole list was handed over, or it is a whole list's answer and a newer whole list was
-# asked for (listSeq).
-DROPPED_LINE = 'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || (!limit && mine !== listSeq);'
+# is the short list's answer and a whole list was handed over, or a newer whole list was asked for (listSeq; a short list
+# takes the number of the whole list sent with it, so a whole list asked for after them drops both).
+DROPPED_LINE = 'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || mine !== listSeq;'
 
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
 os.chdir(WORKDIR)

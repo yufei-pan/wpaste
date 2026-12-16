@@ -104,12 +104,14 @@ def test_the_two_lists_of_the_first_poll(client):
       can no longer change the page: a short list's once a whole list was handed over (a failure of the short one then
       changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling, which nothing
       but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would otherwise draw cards and unlock
-      the page (takeBoardState) while no poll runs, and a whole list's once a newer whole list was asked for (`mine`
-      against `listSeq`: a tab asks for its list again when another tab logs in, and the answer of one fetched
-      before the browser had the cookie, drawn logged out, must not land after it). The check follows each wait of a
-      list answer that can still change the page (the fetch, its body, the holds), a failure of each too; the 401's
-      takeDenial has none after it, as a 401 that is not dropped locks the page whatever came before it (a short
-      list's after a whole list was handed over is dropped, and the next poll's own 401 stops the poll).
+      the page (takeBoardState) while no poll runs, and a list's, the short one's too, once a newer whole list was asked
+      for (`mine` against `listSeq`: a tab asks for its list again when another tab logs in, and the answer of one
+      fetched before the browser had the cookie, drawn logged out, must not land after it; a short list takes the
+      number of the whole list sent with it, `listSeq + 1`, so the whole list asked for after them drops both: a
+      short list that stalled and landed after it drew twelve cards in place of the whole list's). The check follows
+      each wait of a list answer that can still change the page (the fetch, its body, the holds), a failure of each
+      too; the 401's takeDenial has none after it, as a 401 that is not dropped locks the page whatever came before it
+      (a short list's after a whole list was handed over is dropped, and the next poll's own 401 stops the poll).
     - The short list sets neither the clock nor the pulse (`if (limit) return;`).
 
     The poll's own window, where the two lists start (the short one with no `await`, so that a short request that
@@ -203,7 +205,7 @@ TICK = 'pollTimer = setInterval(function() { rearm = true; checkForUpdates(); },
 WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';"
 ONLINE = ("window.addEventListener('online', "
           "function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });")
-MINE_LINE = 'const mine = limit ? 0 : ++listSeq;'
+MINE_LINE = 'const mine = limit ? listSeq + 1 : ++listSeq;'
 STORAGE_GUARD = 'if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;'
 CLEAR_CLOCK = 'lastKnownUpdate = 0;'
 
@@ -326,7 +328,8 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     is stored by then), and another tab of that board, on the `storage` event, ends its held poll, clears the clock it
     drew, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its way,
     and an older one's answer draws nothing (`mine` against `listSeq` in `dropped`: a stale list landing after it would
-    otherwise draw logged out over it); a short list takes no number, so the first poll's two lists are as before. The
+    otherwise draw logged out over it); a short list takes the number of the whole list sent with it, so the first
+    poll's two lists drop together, and a first short list that lands after it draws nothing either. The
     clock is cleared because the page's own rule fetches the list itself, at each tick, until one whole list has been
     handed over (the first poll's rule): were it kept, a fetch that failed would leave the list drawn logged out
     standing until the board's next change (measured 2026-12-15 in Chromium 160 and WebKit 27.2, with every list request

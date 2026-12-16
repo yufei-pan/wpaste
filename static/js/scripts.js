@@ -247,8 +247,8 @@ async function pollOnce() {
 	// host; not measured on the live board yet), and the whole list comes as soon as it would alone (one after the
 	// other would add a round trip to it). The poll does not wait for the short one: a short request that stalls would
 	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. Every later fetch is a whole
-	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over, and no list's does
-	// once a 401 has locked the page (fetchMessages).
+	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over or a newer whole list was
+	// asked for, and no list's does once a 401 has locked the page (fetchMessages).
 	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
@@ -347,10 +347,10 @@ window.addEventListener('offline', function() { if (pollTimer) setConnState('off
 // A login in another tab of this browser (openLoginModal writes the key once the session cookie is stored) moves the
 // board's clock before the browser has the cookie, so a list this tab fetched just then was drawn logged out, and its
 // held poll at the new clock would hold on it. The tab fetches its list again, a newer request than any still in
-// flight (listSeq: an older answer that lands after it draws nothing), and asks afresh. The clock it drew is cleared
-// first: until a whole list is handed over the poll fetches the list itself, as a first poll does, so a fetch that
-// fails is made again at each tick, where the list drawn logged out would otherwise stand until the board's next
-// change. With storage blocked nothing is written, and the tab goes on as before.
+// flight (listSeq: an older answer, the first poll's short list too, that lands after it draws nothing), and asks
+// afresh. The clock it drew is cleared first: until a whole list is handed over the poll fetches the list itself, as a
+// first poll does, so a fetch that fails is made again at each tick, where the list drawn logged out would otherwise
+// stand until the board's next change. With storage blocked nothing is written, and the tab goes on as before.
 const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
 	if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;
@@ -645,13 +645,14 @@ function detectTextMode(content, message, open) {
 // holds every card it would draw, and a failure of the short one tells nothing
 // the whole one hasn't), any list once a 401 has locked the page
 // (stopPolling: pollTimer is null from then until a login reloads the page),
-// and a whole list once a newer whole list was asked for (listSeq: a login in
+// and a list once a newer whole list was asked for (listSeq: a login in
 // another tab fetches the list again, and the answer of one fetched before the
-// browser had the session cookie, drawn logged out, must not land after it).
-// The check comes after every wait.
+// browser had the session cookie, drawn logged out, must not land after it; the
+// short list is the same: it takes the number of the whole list sent with it, so
+// a whole list asked for after them drops both). The check comes after every wait.
 async function fetchMessages(limit) {
-    const mine = limit ? 0 : ++listSeq;
-    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || (!limit && mine !== listSeq);
+    const mine = limit ? listSeq + 1 : ++listSeq;
+    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || mine !== listSeq;
     let response;
     try {
         response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
