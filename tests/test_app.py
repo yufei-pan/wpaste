@@ -593,8 +593,8 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     ]
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'localStorage.getItem' in line or 'wpasteTheme' in line]
-    # The page writes two keys, whole lines: the theme's (the switch, below) and the login's (a login announces itself
-    # to the board's other tabs, test_page_load).
+    # The page sets two keys (setItem), whole lines: the theme's (the switch, below, which removes it again for the
+    # device's own scheme) and the login's (a login announces itself to the board's other tabs, test_page_load).
     assert [line for line in scripts if 'localStorage.setItem' in line] == [
         'else localStorage.setItem(THEME_KEY, theme);',
         "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }"]

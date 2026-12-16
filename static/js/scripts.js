@@ -201,8 +201,8 @@ function setConnState(state, detail) {
 	el.title = {
 		connecting: 'Connecting to the server…',
 		live: 'Connected — watching for new messages.',
-		offline: "Can't reach the server (" + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
-		error: 'The server answered with an error (' + detail + ').' + since + ' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',
+		offline: "Can't reach the server (" + detail + ').' + since + ' Retrying every few seconds.',
+		error: 'The server answered with an error (' + detail + ').' + since + ' Retrying every few seconds.',
 		missing: "Connected, but this board doesn't exist yet.",
 		locked: 'Not updating — this board needs a code to read.',
 	}[state];
@@ -247,8 +247,8 @@ async function pollOnce() {
 	// host; not measured on the live board yet), and the whole list comes as soon as it would alone (one after the
 	// other would add a round trip to it). The poll does not wait for the short one: a short request that stalls would
 	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. Every later fetch is a whole
-	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over or a newer whole list was
-	// asked for, and no list's does once a 401 has locked the page (fetchMessages).
+	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over or a newer whole
+	// list was asked for, and no list's does once a 401 has locked the page (fetchMessages).
 	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
@@ -1620,7 +1620,7 @@ function renderBoardContext() {
 // answer (40-60 ms sooner on an emulated 40 ms link): Playwright's WebKit 27.2
 // never did, whatever the options (plain, no-store, no-cache, with a signal,
 // with credentials, without crossorigin), and fetched the list twice (measured
-// when the first poll was moved here, commit 57ba39e; the output was not kept);
-// real Safari is not checked.
+// 2026-12-09, before commit 57ba39e, which moved the first poll here; the output
+// was not kept); real Safari is not checked.
 if (BOARD_LOCKED) renderLocked(); else applyPermUI();
 checkForUpdates();

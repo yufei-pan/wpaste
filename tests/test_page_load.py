@@ -55,8 +55,8 @@ def test_the_lists_clock_is_read_before_the_list_is_built(client, monkeypatch):
 def test_the_first_poll_fetches_the_list_at_once(client):
     '''The page polls as soon as its script runs, not at window.onload (which waits for every file the page loads),
     and while no whole list has been handed over (lastKnownUpdate is 0: the first poll, one after a first whole list
-    that failed, or one after a login in another tab cleared it) a poll fetches the list itself, no /last-update first. The clock drawn is the one the list carries,
-    set where the list is drawn; the live dot pulses there too.
+    that failed, or one after a login in another tab cleared it) a poll fetches the list itself, no /last-update
+    first. The clock drawn is the one the list carries, set where the list is drawn; the live dot pulses there too.
 
     The first poll, with no card drawn yet, asks for the newest FIRST_CARDS posts (?limit) and the whole list together,
     the short one first and not waited for (test_the_two_lists_of_the_first_poll): the clock and the pulse are the whole
@@ -362,15 +362,20 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
 def test_the_live_dots_tooltip_is_one_table_for_held_and_plain_polls(client):
     '''The tooltip of a live dot says the same whether this tab's poll is held or plain (a held tab with no slot free,
     or after a failure, polls every 5 s, and the page can't tell the reader which it is doing): it says the page is
-    connected and watching, and names no interval. The offline and error ones name the 5 s retry, the tick
-    (POLL_INTERVAL: the first retry after a list that failed right after a re-arm comes at once, and the ones after it
-    every tick). The whole table is pinned, from its opener `el.title = {` to its lookup `}[state];`, so no text is put
-    in front of the lookup (a held-only one chosen by WAIT_MAX, say), and the retry texts are the ones named here. A
+    connected and watching, and names no interval. The offline and error ones say `Retrying every few seconds.` and
+    name no number: the retries come at each tick (POLL_INTERVAL, 5 s), the first one after a list that failed right
+    after a re-arm at once, and while requests hang, a tick that falls inside a poll waiting for its deadline
+    (POLL_TIMEOUT, 4 s) asks for the next one as that poll ends, so they come 4 to 5 s apart (from the code, not
+    timed). The whole table is pinned, from its opener `el.title = {` to its lookup `}[state];`, so no text is put in
+    front of the lookup (a held-only one chosen by WAIT_MAX, say), and the retry texts are the ones named here. A
     check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('el.title = {')
-    assert [line for line in scripts if 'el.title' in line] == ['el.title = {']      # no other text is ever put there
-    retry = "' Retrying every ' + (POLL_INTERVAL / 1000) + ' seconds.',"
+    # No other text is ever put there: every line that writes a title (the word `title`, apart from the dialogs'
+    # `modal-title` class, whether as a property, an attribute or a key) is the theme switch's or this table's.
+    assert [line for line in scripts if re.search(r'(?<![-\w])title\b', line)] == [
+        "btn.title = theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme';", 'el.title = {']
+    retry = "' Retrying every few seconds.',"
     assert scripts[start:start + 8] == [
         'el.title = {',
         "connecting: 'Connecting to the server\u2026',",
