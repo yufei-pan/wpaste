@@ -97,7 +97,8 @@ a drop-in cannot remove one word of a line, and a drop-in that sets `ExecStart=`
 before it, or systemd refuses the unit (two `ExecStart=` lines); then `systemctl daemon-reload` and restart. The
 server's log says `Held polls: 24 of 32 threads (8 kept for every other request)` at its start; `Held polls: none ...`
 there means 8 threads or fewer: a `--threads` of 8 or fewer, on the command line or in `GUNICORN_CMD_ARGS`, still wins,
-or a `gunicorn.conf.py` from before 43d5c95 is in use (it says 4).
+or `gunicorn.conf.py` itself says 8 or fewer. (A `gunicorn.conf.py` from before 43d5c95 says 4 and has no hook, so the
+server logs no `Held polls` line at all.)
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
 request is kept by the browser for a year (`Cache-Control: public, max-age=31536000, immutable`) when the bytes it
