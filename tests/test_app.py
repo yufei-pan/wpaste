@@ -732,7 +732,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     assert "setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');" in scripts
     assert 'const LIST_TIMEOUT = 30000;' in scripts and 'const POLL_TIMEOUT = 4000;' in scripts
     # POLL_INTERVAL, 5 s, is today's plain poll and the tick of held polls: the one in which a change a held poll
-    # brought is followed by a hold at once (rearm), so a board that changes all the time costs about two lists per
+    # brought is followed by a hold at once (rearm), so a board that changes all the time costs two to three lists per
     # tick, and a tick during a hold makes the next hold go at once when that one ends. POLL_TIMEOUT stays under it, so
     # a plain poll's hung server reads as offline before the next tick (a held poll's deadline is POLL_TIMEOUT +
     # WAIT_MAX). Changing it changes both costs: the numbers in README and CLAUDE.md follow it.
