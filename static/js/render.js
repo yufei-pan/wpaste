@@ -8,13 +8,14 @@ function sanitize(html) {
 	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });
 }
 
-// Markdown is rendered by markdown-it, not marked: markdown-it's time grows with the text, and marked's grew faster
-// than the text on shapes anyone can paste to a public board (a list item's long paragraph, deep nesting; docs/deps.md,
-// markdown-it). Its options: `html` keeps raw HTML for DOMPurify to clean, as marked did, or shows it as text
-// (`rawHTML` below); `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as
-// `mailto:`), but not a bare `www.` address (marked linked it); `breaks` makes a line break a <br>, as before. A
-// `//host` address stays text, as on the board today: the links linkify-it's `//` schema makes in real files are none
-// anyone wants (registry configuration keys, pieces of paths such as `//a.py`).
+// Markdown is rendered by markdown-it, not marked, whose time grew faster than the text on shapes anyone can paste to a
+// public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). A stranger's post can still
+// make markdown-it's parse run for seconds, so the parse has a time limit (`inTime`, below). Its options: `html` keeps
+// raw HTML for DOMPurify to clean, as marked did, or shows it as text (`rawHTML` below); `linkify` links bare
+// `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
+// (marked linked it); `breaks` makes a line break a <br>, as before. A `//host` address stays text, as on the board
+// today: the links linkify-it's `//` schema makes in real files are none anyone wants (registry configuration keys,
+// pieces of paths such as `//a.py`).
 // A renderer is made at the first Markdown post that needs it, not when this script runs, so one that failed to load
 // (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain
 // text), and the rest of the page works. Two of them, by their `html` option: markdown-it's own advice (the doc comment
