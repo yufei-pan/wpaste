@@ -122,19 +122,19 @@ for token in TOKENS:
             token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
     GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
 # The slowest any pattern took on any input above, those listed and those in GENERATED (3,204 inputs; Python 3.13, in
-# Docker, best of three, 2026-12-13): 2.0 ms at a load average of 8, and 3.7 ms in a review's run that day at a higher load
-# (the figures move with the host's load; the 2026-12-12 run gave 1.9 to 2.1 ms). The patterns they replaced took, on
-# 20,000 blank lines, 0.31 s (`^\s*>\s+\S`) and, for four others, until STOP stopped them, and on the first 14 inputs
-# above some old pattern reached STOP on 10 (counts that move with STOP and the load; at a STOP of 2 s it was 9, and
-# the unclosed `[a`, 32,000 times, took one old pattern 1.8 s). 100 ms is 50 times the slowest, for a machine that runs
-# many tests at once, and under a third of the shortest old time.
+# Docker, best of three): 3.7 ms of CPU time (2026-12-21, at load averages of 290 to 530), and 2.0 ms by the clock at a
+# load of 8 (2026-12-13). The patterns they replaced took, by the clock, on 20,000 blank lines, 0.31 s (`^\s*>\s+\S`)
+# and, for four others, until STOP stopped them, and on the first 14 inputs above some old pattern reached STOP on 10 (a
+# count that moves with STOP; at a STOP of 2 s it was 9, and the unclosed `[a`, 32,000 times, took one old pattern
+# 1.8 s). 100 ms is 27 times the slowest, room for a core that is slow or shared, and under a third of the shortest old
+# time.
 BOUND = 0.1
 # A pattern that is not done by then is stopped (an old one would run for minutes or more) and fails the test. 0.5 s is
-# 5 times BOUND and 250 times the slowest pattern on any of these inputs (2 ms), and a pattern that ends there has
-# already failed the test, which BOUND decides: STOP only keeps a quadratic or cubic pattern from taking the whole file
-# with it, as every input runs every pattern. With a list indent of `^\s*` (one pattern of the page made quadratic again)
-# 340 of the inputs fail and the file ends in 183 s with its summary (2026-12-13); at a STOP of 2 s the same file was
-# at 86% when a 600 s limit on the run ended it, with no summary.
+# 5 times BOUND and over 130 times the slowest pattern on any of these inputs, and a pattern that ends there has already
+# failed the test, which BOUND decides: STOP only keeps a quadratic or cubic pattern from taking the whole file with it,
+# as every input runs every pattern. With a list indent of `^\s*` (one pattern of the page made quadratic again) 340 of
+# the inputs fail and the file ends in 183 s with its summary (2026-12-13, STOP then by the clock); at a STOP of 2 s the
+# same file was at 86% when a 600 s limit on the run ended it, with no summary.
 STOP = 0.5
 
 
@@ -147,18 +147,19 @@ def stop(*_):
 
 
 def timed(regex, every, text):
-    '''Seconds one pattern takes on `text`, as the page runs it (all matches for the one it counts, else the first);
-    STOP when it is not done by then.'''
-    signal.signal(signal.SIGALRM, stop)
-    signal.setitimer(signal.ITIMER_REAL, STOP)
-    started = time.perf_counter()
+    '''Seconds of CPU time one pattern takes on `text`, as the page runs it (all matches for the one it counts, else the
+    first); STOP when it is not done by then. CPU time, not the clock's: on a busy host a pattern waits for a core, and
+    by the clock that wait failed patterns that take milliseconds.'''
+    signal.signal(signal.SIGPROF, stop)
+    signal.setitimer(signal.ITIMER_PROF, STOP)
+    started = time.process_time()
     try:
         regex.findall(text) if every else regex.search(text)
     except Slow:
         return STOP
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-    return time.perf_counter() - started
+        signal.setitimer(signal.ITIMER_PROF, 0)
+    return time.process_time() - started
 
 
 def test_every_character_the_patterns_write_is_in_a_token():
