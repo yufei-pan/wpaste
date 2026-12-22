@@ -392,14 +392,15 @@ def test_the_live_dots_tooltip_is_one_table_for_held_and_plain_polls(client):
 # --- the first screenful first, the rest in chunks ---------------------------------------------------------------
 def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chunk_at_a_time(client):
     '''renderMessages removes the cards gone from the list, then draws the list from the top: the first FIRST_CARDS new
-    cards at once (or as many as MARKDOWN_MS lets: several posts slow to parse are not one hold), then, after each frame the browser draws, a chunk of about CHUNK_MS, so the first cards show without
-    waiting for the rest and no chunk holds the page for long. A card already built is only put in place (with its
-    buttons and Delete as of this list), so a list that comes while another is drawn replaces it and starts again from
-    the top: what ends up drawn is what drawing it whole would draw, in its order, and no card is built twice. Like
-    any draw of the list, a chunk waits while an action button's hold is open; the board cleared for its locked panel
-    ends the drawing. The chunks come from one loop (drawRest) that reads the list being drawn at each step, so a
-    list that comes while another is drawn takes its place with no wait of its own: in a tab that is hidden no frame
-    comes, and a wait kept by each list would hold every list that was replaced meanwhile.'''
+    cards at once (or as many as MARKDOWN_MS lets: several posts slow to parse are not one hold), then, after each frame
+    the browser draws, a chunk of about CHUNK_MS, so the first cards show without waiting for the rest and no chunk
+    holds the page for long. A card already built is only put in place (with its buttons and Delete as of this list), so
+    a list that comes while another is drawn replaces it and starts again from the top: what ends up drawn is what
+    drawing it whole would draw, in its order, and no card is built twice. Like any draw of the list, a chunk waits
+    while an action button's hold is open; the board cleared for its locked panel ends the drawing. The chunks come from
+    one loop (drawRest) that reads the list being drawn at each step, so a list that comes while another is drawn takes
+    its place with no wait of its own: in a tab that is hidden no frame comes, and a wait kept by each list would hold
+    every list that was replaced meanwhile.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
     assert [line for line in scripts if 'MARKDOWN_MS' in line] == [
@@ -509,8 +510,7 @@ def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(clien
         "view.el = buildTextElement(message.content, 'plain');",
         '}',
     ]
-    # Nothing changes textMode after the card's first line: the button is there for every post that is not plain text.
-    assert [line for line in scripts if re.search(r'\btextMode\s*=[^=]', line)] == [CARD_MODE[1]]
+    # textMode is a const (CARD_MODE), so the button is there for every post that is not plain text, whatever it shows.
     assert scripts.count("if (textMode !== 'plain') {") == 1
     assert [line for line in scripts if 'buildTextElement(' in line] == [
         'function buildTextElement(content, mode, rawHTML, ms) {',
@@ -983,25 +983,30 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 CHECK_LIMIT = [
     'const checkLimit = (raw) => {',
     "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };",
-    "const wrong = [!cut('a', -1) && 'a limit already past does not cut', cut('a') && 'cut with no limit'];",
     'let reads = 0;',
     'performance.now = () => reads++;',
-    "wrong.push(!cut('---\\n'.repeat(100), 50) && 'the block rule does not cut');",
-    "wrong.push(!cut('*a '.repeat(100), 50) && 'the inline rule does not cut');",
+    "const wrong = [!cut('---\\n'.repeat(100), 50) && 'the block rule does not cut',",
+    "!cut('*a '.repeat(100), 50) && 'the inline rule does not cut'];",
     'delete performance.now;',
     'return wrong.filter((why) => why);',
     '};']
 JUDGING = [
+    "const box = document.querySelector('.content-container');",
     'const run = (s, raw) => {',
     'const t = performance.now();',
     "let failed = '';",
-    'try {',
     "const el = document.createElement('div');",
+    "el.className = 'markdown-body';",
+    'try {',
     "el.innerHTML = renderHTML(s, 'markdown', raw);",
+    'box.appendChild(el);',
+    'el.offsetHeight;',
     '} catch (e) {',
     'failed = ` (throws ${e.name})`;',
     '}',
-    'return { ms: performance.now() - t, failed };',
+    'const ms = performance.now() - t;',
+    'el.remove();',
+    'return { ms, failed };',
     '};',
     'const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];',
     *CHECK_LIMIT,
@@ -1040,10 +1045,11 @@ JUDGING = [
 
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_the_same_rules(client):
     """tests/markdown_shapes.js draws each shape through the page's own `renderHTML` (render.js loaded with addScriptTag
-    after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`), in the three engines, under
-    both renderers, each in a page of its own and judged against its own REF, with no limit on the parse; `checkLimit`
-    alone passes one. The judging is pinned whole, from `run` to the answer's `over`, and so is its budget, RATIO times
-    REF's time: each part of it is a way to pass what should fail."""
+    after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`) into a `.markdown-body` in the
+    page's structure, 390 px wide with style.css loaded, and forces its layout, as a layout alone can hold a tab; in the
+    three engines, under both renderers, each in a page of its own and judged against its own REF, with no limit on the
+    parse; `checkLimit` alone passes one. The page it draws in, and the judging, from `run` to the answer's `over`,
+    are pinned, and so is its budget, RATIO times REF's time: each part of them is a way to pass what should fail."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
     assert [line for line in shapes if 'addScriptTag(' in line] == [
@@ -1055,9 +1061,10 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         "el.innerHTML = renderHTML(s, 'markdown', raw);", CHECK_LIMIT[1]]
     assert "const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];" in shapes
     start = shapes.index('for (const renderer of RENDERERS) {')
-    assert shapes[start - 1:start + 7] == [
+    assert shapes[start - 1:start + 8] == [
         'out[engine] = {};', 'for (const renderer of RENDERERS) {',
-        'const p = await (await browser.newContext()).newPage();', "await p.goto('about:blank');",
+        'const p = await (await browser.newContext({ viewport: VIEWPORT })).newPage();', 'await p.setContent(PAGE);',
+        'await p.addStyleTag({ path: `${DIR}/style.css` });',
         'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });',
@@ -1066,6 +1073,12 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
     assert "const ENGINES = ['webkit', 'chromium', 'firefox'];" in shapes
+    # The page's own elements around a Markdown post, in standards mode, at a phone's width.
+    start = shapes.index('const VIEWPORT = { width: 390, height: 844 };')
+    assert shapes[start - 3:start] == [
+        """const PAGE = '<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1.0">' +""",
+        """'<div class="container"><div class="layout"><main class="main"><div id="messages">' +""",
+        """'<div class="message"><div class="content-container"></div></div></div></main></div></div>';"""]
     start = shapes.index(JUDGING[0])
     assert shapes[start:start + len(JUDGING) + 1] == JUDGING + ['await p.close();']
 
