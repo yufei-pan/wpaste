@@ -176,6 +176,8 @@ async (page) => {
             '- a, then b\\n= lines': (n) => fill('b\n=\n', n, '- a\n'), 'task items': (n) => fill('- [ ] a\n', n),
             'flat list': (n) => fill('- a\n', n), 'bold words': (n) => fill('**a** ', n),
             'links': (n) => fill('[a](b) ', n), 'code spans': (n) => fill('`a` ', n),
+            // one word in nine quotes, 492 code spans in it: without style.css's `min-width` a letter wide on a phone
+            '> x 9, then code spans in one word': (n) => fill('`a`' + 'b'.repeat(130), n, '>'.repeat(9)),
           };
           // A post as the page draws it (buildTextElement, buildMessage): render.js's renderHTML, with the renderer's
           // `rawHTML` (`RENDERERS`), into a `.markdown-body`, put in the card and laid out (reading `offsetHeight`).

@@ -1324,6 +1324,16 @@ def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):
         (0, '.markdown-body em em, .markdown-body strong strong, .markdown-body s s', 'display: contents;')]
 
 
+def test_a_markdown_posts_lists_and_quotes_are_never_a_letter_wide(client):
+    """A list item and a quote are at least 8em wide, however deep: a long text one letter wide is slow to lay out. The
+    card scrolls sideways where they don't fit. Right-to-left ones, which only raw HTML's `dir` makes, are left out: they
+    would stick out on the left, where the card can't scroll to."""
+    css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
+    assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
+            if '.markdown-body' in selector and 'width' in body] == [
+        (0, '.markdown-body li:dir(ltr), .markdown-body blockquote:dir(ltr)', 'min-width: 8em;')]
+
+
 def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():
     """css_blocks is the one parse behind the stylesheet tests: a comment hides what is in it, a quoted string or an
     unquoted url(...) holds a `/*` or a `;` without a comment or a declaration, a brace in one of them or a comment

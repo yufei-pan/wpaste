@@ -649,6 +649,9 @@ textarea#message::placeholder { color: var(--muted); }
     color: var(--muted);
     border-left: 3px solid var(--border-strong);
 }
+/* Deep in lists and quotes the text would be a letter wide, which is slow to lay out: the card scrolls sideways there.
+   Not in right-to-left ones (raw HTML's `dir`), which would stick out on the left, where nothing scrolls. */
+.markdown-body li:dir(ltr), .markdown-body blockquote:dir(ltr) { min-width: 8em; }
 .markdown-body code {
     background: var(--surface-sunken);
     padding: 0.15em 0.35em;
