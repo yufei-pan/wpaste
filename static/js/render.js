@@ -23,8 +23,8 @@ function sanitize(html) {
 const markdownRenderers = new Map();
 // The most cells markdown-it may add to a post's table rows that are shorter than their header; over it the table ends
 // and its other rows show as text. At markdown-it's own limit, 100,000, 5 KB of such a table after nested lists took
-// 3.2 to 4.7 times as long as a dense 64 KiB table in the three engines, at 8,000 1.5 to 2.4 times; no real Markdown
-// file of 16,300 needs more than 55 (docs/deps.md, markdown-it).
+// 3.2 to 4.7 times as long as a dense 64 KiB table in the three engines, at 8,000 1.5 to 2.4 times (without the layout);
+// no real Markdown file of 16,300 needs more than 55 (docs/deps.md, markdown-it).
 const PADDED_CELLS_MAX = 8000;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.

@@ -3,9 +3,8 @@
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
 entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here
-(none of the check's shapes costs a tab more than about three times a dense 64 KiB table, measured; the check's gate is
-four times; a stranger's post can still make the parse run for seconds, so the parse has a time limit) has to be checked
-again at every update. The versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1,
+(none of the check's shapes costs a tab more than four times a dense 64 KiB table, the check's gate; a stranger's post
+can still make the parse run for seconds, so the parse has a time limit) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1,
 TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
 
 ## One line each
@@ -588,11 +587,11 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   longest piece of markdown-it's among these seen was 81 ms (2026-12-21, generated posts of 64 KiB, in node, which has no
   page: DOMPurify, layout and paint are not in it). An ordinary post is not touched: 19,310 distinct real Markdown files
   gave the same HTML with the limit as before it, under both renderers, none of them cut (2026-12-21).
-  DOMPurify walks each element a post makes (5.4 microseconds, 83% of the dense table's 215 ms in Chromium), and the
-  post's text bounds the elements (at most about one a character: 64,200 for blocks of 99 nested `>` at 64 KiB) but for
-  two things that a post can make more of than it holds. The layout's time does not follow the count of elements alone,
-  so the check lays each shape out. markdown-it bounds those two things for a whole document, and what is over a bound
-  shows as text:
+  DOMPurify walks each element a post makes (5.4 microseconds, 83% of the dense table's 215 ms in Chromium, without the
+  layout), and the post's text bounds the elements (at most about one a character: 64,200 for blocks of 99 nested `>` at
+  64 KiB) but for two things that a post can make more of than it holds. The layout's time does not follow the count of
+  elements alone, so the check lays each shape out. markdown-it bounds those two things for a whole document, and what
+  is over a bound shows as text:
   - *Padded cells:* every row of a table is filled up to the width of its header, so a header of 64 columns and 1,587
     rows of one cell, 5 KB, make 103,223 elements. markdown-it stops at 100,000 added cells, which is too many for a
     tab: with that limit alone such a table after nested lists or quotes took 3.2 to 5.1 times the dense table in the
@@ -600,7 +599,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     `renderHTML` passes a lower one, `PADDED_CELLS_MAX` (8,000), as `tableCellBudget` in the `env` of `render`, which
     markdown-it declares there for that ("Remaining number of cells that tables can autocomplete in this document") and
     sets itself only when it is not given: the same posts then take 1.5 to 2.4 and 0.6 to 0.8 times (2026-12-21, each
-    time taken in turn with the table's, medians of 5). 8,000 is far over what real posts use (at most 55, in
+    time taken in turn with the table's, medians of 5, all without the layout; with it the first takes up to 3.9 times
+    in WebKit and 2.1 in the others). 8,000 is far over what real posts use (at most 55, in
     16,300 Markdown files of 2 to 64 KB found on this host), and 8,000 cells are an eighth of what the densest nesting
     makes, which is a known limitation already (`docs/limitations.md`: nested lists).
   - *Link definitions:* a definition's address and title are copied into every use of it. markdown-it stops at 100,000

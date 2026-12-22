@@ -11,13 +11,14 @@
 // static/js/render.js and static/css/style.css into a folder the Playwright browser can read, set DIR in the copy to
 // that folder, and run the copy with the Playwright MCP's browser_run_code_unsafe (`filename`). A call over 300 s is
 // aborted by the tool while its browser keeps running, and the Playwright container's memory is limited: to run one
-// engine at a time, shorten ENGINES in the copy (each renderer has a page of its own: Firefox's page crashed with both
-// in one). It answers, per engine and renderer, the five slowest shapes and every shape that broke a rule below or was
-// not run (every line names its renderer); `over` empty under both renderers in all three engines is a pass (a shape is
-// not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else; when REF itself is
-// not run no ratio is judged, and `over` says so). The shapes run with no limit on the parse (renderHTML's `ms`). That
-// each of the two rules that look at a limit cuts a post past it is checked on its own (`checkLimit`), with a clock
-// that only counts how often it is read: no timing decides it, and `over` names what failed there too.
+// engine at a time, shorten ENGINES (and RENDERERS) in the copy (each renderer has a page of its own: Firefox's page
+// crashed with both in one). It answers, per engine and renderer, the five slowest shapes and every shape that broke a
+// rule below or was not run (every line names its renderer); `over` empty under both renderers in all three engines is
+// a pass (a shape is not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else;
+// when REF itself is not run no ratio is judged, and `over` says so). The shapes run with no limit on the parse
+// (renderHTML's `ms`). That each of the two rules that look at a limit cuts a post past it is checked on its own
+// (`checkLimit`), with a clock that only counts how often it is read: no timing decides it, and `over` names what
+// failed there too.
 // The rules, for each shape under each renderer, judged at 64 KiB:
 // - It renders: a shape that throws would show its source.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table) of the same renderer, whose time is REF
