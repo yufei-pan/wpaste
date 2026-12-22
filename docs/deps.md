@@ -139,8 +139,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   `detail.name`, the file's path in the book), `sections[].id` (a page's path), `loadText(path)` and
   `resources.manifest` (META-INF/encryption.xml, and the type of each file it names, by its path, decoded),
   `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
-  (`detail.cfi`, `detail.fraction`, and `detail.range`, the range of the page shown), `load` (`detail.doc` and
-  `detail.index`, a chapter's document and its section),
+  (`detail.cfi`, `detail.fraction`, and `detail.range`, the range of the page shown, which the reader may move: below,
+  "A saved place that doesn't resolve"), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
   `renderer.setStyles([before, after])` (the reflowable renderer only). The renderers' two changed lines call
@@ -318,7 +318,11 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     `width` and `height` at 300 x 150 (checked 2026-12-22, the three engines). A `<picture>`'s `<source>` without a
     `srcset` is passed over, so its `<img>` shows; a sound's or video's `<source>` needs none. A page converted from the
     web often has a `srcset` that names files the book doesn't hold. The cost is a known limitation
-    (`docs/limitations.md`);
+    (`docs/limitations.md`). `preload` goes for the count of pages too: Firefox's `ResizeObserver` doesn't see a chapter
+    grow (`paginator.js` says so where it waits for the fonts), so a video with `preload="none"` and no size, 300 x 150
+    until played, grew when it was and left the chapter's last page out of reach (Firefox 162; WebKit counted the pages
+    again). With no `preload` the video had its size before the pages were counted (Firefox 162 and WebKit 27.2,
+    2026-12-22);
   - every `name` that is a property of a document (`close`, `body`, `documentElement`) goes, on an `<img>`, `<form>`,
     `<iframe>`, `<embed>` or `<object>`, and such an `id` on an `<object>`: under such a name the element answers for
     the document's own property in the frame's document (`<img name="close">` made `doc.close()` throw: the chapter
@@ -404,7 +408,15 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   (`epubcfi(/6/2!/4/2,/22,/24)`, Chromium), so a reload lost the place. `onRelocate` then keeps the range's end
   (`collapse(cfi, true)`), and only then: a range with boxes is kept whole, since its end can be on a later page at
   another width (checked by reloads in Chromium 160, WebKit 27.2 and Firefox 162, 2026-12-22; Firefox lost no place
-  without it either).
+  without it either). The range reported is the one the paginator holds and goes back to when the screen is turned
+  (`this.#anchor = range`, in `#afterScroll`), so `onRelocate` moves that one to its end too; without that, a page of one
+  picture or one player was lost when the screen was turned (Chromium and WebKit). A range collapsed in an element is
+  read as that element's first child element (`uncollapse`), which for a player with its `<source>` first is one with
+  no box, so a reload opened the chapter's start: `onLoad` puts an empty text first in each player, which is no step of
+  a CFI. A page on which the paginator sees nothing (no element wholly in view, and no text in an element it looks
+  into: the middle of a tall empty box, or the text that runs past a box of a fixed height) gives the chapter's body,
+  which opens at the chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the screen on such a
+  page still goes to the chapter's start, as the paginator holds that range.
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
@@ -431,7 +443,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    files from it, run nothing).
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
-   `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`), and for the events and fields
+   `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`, `touchstart`, `this.snap(`,
+   `#anchor`, `uncollapse`), and for the events and fields
    reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
    (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
    `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),

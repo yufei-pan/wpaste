@@ -428,7 +428,7 @@ WITH_POLICY = [
 # taken out, and such an id on an object: the element answered for the chapter document's own (<img name="close"> made
 # doc.close() throw and the chapter never loaded). The methods are Element's own, as a form's control hides the form's.
 # All of it is the rule, so it is pinned whole.
-BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading'];"
+BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload'];"
 ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
@@ -513,6 +513,7 @@ DOM_PARSERS = [WITH_POLICY[4], FILL_PARSE[1],
 # What a chapter's document does: the keys, the links and the taps (and, for a fixed layout, the swipe).
 ON_LOAD = [
     'function onLoad({ detail: { doc, index } }) {',
+    "for (const player of doc.querySelectorAll('audio, video')) player.prepend('');",
     "for (const type of ['touchstart', 'touchmove', 'touchend']) {",
     'doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });',
     '}',
@@ -1125,6 +1126,17 @@ ON_PLAYER_TOUCH = [
     "if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();",
     '}',
 ]
+ON_RELOCATE = [
+    'function onRelocate({ detail }) {',
+    'shown = true;',
+    'const { cfi, range } = detail;',
+    'const noBox = range?.getClientRects().length === 0;',
+    "const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';",
+    'if (noBox) range.collapse(false);',
+    'if (cfi && !nothing) keepPlace(noBox ? collapse(cfi, true) : cfi);',
+    "placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';",
+    '}',
+]
 
 
 def test_a_taps_page_turn_waits_a_frame(shipped, client):
@@ -1146,6 +1158,37 @@ def test_a_players_touch_is_the_players(shipped, client):
     assert re.search(r'^@media \(pointer: coarse\) \{\n +html \{\n +overscroll-behavior-x: none;\n', css, re.M)
 
 
+def test_a_place_with_no_box_is_kept(shipped, client):
+    """A range with no box is kept by its end, in storage and in the range foliate-js holds (for a turn of the
+    screen), and a page with nothing in view keeps the place before. The empty text each player gets first, for a
+    player whose first child is its <source>, is onLoad's, pinned whole with the frame fill."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    assert "import { collapse } from './foliate/epubcfi.js';" in code_lines(script)
+    assert code_lines(top_level_function(script, 'onRelocate')) == ON_RELOCATE
+
+
+def test_the_paginator_does_what_the_reader_rests_on():
+    """Lines of foliate-js's paginator that reader.js's touches and places rest on, so that an update which changes one
+    fails here and sends its writer to docs/deps.md ("Updating it"): the chapter's touches are heard on its document (a
+    player's touch stops below it), each touch's end queues a snap for the next frame (a tap's turn follows it), the
+    range a page turn reports is the one the paginator holds to go back to (the reader moves it to its end), a range
+    with no box is not scrolled to, and a range collapsed in an element is read as that element's first child element
+    (each player gets a text first)."""
+    lines = code_lines(foliate_source('paginator.js'))
+    for line in ("doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)",
+                 "doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)",
+                 "doc.addEventListener('touchend', this.#onTouchEnd.bind(this))",
+                 'this.snap(this.#touchState.vx, this.#touchState.vy)',
+                 'this.#anchor = range',
+                 'const detail = { reason, range, index }',
+                 'if (!rect) return',
+                 'const node = endContainer.childNodes[endOffset]',
+                 'if (node?.nodeType === 1) return node'):
+        assert lines.count(line) == 1, line
+    at = lines.index('this.snap(this.#touchState.vx, this.#touchState.vy)')
+    assert 'requestAnimationFrame(() => {' in lines[at - 3:at]
+
+
 def test_reader_script_keeps_its_rules(shipped, client):
     """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
     "Updating it"), the scans for spellings a tripwire for honest edits: the two lines that touch storage each start
@@ -1154,17 +1197,13 @@ def test_reader_script_keeps_its_rules(shipped, client):
     statement cancels foliate-js's own open; and no line parses markup into the reader's own page (innerHTML,
     outerHTML, insertAdjacentHTML, createContextualFragment, setHTML, setHTMLUnsafe, parseHTMLUnsafe) or runs text
     (eval, new Function), and none writes a document but fillFrame's one write of the book's policy into a chapter's
-    own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in fillFrame, from a DOMParser tree. And the
-    place kept is the range's end, by foliate-js's own collapse, when the range covers no box (as on a page of pictures
-    alone, which foliate-js can't open again by the range)."""
+    own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in fillFrame, from a DOMParser tree."""
     lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
     opened = [line for line in lines
               if re.search(r'\bopen\(', line) and line not in ('await view.open(book);', 'doc.open();')]
     assert opened == [OPEN_OUTSIDE]
-    assert "import { collapse } from './foliate/epubcfi.js';" in lines
-    assert 'if (cfi) keepPlace(range?.getClientRects().length === 0 ? collapse(cfi, true) : cfi);' in lines
     assert "view.addEventListener('external-link', onExternalLink);" in lines
     assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
     sinks = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|'

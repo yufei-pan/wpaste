@@ -211,7 +211,7 @@ function onBookFile({ detail }) {
 // so, which a book may set; stripBookControls takes out what a book may not
 // choose (BOOK_CONTROLS' attributes, and every referrer and refresh <meta>).
 // A blob: document sent no referrer at all.
-const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading'];
+const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload'];
 // Element's own, to call on a book's elements: a <form>'s control named
 // getAttribute or removeAttribute answers for the form's method.
 const { getAttribute, removeAttribute } = Element.prototype;
@@ -234,6 +234,9 @@ const { getAttribute, removeAttribute } = Element.prototype;
 // reach, a swipe undone, a picture of no size. sizes also goes for a reason of
 // its own: sizes="auto, ..." has a browser style of its own, with or without a
 // srcset, which draws a picture without width and height 300 x 150.
+// A sound's or video's preload goes for the count of pages too: a video with
+// preload="none" and no size grew when it was played, which Firefox's count
+// doesn't see, and the chapter's last page was then out of reach.
 // And a name that is a property of a document (close, body, documentElement):
 // an img, form, iframe, embed or object of that name (an object of that id
 // too; an img's id only beside a name) answers for the chapter document's own,
@@ -489,8 +492,12 @@ function onChapterLink(e, index) {
 
 // A chapter loaded: its document gets the keys, its links, the taps, its
 // players' touches (above) and (for a fixed layout) the swipe; the reflowable
-// renderer writes the book's colours into it itself.
+// renderer writes the book's colours into it itself. Each player gets an empty
+// text first: foliate-js goes back to a place on a player by the player's first
+// element, its <source>, which has no box, and so opened the chapter at its
+// start. With a text first it takes the player, and no step of a CFI moves.
 function onLoad({ detail: { doc, index } }) {
+	for (const player of doc.querySelectorAll('audio, video')) player.prepend('');
 	for (const type of ['touchstart', 'touchmove', 'touchend']) {
 		doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });
 	}
@@ -509,11 +516,16 @@ let shown = false;      // a page of the book has been shown (its first relocate
 
 function onRelocate({ detail }) {
 	shown = true;
-	// A page of pictures alone can give a place whose range covers no box: foliate-js finds no page for it and opens
-	// the chapter at its start, so the range's end is kept instead (collapse, foliate-js's own). A range with boxes is
-	// kept whole: its end may be on a later page at another width.
+	// A page of pictures or a player alone can give a place whose range covers no box: foliate-js finds no page for it
+	// and opens the chapter at its start. So the range's end is kept instead: in storage (collapse, foliate-js's own),
+	// and in the range itself, which foliate-js holds and goes back to when the screen is turned. A range with boxes is
+	// kept whole: its end may be on a later page at another width. A page on which foliate-js sees nothing (no element
+	// wholly in view, no text) gives the chapter's body, which opens at the start: the place kept before it stays.
 	const { cfi, range } = detail;
-	if (cfi) keepPlace(range?.getClientRects().length === 0 ? collapse(cfi, true) : cfi);
+	const noBox = range?.getClientRects().length === 0;
+	const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';
+	if (noBox) range.collapse(false);
+	if (cfi && !nothing) keepPlace(noBox ? collapse(cfi, true) : cfi);
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 
