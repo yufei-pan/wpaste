@@ -492,11 +492,12 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
 
 # --- a post that can't be rendered -------------------------------------------------------------------------------
 def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(client):
-    '''Rendering a post can throw: its parse may run past MARKDOWN_MS (the first drawing's limit; Show Rendered and Copy
-    have none, as their lines pinned below and further down pass none), and markdown-it may not have loaded (an old
-    browser, a blocked file). A throw in buildMessage left the whole list undrawn and every poll fetched it again, so the
-    card shows its source, as Show Raw would, and the draw goes on. What the post is (`textMode`) stays, so the card has
-    its Show Rendered. Pinned as statements, as the page's scripts are not run here.'''
+    '''Rendering a post can throw: its parse may run past MARKDOWN_MS, or a paragraph of it have too many parts (the first
+    drawing's limits; Show Rendered and Copy have none, as their lines pinned below and further down pass none), and
+    markdown-it may not have loaded (an old browser, a blocked file). A throw in buildMessage left the whole list undrawn
+    and every poll fetched it again, so the card shows its source, as Show Raw would, and the draw goes on. What the post
+    is (`textMode`) stays, so the card has its Show Rendered. Pinned as statements, as the page's scripts are not run
+    here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(CARD_MODE[0])
     assert scripts[start:start + len(CARD_MODE) + 1] == CARD_MODE + ["if (message.type === 'text') {"]
@@ -917,6 +918,7 @@ RENDER_CODE = [
     '}',
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
+    'const PARAGRAPH_PARTS_MAX = 500;',
     'function makeMarkdownRenderer(html) {',
     'const md = markdownit({ html: html, linkify: true, breaks: true });',
     "md.linkify.add('//', null);",
@@ -926,6 +928,15 @@ RENDER_CODE = [
     '};',
     "md.block.ruler.before('table', 'in_time', inTime);",
     "md.inline.ruler.before('text', 'in_time', inTime);",
+    'const isPart = (token) => token.tag && token.nesting >= 0;',
+    "md.core.ruler.push('parts_max', (state) => {",
+    'if (state.env.deadline === Infinity) return;',
+    'for (const { children } of state.tokens) {',
+    'if (children && children.filter(isPart).length > PARAGRAPH_PARTS_MAX) {',
+    "throw new Error('one of its paragraphs has too many parts');",
+    '}',
+    '}',
+    '});',
     'return md;',
     '}',
     'function renderHTML(content, mode, rawHTML, ms = Infinity) {',
@@ -943,13 +954,13 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     decision: a renderer is made at the first Markdown post that needs it, so one that failed to load costs only the
     Markdown cards their rendering; raw HTML is kept only when `rawHTML` is `true`; bare addresses with a scheme and
     e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br>; a parse that runs
-    past the limit it was given throws, at the next block or inline token (tests/markdown_shapes.js runs both rules); a
-    post's tables get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names
-    marked."""
+    past the limit it was given throws, at the next block or inline token, and so does a post with a limit that has a
+    paragraph of more than PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables
+    get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|DOMPurify|markdownit)\b'
+    names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|PARAGRAPH_PARTS_MAX|DOMPurify|markdownit)\b'
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
         'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
@@ -983,10 +994,12 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 CHECK_LIMIT = [
     'const checkLimit = (raw) => {',
     "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };",
+    "const parts = '*a* `a` ![a](b) a@b.co\\n'.repeat(100);",
     'let reads = 0;',
     'performance.now = () => reads++;',
     "const wrong = [!cut('---\\n'.repeat(100), 50) && 'the block rule does not cut',",
-    "!cut('*a '.repeat(100), 50) && 'the inline rule does not cut'];",
+    "!cut('*a '.repeat(100), 50) && 'the inline rule does not cut',",
+    "cut(parts + 'a', 1e9) && 'a paragraph of 500 parts is cut', !cut(parts + '*a*', 1e9) && 'one of 501 is not'];",
     'delete performance.now;',
     'return wrong.filter((why) => why);',
     '};']
@@ -1069,7 +1082,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });',
         'out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {']
-    names = r'markdownit\(|\b(sanitize|markdownRenderers|PADDED_CELLS_MAX|DOMPurify|8000)\b'
+    names = r'markdownit\(|\b(sanitize|markdownRenderers|PADDED_CELLS_MAX|PARAGRAPH_PARTS_MAX|DOMPurify|8000)\b'
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
     assert "const ENGINES = ['webkit', 'chromium', 'firefox'];" in shapes

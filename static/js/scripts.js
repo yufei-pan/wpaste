@@ -863,10 +863,10 @@ function buildMessage(message, time) {
 			view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);
 		} catch (e) {
 			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
-			// a public board (a parse that ran past MARKDOWN_MS; marked, before 2026-12-12, overflowed its stack on 20,000
-			// nested `> `). That one card shows its source, with Show Rendered; the others, and the draw, go on
-			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
-			// fetched it again; a later one stopped the cards after it until the list changed).
+			// a public board (a parse that ran past MARKDOWN_MS, a paragraph of too many parts; marked, before 2026-12-12,
+			// overflowed its stack on 20,000 nested `> `). That one card shows its source, with Show Rendered; the
+			// others, and the draw, go on (a throw here, among the first FIRST_CARDS new cards, left the whole list
+			// undrawn and every poll fetched it again; a later one stopped the cards after it until the list changed).
 			console.error('Showing a post as plain text, its rendering failed:', e);
 			view.mode = 'plain';
 			view.el = buildTextElement(message.content, 'plain');

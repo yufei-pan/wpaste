@@ -16,9 +16,9 @@
 // rule below or was not run (every line names its renderer); `over` empty under both renderers in all three engines is
 // a pass (a shape is not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else;
 // when REF itself is not run no ratio is judged, and `over` says so). The shapes run with no limit on the parse
-// (renderHTML's `ms`). That each of the two rules that look at a limit cuts a post past it is checked on its own
-// (`checkLimit`), with a clock that only counts how often it is read: no timing decides it, and `over` names what
-// failed there too.
+// (renderHTML's `ms`), and so none on a paragraph's parts. That each of the three rules that need a limit cuts a post
+// past it is checked on its own (`checkLimit`), with a clock that only counts how often it is read: no timing decides
+// it, and `over` names what failed there too.
 // The rules, for each shape under each renderer, judged at 64 KiB:
 // - It renders: a shape that throws would show its source.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table) of the same renderer, whose time is REF
@@ -199,13 +199,16 @@ async (page) => {
           };
           const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];
           // The limit: with a clock that moves on by 1 at each reading, the 100 blocks of the first post pass a limit of
-          // 50 by the block rule alone, and the one paragraph of the second by the inline rule alone.
+          // 50 by the block rule alone, and the one paragraph of the second by the inline rule alone. Under a limit that
+          // clock never reaches, a paragraph of 500 parts, 100 of each kind, passes and one of 501 does not.
           const checkLimit = (raw) => {
             const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };
+            const parts = '*a* `a` ![a](b) a@b.co\n'.repeat(100);
             let reads = 0;
             performance.now = () => reads++;
             const wrong = [!cut('---\n'.repeat(100), 50) && 'the block rule does not cut',
-              !cut('*a '.repeat(100), 50) && 'the inline rule does not cut'];
+              !cut('*a '.repeat(100), 50) && 'the inline rule does not cut',
+              cut(parts + 'a', 1e9) && 'a paragraph of 500 parts is cut', !cut(parts + '*a*', 1e9) && 'one of 501 is not'];
             delete performance.now;      // the clock again: the browser's own `now` is the prototype's
             return wrong.filter((why) => why);
           };

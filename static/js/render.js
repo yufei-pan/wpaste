@@ -26,6 +26,11 @@ const markdownRenderers = new Map();
 // 3.2 to 4.7 times as long as a dense 64 KiB table in the three engines, at 8,000 1.5 to 2.4 times (without the layout);
 // no real Markdown file of 16,300 needs more than 55 (docs/deps.md, markdown-it).
 const PADDED_CELLS_MAX = 8000;
+// The most elements (emphasis, links, code spans, pictures, line breaks) one paragraph may hold when a post is first
+// drawn. A browser lays a paragraph out as one piece, in time that can grow much faster than its elements: 32 KiB of
+// code spans in nested quotes held WebKit for 15.6 s, and short lines of right-to-left text in emphasis held Firefox
+// for over 15 s. No real Markdown file of 19,304 needs more than 381 (2026-12-22).
+const PARAGRAPH_PARTS_MAX = 500;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
 function makeMarkdownRenderer(html) {
@@ -37,6 +42,17 @@ function makeMarkdownRenderer(html) {
 	};
 	md.block.ruler.before('table', 'in_time', inTime);
 	md.inline.ruler.before('text', 'in_time', inTime);
+	// The last rule of all, so that it counts the links `linkify` makes. Each token with a tag makes an element, but one
+	// that closes it; a picture's alt text makes none.
+	const isPart = (token) => token.tag && token.nesting >= 0;
+	md.core.ruler.push('parts_max', (state) => {
+		if (state.env.deadline === Infinity) return;
+		for (const { children } of state.tokens) {
+			if (children && children.filter(isPart).length > PARAGRAPH_PARTS_MAX) {
+				throw new Error('one of its paragraphs has too many parts');
+			}
+		}
+	});
 	return md;
 }
 // `rawHTML`: a Markdown post's raw HTML is kept for DOMPurify only when it is `true`; anything else (left out too)
@@ -46,7 +62,8 @@ function makeMarkdownRenderer(html) {
 // every visitor's tab for many seconds, or crash it: it rebuilds each formatting element still open in every block, so
 // a Markdown post of `**x**`, then `<p>`, 4,000 `<b class=N>` tags left open and `<p>a` held Chromium 160's page 18 s,
 // and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
-// `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes.
+// `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes, and a
+// paragraph may hold any number of parts.
 function renderHTML(content, mode, rawHTML, ms = Infinity) {
 	if (mode !== 'markdown') return sanitize(content);
 	const html = rawHTML === true;
