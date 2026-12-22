@@ -14,9 +14,7 @@ function sanitize(html) {
 // (`rawHTML` below); `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as
 // `mailto:`), but not a bare `www.` address (marked linked it); `breaks` makes a line break a <br>, as before. A
 // `//host` address stays text, as on the board today: the links linkify-it's `//` schema makes in real files are none
-// anyone wants (registry configuration keys, pieces of paths such as `//a.py`). `maxNesting` bounds the work that
-// nested constructs multiply: 30 is nearly three times the deepest of 23,369 real Markdown files (level 11; a list
-// takes two levels).
+// anyone wants (registry configuration keys, pieces of paths such as `//a.py`).
 // A renderer is made at the first Markdown post that needs it, not when this script runs, so one that failed to load
 // (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain
 // text), and the rest of the page works. Two of them, by their `html` option: markdown-it's own advice (the doc comment
@@ -24,12 +22,20 @@ function sanitize(html) {
 const markdownRenderers = new Map();
 // The most cells markdown-it may add to a post's table rows that are shorter than their header; over it the table ends
 // and its other rows show as text. At markdown-it's own limit, 100,000, 5 KB of such a table after nested lists took
-// 3.6 to 5.2 times as long as a dense 64 KiB table in the three engines, at 8,000 1.6 to 1.8 times; no real Markdown
+// 3.2 to 4.7 times as long as a dense 64 KiB table in the three engines, at 8,000 1.5 to 2.4 times; no real Markdown
 // file of 16,300 needs more than 55 (docs/deps.md, markdown-it).
 const PADDED_CELLS_MAX = 8000;
+// `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
+// parse has run past the limit `renderHTML` was given.
 function makeMarkdownRenderer(html) {
-	const md = markdownit({ html: html, linkify: true, breaks: true, maxNesting: 30 });
+	const md = markdownit({ html: html, linkify: true, breaks: true });
 	md.linkify.add('//', null);
+	const inTime = (state) => {
+		if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');
+		return false;
+	};
+	md.block.ruler.before('table', 'in_time', inTime);
+	md.inline.ruler.before('text', 'in_time', inTime);
 	return md;
 }
 // `rawHTML`: a Markdown post's raw HTML is kept for DOMPurify only when it is `true`; anything else (left out too)
@@ -39,9 +45,11 @@ function makeMarkdownRenderer(html) {
 // every visitor's tab for many seconds, or crash it: it rebuilds each formatting element still open in every block, so
 // a Markdown post of `**x**`, then `<p>`, 4,000 `<b class=N>` tags left open and `<p>a` held Chromium 160's page 18 s,
 // and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
-function renderHTML(content, mode, rawHTML) {
+// `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes.
+function renderHTML(content, mode, rawHTML, ms = Infinity) {
 	if (mode !== 'markdown') return sanitize(content);
 	const html = rawHTML === true;
 	if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));
-	return sanitize(markdownRenderers.get(html).render(content, { tableCellBudget: PADDED_CELLS_MAX }));
+	const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };
+	return sanitize(markdownRenderers.get(html).render(content, env));
 }

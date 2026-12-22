@@ -14,9 +14,11 @@
 // five slowest shapes and every shape that broke a rule below or was not run (every line names its renderer); `over`
 // empty under both renderers in all three engines is a pass (a shape is not run when its 16 KiB run is over SKIP_MS,
 // and then `over` names it as that and as nothing else; when REF itself is not run no ratio is judged, and `over` says
-// so).
+// so). The shapes run with no limit on the parse (renderHTML's `ms`). That a limit cuts a post, and that each of the two
+// rules that look at it does, is checked on its own (`checkLimit`), with a clock that only counts how often it is read:
+// no timing decides it, and `over` names what failed there too.
 // The rules, for each shape under each renderer, judged at 64 KiB:
-// - It renders: a shape that throws would show as plain text.
+// - It renders: a shape that throws would show its source.
 // - It takes at most RATIO times the 64 KiB table (`table rows`, a dense table) of the same renderer, whose time is REF
 //   in the same run, which takes out most of a busy host's load, not all: what a visitor waits for is the 64 KiB post,
 //   and the bound on the text makes this the worst case for what Markdown itself makes. Raw HTML's own parse is outside
@@ -52,7 +54,7 @@ async (page) => {
         out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {
           const fill = (unit, n, head = '', tail = '') =>
             head + unit.repeat(Math.max(0, Math.floor((n - head.length - tail.length) / unit.length))) + tail;
-          const climb = (indent, marker, n, depth) => {  // lines nested one deeper each, again from the top
+          const climb = (indent, marker, n, depth = Infinity) => {  // lines nested one deeper each, again from the top
             let one = '';
             for (let i = 0; i < depth; i++) {
               const line = indent(i) + marker + 'a\n';
@@ -74,7 +76,7 @@ async (page) => {
           // A header of 64 columns and rows of one cell, which markdown-it pads to the header's width: 1,587 rows, 5
           // KB, need the 100,000 cells it adds to a document at most when given no lower limit (render.js gives it one)
           const PADDED = columns(64, '-') + '|a\n'.repeat(1587);
-          const lines14 = (n) => lines('- '.repeat(14), n);        // lines of "- " x 14, as the shape of that name
+          const lines49 = (n) => lines('- '.repeat(49), n);        // lines of "- " x 49, as the shape of that name
           // 11 punycoded labels, the last with a `_` right after it, so that what they make is no host after all
           const PUNY = ('xn--' + 'a'.repeat(20) + '.').repeat(10) + 'xn--' + 'a'.repeat(20) + '_ ';
           const SHAPES = {
@@ -132,7 +134,7 @@ async (page) => {
             'table 64 columns aligned, one-cell rows': (n) => fill('|a\n', n, columns(64, ':-:')),
             'tables 64 columns, one-cell rows, to the size': (n) => fill(PADDED + '\n', n),
             'prose, then a table 64 columns, one-cell rows': (n) => fill(prose, n - PADDED.length - 1) + '\n' + PADDED,
-            'lines of "- " x 14, then a table 64 columns': (n) => lines14(n - PADDED.length - 1) + '\n' + PADDED,
+            'lines of "- " x 49, then a table 64 columns': (n) => lines49(n - PADDED.length - 1) + '\n' + PADDED,
             'table 64 columns aligned, empty cells, then one-cell rows': (n) =>
               fill('|'.repeat(65) + '\n', n - 3 * 1587, columns(64, ':-:')) + '|a\n'.repeat(1587),
             'table, 20 one-digit cells a row': (n) =>
@@ -141,24 +143,27 @@ async (page) => {
             'a\\r': (n) => fill('a\r', n), 'a  \\n': (n) => fill('a  \n', n), 'blank lines': (n) => fill('\n', n),
             'spaces': (n) => fill(' ', n), 'setext candidates a\\n-': (n) => fill('a\n-\n', n),
             'html block, then lines': (n) => fill('a\n', n, '<div>\n'),
-            // containers: nesting on one line, by indentation, and lazy lines under them. The lines of 14 nested `- `
-            // and the blocks of 29 nested `>` (58,969 and 61,440 elements) are as deep as render.js's maxNesting lets
-            // through whole; the lines of 49 and of 99 nest past it
+            // containers: nesting on one line, by indentation, and lazy lines under them. The lines of 49 nested `- `
+            // and the blocks of 99 nested `>` (63,536 and 64,200 elements) are as deep as markdown-it's maxNesting, 100,
+            // lets through whole
             '> x n, then a': (n) => fill('> ', n, '', 'a'), '1. x n': (n) => fill('1. ', n),
-            'lines of "- " x 14': (n) => lines('- '.repeat(14), n),
+            'lines of "- " x 32': (n) => lines('- '.repeat(32), n),
             'lines of "- " x 49': (n) => lines('- '.repeat(49), n),
-            'lines of ">" x 29': (n) => lines('>'.repeat(29), n),
+            'lines of ">" x 64': (n) => lines('>'.repeat(64), n),
             'lines of ">" x 99': (n) => lines('>'.repeat(99), n),
-            'blocks of ">" x 29, blank lines between': (n) => fill('>'.repeat(29) + 'a\n\n', n),
-            'space pyramids to 14': (n) => climb(spaces, '- ', n, 14),
-            'tab pyramids to 14': (n) => climb(tabs, '- ', n, 14),
+            'blocks of ">" x 99, blank lines between': (n) => fill('>'.repeat(99) + 'a\n\n', n),
+            'space pyramid': (n) => climb(spaces, '- ', n), 'tab pyramid': (n) => climb(tabs, '- ', n),
+            'tab pyramids to 49': (n) => climb(tabs, '- ', n, 49),
+            'tab pyramids to 123': (n) => climb(tabs, '- ', n, 123),
             '- a, then lazy b': (n) => lazy('- a\n', n), '- a, then lazy prose': (n) => fill(prose, n, '- a\n'),
             '- a, then indented prose': (n) => fill('  ' + prose, n, '- a\n'),
             '1. a, then lazy prose': (n) => fill(prose, n, '1. a\n'),
             '- a\\r, then lazy b\\r': (n) => fill('b\r', n, '- a\r'),
             '> - a, then > b': (n) => fill('> b\n', n, '> - a\n'),
-            '- x 14, then lazy b': (n) => lazy('- '.repeat(14) + 'a\n', n),
-            '> x 29, then lazy b': (n) => lazy('>'.repeat(29) + 'a\n', n),
+            '- x 32, then lazy b': (n) => lazy('- '.repeat(32) + 'a\n', n),
+            '- x 49, then lazy b': (n) => lazy('- '.repeat(49) + 'a\n', n),
+            '> x 64, then lazy b': (n) => lazy('>'.repeat(64) + 'a\n', n),
+            '> x 99, then lazy b': (n) => lazy('>'.repeat(99) + 'a\n', n),
             '- a, then b\\n= lines': (n) => fill('b\n=\n', n, '- a\n'), 'task items': (n) => fill('- [ ] a\n', n),
             'flat list': (n) => fill('- a\n', n), 'bold words': (n) => fill('**a** ', n),
             'links': (n) => fill('[a](b) ', n), 'code spans': (n) => fill('`a` ', n),
@@ -177,6 +182,19 @@ async (page) => {
             return { ms: performance.now() - t, failed };
           };
           const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];
+          // The limit: with one already past every post is cut, with none it is not; and with a clock that moves on by 1 at
+          // each reading, the 100 blocks of the third post pass a limit of 50 by the block rule alone, and the one
+          // paragraph of the fourth by the inline rule alone.
+          const checkLimit = (raw) => {
+            const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };
+            const wrong = [!cut('a', -1) && 'a limit already past does not cut', cut('a') && 'cut with no limit'];
+            let reads = 0;
+            performance.now = () => reads++;
+            wrong.push(!cut('---\n'.repeat(100), 50) && 'the block rule does not cut');
+            wrong.push(!cut('*a '.repeat(100), 50) && 'the inline rule does not cut');
+            delete performance.now;      // the clock again: the browser's own `now` is the prototype's
+            return wrong.filter((why) => why);
+          };
           // Every shape under one renderer, and the answer for it: each judged by the same rules, against that renderer's
           // own REF (a busy host moves every time of one run alike).
           const check = (renderer, raw) => {
@@ -204,7 +222,8 @@ async (page) => {
             const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);
             return { shapes: rows.length, ref: judged ? `${renderer}: ${REF}: ${Math.round(ref)} ms` : `${renderer}: ${REF}: not run, no ratio judged`,
                      slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',
-                     over: [...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),
+                     over: [...checkLimit(raw).map((why) => `${renderer}: the limit: ${why}`),
+                            ...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),
                             ...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };
           };
           return check(renderer, raw);

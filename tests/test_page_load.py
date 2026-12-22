@@ -392,7 +392,7 @@ def test_the_live_dots_tooltip_is_one_table_for_held_and_plain_polls(client):
 # --- the first screenful first, the rest in chunks ---------------------------------------------------------------
 def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chunk_at_a_time(client):
     '''renderMessages removes the cards gone from the list, then draws the list from the top: the first FIRST_CARDS new
-    cards at once, then, after each frame the browser draws, a chunk of about CHUNK_MS, so the first cards show without
+    cards at once (or as many as MARKDOWN_MS lets: several posts slow to parse are not one hold), then, after each frame the browser draws, a chunk of about CHUNK_MS, so the first cards show without
     waiting for the rest and no chunk holds the page for long. A card already built is only put in place (with its
     buttons and Delete as of this list), so a list that comes while another is drawn replaces it and starts again from
     the top: what ends up drawn is what drawing it whole would draw, in its order, and no card is built twice. Like
@@ -402,15 +402,18 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
     comes, and a wait kept by each list would hold every list that was replaced meanwhile.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
+    assert [line for line in scripts if 'MARKDOWN_MS' in line] == [
+        'const MARKDOWN_MS = 500;', 'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);']
     assert [line for line in scripts if 'drawing' in line and 'drawing.' not in line] == [
         'let drawing = null;', 'let drawingLoop = false;', 'drawing = null;',
         'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
-        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();', 'drawing = null;', 'if (drawingLoop) return;',
+        'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();', 'drawing = null;', 'if (drawingLoop) return;',
         'drawingLoop = true;', 'while (drawing) {', 'if (drawing) drawCards(drawing, Infinity, CHUNK_MS);',
         'drawingLoop = false;']
     # No wait is made with a list in hand: drawRest takes none, and keeps none across a wait.
     assert [line for line in scripts if 'drawRest' in line] == [
-        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();', 'async function drawRest() {']
+        'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();', 'async function drawRest() {']
     start = scripts.index('function renderMessages(list) {')
     assert scripts[start:start + 14] == [
         'function renderMessages(list) {',
@@ -425,7 +428,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
         "deleteDisplay: canDelete() ? '' : 'none',",
         "time: new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }) };",
-        'if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();',
+        'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();',
         '}',
     ]
     start = scripts.index('function drawCards(state, cards, ms) {')
@@ -487,31 +490,32 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
 
 
 # --- a post that can't be rendered -------------------------------------------------------------------------------
-def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
-    '''Rendering a post can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may
-    post to a public board (marked, before 2026-12-12, threw a RangeError on a line of `> ` repeated 20,000 times, in
-    Chromium and WebKit). A throw in buildMessage left the whole list undrawn and every poll fetched it again, so the
-    card falls back to plain text, as Show Raw would show it, with no Show Raw button, and the draw goes on. Pinned as
-    statements, as the page's scripts are not run here.'''
+def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(client):
+    '''Rendering a post can throw: its parse may run past MARKDOWN_MS (the first drawing's limit; Show Rendered and Copy
+    have none, as their lines pinned below and further down pass none), and markdown-it may not have loaded (an old
+    browser, a blocked file). A throw in buildMessage left the whole list undrawn and every poll fetched it again, so the
+    card shows its source, as Show Raw would, and the draw goes on. What the post is (`textMode`) stays, so the card has
+    its Show Rendered. Pinned as statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(CARD_MODE[0])
     assert scripts[start:start + len(CARD_MODE) + 1] == CARD_MODE + ["if (message.type === 'text') {"]
-    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML);')
+    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);')
     assert scripts[start - 1:start + 6] == [
         'try {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML);',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
         '} catch (e) {',
         "console.error('Showing a post as plain text, its rendering failed:', e);",
-        "textMode = view.mode = 'plain';",
-        'view.el = buildTextElement(message.content, textMode);',
+        "view.mode = 'plain';",
+        "view.el = buildTextElement(message.content, 'plain');",
         '}',
     ]
-    # The plain card has no Show Raw (which would render it again); the one that renders is the only one that has.
+    # Nothing changes textMode after the card's first line: the button is there for every post that is not plain text.
+    assert [line for line in scripts if re.search(r'\btextMode\s*=[^=]', line)] == [CARD_MODE[1]]
     assert scripts.count("if (textMode !== 'plain') {") == 1
     assert [line for line in scripts if 'buildTextElement(' in line] == [
-        'function buildTextElement(content, mode, rawHTML) {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML);',
-        'view.el = buildTextElement(message.content, textMode);',
+        'function buildTextElement(content, mode, rawHTML, ms) {',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
+        "view.el = buildTextElement(message.content, 'plain');",
         'const newElement = buildTextElement(message.content, newMode, view.rawHTML);']
 
 
@@ -520,7 +524,7 @@ def test_a_card_whose_rendering_throws_shows_its_text_as_plain_text(client):
 # with raw HTML as text (`rawHTML` false), each read once, as the card is built.
 CARD_MODE = [
     'const open = openBoard();',
-    "let textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';",
+    "const textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';",
     "const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, rawHTML: !open };"]
 
 
@@ -534,7 +538,7 @@ OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(con
 HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
     "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
-    'div.innerHTML = renderHTML(content, mode, rawHTML);',  # buildTextElement: the one place a post's text is parsed
+    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',  # buildTextElement: the one place a post's text is parsed
     "document.getElementById('messages').innerHTML = '';",  # three that empty a container
     "body.innerHTML = '';",
     "document.getElementById('modalBody').innerHTML = '';",
@@ -624,7 +628,7 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         "showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');",
         'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
-    start = scripts.index('function buildTextElement(content, mode, rawHTML) {')
+    start = scripts.index('function buildTextElement(content, mode, rawHTML, ms) {')
     assert scripts[start + 1:start + 6] == [
         "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
         "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
@@ -914,15 +918,22 @@ RENDER_CODE = [
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'function makeMarkdownRenderer(html) {',
-    'const md = markdownit({ html: html, linkify: true, breaks: true, maxNesting: 30 });',
+    'const md = markdownit({ html: html, linkify: true, breaks: true });',
     "md.linkify.add('//', null);",
+    'const inTime = (state) => {',
+    "if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');",
+    'return false;',
+    '};',
+    "md.block.ruler.before('table', 'in_time', inTime);",
+    "md.inline.ruler.before('text', 'in_time', inTime);",
     'return md;',
     '}',
-    'function renderHTML(content, mode, rawHTML) {',
+    'function renderHTML(content, mode, rawHTML, ms = Infinity) {',
     "if (mode !== 'markdown') return sanitize(content);",
     'const html = rawHTML === true;',
     'if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));',
-    'return sanitize(markdownRenderers.get(html).render(content, { tableCellBudget: PADDED_CELLS_MAX }));',
+    'const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };',
+    'return sanitize(markdownRenderers.get(html).render(content, env));',
     '}']
 
 
@@ -931,16 +942,17 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every line is a
     decision: a renderer is made at the first Markdown post that needs it, so one that failed to load costs only the
     Markdown cards their rendering; raw HTML is kept only when `rawHTML` is `true`; bare addresses with a scheme and
-    e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br>; nesting stops
-    at 30; a post's tables get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of
-    scripts.js names marked."""
+    e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br>; a parse that runs
+    past the limit it was given throws, at the next block or inline token (tests/markdown_shapes.js runs both rules); a
+    post's tables get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names
+    marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|DOMPurify|markdownit)\b'
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML);',
+        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
         "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);"]
     assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
@@ -968,6 +980,17 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
     assert page.index('<body') < page.index('<script src="/static/js/vendor/purify.min.js')
 
 
+CHECK_LIMIT = [
+    'const checkLimit = (raw) => {',
+    "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };",
+    "const wrong = [!cut('a', -1) && 'a limit already past does not cut', cut('a') && 'cut with no limit'];",
+    'let reads = 0;',
+    'performance.now = () => reads++;',
+    "wrong.push(!cut('---\\n'.repeat(100), 50) && 'the block rule does not cut');",
+    "wrong.push(!cut('*a '.repeat(100), 50) && 'the inline rule does not cut');",
+    'delete performance.now;',
+    'return wrong.filter((why) => why);',
+    '};']
 JUDGING = [
     'const run = (s, raw) => {',
     'const t = performance.now();',
@@ -981,6 +1004,7 @@ JUDGING = [
     'return { ms: performance.now() - t, failed };',
     '};',
     'const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];',
+    *CHECK_LIMIT,
     'const check = (renderer, raw) => {',
     'const rows = [];',
     'for (const [name, make] of Object.entries(SHAPES)) {',
@@ -1006,7 +1030,8 @@ JUDGING = [
     'const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);',
     'return { shapes: rows.length, ref: judged ? `${renderer}: ${REF}: ${Math.round(ref)} ms` : `${renderer}: ${REF}: not run, no ratio judged`,',
     "slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',",
-    'over: [...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),',
+    'over: [...checkLimit(raw).map((why) => `${renderer}: the limit: ${why}`),',
+    '...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),',
     "...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };",
     '};',
     'return check(renderer, raw);',
@@ -1016,9 +1041,9 @@ JUDGING = [
 def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_the_same_rules(client):
     """tests/markdown_shapes.js draws each shape through the page's own `renderHTML` (render.js loaded with addScriptTag
     after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`), in the three engines, under
-    both renderers, each in a page of its own and judged against its own REF. The judging is pinned whole, from `run` to
-    the answer's `over`, and so is its budget, RATIO times REF's time: each part of it is a way to pass what should
-    fail."""
+    both renderers, each in a page of its own and judged against its own REF, with no limit on the parse; `checkLimit`
+    alone passes one. The judging is pinned whole, from `run` to the answer's `over`, and so is its budget, RATIO times
+    REF's time: each part of it is a way to pass what should fail."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
     assert [line for line in shapes if 'addScriptTag(' in line] == [
@@ -1026,7 +1051,8 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
     # Both renderers, each drawn through renderHTML with its own rawHTML (the one `raw` of `check`), never a fixed one.
-    assert [line for line in shapes if 'renderHTML(' in line] == ["el.innerHTML = renderHTML(s, 'markdown', raw);"]
+    assert [line for line in shapes if 'renderHTML(' in line] == [
+        "el.innerHTML = renderHTML(s, 'markdown', raw);", CHECK_LIMIT[1]]
     assert "const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];" in shapes
     start = shapes.index('for (const renderer of RENDERERS) {')
     assert shapes[start - 1:start + 7] == [
@@ -1051,10 +1077,10 @@ def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_renderin
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
-    start = render.index('function renderHTML(content, mode, rawHTML) {')
+    start = render.index('function renderHTML(content, mode, rawHTML, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
         "if (mode !== 'markdown') return sanitize(content);",
-        'return sanitize(markdownRenderers.get(html).render(content, { tableCellBudget: PADDED_CELLS_MAX }));']
+        'return sanitize(markdownRenderers.get(html).render(content, env));']
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
@@ -1112,7 +1138,7 @@ TEXT_DIRECTION = [
     'return sum;',
     '}']
 BUILD_TEXT_ELEMENT = [
-    'function buildTextElement(content, mode, rawHTML) {',
+    'function buildTextElement(content, mode, rawHTML, ms) {',
     "if (mode === 'plain') {",
     "const pre = document.createElement('pre');",
     'pre.textContent = content;',
@@ -1123,7 +1149,7 @@ BUILD_TEXT_ELEMENT = [
     "if (mode === 'markdown') {",
     "div.classList.add('markdown-body');",
     '}',
-    'div.innerHTML = renderHTML(content, mode, rawHTML);',
+    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
@@ -1218,7 +1244,7 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     assert [line for line in plain_path if re.search(r'\b(%s)\b' % '|'.join(names), line)] == []
     rest = scripts[scripts.index('return pre;'):scripts.index('return div;')]
     assert [line for line in rest if re.search(r'\b(%s)\b' % '|'.join(names), line)] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML);']
+        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);']
 
 
 # Every rule of style.css whose selector holds `.content-container` or `.plugin-button` (at any depth): (depth, selector,

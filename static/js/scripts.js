@@ -572,8 +572,9 @@ function looksLikeMarkdown(str) {
 // (.own-colours in style.css).
 const OWN_COLOURS = '[style*="color" i], [style*="background" i], [color], [bgcolor], svg';
 
-// `rawHTML`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`).
-function buildTextElement(content, mode, rawHTML) {
+// `rawHTML` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), and how long
+// its parse may run.
+function buildTextElement(content, mode, rawHTML, ms) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
@@ -584,7 +585,7 @@ function buildTextElement(content, mode, rawHTML) {
 	if (mode === 'markdown') {
 		div.classList.add('markdown-body');
 	}
-	div.innerHTML = renderHTML(content, mode, rawHTML);
+	div.innerHTML = renderHTML(content, mode, rawHTML, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
@@ -705,15 +706,16 @@ async function fetchMessages(limit) {
 const renderedMessages = new Map();
 
 // A list is drawn from the top a part at a time, so a long board's first cards
-// show without waiting for the rest: the first FIRST_CARDS new cards at once,
-// then, after each frame the browser draws, a chunk of about CHUNK_MS, each in
-// a task of its own, so no chunk holds the page for long. A card already built
-// is only put in place, so a list that comes while another is being drawn (a
-// poll, a login in another tab) replaces it and starts again from the top: what
-// ends up drawn is what drawing it whole would draw, in its order, and no card
-// is built twice. Cards are put in the list's order from the top, a new one in
-// front of the old card that sits at its place, and each chunk waits, like any
-// draw of the list, while an action button's hold is open (runPluginAction).
+// show without waiting for the rest: the first FIRST_CARDS new cards at once (or
+// as many as MARKDOWN_MS lets), then, after each frame the browser draws, a chunk
+// of about CHUNK_MS, each in a task of its own, so no chunk holds the page for
+// long. A card already built is only put in place, so a list that comes while
+// another is being drawn (a poll, a login in another tab) replaces it and starts
+// again from the top: what ends up drawn is what drawing it whole would draw, in
+// its order, and no card is built twice. Cards are put in the list's order from
+// the top, a new one in front of the old card that sits at its place, and each
+// chunk waits, like any draw of the list, while an action button's hold is open
+// (runPluginAction).
 //
 // 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
 // a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
@@ -731,6 +733,12 @@ const FIRST_CARDS = 12;
 // on that board. Smaller chunks would add a frame's wait each for nothing the
 // visitor sees: the cards they add are below the screen.
 const CHUNK_MS = 30;
+// 500 ms: how long a card's first drawing may parse its Markdown, as a stranger's post could make that run for seconds;
+// a post past it shows its source, with Show Rendered (a click, there or on Copy, has no limit: the visitor asked).
+// Real posts of 64 KiB took up to 106 ms on a fresh page in the three engines and 206 ms in Chromium at 6x CPU
+// (2026-12-21); a dense table of 64 KiB takes the page about 500 ms as a whole. The first draw stops there too, and the
+// chunks go on with the rest, so that several such posts are not one long hold.
+const MARKDOWN_MS = 500;
 let drawing = null;     // the list being drawn: { list, at, next, deleteDisplay, time }; null once it is all in place
 let drawingLoop = false;    // whether drawRest is running: one at a time, however many lists come
 
@@ -757,7 +765,7 @@ function renderMessages(list) {
 		// One per list, not toLocaleString per card, which makes such a formatter on every call (18.5 ms over 477
 		// cards on the largest board, against 0.4 ms with one, measured 2026-12-09), with the same text.
 		time: new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'short' }) };
-	if (!drawCards(drawing, FIRST_CARDS, Infinity)) drawRest();
+	if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();
 }
 
 // Puts the cards of the list being drawn in place, in order from where it
@@ -842,7 +850,7 @@ function buildMessage(message, time) {
 	contentContainer.classList.add('content-container');
 
 	const open = openBoard();
-	let textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';
+	const textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';
 	const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, rawHTML: !open };
 
 	if (message.type === 'text') {
@@ -852,16 +860,16 @@ function buildMessage(message, time) {
 			contentContainer.appendChild(textName);
 		}
 		try {
-			view.el = buildTextElement(message.content, view.mode, view.rawHTML);
+			view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);
 		} catch (e) {
 			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
-			// a public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
-			// one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
+			// a public board (a parse that ran past MARKDOWN_MS; marked, before 2026-12-12, overflowed its stack on 20,000
+			// nested `> `). That one card shows its source, with Show Rendered; the others, and the draw, go on
 			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
 			// fetched it again; a later one stopped the cards after it until the list changed).
 			console.error('Showing a post as plain text, its rendering failed:', e);
-			textMode = view.mode = 'plain';
-			view.el = buildTextElement(message.content, textMode);
+			view.mode = 'plain';
+			view.el = buildTextElement(message.content, 'plain');
 		}
 
 	} else if (message.type === 'image') {
