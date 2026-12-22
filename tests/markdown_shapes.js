@@ -176,6 +176,14 @@ async (page) => {
             '- a, then b\\n= lines': (n) => fill('b\n=\n', n, '- a\n'), 'task items': (n) => fill('- [ ] a\n', n),
             'flat list': (n) => fill('- a\n', n), 'bold words': (n) => fill('**a** ', n),
             'links': (n) => fill('[a](b) ', n), 'code spans': (n) => fill('`a` ', n),
+            // many elements of one kind, each inside the last, around many lines: without style.css's rule that only one
+            // of each kind makes a box, WebKit and Firefox lay out every open one again on each line. 450 deep: the HTML
+            // parser stops nesting at about 512
+            'em 450 deep around lines': (n) => fill('a\n', n, '*a '.repeat(450), ' a*'.repeat(450)),
+            'strong 450 deep around lines': (n) => fill('a\n', n, '**a '.repeat(450), ' a**'.repeat(450)),
+            's 450 deep around lines': (n) => fill('a\n', n, '~~a '.repeat(450), ' a~~'.repeat(450)),
+            'em, strong and s, 150 deep each, around lines': (n) =>
+              fill('a\n', n, '*a **a ~~a '.repeat(150), ' a~~ a** a*'.repeat(150)),
             // one word in nine quotes, 492 code spans in it: without style.css's `min-width` a letter wide on a phone
             '> x 9, then code spans in one word': (n) => fill('`a`' + 'b'.repeat(130), n, '>'.repeat(9)),
           };
