@@ -551,16 +551,15 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   post's raw HTML is shown as text and an HTML post's source is parsed only when a visitor clicks Show Rendered; on the
   others it is a known limitation, `docs/limitations.md`).
   Measured 2026-12-21 through the page's own `render.js` (`tests/markdown_shapes.js`) in Playwright's WebKit 27.2,
-  Chromium 160 and Firefox 162, under both renderers: `over` empty, the slowest shape at 3.4 times the dense table
-  (`table rows`). A run over RATIO (4) is run again, and the rerun decides.
+  Chromium 160 and Firefox 162, under both renderers: `over` empty, the slowest shape at 1.5 to 2.8 times the dense
+  table (`table rows`). A run over RATIO (4) is run again, and the rerun decides.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 7.3 s on `*` and `_` ladders at 64 KiB
   and threw on `> ` repeated; marked 18.4.1 grew faster than the text on a list item followed by a long paragraph and on
   nesting (2026-12-12).
-  What the check judges is the cost of each shape at the 64 KiB bound, which is what a visitor waits for. The parse is
-  markdown-it's and linkify-it's own: the shapes are what was tried, not a proof, and the rescans that remain are capped
-  by the nesting limit (`maxNesting`) and linkify-it's `maxLength` (10,000 characters). A shape nobody listed can still
-  be found; it then goes into the list, and gets a bound if no other fix is smaller.
-- **What we use:** `markdownit({ html: html, linkify: true, breaks: true, maxNesting: 30 })` and its `render`, whose HTML
+  What the check judges is the cost of each shape at the 64 KiB bound, which is what a visitor waits for. The shapes are
+  what was tried, not a proof: what holds whatever a stranger posts is the limit on the parse's time (the bounds,
+  below).
+- **What we use:** `markdownit({ html: html, linkify: true, breaks: true })` and its `render`, whose HTML
   goes through DOMPurify (`renderHTML` in `static/js/render.js`, a file of its own that `tests/markdown_shapes.js` loads
   too). Two instances, one for each value of `html` (render.js says why; `html: false` turns markdown-it's `html_block`
   and `html_inline` rules off, so the text is escaped and the browser parses none of it; the shapes check runs every
@@ -569,31 +568,40 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
   too, punycoded in the `href` (an `ftp://` one is percent-encoded instead).
   `md.linkify.add('//', null)` removes linkify-it's `//` schema, so a `//host` address stays text, as on the board
   today: the links it makes in real files are none anyone wants (registry configuration keys, pieces of paths such as
-  `//a.py`). `breaks` makes a line break a `<br>`. No plugins (`use`); linkify-it's other options stay at their
-  defaults. A renderer that failed to load (an old browser, a blocked file) throws at the first Markdown post, not when
-  the page's scripts run, and each Markdown card shows as plain text (`buildMessage`'s catch) while the rest of the page
-  works (blocking `markdown-it.min.js` or `render.js` was tried in the three engines: the Markdown cards, and the HTML
-  ones for `render.js`, show plain and the board draws).
-- **The bounds:** after the parse, a post's time follows the elements it makes (DOMPurify walks each: 5.4 microseconds,
-  83% of the dense table's 215 ms in Chromium), and its text bounds those (at most about one a character: 61,440 for
-  blocks of 29 nested `>` at 64 KiB) but for two things that a post can make more of than it holds. markdown-it bounds
-  both for a whole document, and what is over a bound shows as text:
+  `//a.py`). `breaks` makes a line break a `<br>`. No plugins (`use`); the other options, linkify-it's too, stay at
+  their defaults. One rule of ours, `in_time` (the bounds, below), added through the public ruler API before
+  markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
+  when a version has no rule of that name). A renderer that failed to load (an old browser, a blocked file) throws at
+  the first Markdown post, not when the page's scripts run, and each Markdown card shows its source (`buildMessage`'s
+  catch; its Show Rendered does nothing) while the rest of the page works (blocking `markdown-it.min.js` or `render.js`
+  was tried in the three engines: the Markdown cards, and the HTML ones for `render.js`, show plain and the board
+  draws).
+- **The bounds:** a post anyone may send could make the parse run for seconds, so the parse has a time limit, `ms` of
+  `renderHTML`: 500 when a card is first drawn (`MARKDOWN_MS` in scripts.js, its reason beside it), none when a visitor
+  clicks Show Rendered or copies a rendered post. `in_time`, tried first at every block and at every inline token,
+  throws once the limit has passed, and the card shows the post's source with Show Rendered. It looks only between two
+  such steps, so what runs in one piece is outside it: the inside of one regular expression, the linkify pass over the
+  parsed text, and the rendering after the parse. The longest such piece seen was 81 ms (2026-12-21, in node, generated
+  posts of 64 KiB). An ordinary post is not touched: 22,684 real Markdown files gave the same HTML with the limit as
+  before it, under both renderers (2026-12-21).
+  After the parse, a post's time follows the elements it makes (DOMPurify walks each: 5.4 microseconds, 83% of the dense
+  table's 215 ms in Chromium), and its text bounds those (at most about one a character: 64,200 for blocks of 99 nested
+  `>` at 64 KiB) but for two things that a post can make more of than it holds. markdown-it bounds both for a whole
+  document, and what is over a bound shows as text:
   - *Padded cells:* every row of a table is filled up to the width of its header, so a header of 64 columns and 1,587
     rows of one cell, 5 KB, make 103,223 elements. markdown-it stops at 100,000 added cells, which is too many for a
-    tab: with that limit alone such a table after nested lists or quotes took 3.3 to 5.2 times the dense table in the
-    three engines (157,683 and 159,953 elements against 32,766), and a post of such tables 2.5 to 2.9 times. So
+    tab: with that limit alone such a table after nested lists or quotes took 3.2 to 5.1 times the dense table in the
+    three engines (161,909 and 162,523 elements against 32,766), and a post of such tables 2.2 to 3.1 times. So
     `renderHTML` passes a lower one, `PADDED_CELLS_MAX` (8,000), as `tableCellBudget` in the `env` of `render`, which
     markdown-it declares there for that ("Remaining number of cells that tables can autocomplete in this document") and
-    sets itself only when it is not given: the same posts then take 1.4 to 1.9 and 0.4 to 0.65 times (2026-12-21, each
-    time taken in turn with the table's, medians of 5 to 9). 8,000 is far over what real posts use (at most 55, in
+    sets itself only when it is not given: the same posts then take 1.5 to 2.4 and 0.6 to 0.8 times (2026-12-21, each
+    time taken in turn with the table's, medians of 5). 8,000 is far over what real posts use (at most 55, in
     16,300 Markdown files of 2 to 64 KB found on this host), and 8,000 cells are an eighth of what the densest nesting
     makes, which is a known limitation already (`docs/limitations.md`: nested lists).
   - *Link definitions:* a definition's address and title are copied into every use of it. markdown-it stops at 100,000
     characters of them, which is few enough: the listed shapes that reach it take at most 0.4 times the dense table, and
     a title of `&&&&&` used up to the limit up to 1.0. Real files stay far under it (a 28 KB package document uses
     1,418).
-  The nesting limit, `maxNesting` (30; markdown-it's own is 100), bounds the work that nested constructs multiply. The
-  deepest of 23,369 real Markdown files reaches level 11, a list taking two levels, so all of them render the same at 30.
 - **Quirks and pitfalls:**
   - No task lists: `- [ ] a` and `- [x] a` show `[ ]` and `[x]` as written (marked drew disabled checkboxes).
   - Strikethrough only as `~~a~~`, which is `<s>`; `~a~` shows as written.
@@ -601,9 +609,9 @@ filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
     match it (it looks for `color` and `background`).
   - A bare `www.` address isn't linked (linkify-it 6's `fuzzyLink` is off by default), neither is `readme.md` or a
     bare domain, and a `//host` address is text whatever the host (the `//` schema is removed, above).
-  - Nesting stops at `maxNesting`, 30 levels, where a list takes two (its `ul` and its `li`), so 14 nested lists and 29
+  - Nesting stops at `maxNesting`, 100 levels, where a list takes two (its `ul` and its `li`), so 49 nested lists and 99
     nested quotes show whole: a post nested deeper renders up to the limit, without a throw. After a list that passes
-    it, nothing is rendered, not even the paragraphs after it (`- ` 200 times, then paragraphs: 15 nested lists and no
+    it, nothing is rendered, not even the paragraphs after it (`- ` 200 times, then paragraphs: 50 nested lists and no
     paragraph); after a quote that passes it, everything from the first line past the limit up to the next blank line is
     lost, shallower lines too, and the paragraphs after that show. Show Raw shows all of it.
   - A leading BOM isn't stripped (`# Title` after U+FEFF is a paragraph): `read_text` in `app.py` drops it.

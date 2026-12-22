@@ -200,9 +200,9 @@ show as written. A bare address is a link when it starts with `https://`,
 link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick to
 draw, its tables get at most 8,000 cells added to short rows, and all its link
 definitions write at most 100,000 characters: a row or link that would pass that
-shows as text, a row with the rest of its table. Lists nest 14 deep and quotes 29: deeper text
-is left out, and so is the rest of the post after such a list, or up to the next
-blank line after such a quote (Show Raw shows all of it). Raw HTML, in a Markdown post
+shows as text, a row with the rest of its table. A Markdown post that a browser can't
+read in half a second shows its source, and Show Rendered draws it, however long
+that takes. Raw HTML, in a Markdown post
 and in an HTML post alike, is outside these limits. On a board anyone may post to (the
 default board, or a board at the Public or Append level) none of it is parsed before a click: an HTML post (a
 `.html` or `.htm` file sent as a `text` part, or a paste that starts with `<` and does
@@ -217,7 +217,7 @@ Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: t
 click is the visitor's. On a private or Read-only board raw HTML renders, and a post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
-post of lines of 14 nested `- ` or of blocks of quotes 29 deep takes 1.2 to 2.1 times as
+post of lines of 49 nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as
 long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A
 file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is kept as a file
