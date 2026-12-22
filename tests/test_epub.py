@@ -1086,8 +1086,10 @@ MEDIA_SHA256 = {
     False: {
         'OEBPS/page1.xhtml': '390499fac52d278a20b952785fee4a77e7b5614d62c968c13e79de4dd3c312da',
         'OEBPS/chapter2.html': '80707328c420f44994e690f2fdb2c240e5faa90bd2f9de421932dee19523c78a',
+        'OEBPS/players.xhtml': '7f524ae32744d934bf2100c762959d7436dcb4c58c828f36ae2178f77be10242',
+        'OEBPS/portrait.webm': '3d7eec265172998cc187694e5c15a09f588da4e5bff2a25734292745a3ba6364',
         'OEBPS/nav.xhtml': '771481c0850526fb717b14f33e1a3dde0055c42cc3f0aa123308312879f17235',
-        'OEBPS/content.opf': 'ba5e330b27ef1088a7b276eae80deb59c6626e40a4a06b08342710785838f344',
+        'OEBPS/content.opf': '98ebc55dd63fcf4d1478d2e35298a96401d09cdbf740e181da87308387638c09',
         'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
         'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
     },
@@ -1104,8 +1106,8 @@ MEDIA_SHA256 = {
 
 @pytest.mark.parametrize('fixed', [False, True])
 def test_the_media_test_books_are_pinned(fixed):
-    """Every text file of each media book is the one its sha256 pins, each picture has its size, and the book holds no
-    other file but the sound. How a chapter names each picture, sound and video is what the books are for (media_book's
+    """Every text file of each media book is the one its sha256 pins, and the reflowable book's video too, each picture
+    has its size, and the book holds no other file but the sound. How a chapter names each picture, sound and video is what the books are for (media_book's
     docstring), so an edit to a file fails here. An honest edit changes its digest: re-run the media books' browser
     check of docs/deps.md ("Updating it"), and then update the digest here. What shows and plays, and that every page
     is reached, is that check's, not this test's."""

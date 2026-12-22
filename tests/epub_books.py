@@ -1,4 +1,5 @@
-'''EPUB books for the epub plugin's tests and its browser checks, made here from text, so no binary is checked in.
+'''EPUB books for the epub plugin's tests and its browser checks, made here from text (the media book's one video from
+base64), so no binary file is checked in.
 
     make_epub(files, ...)   a zip laid out as an EPUB (or, by its options, one that only looks like one)
     plain_book(...)         a small valid EPUB 3: three chapters of numbered paragraphs, a style sheet, a picture and
@@ -39,6 +40,7 @@ that every address of another site in the hostile book names, example.com when n
 each request's Referer sees them, all written http:; a scheme or a slash at its end is dropped, with a line saying so).
 Wrong arguments (--help too) print this usage and the reason, and exit with 2.
 '''
+import base64
 import hashlib
 import io
 import os
@@ -893,6 +895,33 @@ def wav(seconds=1, rate=8000):
             + b'data' + struct.pack('<I', len(samples)) + samples)
 
 
+# A video of one grey frame, 160 x 400 (VP8 in WebM, 580 bytes; ffmpeg 7: -f lavfi -i color=c=gray:size=160x400:rate=1
+# -frames:v 1 -c:v libvpx -b:v 1k -map_metadata -1 -fflags +bitexact -flags:v +bitexact): taller than the 300 x 150 a
+# browser draws for a video it knows no size of, so one without its size grows by 250 px once it does.
+PORTRAIT_WEBM = base64.b64decode(
+    'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIUEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuM'
+    'U6uEElTDZ1OsggEUTbuMU6uEHFO7a1OsggH+7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua8mu'
+    'AQAAAAAAAEDXgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgkbCBoLqCAZCagQJVsIRVuYEBElTDZ9Bzc81jwItj'
+    'xYgAAAAAAAAAAWfImEWjh0VOQ09ERVJEh4tMYXZjIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnVAj+eBAKNA'
+    'iYEAAIBQDwCdASqgAJABC8cIhYWImYSIP4IABhnBNAsk+17c2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD'
+    '2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD2TnD16AAHFO7a5G7j7OBALeK94EB8YIBafCBAw==')
+
+# The media book's last page, reflowable: players, for the touches and the kept place. A sound alone on its page whose
+# first child is its <source>, with nothing between them; a tall empty box (1800 px, about three pages of a 390 x 760
+# window, so that its middle one holds nothing); then, from a new page, a video with no size and preload="none", with
+# text after it that fills that page at 390 x 760, so that the video's growth pushes the chapter's last line past it.
+ALONE = 'break-before:column;break-after:column;-webkit-column-break-before:always;-webkit-column-break-after:always'
+PLAYERS = ('<p>Players: a drag along one stays on the page, a swipe beside one turns it.</p>\n'
+           f'<div style="{ALONE}"><audio controls="controls" preload="auto" id="alone">'
+           '<source src="tone.wav" type="audio/wav"/></audio></div>\n'
+           '<div style="height:1800px"></div>\n'
+           '<div style="break-before:column;-webkit-column-break-before:always">\n'
+           '<p><video controls="controls" preload="none" src="portrait.webm"></video></p>\n'
+           + 4 * f'<p>{"A line of text after the video. " * 3}</p>\n'
+           + '<p id="players-end">The end of the players.</p></div>\n')
+
+
 # A picture by src, by srcset (by density, and by width with sizes, one of them "auto, ...", by whose own browser style
 # it is drawn 300 x 150 when sizes is left in), in a <picture> and lazy, each with a src, and sound and video by src and
 # by a <source> child. A srcset or a <source> names a picture 300 wide (or a file the book lacks, as pages converted
@@ -919,8 +948,9 @@ def media_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000b1
     kept its attributes: the HTML one has xmlns and xml:lang, which the HTML parser gives no namespace), a link at the
     start goes to an <img id="title"> near the end, which its style makes 40 px wide, and between them text with tall
     pictures through it, by width candidates with `sizes` and lazy: the pages must turn to the line #end after all of it
-    before the next chapter. `fixed`: pre-paginated (600 x 800): an XHTML page, the picture file, which shows whole, and
-    an SVG page (a root that is no <html>) holding the same in a <foreignObject>."""
+    before the next chapter. A page of players ends the reflowable book (PLAYERS). `fixed`: pre-paginated (600 x 800):
+    an XHTML page, the picture file, which shows whole, and an SVG page (a root that is no <html>) holding the same in a
+    <foreignObject>."""
     style = ('<style>:root.book:lang(en) #root-mark { color: rgb(0, 128, 0); }\n'
              'img#title { width: 40px; }</style>')
     viewport = '<meta name="viewport" content="width=600, height=800"/>' if fixed else ''
@@ -945,12 +975,15 @@ def media_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000b1
     picture = ('page.png', 'image/png', png(600, 800, (192, 106, 37)))
     pages = [('page1.xhtml', XHTML_TYPE, xhtml_page)]
     pages += ([picture, ('page3.svg', 'image/svg+xml', svg_page)] if fixed
-              else [('chapter2.html', 'text/html', html_page), picture])
+              else [('chapter2.html', 'text/html', html_page), picture,
+                    ('players.xhtml', XHTML_TYPE, xhtml('Players', PLAYERS))])
     pictures = {'plain': png(10, 10), 'wide': png(300, 100)}
-    if not fixed:
-        pictures['tall'] = png(200, 600)
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/tone.wav': wav()}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('tone', 'tone.wav', 'audio/wav', None)]
+    if not fixed:
+        pictures['tall'] = png(200, 600)
+        files['OEBPS/portrait.webm'] = PORTRAIT_WEBM
+        manifest.append(('portrait', 'portrait.webm', 'video/webm', None))
     for name, data in pictures.items():
         files[f'OEBPS/{name}.png'] = data
         manifest.append((name, f'{name}.png', 'image/png', None))

@@ -522,7 +522,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    - both media books (`media.epub`, `media-fixed.epub`), in Firefox too, at 390 and 1280 px: every picture a chapter
      names has its `src` file's `naturalWidth` (10, or 200 for a tall one; one that takes the 300 px file of a `srcset`
      or a `<picture>` has another), the one with `sizes="auto, 50vw"` is drawn 10 px wide, every sound and video loads
-     (its player shows the duration; `readyState` 4) and the line `#root-mark` is green; in the reflowable book the
+     (its player shows the duration; `readyState` 4, the one-frame video of the Players page 2 or more) and the line
+     `#root-mark` is green; in the reflowable book the
      XHTML and the HTML chapter each page on to "The end of the chapter." and back, the link at the start lands on the
      titled picture, drawn 40 px wide, and a reload on a page that shows one picture alone comes back to it; in the
      fixed-layout book the picture file shows whole, with no white edge, and the SVG page shows the same pictures and
@@ -535,6 +536,22 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      link and its style with it; with `keepPlace(cfi)` in `onRelocate`, Chromium and WebKit reopen a page of one
      picture alone at the chapter's first page, at 390 px (at 1280 every page's range has a box, so there the reload
      passes either way);
+   - the reflowable media book's last chapter, Players, at 390 x 760, in the three engines, each part with the one
+     change that makes it fail (checked 2026-12-22, Chromium 160, WebKit 27.2, Firefox 162):
+     - a drag along the sound's player leaves the page where it is, and a swipe that starts beside it turns it.
+       Playwright drags by touch in Chromium only (CDP `Input.dispatchTouchEvent`), whose controls keep their touches,
+       so dispatch `touchstart`, `touchmove`s and `touchend` at the player in each engine, on the fixed-layout book's
+       first page too, and in Chromium also drag for real over the video's picture. Without `onLoad`'s
+       `addEventListener(type, onPlayerTouch` line each of these drags turns the page;
+     - in Chromium, the reader opened from the board, a real drag to the right from the sound's play button stays in the
+       reader; without reader.css's `overscroll-behavior-x: none` it goes back to the board;
+     - on the sound's page (Next until it shows), a reload, and a turn of the screen (760 x 390), show the player whole.
+       In Chromium and WebKit, without `player.prepend('')` the reload opens the chapter's start, and without
+       `range.collapse(false)` the turn loses the player (Firefox lays the chapter out so that both pass anyway);
+     - two pages on, the middle of the tall empty box, a reload opens the sound's page; without `!nothing` in
+       `onRelocate`, Chromium and WebKit open the chapter's start;
+     - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
+       `BOOK_CONTROLS`, Firefox never shows it;
    - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
      obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
      shows the error line over plain HTTP at another address;
