@@ -143,7 +143,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   "A saved place that doesn't resolve"), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
-  `renderer.setStyles([before, after])` (the reflowable renderer only). The renderers' two changed lines call
+  `renderer.setStyles([before, after])` (the reflowable renderer only); and, of a reflowable book, `renderer.snap`
+  and each `sections[].load`, both replaced by the reader's own around them (below, "Only `next()` and `prev()` are
+  locked"). The renderers' two changed lines call
   `globalThis.wpasteFillFrame(this.#iframe, src)` and `globalThis.wpasteFillFrame(iframe, src)`, which reader.js
   defines (its `fillFrame`).
 
@@ -387,9 +389,24 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   tap, key or bar button turned a page until a reload (Chromium 160, WebKit 27.2, Firefox 162), where WebKit also
   skipped a chapter. The reader cancels `link` and goes, and turns a tapped page, a frame later (checked by tap and
   click, Chromium and WebKit, 390 and 1280 px; the chapter edges by real taps, the three engines, 390 px, 2026-12-22).
-  A second tap while a chapter is still loading still snaps the half-loaded frame: of 35 pairs of taps 20 to 80 ms
-  apart at a chapter's end (Chromium, its CPU slowed 4 times), 2 went one chapter too far, none stayed locked; two
-  quick swipes there turned two pages.
+- **Only `next()` and `prev()` are locked, so a second chapter can be loaded beside a loading one:** the snap at the end
+  of a touch, and `goTo`, load a chapter without looking at the lock, and the new frame takes away the one the first
+  load waits on: a chapter skipped, or the paginator locked until a reload. A frame's delay for the reader's taps
+  doesn't stop it, as a chapter can take far longer to load: with a chapter of 60 pictures (0.7 to 0.9 s), a second tap
+  120 to 540 ms after the first locked it 10 times of 16 in Firefox, 4 in WebKit and 2 in Chromium, and with each load
+  held 1.5 s, of 26 sequences in Chromium 13 locked it and 6 more went a chapter too far (2026-12-22). Known upstream:
+  https://github.com/johnfactotum/foliate-js/issues/149 (the same cause), and the open, unmerged pull request
+  https://github.com/johnfactotum/foliate-js/pull/179 (it drops a snap while a turn to another chapter runs; by its own
+  words it "does not serialize every possible overlapping input"). The guard is reader.js's: every turn and link goes
+  through `go()`, which does nothing until the first page shows, nor while a chapter loads (`watchLoads`: from the
+  paginator's call of a section's `load` until a frame after the document has loaded, or until `load` gives no file).
+  `renderer.snap` is replaced by one that goes through it too: the paginator calls it a frame after a touch's end, so a
+  snap queued before a load started is held as well. A `load` that throws (a damaged chapter, or a damaged picture in
+  one) counts as giving no file: left to the paginator's own `catch`, it lost its place in the book, and after a page or
+  so nothing turned (Chromium, WebKit and Firefox). As no file, such a chapter shows the one before again, as a missing
+  one does. With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a chapter's
+  end or start, with the next one loading as it is, held 1.5 s, or holding 600 pictures (Chromium by touch input; WebKit
+  and Firefox by taps and keys; 2026-12-22).
 - **A player's touches reach the chapter in some browsers:** the paginator hears the touches of each chapter's
   document, moves the page with them and snaps at their end, so a drag along a sound's or video's slider turned the
   page wherever the browser's controls let the touches through: Firefox's do (its `videocontrols.js` listens to the
@@ -398,7 +415,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   document from a button or the slider (real touches, 2026-12-22). The reader stops a player's touch events at the
   chapter's root (`onPlayerTouch`), before both listeners on the document. Chromium, its controls keeping their
   touches, took a sideways drag on them as "back" and left the book; `touch-action` on the player did not stop that,
-  and reader.css's `overscroll-behavior-x: none` does.
+  and reader.css's `overscroll-behavior-x: none` does, set wherever a finger can drag (`any-pointer: coarse`: on a
+  laptop with a touchscreen the first pointer is the trackpad, and with `pointer: coarse` the drag left the book in a
+  Chromium made to report such a laptop's pointers, 2026-12-22).
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
   always with a line in the console. The reader checks that a place was shown and opens the book at its start
@@ -408,15 +427,16 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   (`epubcfi(/6/2!/4/2,/22,/24)`, Chromium), so a reload lost the place. `onRelocate` then keeps the range's end
   (`collapse(cfi, true)`), and only then: a range with boxes is kept whole, since its end can be on a later page at
   another width (checked by reloads in Chromium 160, WebKit 27.2 and Firefox 162, 2026-12-22; Firefox lost no place
-  without it either). The range reported is the one the paginator holds and goes back to when the screen is turned
-  (`this.#anchor = range`, in `#afterScroll`), so `onRelocate` moves that one to its end too; without that, a page of one
-  picture or one player was lost when the screen was turned (Chromium and WebKit). A range collapsed in an element is
-  read as that element's first child element (`uncollapse`), which for a player with its `<source>` first is one with
-  no box, so a reload opened the chapter's start: `onLoad` puts an empty text first in each player, which is no step of
-  a CFI. A page on which the paginator sees nothing (no element wholly in view, and no text in an element it looks
-  into: the middle of a tall empty box, or the text that runs past a box of a fixed height) gives the chapter's body,
-  which opens at the chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the screen on such a
-  page still goes to the chapter's start, as the paginator holds that range.
+  without it either). After a turn, a snap or a scroll the range reported is the one the paginator holds and goes back
+  to when the screen is turned (`this.#anchor = range`, in `#afterScroll`; after a reload it holds the place it was
+  given), so `onRelocate` moves that one to its end too; without that, a page of one picture or one player was lost when
+  the screen was turned (Chromium and WebKit). A range collapsed in an element is read as the child at the range's
+  offset, and only when that is an element (`uncollapse`), which at the start of a player with its `<source>` first is
+  that source, with no box, so a reload opened the chapter's start: `onLoad` puts an empty text first in each player,
+  which is no step of a CFI. A page on which the paginator sees nothing (no element wholly in view, and no text in an
+  element it looks into: the middle of a tall empty box, or the text that runs past a box of a fixed height) gives the
+  chapter's body, which opens at the chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the
+  screen on such a page still goes to the chapter's start, as the paginator holds that range.
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
@@ -444,7 +464,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`, `touchstart`, `this.snap(`,
-   `#anchor`, `uncollapse`), and for the events and fields
+   `.load()`, `#anchor`, `uncollapse`), and for the events and fields
    reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
    (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
    `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),
@@ -452,7 +472,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    `detail.type`, `detail.name`),
    `id: item.href` (`sections[].id`), `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
    `mediaType`), and `export const collapse` (`epubcfi.js`) and `if (!rect) return` (what `onRelocate` keeps a range's
-   end by, and why it does: an upstream that finds a range with no box makes that line needless). The update re-pins the
+   end by, and why it does: an upstream that finds a range with no box makes that line needless). Once a fix for issue
+   149 (above) is in the version taken, try the by-hand step with the slow book with the guard taken out (no
+   `watchLoads()` in `start`), and take the guard out if it passes. The update re-pins the
    digests itself, so a green suite says nothing about these names: a renamed one fails the reader in silence, and it
    is the diff read here and the browser check below that catch it. A new static
    import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a
@@ -541,17 +563,27 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      - a drag along the sound's player leaves the page where it is, and a swipe that starts beside it turns it.
        Playwright drags by touch in Chromium only (CDP `Input.dispatchTouchEvent`), whose controls keep their touches,
        so dispatch `touchstart`, `touchmove`s and `touchend` at the player in each engine, on the fixed-layout book's
-       first page too, and in Chromium also drag for real over the video's picture. Without `onLoad`'s
+       first page too, and in Chromium also drag for real over the video's picture. WebKit has no `new Touch()`: in each
+       engine a plain `Event` of each type with `touches` and `changedTouches` defined on it does (or in WebKit
+       `document.createTouch` and `createTouchList`). Without `onLoad`'s
        `addEventListener(type, onPlayerTouch` line each of these drags turns the page;
-     - in Chromium, the reader opened from the board, a real drag to the right from the sound's play button stays in the
-       reader; without reader.css's `overscroll-behavior-x: none` it goes back to the board;
-     - on the sound's page (Next until it shows), a reload, and a turn of the screen (760 x 390), show the player whole.
-       In Chromium and WebKit, without `player.prepend('')` the reload opens the chapter's start, and without
-       `range.collapse(false)` the turn loses the player (Firefox lays the chapter out so that both pass anyway);
+     - in Chromium, with the board opened and then the reader's address in the same tab (the board's Open makes a new
+       one, which has nowhere to go back to), a real drag to the right from the sound's play button stays in the reader;
+       without reader.css's `overscroll-behavior-x: none` it goes back to the board;
+     - on the sound's page, reached by Next, a turn of the screen (760 x 390) shows the player whole, and so does a
+       reload. Turn the screen before the reload, or after Previous and Next: right after a reload the paginator holds
+       the place it was given, and the turn's control can't fail. In Chromium and WebKit, without `player.prepend('')`
+       the reload opens the chapter's start, and without `range.collapse(false)` the turn loses the player (Firefox lays
+       the chapter out so that both pass anyway);
      - two pages on, the middle of the tall empty box, a reload opens the sound's page; without `!nothing` in
        `onRelocate`, Chromium and WebKit open the chapter's start;
      - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
        `BOOK_CONTROLS`, Firefox never shows it;
+   - the slow book (`slow.epub`: its second chapter's 600 pictures take a second or more to load), at 390 px: on the
+     first chapter's last page (reached by Next), two taps on the right third 100 to 500 ms apart land on the second
+     chapter's first page, and a tap, a key and the bar's Next then each turn; the same for a tap and then a swipe
+     (Chromium: CDP), back on that page by Previous. Without `watchLoads()` in `start` the reader stops turning until a
+     reload, in Chromium and WebKit at most tries and in Firefox at some, so try several (2026-12-22);
    - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
      obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
      shows the error line over plain HTTP at another address;
