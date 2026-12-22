@@ -348,6 +348,46 @@ function showTheme() {
 // the reflowable renderer has of its own, and which the reader adds for a
 // fixed-layout book. Left and right follow the book's direction (goLeft and
 // goRight); previous and next don't.
+//
+// Every one of them, and the links, goes through go(): nothing moves while the
+// book opens, nor while a chapter of a reflowable book loads (watchLoads).
+// The paginator locks only its own next() and prev(); its snap at the end of a
+// touch, and goTo, load a chapter beside them, and the second load takes away
+// the frame the first one waits on: a chapter skipped, or the lock held for
+// good and no turn until a reload.
+let loading = false;
+const held = () => loading || !shown;
+
+function go(move) {
+	if (!held()) move();
+}
+
+// A chapter is loading from the paginator's call of its section's load until a
+// frame after its document has loaded (onLoad), or until load gives no file. A
+// load that throws (a damaged file in the book) counts as no file: the
+// paginator's own catch loses its place, and soon no turn works. The snap at
+// the end of a touch goes through go() too: it runs a frame after the touch's
+// end, so one queued just before the load is held as well.
+function watchLoads() {
+	const { renderer } = view;
+	const snap = renderer.snap.bind(renderer);
+	renderer.snap = (vx, vy) => go(() => snap(vx, vy));
+	for (const section of view.book.sections) {
+		const load = section.load;
+		section.load = async () => {
+			loading = true;
+			let src = null;
+			try {
+				src = await load();
+			} catch (e) {
+				console.warn('wpaste epub: a chapter could not be loaded', e);
+			}
+			if (!src) loading = false;      // no file: no frame, and no load event
+			return src;
+		};
+	}
+}
+
 function onKey(e) {
 	if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
 	// Space and Enter on a button or a link do what that does (a bar button turns
@@ -361,7 +401,7 @@ function onKey(e) {
 	else if (e.key === ' ' && !control) turn = () => (e.shiftKey ? view.prev() : view.next());
 	else return;
 	e.preventDefault();
-	turn();
+	go(turn);
 }
 
 // `x` is where the tap landed on the page, in its own coordinates. A tap on a
@@ -373,8 +413,8 @@ function onTap(e, x) {
 	if (e.view?.getSelection?.()?.type === 'Range') return;
 	const { left, width } = view.getBoundingClientRect();
 	const at = (x - left) / width;
-	if (at < 1 / 3) requestAnimationFrame(() => view.goLeft());
-	else if (at > 2 / 3) requestAnimationFrame(() => view.goRight());
+	if (at < 1 / 3) requestAnimationFrame(() => go(() => view.goLeft()));
+	else if (at > 2 / 3) requestAnimationFrame(() => go(() => view.goRight()));
 }
 
 // A tap inside a chapter: its frame's document gives where in the frame, and
@@ -400,9 +440,10 @@ function onTouchStart(e) {
 }
 
 // A finger moving more sideways than up or down in a fixed-layout book is the
-// reader's swipe, so the browser gets none of it: left to the browser, a swipe
-// to the right sends the tab back in Chromium on a phone. Two fingers (a pinch),
-// a move up or down, and any move on a zoomed page stay the browser's.
+// reader's swipe, so the browser gets none of it (but a touch on a player, which
+// onPlayerTouch stops before this): left to the browser, a swipe to the right
+// sends the tab back in Chromium on a phone. Two fingers (a pinch), a move up or
+// down, and any move on a zoomed page stay the browser's.
 function onTouchMove(e) {
 	if (!swipe || !view.isFixedLayout || e.touches.length !== 1 || !e.cancelable) return;
 	if ((window.visualViewport?.scale ?? 1) > 1) return;
@@ -417,8 +458,7 @@ function onTouchEnd(e) {
 	const touch = e.changedTouches[0];
 	const dx = touch.screenX - start.x, dy = touch.screenY - start.y;
 	if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) <= Math.abs(dy)) return;
-	if (dx < 0) view.goRight();
-	else view.goLeft();
+	go(() => (dx < 0 ? view.goRight() : view.goLeft()));
 }
 
 // A touch on a player (a sound or video with its controls) is the player's: a
@@ -450,14 +490,12 @@ function onExternalLink(e) {
 // What a tap does in the book, a page turn or a link followed, waits a frame:
 // the paginator has a move of its own queued for that frame, the snap at the end
 // of the touch, and for a link the scroll back to the link the click focused.
-// Two moves at once break the book: at a chapter's edge the tap's turn and the
-// snap both loaded the next chapter, which skipped a chapter or left the
-// paginator waiting on the first load for good, and no tap, key or button turned
-// a page until a reload; after a tap on a link to another chapter the snap
-// carried the book one chapter on; and a link within its chapter did nothing.
-// Made after the paginator's own, the reader's move wins.
+// Made at once, a turn met the snap (at a chapter's edge both loaded the next
+// chapter), the snap carried a link to another chapter one chapter on, and a
+// link within its chapter did nothing. Made after the paginator's own, the
+// reader's move wins.
 function goSoon(target) {
-	requestAnimationFrame(() => view.goTo(target));
+	requestAnimationFrame(() => go(() => view.goTo(target)));
 }
 
 function onLink(e) {
@@ -497,6 +535,8 @@ function onChapterLink(e, index) {
 // element, its <source>, which has no box, and so opened the chapter at its
 // start. With a text first it takes the player, and no step of a CFI moves.
 function onLoad({ detail: { doc, index } }) {
+	// The paginator has placed the chapter by the next frame, and a snap queued while it loaded runs before this.
+	requestAnimationFrame(() => { loading = false; });
 	for (const player of doc.querySelectorAll('audio, video')) player.prepend('');
 	for (const type of ['touchstart', 'touchmove', 'touchend']) {
 		doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });
@@ -584,6 +624,7 @@ async function start() {
 		view.addEventListener('link', onLink);
 		view.addEventListener('external-link', onExternalLink);
 		showTheme();
+		if (!view.isFixedLayout) watchLoads();      // the fixed-layout renderer has no lock and no snap
 		// The saved place; else the start (the first chapter in the reading
 		// order): when there is none, it's blocked, or it doesn't resolve (a
 		// place foliate can't find shows nothing, and says nothing).
@@ -606,6 +647,6 @@ view.addEventListener('click', e => onTap(e, e.clientX));
 view.addEventListener('touchstart', onTouchStart, { passive: true });
 view.addEventListener('touchmove', onTouchMove, { passive: false });
 view.addEventListener('touchend', onTouchEnd);
-turnButtons[0].addEventListener('click', () => view.prev());
-turnButtons[1].addEventListener('click', () => view.next());
+turnButtons[0].addEventListener('click', () => go(() => view.prev()));
+turnButtons[1].addEventListener('click', () => go(() => view.next()));
 start();

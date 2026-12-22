@@ -20,6 +20,7 @@ import app as wpaste
 import epub_books
 from conftest import code_lines, messages, new_board, upload
 from epub_books import INFO_ZIP_EXTRA, make_epub, plain_book
+from test_page_load import css_blocks
 
 OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
 PDF = b'%PDF-1.4\n%%EOF\n'
@@ -422,12 +423,12 @@ WITH_POLICY = [
 # chapter and paging stopped) are taken out, the first three since a chapter's document has the page's address, which a
 # link opened in a new tab, or a prerender hint, would tell its site. The book's policy stops a ping only where a
 # browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed
-# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). The book's srcset, sizes and loading are taken out
-# too: a picture the browser picks or sizes after foliate-js counted the chapter's pages moved them (a chapter's end out
-# of reach, a swipe undone). And a name that is a property of a document, on an img, form, iframe, embed or object, is
-# taken out, and such an id on an object: the element answered for the chapter document's own (<img name="close"> made
-# doc.close() throw and the chapter never loaded). The methods are Element's own, as a form's control hides the form's.
-# All of it is the rule, so it is pinned whole.
+# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). The book's srcset, sizes, loading and preload are
+# taken out too: a picture the browser picks or sizes, or a video that grows when played, after foliate-js counted the
+# chapter's pages moved them (a chapter's end out of reach, a swipe undone). And a name that is a property of a
+# document, on an img, form, iframe, embed or object, is taken out, and such an id on an object: the element answered
+# for the chapter document's own (<img name="close"> made doc.close() throw and the chapter never loaded). The methods
+# are Element's own, as a form's control hides the form's. All of it is the rule, so it is pinned whole.
 BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload'];"
 ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
@@ -510,9 +511,11 @@ FILL_FRAME = [
 DOM_PARSERS = [WITH_POLICY[4], FILL_PARSE[1],
                "const entries = new DOMParser().parseFromString(xml, 'application/xml')"
                ".getElementsByTagNameNS(ENC, 'EncryptedData');"]
-# What a chapter's document does: the keys, the links and the taps (and, for a fixed layout, the swipe).
+# What a chapter's document does: it clears the loading flag a frame later, then takes the keys, the links and the taps
+# (and, for a fixed layout, the swipe).
 ON_LOAD = [
     'function onLoad({ detail: { doc, index } }) {',
+    'requestAnimationFrame(() => { loading = false; });',
     "for (const player of doc.querySelectorAll('audio, video')) player.prepend('');",
     "for (const type of ['touchstart', 'touchmove', 'touchend']) {",
     'doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });',
@@ -584,9 +587,9 @@ def test_the_frame_fill_is_pinned(shipped, client):
       browser's XML error;
     - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, its root read by
       Document's own getter (a named element can answer .documentElement), the strip (stripBookControls: the book's
-      referrer controls, srcdoc, ping and refresh, its srcset, sizes and loading, and names that hide a document's own
-      property) runs on that tree, and a copy of the stripped tree goes into the frame (FILL_COPY, the only way a
-      book's tree reaches it);
+      referrer controls, srcdoc, ping and refresh, its srcset, sizes, loading and preload, and names that hide a
+      document's own property) runs on that tree, and a copy of the stripped tree goes into the frame (FILL_COPY, the
+      only way a book's tree reaches it);
     - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
       before anything of the book (a write of the book's text would run its markup through the live parser, where a
       <meta name="referrer"> met before a prerender hint sent the reader's whole address, with no click);
@@ -848,7 +851,7 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
 
 @pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'js_control_book', 'fixed_layout_book', 'broken_book',
                                   'obfuscated_font_book', 'encrypted_book', 'aes_font_book', 'svg_pages_book',
-                                  'xml_stylesheet_book', 'media_book'])
+                                  'xml_stylesheet_book', 'media_book', 'slow_book'])
 def test_every_test_book_gets_open(shipped, client, book):
     """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
     bytes are right; the reader then shows its error line)."""
@@ -983,7 +986,7 @@ def test_the_hostile_book_names_every_script_wpaste_serves():
 
 BOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'epub_books.py')
 BOOK_NAMES = ['aes-font.epub', 'broken.epub', 'encrypted.epub', 'fixed-layout.epub', 'hostile.epub', 'js-control.epub',
-              'media-fixed.epub', 'media.epub', 'obfuscated-font.epub', 'plain.epub', 'second.epub',
+              'media-fixed.epub', 'media.epub', 'obfuscated-font.epub', 'plain.epub', 'second.epub', 'slow.epub',
               'svg-pages-fixed.epub', 'svg-pages.epub', 'xml-stylesheet.epub']
 
 
@@ -1049,7 +1052,7 @@ def test_the_book_command_refuses_a_short_or_inconsistent_command(tmp_path, args
     (['http://localhost:8000', '/b/slug/file/abc', '/b/slug', 'http://logger.test:9/'], 'logger.test:9', True),
 ])
 def test_the_book_command_makes_the_books(tmp_path, args, site, note):
-    """A good command writes the fourteen books and names them; the hostile one aims at its board and names its site (a
+    """A good command writes the fifteen books and names them; the hostile one aims at its board and names its site (a
     scheme and a slash at the end of SITE are dropped, with a line), and the js-control book names the post of the
     board it is told."""
     out = str(tmp_path / 'books')
@@ -1107,8 +1110,9 @@ MEDIA_SHA256 = {
 @pytest.mark.parametrize('fixed', [False, True])
 def test_the_media_test_books_are_pinned(fixed):
     """Every text file of each media book is the one its sha256 pins, and the reflowable book's video too, each picture
-    has its size, and the book holds no other file but the sound. How a chapter names each picture, sound and video is what the books are for (media_book's
-    docstring), so an edit to a file fails here. An honest edit changes its digest: re-run the media books' browser
+    has its size, and the book holds no other file but the sound. How a chapter names each picture, sound and video is
+    what the books are for (media_book's docstring), so an edit to a file fails here. An honest edit changes its
+    digest: re-run the media books' browser
     check of docs/deps.md ("Updating it"), and then update the digest here. What shows and plays, and that every page
     is reached, is that check's, not this test's."""
     with zipfile.ZipFile(io.BytesIO(epub_books.media_book(fixed=fixed))) as z:
@@ -1119,10 +1123,64 @@ def test_the_media_test_books_are_pinned(fixed):
     assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == MEDIA_SHA256[fixed]
 
 
-# The reader's answers to a tap and to a player's touch, and what it does with each page's range (code_lines: no
-# comment). No test runs them: their test is the browser check by hand (docs/deps.md, "Updating it").
-TAP_TURNS = ['if (at < 1 / 3) requestAnimationFrame(() => view.goLeft());',
-             'else if (at > 2 / 3) requestAnimationFrame(() => view.goRight());']
+def test_the_slow_test_book_has_a_slow_second_chapter():
+    """slow_book's second chapter holds 600 pictures, each a file of its own that the reader reads from the zip before
+    the chapter shows, between two chapters of text: what the browser check's touches meet while it loads (one picture
+    used 600 times would be read once, and load at once)."""
+    files = zipfile.ZipFile(io.BytesIO(epub_books.slow_book()))
+    pictures = re.findall(r'<img src="([^"]+)"', files.read('OEBPS/chapter2.xhtml').decode())
+    assert len(pictures) == len(set(pictures)) == 600 and set(f'OEBPS/{p}' for p in pictures) <= set(files.namelist())
+    assert re.findall(r'<itemref idref="(\w+)"', files.read('OEBPS/content.opf').decode()) == ['c1', 'c2', 'c3']
+    assert all(files.read(f'OEBPS/chapter{n}.xhtml').count(b'<p>') == 30 for n in (1, 3))
+
+
+# The reader's answers to a tap and to a player's touch, what holds them while a chapter loads, and what it does with
+# each page's range (code_lines: no comment). No test runs them: their test is the browser check by hand
+# (docs/deps.md, "Updating it").
+TAP_TURNS = ['if (at < 1 / 3) requestAnimationFrame(() => go(() => view.goLeft()));',
+             'else if (at > 2 / 3) requestAnimationFrame(() => go(() => view.goRight()));']
+# Nothing moves while the book opens or a chapter loads: go(), and what sets the flag it reads.
+HELD = ['let loading = false;', 'const held = () => loading || !shown;']
+GO = ['function go(move) {', 'if (!held()) move();', '}']
+WATCH_LOADS = [
+    'function watchLoads() {',
+    'const { renderer } = view;',
+    'const snap = renderer.snap.bind(renderer);',
+    'renderer.snap = (vx, vy) => go(() => snap(vx, vy));',
+    'for (const section of view.book.sections) {',
+    'const load = section.load;',
+    'section.load = async () => {',
+    'loading = true;',
+    'let src = null;',
+    'try {',
+    'src = await load();',
+    '} catch (e) {',
+    "console.warn('wpaste epub: a chapter could not be loaded', e);",
+    '}',
+    'if (!src) loading = false;',
+    'return src;',
+    '};',
+    '}',
+    '}',
+]
+WATCH_CALL = 'if (!view.isFixedLayout) watchLoads();'
+# Every line of the reader that calls a move of the book, in order: each goes through go() (the keys' through the
+# `go(turn);` after them), but start's own two, which must run while a flag may still be set.
+MOVE = re.compile(r'\bview\.(?:renderer\.)?(?:goLeft|goRight|prev|next|goTo|init|snap)\b')
+MOVES = [
+    "if (e.key === 'ArrowLeft' && !e.shiftKey) turn = () => view.goLeft();",
+    "else if (e.key === 'ArrowRight' && !e.shiftKey) turn = () => view.goRight();",
+    "else if (e.key === 'PageUp') turn = () => view.prev();",
+    "else if (e.key === 'PageDown') turn = () => view.next();",
+    "else if (e.key === ' ' && !control) turn = () => (e.shiftKey ? view.prev() : view.next());",
+    *TAP_TURNS,
+    'go(() => (dx < 0 ? view.goRight() : view.goLeft()));',
+    'requestAnimationFrame(() => go(() => view.goTo(target)));',
+    "try { await view.init({ lastLocation: place }); } catch (e) { console.warn('wpaste epub: the saved place', e); }",
+    "if (!shown) await view.goTo(Math.max(0, view.book.sections.findIndex(s => s.linear !== 'no')));",
+    "turnButtons[0].addEventListener('click', () => go(() => view.prev()));",
+    "turnButtons[1].addEventListener('click', () => go(() => view.next()));",
+]
 ON_PLAYER_TOUCH = [
     'function onPlayerTouch(e) {',
     "if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();",
@@ -1149,15 +1207,41 @@ def test_a_taps_page_turn_waits_a_frame(shipped, client):
     assert [line for line in tap if 'view.go' in line] == TAP_TURNS
 
 
+def test_nothing_moves_while_a_chapter_loads(shipped, client):
+    """The paginator locks only its own next() and prev(): its snap at the end of a touch, or goTo, loaded a second
+    chapter beside one that was loading and took away the frame the first waited on (a chapter skipped, or no turn
+    until a reload). So every move of the reader and the snap go through go(), which holds them until the first page
+    shows and, in a reflowable book, from a section's load until a frame after its document has loaded (onLoad, pinned
+    whole with the frame fill). A load that gives no file, or throws, clears the flag at once (a throw is no file: the
+    paginator's own catch loses its place in the book)."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    lines = code_lines(script)
+    for line in HELD:
+        assert lines.count(line) == 1, line
+    assert code_lines(top_level_function(script, 'go')) == GO
+    assert code_lines(top_level_function(script, 'watchLoads')) == WATCH_LOADS
+    assert [line for line in lines if re.search(r'\bloading\b', line) and line != BOOK_CONTROLS] == [
+        *HELD, 'loading = true;', 'if (!src) loading = false;', 'requestAnimationFrame(() => { loading = false; });']
+    assert [line for line in lines if MOVE.search(line)] == MOVES
+    assert code_lines(top_level_function(script, 'onKey'))[-3:] == ['e.preventDefault();', 'go(turn);', '}']
+    # Installed once the book is open (there is a renderer), before the first chapter loads.
+    start = code_lines(top_level_function(script, 'start'))
+    assert lines.count(WATCH_CALL) == 1
+    first_chapter = [i for i, line in enumerate(start) if re.search(r'\bview\.(?:init|goTo)\(', line)]
+    assert start.index('await view.open(book);') < start.index(WATCH_CALL) < first_chapter[0]
+
+
 def test_a_players_touch_is_the_players(shipped, client):
     """A touch on a player with controls stops at the chapter's root, before the listeners on its document (a drag
     along a player turned the page; where the root's listeners are added is onLoad's, pinned whole with the frame
-    fill), and a finger's sideways overscroll stays in the page (Chromium took a drag on a player's controls as
-    "back")."""
+    fill), and wherever a finger can drag (a touchscreen laptop too) its sideways overscroll stays in the page
+    (Chromium took a drag on a player's controls as "back")."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     assert code_lines(top_level_function(script, 'onPlayerTouch')) == ON_PLAYER_TOUCH
-    css = client.get('/p/epub/static/reader.css').get_data(as_text=True)
-    assert re.search(r'^@media \(pointer: coarse\) \{\n +html \{\n +overscroll-behavior-x: none;\n', css, re.M)
+    css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
+    [coarse] = [body for depth, selector, body in css if (depth, selector) == (0, '@media (any-pointer: coarse)')]
+    assert any(selector == 'html' and 'overscroll-behavior-x: none' in [' '.join(d.split()) for d in body.split(';')]
+               for _, selector, body in css_blocks(coarse))
 
 
 def test_a_place_with_no_box_is_kept(shipped, client):
@@ -1170,17 +1254,19 @@ def test_a_place_with_no_box_is_kept(shipped, client):
 
 
 def test_the_paginator_does_what_the_reader_rests_on():
-    """Lines of foliate-js's paginator that reader.js's touches and places rest on, so that an update which changes one
-    fails here and sends its writer to docs/deps.md ("Updating it"): the chapter's touches are heard on its document (a
-    player's touch stops below it), each touch's end queues a snap for the next frame (a tap's turn follows it), the
-    range a page turn reports is the one the paginator holds to go back to (the reader moves it to its end), a range
-    with no box is not scrolled to, and a range collapsed in an element is read as that element's first child element
+    """Lines of foliate-js's paginator that reader.js's touches, loads and places rest on, so that an update which
+    changes one fails here and sends its writer to docs/deps.md ("Updating it"): the chapter's touches are heard on its
+    document (a player's touch stops below it), each touch's end queues a snap for the next frame (a tap's turn follows
+    it; the reader replaces `snap`), a chapter is loaded by its section's `load` (which the reader wraps), the range a
+    page turn reports is the one the paginator holds to go back to (the reader moves it to its end), a range with no box
+    is not scrolled to, and a range collapsed in an element is read as the child at its offset, when that is an element
     (each player gets a text first)."""
     lines = code_lines(foliate_source('paginator.js'))
     for line in ("doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)",
                  "doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)",
                  "doc.addEventListener('touchend', this.#onTouchEnd.bind(this))",
                  'this.snap(this.#touchState.vx, this.#touchState.vy)',
+                 'await this.#display(Promise.resolve(this.sections[index].load())',
                  'this.#anchor = range',
                  'const detail = { reason, range, index }',
                  'if (!rect) return',

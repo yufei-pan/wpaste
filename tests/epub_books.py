@@ -12,6 +12,8 @@ base64), so no binary file is checked in.
     js_control_book(js_url) a chapter naming a post of the board sent as a .js file, as a script: the reader's policy
                             never fetches it as one
     fixed_layout_book()     a pre-paginated book (rendition:layout), three coloured pages
+    slow_book()             three chapters, the second slow to load (600 small pictures): for the taps and swipes made
+                            while a chapter loads
     broken_book()           the right first bytes, then a zip cut short (no central directory)
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
                             (META-INF/encryption.xml): reading it needs a SHA-1 from Web Crypto, which only a secure
@@ -662,6 +664,26 @@ def fixed_layout_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f1'):
     return make_epub(files)
 
 
+def slow_book(pictures=600, ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d0'):
+    '''Three chapters of several pages each, the second slow to load: its 600 small pictures are each a file of their
+    own, read from the zip before the chapter shows (0.6 s and more on a desktop), so that a second tap or swipe at the
+    first chapter's end comes while it loads (docs/deps.md, "Updating it").'''
+    files = {'META-INF/container.xml': CONTAINER}
+    manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav')]
+    for i in range(pictures):
+        files[f'OEBPS/{i}.png'] = png(20, 12)
+        manifest.append((f'i{i}', f'{i}.png', 'image/png', None))
+    text = ''.join(f'<p>Paragraph {k}. ' + 'The quick brown fox jumps over the lazy dog. ' * 6 + '</p>\n'
+                   for k in range(1, 31))       # several pages of a phone, at each side of the slow one
+    slow = ''.join(f'<p>Picture {i}: <img src="{i}.png" alt=""/></p>\n' for i in range(pictures))
+    for n, body in enumerate((text, slow, text), 1):
+        files[f'OEBPS/chapter{n}.xhtml'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n{body}')
+        manifest.append((f'c{n}', f'chapter{n}.xhtml', XHTML_TYPE, None))
+    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in (1, 2, 3)])
+    files['OEBPS/content.opf'] = package('A book with a slow chapter', manifest, ['c1', 'c2', 'c3'], ident)
+    return make_epub(files)
+
+
 def broken_book():
     """An EPUB's first bytes, then the zip cut short: no central directory, so no zip reader can list it."""
     book = plain_book(title='A broken book')
@@ -1008,6 +1030,7 @@ def write_books(outdir, origin, js_url, board, site='example.com'):
              'aes-font.epub': aes_font_book(), 'svg-pages.epub': svg_pages_book(),
              'media.epub': media_book(), 'media-fixed.epub': media_book(fixed=True),
              'svg-pages-fixed.epub': svg_pages_book(fixed=True), 'xml-stylesheet.epub': xml_stylesheet_book(origin),
+             'slow.epub': slow_book(),
              'second.epub': plain_book(title='A second book', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000002')}
     os.makedirs(outdir, exist_ok=True)
     for name, data in books.items():
