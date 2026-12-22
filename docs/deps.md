@@ -591,8 +591,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   limit `parts_max` throws when one paragraph (a heading or a table's cell too) has more than `PARAGRAPH_PARTS_MAX`
   (500) elements, line breaks and the links of `linkify` counted, raw HTML's tags not: 32 KiB of code spans in nested
   quotes, parsed in 0.2 s, held WebKit for 15.6 s. Text one letter wide is slow too, below that limit, so style.css
-  keeps list items and quotes at least 8em wide; what then doesn't fit scrolls inside the card. That starts to count 6
-  lists or 5 quotes deep at 320 px, 9 or 7 at 390.
+  keeps list items and quotes inside others at least 8em wide; what then doesn't fit scrolls inside the card. That
+  starts to count 6 lists or 5 quotes deep at 320 px, 9 or 7 at 390.
   An ordinary post is not touched: 19,304 distinct real Markdown files gave the same HTML with both limits as with none,
   under both renderers, none of them cut; the most elements in a paragraph were 381, and none is nested deep enough for
   the 8em to count at 320 px (2026-12-22).

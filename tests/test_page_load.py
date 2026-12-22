@@ -999,7 +999,8 @@ CHECK_LIMIT = [
     'performance.now = () => reads++;',
     "const wrong = [!cut('---\\n'.repeat(100), 50) && 'the block rule does not cut',",
     "!cut('*a '.repeat(100), 50) && 'the inline rule does not cut',",
-    "cut(parts + 'a', 1e9) && 'a paragraph of 500 parts is cut', !cut(parts + '*a*', 1e9) && 'one of 501 is not'];",
+    "cut(`${parts}a\\n\\n${parts}a`, 1e9) && 'two paragraphs of 500 parts are cut',",
+    "!cut(parts + '*a*', 1e9) && 'one of 501 is not'];",
     'delete performance.now;',
     'return wrong.filter((why) => why);',
     '};']
@@ -1325,13 +1326,14 @@ def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):
 
 
 def test_a_markdown_posts_lists_and_quotes_are_never_a_letter_wide(client):
-    """A list item and a quote are at least 8em wide, however deep: a long text one letter wide is slow to lay out. The
-    card scrolls sideways where they don't fit. Right-to-left ones, which only raw HTML's `dir` makes, are left out: they
-    would stick out on the left, where the card can't scroll to."""
+    """A list item or a quote inside another is at least 8em wide, however deep: a long text one letter wide is slow to lay
+    out. The card scrolls sideways where they don't fit. One that is in no other has the card's width, or a raw HTML
+    table's cell, which stays as narrow as it was. Right-to-left ones, which only raw HTML's `dir` makes, are left out:
+    they would stick out on the left, where the card can't scroll to."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if '.markdown-body' in selector and 'width' in body] == [
-        (0, '.markdown-body li:dir(ltr), .markdown-body blockquote:dir(ltr)', 'min-width: 8em;')]
+        (0, '.markdown-body :is(li, blockquote) :is(li, blockquote):dir(ltr)', 'min-width: 8em;')]
 
 
 def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():

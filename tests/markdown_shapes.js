@@ -218,7 +218,8 @@ async (page) => {
             performance.now = () => reads++;
             const wrong = [!cut('---\n'.repeat(100), 50) && 'the block rule does not cut',
               !cut('*a '.repeat(100), 50) && 'the inline rule does not cut',
-              cut(parts + 'a', 1e9) && 'a paragraph of 500 parts is cut', !cut(parts + '*a*', 1e9) && 'one of 501 is not'];
+              cut(`${parts}a\n\n${parts}a`, 1e9) && 'two paragraphs of 500 parts are cut',
+              !cut(parts + '*a*', 1e9) && 'one of 501 is not'];
             delete performance.now;      // the clock again: the browser's own `now` is the prototype's
             return wrong.filter((why) => why);
           };
