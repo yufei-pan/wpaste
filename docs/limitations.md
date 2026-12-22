@@ -308,6 +308,21 @@ don't raise these again without new evidence.
 - Approved: chief's decision C667, 2026-12-12 (option 1 of the question, not the user's words; undo: "bound a post's
   element count").
 
+### A post made to be slow can hold a tab for a few seconds
+- Kind: known limitation.
+- What the operator sees: on a board anyone may post to, a text post of up to 64 KiB made to be slow holds each
+  visitor's tab while its card is drawn: up to 5 s in Playwright's WebKit (11 s at worst), 5 to 8 s in Chromium and
+  usually 3 s in Firefox (2026-12-22, a busy host, 390 px), where 64 KiB of lines of 49 nested `- ` took 2.5 to 5.5, 1.1
+  to 2.4 and 1.1 to 2.3 s. One that is slow to read holds the tab about half a second and shows its source. Several such
+  posts add up. The board's owner can delete one; if the page is too slow for that, `POST <the board's
+  address>/delete/<post id>` does it without the page (README, for the code it needs).
+- Why: it is the browser's own layout of one long paragraph. No real file comes near: of 19,304 distinct Markdown files,
+  none has over 381 elements in a paragraph or a word over 3,701 characters. Ending it means not rendering strangers'
+  Markdown, or folding real posts.
+- Revisit when: a real post meets it, such a post is seen on a board, or a new shape takes over three times as long as
+  the nested lists in the same run.
+- Approved: 2026-12-22, chief's decision (C1012; undo words: "strangers' Markdown shows as source until a click").
+
 ### An options block after a badly formed code block in a list item may get the wrong buttons
 - Kind: known limitation.
 - What the operator sees: the options plugin reads Markdown's code fences by their own indentation, as at the top
