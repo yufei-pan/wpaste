@@ -374,11 +374,18 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   an image map's two areas) lands where it points; that chapter named other sites by `https:` addresses then, and
   9fea489 changed them to `http:` addresses on SITE: the check has not been re-run since).
   `tests/test_epub.py` pins the line (`LINK_LINE`).
-- **A link followed at once can be undone:** foliate-js goes to a link's target in the click, while the reflowable
-  renderer may have a move of its own queued for the next frame: the snap at the end of every touch (after a tap on a
-  link to another chapter it carried the book one chapter further, Chromium and WebKit), or the scroll back to the
-  focused element (a link within its chapter did nothing, by tap or click). The reader cancels `link` and goes a frame
-  later (checked by tap and click, both browsers, 390 and 1280).
+- **A move made at once meets the paginator's own:** foliate-js goes to a link's target in the click, while the
+  reflowable renderer may have a move of its own queued for the next frame: the snap at the end of every touch, or the
+  scroll back to the focused element. After a tap on a link to another chapter the snap carried the book one chapter
+  further (Chromium and WebKit), and a link within its chapter did nothing, by tap or click. The reader's taps turned
+  pages at once too, and at a chapter's edge (left on its first page, right on its last) the turn and the snap both
+  loaded the next chapter, the second removing the frame the first was waiting on: the paginator stayed locked, and no
+  tap, key or bar button turned a page until a reload (Chromium 160, WebKit 27.2, Firefox 162), where WebKit also
+  skipped a chapter. The reader cancels `link` and goes, and turns a tapped page, a frame later (checked by tap and
+  click, Chromium and WebKit, 390 and 1280 px; the chapter edges by real taps, the three engines, 390 px, 2026-12-22).
+  A second tap while a chapter is still loading still snaps the half-loaded frame: of 35 pairs of taps 20 to 80 ms
+  apart at a chapter's end (Chromium, its CPU slowed 4 times), 2 went one chapter too far, none stayed locked; two
+  quick swipes there turned two pages.
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
   always with a line in the console. The reader checks that a place was shown and opens the book at its start
@@ -480,7 +487,10 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      download starts;
    - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
      plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
-     tap and by a click;
+     tap and by a click; a tap on the right third of a chapter's last page turns to the next chapter and the bar's Next
+     then turns on, and the same back by a tap on the left third of its first page (real taps, 390 px; with
+     `view.goLeft()` and `view.goRight()` called at once in `onTap` the buttons stop turning, in Chromium at every try,
+     in WebKit and Firefox at some, so try several: 2026-12-22);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
      their place, and no download starts, except for a file framed in a chapter (the hostile book's By address: the
      known limitation, `docs/limitations.md`);

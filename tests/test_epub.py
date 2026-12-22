@@ -1113,6 +1113,20 @@ def test_the_media_test_books_are_pinned(fixed):
     assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == MEDIA_SHA256[fixed]
 
 
+# The reader's answers to a tap and to a player's touch, and what it does with each page's range (code_lines: no
+# comment). No test runs them: their test is the browser check by hand (docs/deps.md, "Updating it").
+TAP_TURNS = ['if (at < 1 / 3) requestAnimationFrame(() => view.goLeft());',
+             'else if (at > 2 / 3) requestAnimationFrame(() => view.goRight());']
+
+
+def test_a_taps_page_turn_waits_a_frame(shipped, client):
+    """The paginator queues a snap for the frame after every touch's end; a tap's turn made at once, beside it, left
+    every later turn dead at a chapter's edge, so onTap makes it a frame later."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    tap = code_lines(top_level_function(script, 'onTap'))
+    assert [line for line in tap if 'view.go' in line] == TAP_TURNS
+
+
 def test_reader_script_keeps_its_rules(shipped, client):
     """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
     "Updating it"), the scans for spellings a tripwire for honest edits: the two lines that touch storage each start

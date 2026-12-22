@@ -363,15 +363,15 @@ function onKey(e) {
 
 // `x` is where the tap landed on the page, in its own coordinates. A tap on a
 // link, a control or a picture's media does what that does, and one that ends
-// a text selection only selects.
+// a text selection only selects. The page turns a frame later (goSoon, below).
 function onTap(e, x) {
 	if (e.button !== 0 || e.defaultPrevented) return;
 	if (e.target.closest?.('a[*|href], area[href], button, input, select, textarea, label, summary, audio, video')) return;
 	if (e.view?.getSelection?.()?.type === 'Range') return;
 	const { left, width } = view.getBoundingClientRect();
 	const at = (x - left) / width;
-	if (at < 1 / 3) view.goLeft();
-	else if (at > 2 / 3) view.goRight();
+	if (at < 1 / 3) requestAnimationFrame(() => view.goLeft());
+	else if (at > 2 / 3) requestAnimationFrame(() => view.goRight());
 }
 
 // A tap inside a chapter: its frame's document gives where in the frame, and
@@ -432,12 +432,15 @@ function onExternalLink(e) {
 	openOutside(e.detail.href_);
 }
 
-// A link to a place in the book is followed a frame later. foliate-js would go
-// at once, while the paginator may still have a move of its own queued for the
-// next frame: the snap at the end of a touch (after a tap on a link to another
-// chapter, which had begun to load, it carried the book one chapter on) or the
-// scroll back to the link the click focused (a link within its chapter then did
-// nothing). Following after them, the link wins.
+// What a tap does in the book, a page turn or a link followed, waits a frame:
+// the paginator has a move of its own queued for that frame, the snap at the end
+// of the touch, and for a link the scroll back to the link the click focused.
+// Two moves at once break the book: at a chapter's edge the tap's turn and the
+// snap both loaded the next chapter, which skipped a chapter or left the
+// paginator waiting on the first load for good, and no tap, key or button turned
+// a page until a reload; after a tap on a link to another chapter the snap
+// carried the book one chapter on; and a link within its chapter did nothing.
+// Made after the paginator's own, the reader's move wins.
 function goSoon(target) {
 	requestAnimationFrame(() => view.goTo(target));
 }
