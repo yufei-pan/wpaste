@@ -551,16 +551,16 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   others it is a known limitation, `docs/limitations.md`).
   Measured 2026-12-22 through the page's own `render.js` and `style.css` (`tests/markdown_shapes.js`, each post laid out
   as the page draws it) in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, under both renderers: `over` empty on
-  a busy host, where two single runs were over RATIO (4), at 4.15 and 4.57, and passed when run again (the rerun
-  decides). The slowest shapes are lines of nested lists, alone or before padded table cells: by the median of five runs
-  taken in turn with the dense table (`table rows`), 2.8 to 3.4 times it in WebKit (once 4.3, in three such rounds), at
-  most 2.6 in Chromium and Firefox.
+  a busy host, where single runs of nested or flat lists were over RATIO (4) in WebKit, up to 7.1, and passed when run
+  again (the rerun decides). The slowest shapes are lines of nested lists, alone or before padded table cells: by the
+  median of five runs taken in turn with the dense table (`table rows`), 2.8 to 3.4 times it in WebKit (once 4.3, in
+  three such rounds), at most 2.6 in Chromium and Firefox.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 7.3 s on `*` and `_` ladders at 64 KiB
   and threw on `> ` repeated; marked 18.4.1 grew faster than the text on a list item followed by a long paragraph and on
   nesting (2026-12-12).
   What the check judges is the cost of each shape at the 64 KiB bound, which is what a visitor waits for. The shapes are
-  what was tried, not a proof: what holds whatever a stranger posts is only the limit on the parse's time (the bounds,
-  below), and what runs after the parse has none.
+  what was tried, not a proof: what holds whatever a stranger posts is only the limits on the parse's time and on a
+  paragraph's elements (the bounds, below), and what runs after the parse has no limit on its time.
 - **What we use:** `markdownit({ html: html, linkify: true, breaks: true })` and its `render`, whose HTML
   goes through DOMPurify (`renderHTML` in `static/js/render.js`, a file of its own that `tests/markdown_shapes.js` loads
   too). Two instances, one for each value of `html` (render.js says why; `html: false` turns markdown-it's `html_block`
@@ -571,9 +571,10 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   `md.linkify.add('//', null)` removes linkify-it's `//` schema, so a `//host` address stays text, as on the board
   today: the links it makes in real files are none anyone wants (registry configuration keys, pieces of paths such as
   `//a.py`). `breaks` makes a line break a `<br>`. No plugins (`use`); the other options, linkify-it's too, stay at
-  their defaults. One rule of ours, `in_time` (the bounds, below), added through the public ruler API before
+  their defaults. Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
-  when a version has no rule of that name). A renderer that failed to load (an old browser, a blocked file) throws at
+  when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens
+  (`children`, `tag`, `nesting`). A renderer that failed to load (an old browser, a blocked file) throws at
   the first Markdown post, not when the page's scripts run, and each Markdown card shows its source (`buildMessage`'s
   catch; its Show Rendered does nothing) while the rest of the page works (blocking `markdown-it.min.js` or `render.js`
   was tried in the three engines: the Markdown cards, and the HTML ones for `render.js`, show plain and the board
@@ -585,8 +586,16 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   such steps, so what runs in one piece is outside it: the inside of one regular expression, the linkify pass over the
   parsed text, and everything after the parse (markdown-it's rendering, DOMPurify, the layout and the paint). The
   longest piece of markdown-it's among these seen was 81 ms (2026-12-21, generated posts of 64 KiB, in node, which has no
-  page: DOMPurify, layout and paint are not in it). An ordinary post is not touched: 19,310 distinct real Markdown files
-  gave the same HTML with the limit as before it, under both renderers, none of them cut (2026-12-21).
+  page: DOMPurify, layout and paint are not in it).
+  A browser lays a paragraph out as one piece, in time that can grow much faster than its elements, so under the same
+  limit `parts_max` throws when one paragraph (a heading or a table's cell too) has more than `PARAGRAPH_PARTS_MAX`
+  (500) elements, line breaks and the links of `linkify` counted, raw HTML's tags not: 32 KiB of code spans in nested
+  quotes, parsed in 0.2 s, held WebKit for 15.6 s. Text one letter wide is slow too, below that limit, so style.css
+  keeps list items and quotes at least 8em wide; what then doesn't fit scrolls inside the card. That starts to count 6
+  lists or 5 quotes deep at 320 px, 9 or 7 at 390.
+  An ordinary post is not touched: 19,304 distinct real Markdown files gave the same HTML with both limits as with none,
+  under both renderers, none of them cut; the most elements in a paragraph were 381, and none is nested deep enough for
+  the 8em to count at 320 px (2026-12-22).
   DOMPurify walks each element a post makes (5.4 microseconds, 83% of the dense table's 215 ms in Chromium, without the
   layout), and the post's text bounds the elements (at most about one a character: 64,200 for blocks of 99 nested `>` at
   64 KiB) but for two things that a post can make more of than it holds. The layout's time does not follow the count of

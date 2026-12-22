@@ -201,8 +201,9 @@ link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick t
 draw, its tables get at most 8,000 cells added to short rows, and all its link
 definitions write at most 100,000 characters: a row or link that would pass that
 shows as text, a row with the rest of its table. A Markdown post that a browser can't
-read in half a second shows its source, and Show Rendered draws it, however long
-that takes. Raw HTML, in a Markdown post
+read in half a second shows its source, and so does one with more than 500 line breaks,
+links, pictures, code spans and pieces of emphasis in one paragraph; Show Rendered draws
+it, however long that takes. Raw HTML, in a Markdown post
 and in an HTML post alike, is outside these limits. On a board anyone may post to (the
 default board, or a board at the Public or Append level) none of it is parsed before a click: an HTML post (a
 `.html` or `.htm` file sent as a `text` part, or a paste that starts with `<` and does
