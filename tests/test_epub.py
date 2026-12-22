@@ -422,14 +422,25 @@ WITH_POLICY = [
 # chapter and paging stopped) are taken out, the first three since a chapter's document has the page's address, which a
 # link opened in a new tab, or a prerender hint, would tell its site. The book's policy stops a ping only where a
 # browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed
-# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). All of it is the rule, so it is pinned whole.
-BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];"
+# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). The book's srcset, sizes and loading are taken out
+# too: a picture the browser picks or sizes after foliate-js counted the chapter's pages moved them (a chapter's end out
+# of reach, a swipe undone). And a name that is a property of a document, on an img, form, iframe, embed or object, is
+# taken out, and such an id on an object: the element answered for the chapter document's own (<img name="close"> made
+# doc.close() throw and the chapter never loaded). The methods are Element's own, as a form's control hides the form's.
+# All of it is the rule, so it is pinned whole.
+BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading'];"
+ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
     """for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();""",
     """for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();""",
     'for (const attribute of BOOK_CONTROLS) {',
-    'for (const el of root.querySelectorAll(`[${attribute}]`)) el.removeAttribute(attribute);',
+    'for (const el of root.querySelectorAll(`[${attribute}]`)) removeAttribute.call(el, attribute);',
+    '}',
+    "for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {",
+    'const hides = a => getAttribute.call(el, a) in document;',
+    "if (hides('name') || hides('id')) removeAttribute.call(el, 'name');",
+    "if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');",
     '}',
     '}',
 ]
@@ -442,13 +453,16 @@ OPEN_OUTSIDE = ("if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
                 "window.open(url.href, '_blank', 'noopener,noreferrer');")
 # The lines of fillFrame that the scans of the whole script name: the one write into a chapter's frame (the doctype,
 # the book's policy and no-referrer, first), the parse of an XHTML, SVG or HTML chapter into a tree that loads nothing,
-# the strip called on it, and the one adoption that puts the tree into the frame.
+# the strip called on it, and the one copy that puts the tree into the frame.
 POLICY_WRITE = ['doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`',
                 """+ '<meta name="referrer" content="no-referrer">');"""]
 FILL_PARSE = ["const parsed = XML_ROOTS[essence] || essence === 'text/html'",
-              '? new DOMParser().parseFromString(text, essence).documentElement : null;']
+              "? Reflect.get(Document.prototype, 'documentElement', "
+              'new DOMParser().parseFromString(text, essence)) : null;']
 FILL_STRIP = 'if (parsed) stripBookControls(parsed);'
-FILL_ADOPT = 'if (parsed) doc.replaceChild(doc.adoptNode(parsed), doc.documentElement);'
+# The copy into the frame. importNode, not adoptNode: WebKit loads no <source> of a sound or video moved from another
+# document.
+FILL_COPY = 'if (parsed) doc.replaceChild(doc.importNode(parsed, true), doc.documentElement);'
 # fillFrame, WHOLE, as code_lines gives it: the boundary function that puts a chapter into its frame. Any edit to its
 # code lines fails test_the_frame_fill_is_pinned and sends its writer to the browser check (docs/deps.md, "Updating
 # it"); a comment on a line of its own (or after a statement, with a space before and after its //), a blank line or
@@ -469,12 +483,13 @@ FILL_FRAME = [
     'doc.open();',
     *POLICY_WRITE,
     'try {',
-    FILL_ADOPT,
+    FILL_COPY,
     'else if (response) {',
     "const root = doc.createElement('html');",
     "const body = doc.createElement('body');",
     "root.append(doc.createElement('head'), body);",
     'if (media) {',
+    "body.style.margin = '0';",
     'const el = body.appendChild(doc.createElement(media));',
     'el.src = url;',
     "if (media !== 'img') el.controls = true;",
@@ -563,21 +578,23 @@ def test_the_frame_fill_is_pinned(shipped, client):
       after the document is opened (it is open for one synchronous run); a fetch that fails (its catch) leaves a blank
       frame, and a text that can't be read (its catch) reads as '', which an XHTML or SVG chapter then shows as the
       browser's XML error;
-    - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, the strip
-      (stripBookControls: the book's referrer controls, srcdoc, ping and refresh) runs on that tree, and the tree is
-      adopted, the only way a book's tree reaches the frame;
+    - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, its root read by
+      Document's own getter (a named element can answer .documentElement), the strip (stripBookControls: the book's
+      referrer controls, srcdoc, ping and refresh, its srcset, sizes and loading, and names that hide a document's own
+      property) runs on that tree, and a copy of the stripped tree goes into the frame (FILL_COPY, the only way a
+      book's tree reaches it);
     - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
       before anything of the book (a write of the book's text would run its markup through the live parser, where a
       <meta name="referrer"> met before a prerender hint sent the reader's whole address, with no click);
     - an HTML chapter's noscript holds text, as the frame's own parser (scripting on) reads it, not the elements
       DOMParser (scripting off) makes of it, whose <link> would apply; a fixed-layout page's frame is white; a
-      picture, sound or video chapter is shown by an element made in the frame's document, whose src is the one
-      address fillFrame sets;
+      picture, sound or video chapter is shown by an element made in the frame's document, with no margin around it,
+      whose src is the one address fillFrame sets;
     - the document is closed in `finally` (closing fires the load foliate-js waits for).
     Beside the whole pin, scans of the whole script, tripwires for honest edits (they don't stop an edit that means to
-    get round them: the code is ours): three DOMParsers (withPolicy's, fillFrame's, encrypted's), no importNode,
-    cloneNode, createDocument or loadDocument (no second path puts a tree in unstripped: foliate-js's own, which
-    `section.createDocument()` gives, would be one), one write, one adoption, one `doc.open()`, fillFrame named
+    get round them: the code is ours): three DOMParsers (withPolicy's, fillFrame's, encrypted's), one importNode, no
+    adoptNode, cloneNode, createDocument or loadDocument (no second path puts a tree in unstripped: foliate-js's own,
+    which `section.createDocument()` gives, would be one), one write, one `doc.open()`, fillFrame named
     only where it is defined and handed out, the strip's call and its function whole, no other line naming a referrer
     or a refresh, onLoad whole and attached once before the first chapter loads. What the frame then shows (a picture,
     sound or text, the console's words) is the browser check's."""
@@ -585,14 +602,14 @@ def test_the_frame_fill_is_pinned(shipped, client):
     lines = code_lines(script)
     assert code_lines(top_level_function(script, 'fillFrame')) == FILL_FRAME
     assert [line for line in lines if 'DOMParser' in line] == DOM_PARSERS
-    assert not [line for line in lines if re.search(r'\b(?:importNode|cloneNode|createDocument|loadDocument)\b', line)]
+    assert not [line for line in lines if re.search(r'\b(?:adoptNode|cloneNode|createDocument|loadDocument)\b', line)]
+    assert [line for line in lines if 'importNode' in line] == [FILL_COPY]
     assert [line for line in lines if re.search(r'\bwrite(?:ln)?\b', line)] == [POLICY_WRITE[0]]
-    assert [line for line in lines if 'adoptNode' in line] == [FILL_ADOPT]
     assert lines.count('doc.open();') == 1
     assert [line for line in lines if 'fillFrame' in line] == ['async function fillFrame(frame, url) {',
                                                                'globalThis.wpasteFillFrame = fillFrame;']
     # The strip, whole, and where it is called.
-    assert lines.count(BOOK_CONTROLS) == 1
+    assert lines.count(BOOK_CONTROLS) == 1 and lines.count(ELEMENT_METHODS) == 1
     assert code_lines(top_level_function(script, 'stripBookControls')) == STRIP_BOOK_CONTROLS
     assert [line for line in lines if 'stripBookControls' in line] == [STRIP_BOOK_CONTROLS[0], FILL_STRIP]
     # No other line of the script names a referrer (any case: not a policy set by property or attribute) or a refresh.
@@ -827,7 +844,7 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
 
 @pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'js_control_book', 'fixed_layout_book', 'broken_book',
                                   'obfuscated_font_book', 'encrypted_book', 'aes_font_book', 'svg_pages_book',
-                                  'xml_stylesheet_book'])
+                                  'xml_stylesheet_book', 'media_book'])
 def test_every_test_book_gets_open(shipped, client, book):
     """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
     bytes are right; the reader then shows its error line)."""
@@ -843,10 +860,10 @@ def book_texts(data):
 
 
 # The hostile book as epub_books.hostile_book makes it with HOSTILE_ARGS, file by file: the sha256 of each file's text.
-# The chapters come first, in chapter order (chapter1 to chapter15: Scripts, wpaste's scripts, wpaste's scripts in
+# The chapters come first, in chapter order (chapter1 to chapter19: Scripts, wpaste's scripts, wpaste's scripts in
 # HTML, A look-alike, Links, Forms, Another site, Pings, By address, Referrers, Referrers in HTML, Refresh, Refresh
-# with no address, Refresh by a relative address, Referrer then hint). The scripts are a fixed list: the default is
-# read from the tree.
+# with no address, Refresh by a relative address, Referrer then hint, Copied in, Copied in in HTML, Named as the
+# document, Named as the document in HTML). The scripts are a fixed list: the default is read from the tree.
 HOSTILE_ARGS = dict(origin='http://localhost:8000', board='/b/slug', post_id='abc', site='example.com',
                     scripts=['/static/js/scripts.js', '/static/js/theme.js', '/p/epub/static/reader.js'])
 HOSTILE_SHA256 = {
@@ -865,6 +882,10 @@ HOSTILE_SHA256 = {
     'OEBPS/chapter13.xhtml': '97d65965e760e301a5ee715990d289f1c1d8be456451b71a296e5c5ed7246733',
     'OEBPS/chapter14.xhtml': 'bf9151605aecc768cf2fe390da26bae18d9a1c25f257e44268c104b62e613c02',
     'OEBPS/chapter15.html': '7cbdf42e6460d2fc50410b0c8b033319cbd4b0fb291185323098705f8261b97b',
+    'OEBPS/chapter16.xhtml': 'a837f8327ec1659d408d6e89b6ca99a0b0fd0b919489c4e9034ed71f2e1b1895',
+    'OEBPS/chapter17.html': '69f08e2869ff589e964f6c322e5e27ca368ecb2136a6aa6010c9c0e98a74cb4e',
+    'OEBPS/chapter18.xhtml': '139378baf23435dcad107615469a395eb864df33aaf44ffc6c1b0a9c8d4eeb4d',
+    'OEBPS/chapter19.html': 'a6ea063c3a039cc26ee996e29fe68b71b652e8a0b9ee9c33c854a4f799b23566',
     # the files the chapters name: By address's, and the script, the picture and the style sheet
     'OEBPS/page.xhtml': 'cee1031e0ad9a9ba774b8f1e39e9fb502970dcfb1c354895333c0f9d9d6f4ffe',
     'OEBPS/page.html': 'fbd11d08c9398b41a89d80f44ae29a30ffcc5c43a80b4d181458cdb1c7651052',
@@ -879,8 +900,8 @@ HOSTILE_SHA256 = {
     'OEBPS/picture.svg': '84c75847fef1f0c9aae6dd0eb817c74002aca77dd1789ae747236f8c5ded5adc',
     'OEBPS/noscript.css': '9f93d3d1768b7f047250b17959da4cd504e92895437613976d94922bac055ea2',
     # the contents page, the package and the zip's first entry and container
-    'OEBPS/nav.xhtml': '1c051cad0f6f12ae1fb3d72fa98e8f6f2f2cbff12eb79de9b6010858756e02a6',
-    'OEBPS/content.opf': '4835b018cdc82ebf334f1e39082297ad64c681b416cd7c2b9e6f5824f126b309',
+    'OEBPS/nav.xhtml': '71edaec7fad6c32d1d9297b3abc3c22b72443b978685c2835b95d0397306dd30',
+    'OEBPS/content.opf': '5d21547b378ce2e3523c7093fd1c6e4378937a0a69acb5a429cefa7e266c9130',
     'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
     'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
 }
@@ -892,11 +913,13 @@ def test_the_hostile_book_is_pinned():
     what it is for (the docstring of hostile_book says what each is, and which engine fires which); an edit to one, a
     harmless one too, fails here instead of one property check for each thing a fixture might lose. An honest edit
     changes its digest: re-run the control run of docs/deps.md ("Updating it") that the trap belongs to, and then
-    update the digest here. There are three, each set against the reader as shipped, where no trap fires: the copy
+    update the digest here. There are five, each set against the reader as shipped, where no trap fires: the copy
     without the hook, for the script traps (each chapter's file and By address's, opened in a tab of its own); the copy
-    without the strip's call, for the referrer traps of chapters 10 and 11; and the reader at 859e6ee, whose fill wrote
-    an HTML chapter's text into the live frame, for chapter 15. What a trap does in a browser is those runs', not this
-    test's.
+    without the strip's call, for the referrer traps of chapters 10 and 11; the reader at 859e6ee, whose fill wrote
+    an HTML chapter's text into the live frame, for chapter 15; the copy with every policy layer gone, for what a
+    copy into the frame makes afresh, chapters 16 and 17; and the copies without the strip's loop over names, or with
+    .documentElement for the root's getter, for chapters 18 and 19. What a trap does in a browser is those runs', not
+    this test's.
     The public board's book is the same text but for the board's path in its addresses (and chapter 4's body, which
     names the board)."""
     named = book_texts(epub_books.hostile_book(**HOSTILE_ARGS))
@@ -956,8 +979,8 @@ def test_the_hostile_book_names_every_script_wpaste_serves():
 
 BOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'epub_books.py')
 BOOK_NAMES = ['aes-font.epub', 'broken.epub', 'encrypted.epub', 'fixed-layout.epub', 'hostile.epub', 'js-control.epub',
-              'obfuscated-font.epub', 'plain.epub', 'second.epub', 'svg-pages-fixed.epub', 'svg-pages.epub',
-              'xml-stylesheet.epub']
+              'media-fixed.epub', 'media.epub', 'obfuscated-font.epub', 'plain.epub', 'second.epub',
+              'svg-pages-fixed.epub', 'svg-pages.epub', 'xml-stylesheet.epub']
 
 
 def make_books(*args):
@@ -1022,7 +1045,7 @@ def test_the_book_command_refuses_a_short_or_inconsistent_command(tmp_path, args
     (['http://localhost:8000', '/b/slug/file/abc', '/b/slug', 'http://logger.test:9/'], 'logger.test:9', True),
 ])
 def test_the_book_command_makes_the_books(tmp_path, args, site, note):
-    """A good command writes the twelve books and names them; the hostile one aims at its board and names its site (a
+    """A good command writes the fourteen books and names them; the hostile one aims at its board and names its site (a
     scheme and a slash at the end of SITE are dropped, with a line), and the js-control book names the post of the
     board it is told."""
     out = str(tmp_path / 'books')
@@ -1051,6 +1074,45 @@ def test_a_fixed_layout_test_book_has_pages_with_no_background_of_their_own():
         assert 'viewport' in files[name] and not re.search(r'background|<style|style=|bgcolor|color', files[name]), name
 
 
+# The media books as epub_books.media_book makes them, reflowable (False) and fixed-layout (True): the sha256 of each
+# text file, and each picture's width and height from its PNG header (a width tells which file a browser took). No
+# digest holds a picture's bytes, which another zlib may compress otherwise.
+MEDIA_PICTURES = {'OEBPS/plain.png': (10, 10), 'OEBPS/wide.png': (300, 100), 'OEBPS/page.png': (600, 800)}
+MEDIA_SHA256 = {
+    False: {
+        'OEBPS/page1.xhtml': '390499fac52d278a20b952785fee4a77e7b5614d62c968c13e79de4dd3c312da',
+        'OEBPS/chapter2.html': '80707328c420f44994e690f2fdb2c240e5faa90bd2f9de421932dee19523c78a',
+        'OEBPS/nav.xhtml': '771481c0850526fb717b14f33e1a3dde0055c42cc3f0aa123308312879f17235',
+        'OEBPS/content.opf': 'ba5e330b27ef1088a7b276eae80deb59c6626e40a4a06b08342710785838f344',
+        'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
+        'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
+    },
+    True: {
+        'OEBPS/page1.xhtml': '1e41232095ec0e32ecdd657c8ae131be278ff1c160f695eb7adcfe83fdbceb39',
+        'OEBPS/page3.svg': '47643876bcb34c013392c602403217001761b7d52e7806330e34533b8d4f3191',
+        'OEBPS/nav.xhtml': '771481c0850526fb717b14f33e1a3dde0055c42cc3f0aa123308312879f17235',
+        'OEBPS/content.opf': '4d83e5203b5c14bd00564ac958131d1d416da3bb7d1f3ffc72075d3ce96d3998',
+        'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
+        'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
+    },
+}
+
+
+@pytest.mark.parametrize('fixed', [False, True])
+def test_the_media_test_books_are_pinned(fixed):
+    """Every text file of each media book is the one its sha256 pins, each picture has its size, and the book holds no
+    other file but the sound. How a chapter names each picture, sound and video is what the books are for (media_book's
+    docstring), so an edit to a file fails here. An honest edit changes its digest: re-run the media books' browser
+    check of docs/deps.md ("Updating it"), and then update the digest here. What shows and plays, and that every page
+    is reached, is that check's, not this test's."""
+    with zipfile.ZipFile(io.BytesIO(epub_books.media_book(fixed=fixed))) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    del files['OEBPS/tone.wav']
+    pictures = {name: struct.unpack('>II', files.pop(name)[16:24]) for name in list(files) if name.endswith('.png')}
+    assert pictures == {**MEDIA_PICTURES, **({} if fixed else {'OEBPS/tall.png': (200, 600)})}
+    assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == MEDIA_SHA256[fixed]
+
+
 def test_reader_script_keeps_its_rules(shipped, client):
     """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
     "Updating it"), the scans for spellings a tripwire for honest edits: the two lines that touch storage each start
@@ -1059,13 +1121,17 @@ def test_reader_script_keeps_its_rules(shipped, client):
     statement cancels foliate-js's own open; and no line parses markup into the reader's own page (innerHTML,
     outerHTML, insertAdjacentHTML, createContextualFragment, setHTML, setHTMLUnsafe, parseHTMLUnsafe) or runs text
     (eval, new Function), and none writes a document but fillFrame's one write of the book's policy into a chapter's
-    own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in fillFrame, from a DOMParser tree."""
+    own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in fillFrame, from a DOMParser tree. And the
+    place kept is the range's end, by foliate-js's own collapse, when the range covers no box (as on a page of pictures
+    alone, which foliate-js can't open again by the range)."""
     lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
     opened = [line for line in lines
               if re.search(r'\bopen\(', line) and line not in ('await view.open(book);', 'doc.open();')]
     assert opened == [OPEN_OUTSIDE]
+    assert "import { collapse } from './foliate/epubcfi.js';" in lines
+    assert 'if (cfi) keepPlace(range?.getClientRects().length === 0 ? collapse(cfi, true) : cfi);' in lines
     assert "view.addEventListener('external-link', onExternalLink);" in lines
     assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
     sinks = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|'

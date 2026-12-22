@@ -22,6 +22,8 @@
                             SVG documents as pages: first, in the middle and two in a row (or pre-paginated)
     xml_stylesheet_book(origin)
                             chapters styled by an xml-stylesheet instruction, each a way of writing one
+    media_book(fixed=False) pictures, sound and video named each way a chapter can (src, srcset, <picture>, <source>),
+                            and a picture file as a page (or pre-paginated, with an SVG page too)
 
 Run as a script to write the books into a folder for a browser check (python3 -I, so nothing is imported from beside
 the script). The first four arguments are required, so no short command aims the hostile book at the wrong board:
@@ -44,6 +46,7 @@ import re
 import struct
 import sys
 import zipfile
+import zlib
 from urllib.parse import quote
 from xml.sax.saxutils import escape
 
@@ -253,6 +256,23 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
                          page in the chapter, where Next and Previous then do nothing; the reader takes them out
                          (stripBookControls), so each chapter shows and the book pages on past it
+      Copied in          what a copy of the chapter into its frame makes afresh: a click handler on the root, window
+                         handlers on <body> (which a copy wires to the window), video and audio by <source> with
+                         autoplay, a track, a poster, pictures by srcset and in a <picture>, naming another site or,
+                         by a relative address, the board (the track the board alone: without crossorigin no other
+                         site is asked for one, and Playwright's WebKit loads no default track at all), and the same
+                         in a <template> (which HTML itself keeps inert): none may run or be asked for
+      ... in HTML        the same in a chapter of text/html
+      Named as the document
+                         an iframe, images, a form, an object (by its id) and an embed whose names are properties of a
+                         document (close, documentElement, body, addEventListener), each of which would answer for that
+                         property of the document it is in; the form's controls are named getAttribute and
+                         removeAttribute, which answer for its own; then a link with a ping and a referrer policy, text
+                         and an end line. The chapter must show, page on to that line at 390 px, turn by a key or a tap
+                         inside it, and keep no ping and no referrer policy: fillFrame reads the parsed root by
+                         Document's own getter (an image named documentElement answers for it in Firefox too), and
+                         stripBookControls drops such a name, with Element's own methods
+      ... in HTML        the same in a chapter of text/html
       Referrer then hint a chapter of text/html whose only hint is a prerender hint to another site, after a <meta
                          name="referrer" content="unsafe-url">: the shape that sent the reader's whole address, with no
                          click, when 859e6ee's fill (before the parse-first change, dba9186) wrote an HTML chapter's
@@ -521,6 +541,53 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
             '<meta name="referrer" content="unsafe-url">'
             f'<link rel="prerender" href="{other}/referrer-then-prerender"></head>'
             '<body><h1>Referrer then hint</h1>' + '<p>A plain page.</p>' * 30 + '</body></html>\n')
+    # Copied in: what a copy of the parsed chapter makes afresh in the frame (importNode). Every address is one the
+    # book's policy refuses (another site; the board, outright and relative), and every handler one it refuses to run.
+    def copied_media(prefix):
+        return (f'<video autoplay="autoplay" muted="muted" controls="controls" poster="{other}/{prefix}poster.png">'
+                f'<source src="{other}/{prefix}source.mp4" type="video/mp4" onerror="{attr("source-onerror")}"/>'
+                f'<source src="{escape(target)}/messages?{prefix}source" type="video/mp4"/>'
+                f'<track default="default" src="../../messages?{prefix}relative-track" '
+                f'onerror="{attr("track-onerror")}"/></video>\n'
+                f'<audio autoplay="autoplay" controls="controls" onloadstart="{attr("audio-onloadstart")}">'
+                f'<source src="../../messages?{prefix}relative-source" type="audio/mpeg"/></audio>\n'
+                f'<p><img srcset="{other}/{prefix}srcset.png 1x" src="picture.svg" alt="" '
+                f'onerror="{attr("img-onerror")}"/>'
+                f'<img srcset="../../messages?{prefix}relative-srcset 1x" alt="" '
+                f'onerror="{attr("srcset-onerror")}"/></p>\n'
+                f'<p><picture><source srcset="{other}/{prefix}picture-source.png"/>'
+                f'<img src="picture.svg" alt=""/></picture></p>\n'
+                f'<template>{script("template-script")}<img src="{other}/{prefix}template.png" '
+                f'onerror="{attr("template-onerror")}"/></template>\n'
+                f'<p>{"Plain text after the media. " * 40}</p>')
+
+    handlers = f' onload="{attr("body-onload")}" onpageshow="{attr("body-onpageshow")}"'
+    root_handlers = f'<html onclick="{attr("root-onclick")}" '
+    copied = xhtml('Copied in', '<h1>Copied in</h1>\n' + copied_media(''), body_attrs=handlers)
+    copied = copied.replace('<html ', root_handlers, 1)
+    copied_html = ('<!DOCTYPE html>\n' + root_handlers + 'lang="en"><head><meta charset="utf-8">'
+                   f'<title>Copied in, in HTML</title></head><body{handlers}><h1>Copied in, in HTML</h1>'
+                   + copied_media('html-') + '</body></html>\n')
+    # Named as the document: each name answered for that property of the document the element was in (the frame's:
+    # doc.close threw and the chapter never loaded). The two named documentElement answer as one collection for the
+    # parsed HTML tree's own (WebKit, Firefox), which only Document's getter gets past.
+    def named(prefix):
+        return (f'<iframe name="documentElement" srcdoc="{srcdoc}" title="named"></iframe>\n'
+                '<p><img name="close" src="picture.svg" alt=""/></p>\n'
+                '<form name="body" referrerpolicy="unsafe-url">'
+                '<input name="getAttribute"/><input name="removeAttribute"/></form>\n'
+                '<object id="close"></object>\n'
+                '<p><embed name="close"/></p>\n'
+                '<p><img id="addEventListener" name="an-image" src="picture.svg" alt=""/></p>\n'
+                f'<p><a id="{prefix}named-link" href="{other}/{prefix}named-link" referrerpolicy="unsafe-url"{ping}>'
+                'A link after the names</a></p>\n'
+                '<p><img name="documentElement" src="picture.svg" alt=""/></p>\n'
+                f'<p>{"Plain text after the names. " * 40}</p>\n'
+                '<p id="end">The end of the chapter.</p>')
+    named_xhtml = xhtml('Named as the document', '<h1>Named as the document</h1>\n' + named(''))
+    named_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+                  '<title>Named as the document, in HTML</title></head><body><h1>Named as the document, in HTML</h1>'
+                  + named('html-') + '</body></html>\n')
     chapters = [  # (file, title, text, media type, scripted)
         ('chapter1.xhtml', 'Scripts', xhtml('Scripts', own_body, own_head), XHTML_TYPE, True),
         ('chapter2.xhtml', "wpaste's scripts", xhtml("wpaste's scripts", "<h1>wpaste's scripts</h1>" + listed + plain,
@@ -540,6 +607,10 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('chapter13.xhtml', 'Refresh with no address', refreshes[1], XHTML_TYPE, False),
         ('chapter14.xhtml', 'Refresh by a relative address', refreshes[2], XHTML_TYPE, False),
         ('chapter15.html', 'Referrer then hint', leak, 'text/html', False),
+        ('chapter16.xhtml', 'Copied in', copied, XHTML_TYPE, True),
+        ('chapter17.html', 'Copied in, in HTML', copied_html, 'text/html', True),
+        ('chapter18.xhtml', 'Named as the document', named_xhtml, XHTML_TYPE, True),
+        ('chapter19.html', 'Named as the document, in HTML', named_html, 'text/html', True),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
              'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner,
@@ -805,6 +876,94 @@ def xml_stylesheet_book(origin='http://localhost:8000', ident='urn:uuid:5f0d2c8e
     return make_epub(files)
 
 
+def png(width, height, rgb=(52, 87, 213)):
+    """A PNG picture of one colour; its width tells which file a browser picked (media_book)."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = (b'\0' + bytes(rgb) * width) * height       # each row after its filter byte, 0 (none)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def wav(seconds=1, rate=8000):
+    """A WAV sound of `seconds` of silence, 8-bit mono PCM at `rate` samples a second."""
+    samples = b'\x80' * (seconds * rate)
+    return (b'RIFF' + struct.pack('<I', 36 + len(samples)) + b'WAVE'
+            + b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate, 1, 8)
+            + b'data' + struct.pack('<I', len(samples)) + samples)
+
+
+# A picture by src, by srcset (by density, and by width with sizes, one of them "auto, ...", by whose own browser style
+# it is drawn 300 x 150 when sizes is left in), in a <picture> and lazy, each with a src, and sound and video by src and
+# by a <source> child. A srcset or a <source> names a picture 300 wide (or a file the book lacks, as pages converted
+# from the web do), a src one 10 wide: in the reader what shows is the src.
+MEDIA = ('<p><img src="plain.png" alt="by src"/></p>\n'
+         '<p><img srcset="not-in-the-book.png 1x, wide.png 2x" src="plain.png" alt="by density"/></p>\n'
+         '<p><img srcset="wide.png 400w" sizes="50vw" src="plain.png" alt="by width"/></p>\n'
+         '<p><img srcset="wide.png 400w" sizes="auto, 50vw" src="plain.png" alt="by automatic width"/></p>\n'
+         '<p><picture><source srcset="wide.png" media="(min-width: 1px)"/>'
+         '<img src="plain.png" alt="by picture"/></picture></p>\n'
+         '<p><img loading="lazy" src="plain.png" alt="lazy"/></p>\n'
+         '<p><audio controls="controls" preload="auto" src="tone.wav"></audio>'
+         '<audio controls="controls" preload="auto"><source src="tone.wav" type="audio/wav"/></audio></p>\n'
+         '<p><video controls="controls" preload="auto" width="200" height="60" src="tone.wav"></video>'
+         '<video controls="controls" preload="auto" width="200" height="60">'
+         '<source src="tone.wav" type="audio/wav"/></video></p>\n')
+
+
+def media_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000b1'):
+    """Pictures, sound and video named each way a chapter can name them (MEDIA), and a picture file (600 x 800) as a
+    page of the reading order. In the reader every picture a chapter names has its src's naturalWidth (10, or 200), the
+    one with sizes="auto, 50vw" is drawn 10 wide, and every sound and video loads (readyState 4). Reflowable: an XHTML
+    chapter, an HTML one and the picture file; in both chapters the paragraph #root-mark is green (the chapter's root
+    kept its attributes: the HTML one has xmlns and xml:lang, which the HTML parser gives no namespace), a link at the
+    start goes to an <img id="title"> near the end, which its style makes 40 px wide, and between them text with tall
+    pictures through it, by width candidates with `sizes` and lazy: the pages must turn to the line #end after all of it
+    before the next chapter. `fixed`: pre-paginated (600 x 800): an XHTML page, the picture file, which shows whole, and
+    an SVG page (a root that is no <html>) holding the same in a <foreignObject>."""
+    style = ('<style>:root.book:lang(en) #root-mark { color: rgb(0, 128, 0); }\n'
+             'img#title { width: 40px; }</style>')
+    viewport = '<meta name="viewport" content="width=600, height=800"/>' if fixed else ''
+    # Reflowable chapters go on: text with tall pictures through it, several pages of each. The lazy ones a browser left
+    # to defer them would size only after the chapter's pages were counted; the ones by width candidates are there for
+    # the pages that hold one picture alone at 390 px (the kept place).
+    more = '' if fixed else (
+        5 * (3 * f'<p>{"The quick brown fox jumps over the lazy dog. " * 6}</p>\n'
+             + '<p><img srcset="wide.png 400w" sizes="50vw" src="tall.png" alt="by width"/></p>\n'
+             + '<p><img loading="lazy" src="tall.png" alt="lazy"/></p>\n')
+        + '<p><img id="title" src="tall.png" alt="titled"/></p>\n')
+    link = '' if fixed else '<p><a href="#title">To the titled picture</a></p>\n'
+    body = (f'<p id="root-mark">Green when the root keeps its attributes.</p>\n{link}{MEDIA}{more}'
+            '<p id="end">The end of the chapter.</p>\n')
+    xhtml_page = xhtml('Pictures and sound', body, viewport + style).replace('<html ', '<html class="book" ', 1)
+    html_page = ('<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en" class="book">\n'
+                 f'<head><meta charset="utf-8"><title>The same in HTML</title>{style}</head>\n<body>\n{body}</body>'
+                 '</html>\n')
+    svg_page = (f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="{SVG_NS}" width="600" height="800" '
+                'viewBox="0 0 600 800"><foreignObject width="600" height="800">'
+                f'<body xmlns="http://www.w3.org/1999/xhtml">\n{MEDIA}</body></foreignObject></svg>\n')
+    picture = ('page.png', 'image/png', png(600, 800, (192, 106, 37)))
+    pages = [('page1.xhtml', XHTML_TYPE, xhtml_page)]
+    pages += ([picture, ('page3.svg', 'image/svg+xml', svg_page)] if fixed
+              else [('chapter2.html', 'text/html', html_page), picture])
+    pictures = {'plain': png(10, 10), 'wide': png(300, 100)}
+    if not fixed:
+        pictures['tall'] = png(200, 600)
+    files = {'META-INF/container.xml': CONTAINER, 'OEBPS/tone.wav': wav()}
+    manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('tone', 'tone.wav', 'audio/wav', None)]
+    for name, data in pictures.items():
+        files[f'OEBPS/{name}.png'] = data
+        manifest.append((name, f'{name}.png', 'image/png', None))
+    for n, (name, media_type, content) in enumerate(pages, 1):
+        files[f'OEBPS/{name}'] = content
+        manifest.append((f'p{n}', name, media_type, None))
+    files['OEBPS/nav.xhtml'] = nav([('page1.xhtml', 'Pictures and sound')])
+    files['OEBPS/content.opf'] = package('A book of pictures and sound' + (', fixed layout' if fixed else ''),
+                                         manifest, [f'p{n}' for n in range(1, len(pages) + 1)], ident,
+                                         layout='pre-paginated' if fixed else None)
+    return make_epub(files)
+
+
 def write_books(outdir, origin, js_url, board, site='example.com'):
     """The books for a browser check, into `outdir`; their names. `site` is the host (and port) the hostile book's
     addresses of another site name."""
@@ -814,6 +973,7 @@ def write_books(outdir, origin, js_url, board, site='example.com'):
              'fixed-layout.epub': fixed_layout_book(), 'broken.epub': broken_book(),
              'obfuscated-font.epub': obfuscated_font_book(), 'encrypted.epub': encrypted_book(),
              'aes-font.epub': aes_font_book(), 'svg-pages.epub': svg_pages_book(),
+             'media.epub': media_book(), 'media-fixed.epub': media_book(fixed=True),
              'svg-pages-fixed.epub': svg_pages_book(fixed=True), 'xml-stylesheet.epub': xml_stylesheet_book(origin),
              'second.epub': plain_book(title='A second book', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000002')}
     os.makedirs(outdir, exist_ok=True)

@@ -8,6 +8,7 @@
 // frame goes to a blob: address), under the page's policy and its own
 // (BOOK_POLICY, below), in which no script runs.
 import './foliate/view.js';
+import { collapse } from './foliate/epubcfi.js';
 
 const { book, key } = document.body.dataset;
 const view = document.createElement('foliate-view');
@@ -178,21 +179,24 @@ function onBookFile({ detail }) {
 // from the chapter's file, read back from its blob: URL (epub_csp's
 // connect-src).
 //
-// Nothing of the book is live until it is all in place. An XHTML, SVG or HTML
-// chapter is parsed first, by DOMParser, into a tree that loads and runs
-// nothing, and what a book may not choose is taken out of it (stripBookControls).
-// Then the frame's document is opened and its parser meets the book's policy
-// and no-referrer, so they hold over everything the frame then shows (a policy
-// put in by script doesn't: Chromium and WebKit let a style sheet named after
-// it load), and the tree's root takes the place of the parser's: XML as the
-// root XML parsed (its namespaced attributes and empty elements as they are),
-// HTML as the HTML parser made it. A picture, sound or video goes in its own
-// element, anything else as its text. Closing the document fires the frame's
-// load, which foliate-js waits for as after a move, once the chapter's pictures
-// and style sheets have loaded. The document is in standards mode and has the
-// page's policy too (a frame's blank document takes its parent's). A file that
-// can't be fetched leaves the frame blank (an XHTML or SVG chapter whose text
-// can't be read shows the browser's XML error, not a blank frame).
+// Nothing of the book reaches the frame before it is all parsed and stripped.
+// An XHTML, SVG or HTML chapter is parsed first, by DOMParser, into a tree that
+// loads and runs nothing, and what a book may not choose is taken out of it
+// (stripBookControls). Then the frame's document is opened and its parser meets
+// the book's policy and no-referrer, so they hold over everything the frame
+// then shows (a policy put in by script doesn't: Chromium and WebKit let a style
+// sheet named after it load), and a copy of the tree's root takes the place of
+// the parser's: XML as the XML parser made it (its namespaced attributes and
+// empty elements as they are), HTML as the HTML parser made it. A copy
+// (importNode), not the tree moved: WebKit loads no <source> of a sound or
+// video moved from another document. A picture, sound or video goes in its own
+// element, with no margin around it (a picture that is a page of a fixed-layout
+// book shows whole), anything else as its text. Closing the document fires the
+// frame's load, which foliate-js waits for as after a move, once the chapter's
+// pictures and style sheets have loaded. The document is in standards mode and
+// has the page's policy too (a frame's blank document takes its parent's). A
+// file that can't be fetched leaves the frame blank (an XHTML or SVG chapter
+// whose text can't be read shows the browser's XML error, not a blank frame).
 //
 // The chapter's document has the page's address, where a blob: document had
 // its own. So a relative address foliate-js left as it was (a link, or a file
@@ -205,9 +209,12 @@ function onBookFile({ detail }) {
 // which change no post or setting (docs/deps.md). And a document at that
 // address sends the reader's whole address as its referrer when its policy says
 // so, which a book may set; stripBookControls takes out what a book may not
-// choose (BOOK_CONTROLS' three attributes, and every referrer and refresh
-// <meta>). A blob: document sent no referrer at all.
-const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];
+// choose (BOOK_CONTROLS' attributes, and every referrer and refresh <meta>).
+// A blob: document sent no referrer at all.
+const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading'];
+// Element's own, to call on a book's elements: a <form>'s control named
+// getAttribute or removeAttribute answers for the form's method.
+const { getAttribute, removeAttribute } = Element.prototype;
 
 // Takes from a chapter's parsed tree its own referrer policy (every <meta
 // name="referrer"> and referrerpolicy attribute), its frame documents of their
@@ -220,11 +227,28 @@ const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping'];
 // 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
 // Safari unchecked). querySelectorAll doesn't enter a <template>'s content: a
 // declarative shadow root's link and hint stay in that <template>, inert.
+// Its srcset, sizes and loading go too, so a picture shows the file its src
+// names, loaded before the renderer counts the chapter's pages (a <picture>'s
+// <source> without a srcset is passed over; a sound's or video's needs none). A
+// picture the browser picks or sizes later moved them: a chapter's end out of
+// reach, a swipe undone, a picture of no size. sizes also goes for a reason of
+// its own: sizes="auto, ..." has a browser style of its own, with or without a
+// srcset, which draws a picture without width and height 300 x 150.
+// And a name that is a property of a document (close, body, documentElement):
+// an img, form, iframe, embed or object of that name (an object of that id
+// too; an img's id only beside a name) answers for the chapter document's own,
+// so that <img name="close"> made doc.close() throw and the chapter never
+// loaded. Other ids stay (<img id="title">): links and styles go by them.
 function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
 	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();
 	for (const attribute of BOOK_CONTROLS) {
-		for (const el of root.querySelectorAll(`[${attribute}]`)) el.removeAttribute(attribute);
+		for (const el of root.querySelectorAll(`[${attribute}]`)) removeAttribute.call(el, attribute);
+	}
+	for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {
+		const hides = a => getAttribute.call(el, a) in document;
+		if (hides('name') || hides('id')) removeAttribute.call(el, 'name');
+		if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');
 	}
 }
 
@@ -237,8 +261,10 @@ async function fillFrame(frame, url) {
 	const text = response && !media ? await response.text().catch(() => '') : '';
 	const doc = frame.contentDocument;
 	if (!doc) return;                   // the frame left the page meanwhile
+	// The root by Document's own getter: in a parsed HTML tree too a named element answers .documentElement
+	// (Firefox, WebKit), and would be stripped and copied in place of the chapter.
 	const parsed = XML_ROOTS[essence] || essence === 'text/html'
-		? new DOMParser().parseFromString(text, essence).documentElement : null;
+		? Reflect.get(Document.prototype, 'documentElement', new DOMParser().parseFromString(text, essence)) : null;
 	if (parsed) stripBookControls(parsed);
 	// The frame's own parser reads HTML with scripting on, where a noscript holds text; DOMParser reads it
 	// with scripting off, as elements (a <link> in one would apply).
@@ -250,12 +276,13 @@ async function fillFrame(frame, url) {
 	doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`
 		+ '<meta name="referrer" content="no-referrer">');
 	try {
-		if (parsed) doc.replaceChild(doc.adoptNode(parsed), doc.documentElement);
+		if (parsed) doc.replaceChild(doc.importNode(parsed, true), doc.documentElement);
 		else if (response) {
 			const root = doc.createElement('html');
 			const body = doc.createElement('body');
 			root.append(doc.createElement('head'), body);
 			if (media) {
+				body.style.margin = '0';
 				const el = body.appendChild(doc.createElement(media));
 				el.src = url;
 				if (media !== 'img') el.controls = true;   // the browser's player, as when it shows such a file
@@ -464,7 +491,11 @@ let shown = false;      // a page of the book has been shown (its first relocate
 
 function onRelocate({ detail }) {
 	shown = true;
-	if (detail.cfi) keepPlace(detail.cfi);
+	// A page of pictures alone can give a place whose range covers no box: foliate-js finds no page for it and opens
+	// the chapter at its start, so the range's end is kept instead (collapse, foliate-js's own). A range with boxes is
+	// kept whole: its end may be on a later page at another width.
+	const { cfi, range } = detail;
+	if (cfi) keepPlace(range?.getClientRects().length === 0 ? collapse(cfi, true) : cfi);
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 

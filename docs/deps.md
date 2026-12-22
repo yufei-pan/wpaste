@@ -129,7 +129,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   `tests/test_epub.py` pins each shipped file's sha256, checks that every module a shipped one names (import,
   export-from, `import()`) is shipped, and lists the dynamic ones left out (and that every shipped module is named by
   another, but `view.js`).
-- **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'`, then the `foliate-view`
+- **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'` and `epubcfi.js`'s `collapse`
+  (`collapse(cfi, true)`: the end of a range's CFI), then the `foliate-view`
   element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`),
   `init({ lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
   `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
@@ -138,7 +139,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   `detail.name`, the file's path in the book), `sections[].id` (a page's path), `loadText(path)` and
   `resources.manifest` (META-INF/encryption.xml, and the type of each file it names, by its path, decoded),
   `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
-  (`detail.cfi`, `detail.fraction`), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
+  (`detail.cfi`, `detail.fraction`, and `detail.range`, the range of the page shown), `load` (`detail.doc` and
+  `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
   `renderer.setStyles([before, after])` (the reflowable renderer only). The renderers' two changed lines call
@@ -212,11 +214,13 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   chapter back from its `blob:` URL (the page's `connect-src 'self' blob:`). An XHTML, SVG or HTML chapter is parsed
   there by `DOMParser`, into a tree that loads and runs nothing, and `stripBookControls` takes out of the tree what a
   book may not choose (below); then the frame's document is opened, its parser meets the book's policy and
-  `no-referrer`, and the tree's root takes the place of the parser's (XML as `DOMParser` made it: namespaced attributes
-  such as `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML as its parser made it). A
-  picture, sound or video goes in its element, as a browser shows such a file, and anything else as its text. Closing
-  the document fires the frame's `load` the renderer waits for, after the chapter's pictures and style sheets have
-  loaded. Checked 2026-12-09 in Chromium 159, WebKit 27.2 and Firefox 159: the document is in standards mode; a policy
+  `no-referrer`, and a copy of the tree's root takes the place of the parser's (XML as `DOMParser` made it:
+  namespaced attributes such as `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML as its
+  parser made it). A copy (`importNode`), not the tree moved (`adoptNode`): WebKit loads no `<source>` of an `<audio>`
+  or `<video>` moved from another document (`readyState` 0, the player at 00:00). A picture, sound or video goes in its
+  element, with no margin around it, and anything else as its text. Closing the document fires the frame's `load` the
+  renderer waits for, after the chapter's pictures and style sheets have loaded. Checked 2026-12-09 in Chromium 159,
+  WebKit 27.2 and Firefox 159: the document is in standards mode; a policy
   the parser meets holds over all the frame shows, and still once the chapter's root has replaced the parser's, where a
   `<meta>` policy put in by script does not (a style sheet named after it loaded in Chromium, its `@import` in WebKit);
   a frame's blank document fires its first `load` while it is put in the page, before the renderer listens
@@ -281,12 +285,13 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     whole address, with no click, in 859e6ee, the fill before the parse-first change (dba9186): Chromium, 2026-12-09).
     The strip looks at the root's descendants (`querySelectorAll` never matches the root itself), which is all it needs:
     the root is an `<html>` or an `<svg>`, and neither uses these attributes. An attribute written in capitals in an
-    XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document or
-    after adoption (checked 2026-12-09), so the exact names are enough. Checked in Chromium and Firefox with a logging
-    server (no request carried a referrer, whatever the book set: a prerender hint, a link opened in a new tab by a
-    middle click); Playwright's WebKit opens no tab by a middle click, so there the strip is checked by counting what is
-    left in each chapter's document, outside `<template>` contents, which `querySelectorAll` doesn't enter (none;
-    chapter 11's shadow root keeps an `<a referrerpolicy>` and a prerender link inside its `<template>`, inert);
+    XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document
+    (checked 2026-12-09) or in the copy in the frame (2026-12-21), so the exact names are enough. Checked in Chromium
+    and Firefox with a logging server (no request carried a referrer, whatever the book set: a prerender hint, a link
+    opened in a new tab by a middle click); Playwright's WebKit opens no tab by a middle click, so there the strip is
+    checked by counting what is left in each chapter's document, outside `<template>` contents, which `querySelectorAll`
+    doesn't enter (none; chapter 11's shadow root keeps an `<a referrerpolicy>` and a prerender link inside its
+    `<template>`, inert);
   - an HTML chapter goes through the same parser path as an XHTML one, so two things the frame's own parser, which
     reads with scripting on, did differ: a `<noscript>` holds its content as text there, where `DOMParser` (scripting
     off) makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and
@@ -304,6 +309,32 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   - a file framed in a chapter (an `<iframe>` naming a file of the book) still loads its own `blob:` address, so
     Firefox for iPhone downloads it instead (none of the real books checked, 2026-12-09, frames anything; the hostile
     book's By address does: the known limitation in `docs/limitations.md`);
+  - every `srcset`, `sizes` and `loading` goes too (`BOOK_CONTROLS`), so a picture shows the file its `src` names,
+    loaded before the renderer counts the chapter's pages. A picture the browser picked or sized after that moved the
+    pages, and the reader could not make that good (measured 2026-12-21 and 22, Chromium 160, WebKit 27.2, Firefox 162):
+    Firefox left a chapter's last pages out of reach, WebKit showed pictures at no size or half size, a page on a phone
+    flickered, and a picture that loaded during a swipe undid it. `sizes` has a reason of its own too:
+    `sizes="auto, ..."` has a browser style of its own, with or without a `srcset`, which draws a picture without
+    `width` and `height` at 300 x 150 (checked 2026-12-22, the three engines). A `<picture>`'s `<source>` without a
+    `srcset` is passed over, so its `<img>` shows; a sound's or video's `<source>` needs none. A page converted from the
+    web often has a `srcset` that names files the book doesn't hold. The cost is a known limitation
+    (`docs/limitations.md`);
+  - every `name` that is a property of a document (`close`, `body`, `documentElement`) goes, on an `<img>`, `<form>`,
+    `<iframe>`, `<embed>` or `<object>`, and such an `id` on an `<object>`: under such a name the element answers for
+    the document's own property in the frame's document (`<img name="close">` made `doc.close()` throw: the chapter
+    never loaded, and Next and Previous then did nothing). An object's id answers alone, an image's only beside a name,
+    the others' never, so other ids stay (`<img id="title">`: links and the book's styles go by them). The strip reads
+    and removes attributes with `Element.prototype`'s own `getAttribute` and `removeAttribute`, as a form's control of
+    that name answers for the form's method. `fillFrame` also reads the parsed tree's root by `Document`'s own getter:
+    in a parsed HTML tree too a named element answers `.documentElement` in WebKit and Firefox (in WebKit an
+    `<iframe name="documentElement">` was stripped and copied in place of its chapter). Chapters 18 and 19 of the
+    hostile book rerun these (checked 2026-12-22, the three engines). Some names still stop a chapter (checked the same
+    day): `name="querySelectorAll"` in an HTML chapter (foliate-js's loader can't load it, in WebKit and Firefox), and a
+    form control named `localName` or `getBoundingClientRect` (paging stops at that chapter, in the three engines);
+  - a copy wires the handlers it holds as a parse would (checked 2026-12-22, the three engines, with no policy): a
+    `<body>`'s window handlers (`onload`, `onresize` and the others) go on the frame's window, and a copied `<source>`'s
+    loading fires its handlers (a `<source>`'s `onerror`, an `<audio>`'s `onloadstart`); the two policies refuse each. A
+    `<script>` element ran in none, even with no policy at all, and nothing in a `<template>` ran;
   - `fillFrame`'s `DOMParser` parses each XHTML, SVG or HTML chapter where the frame's own parser parsed it before (the
     frame's parser now reads only the policy and no-referrer that `fillFrame` writes), after foliate-js's Loader
     (`epub.js` 815) and, for an XHTML or SVG chapter, `withPolicy` (`reader.js`) have parsed it, as before; and the
@@ -351,7 +382,13 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
   always with a line in the console. The reader checks that a place was shown and opens the book at its start
-  otherwise (checked with four kinds of bad place in both browsers).
+  otherwise (checked with four kinds of bad place in both browsers). A place whose range covers no box opens the
+  chapter at its start (`paginator.js`, `#scrollToAnchor`: `if (!rect) return`): a page of pictures alone can give one,
+  from an element to the picture in it (`epubcfi(/6/2!/4/26,,/2)`, Chromium and WebKit) or from one picture to the next
+  (`epubcfi(/6/2!/4/2,/22,/24)`, Chromium), so a reload lost the place. `onRelocate` then keeps the range's end
+  (`collapse(cfi, true)`), and only then: a range with boxes is kept whole, since its end can be on a later page at
+  another width (checked by reloads in Chromium 160, WebKit 27.2 and Firefox 162, 2026-12-22; Firefox lost no place
+  without it either).
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
@@ -380,12 +417,15 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`), and for the events and fields
    reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
-   (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`), `emit('link', { a, href }`
-   and `emit('external-link', { a, href_ }` (`link`, `external-link`), `CustomEvent('data', { detail })` and
-   `Object.defineProperty(detail, 'name'` (the book's `data` event: `detail.data`, `detail.type`, `detail.name`),
-   `id: item.href` (`sections[].id`) and `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
-   `mediaType`). The update re-pins the digests itself, so a green suite says nothing about these names: a renamed one
-   fails the reader in silence, and it is the diff read here and the browser check below that catch it. A new static
+   (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
+   `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),
+   `CustomEvent('data', { detail })` and `Object.defineProperty(detail, 'name'` (the book's `data` event: `detail.data`,
+   `detail.type`, `detail.name`),
+   `id: item.href` (`sections[].id`), `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
+   `mediaType`), and `export const collapse` (`epubcfi.js`) and `if (!rect) return` (what `onRelocate` keeps a range's
+   end by, and why it does: an upstream that finds a range with no box makes that line needless). The update re-pins the
+   digests itself, so a green suite says nothing about these names: a renamed one fails the reader in silence, and it
+   is the diff read here and the browser check below that catch it. A new static
    import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a
    `blob:` URL anywhere but `createURL` (but for the media overlay's audio, `epub.js` line 454, which the reader never
    plays), or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail, would carry no
@@ -418,8 +458,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    Run the suite (CLAUDE.md, "Commands").
 4. By hand: no script in the repo does it, and the browser run is the maintainer's, by hand or with a driver of their
    own (a browser's own network and navigation log, or Playwright's `framenavigated`, shows what the checks below ask
-   for). Check the reader in Chromium and WebKit, at 390 and 1280 px (and Firefox at 1280, where it can run; Firefox for
-   iPhone on a phone), with the app served under gunicorn with its access log on (`gunicorn --access-logfile - app:app`.
+   for). Check the reader in Chromium and WebKit at 390 and 1280 px, in Firefox at 1280 where it can run (the media
+   books need Firefox too, at both widths) and in Firefox for iPhone on a phone, with the app served under gunicorn with
+   its access log on (`gunicorn --access-logfile - app:app`.
    It binds 127.0.0.1:8000, `gunicorn.conf.py`, so a phone can't reach it: for the phone run, add
    `-b <the machine's LAN address>:8000` and take `http://<LAN address>:8000` as ORIGIN below), on a throwaway named
    board (`/b/<slug>`) you can discard: the hostile book tries that board's own routes too, and deletes its posts, or
@@ -446,6 +487,22 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
      style sheet), its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks
      are green in its first four chapters, the fifth's in the book's colours;
+   - both media books (`media.epub`, `media-fixed.epub`), in Firefox too, at 390 and 1280 px: every picture a chapter
+     names has its `src` file's `naturalWidth` (10, or 200 for a tall one; one that takes the 300 px file of a `srcset`
+     or a `<picture>` has another), the one with `sizes="auto, 50vw"` is drawn 10 px wide, every sound and video loads
+     (its player shows the duration; `readyState` 4) and the line `#root-mark` is green; in the reflowable book the
+     XHTML and the HTML chapter each page on to "The end of the chapter." and back, the link at the start lands on the
+     titled picture, drawn 40 px wide, and a reload on a page that shows one picture alone comes back to it; in the
+     fixed-layout book the picture file shows whole, with no white edge, and the SVG page shows the same pictures and
+     players. Each part but `#root-mark` can fail, with one change to `reader.js` (checked 2026-12-22, Chromium 160,
+     WebKit 27.2, Firefox 162): with `'srcset', 'sizes', 'loading'` out of `BOOK_CONTROLS`, Chromium shows the 300 px
+     files, WebKit and Firefox show pictures broken, and Firefox ends the XHTML chapter before that line; with
+     `'sizes'` alone out, the `sizes="auto, 50vw"` picture is drawn 300 x 150; with `doc.adoptNode(parsed)` for
+     `doc.importNode(parsed, true)`, WebKit loads no `<source>`'s sound or video; without `body.style.margin = '0';`,
+     the picture file is cut by 8 px; without `el.localName === 'object' &&`, the titled picture loses its id, and the
+     link and its style with it; with `keepPlace(cfi)` in `onRelocate`, Chromium and WebKit reopen a page of one
+     picture alone at the chapter's first page, at 390 px (at 1280 every page's range has a box, so there the reload
+     passes either way);
    - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
      obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
      shows the error line over plain HTTP at another address;
@@ -477,8 +534,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      whose fill writes an HTML chapter's text into the live frame, as 859e6ee did (`doc.write(text)`), it carries the
      reader's whole address); and, once each chapter is shown, its document holds no ping, `srcdoc`, `referrerpolicy`,
      referrer `<meta>` or refresh `<meta>` outside `<template>` contents
-     (`querySelectorAll('[ping],[srcdoc],[referrerpolicy],meta[name="referrer" i],meta[http-equiv="refresh" i]')` gives
-     none in the frame's document, in WebKit too);
+     (`querySelectorAll('[ping],[srcdoc],[referrerpolicy],[srcset],[sizes],[loading],meta[name="referrer" i],`
+     `meta[http-equiv="refresh" i]')` gives none in the frame's document, in WebKit too);
    - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's: the address `fillFrame` was
      given, which an init script can record; `reader.js` assigns `globalThis.wpasteFillFrame` when it runs, after init
      scripts, so there is nothing to wrap before: the init script defines the property as an accessor instead, whose
@@ -508,6 +565,20 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    removed, not the guard before it, which would leave the hook live) shows the hostile book's attacks live in
    Chromium, in the tabs of its files (checked 2026-12-08, and 2026-12-09 with `fillFrame`, whose frames still have the
    policy the parser meets first: nothing ran in the reader).
+   A copy without the hook, with the `<meta>` policy and no-referrer that `fillFrame` writes replaced by a `<meta>`
+   that says nothing (the document needs a root to replace), and with the reader page under
+   `default-src * data: blob: 'unsafe-inline' 'unsafe-eval'` (`preview` in `plugin.py`; an answer with no policy gets
+   the plugin door's default) shows what the hostile book's Copied in chapters (16 and 17) are for: their handlers (a
+   `<source>`'s, a `<track>`'s, an `<audio>`'s, the `<body>`'s window handlers and, on a click, the root's `onclick`)
+   post to `delete_all` and `message`, and their sources, poster and track are asked of SITE and of the board (checked
+   2026-12-22, the three engines; Playwright's WebKit loads no track, and `onpageshow` fired in Chromium alone). Their
+   `srcset` pictures and `<picture>` sources are asked for, and their `<img>` handlers run, only with `'srcset'` taken
+   out of `BOOK_CONTROLS` as well (checked in Chromium). The book's other chapters attack too, and `delete_all` takes
+   the book with it: post it again before each engine's run. As shipped, those chapters run nothing and ask for nothing
+   (the same day, the three engines). With the strip's loop over names taken out, Next from chapter 17 leaves chapter
+   18 unloaded, and Next and Previous do nothing from there (the three engines); so it is with `object` or `embed` out
+   of the loop's selector, or with `el.getAttribute` or `el.removeAttribute` for `Element`'s own (the form's controls
+   answer for them); and with `.documentElement` for the getter, WebKit and Firefox fail so on chapter 19.
    A copy with the one call of the strip removed (`if (parsed) stripBookControls(parsed);` in `fillFrame`) shows what it
    is for: on a private named board, with SITE at a logging server of your own, a link opened by a middle click in the
    hostile book's Referrers and Referrers in HTML chapters sends the reader's whole address as its `Referer`, to the

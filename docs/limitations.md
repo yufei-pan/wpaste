@@ -257,6 +257,20 @@ don't raise these again without new evidence.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
+### A picture an EPUB book offers in several files shows the one its `src` names
+- Kind: known limitation.
+- What the operator sees: where a book offers one picture in several files (`srcset`, `<picture>`), the reader shows the
+  one the `<img>`'s `src` names; a `<picture>` shows that fallback. On a dense screen it can be less sharp than another
+  reader shows it. Where the book's styles set no size, the picture is drawn at that file's own, whatever `sizes` asks
+  for, so it can be smaller or larger than in another reader. A picture with no `src` (invalid HTML) shows no picture,
+  only its `alt` text when it has one.
+- Why: the browser would pick the file, or size it, after foliate-js has counted a chapter's pages, and then chapters
+  lose their last pages, pages flicker and swipes are undone. So the reader takes `srcset`, `sizes` and `loading` out of
+  each chapter (`stripBookControls`). None of 254 public books (IDPF's samples, the W3C's tests) holds any of them or a
+  `<picture>`; pages converted from the web do.
+- Revisit when: a real book looks blurred.
+- Approved: 2026-12-22, chief's decision (C1016; undo words: "the book reader must keep the several picture sizes").
+
 ### A text file in an encoding other than UTF-8 or UTF-16 with a byte-order mark gets no Open
 - Kind: known limitation.
 - What the operator sees: a file post in Latin-1, Windows-1252, Shift JIS, UTF-16 without a byte-order mark or any
