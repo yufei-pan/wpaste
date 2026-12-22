@@ -513,6 +513,9 @@ DOM_PARSERS = [WITH_POLICY[4], FILL_PARSE[1],
 # What a chapter's document does: the keys, the links and the taps (and, for a fixed layout, the swipe).
 ON_LOAD = [
     'function onLoad({ detail: { doc, index } }) {',
+    "for (const type of ['touchstart', 'touchmove', 'touchend']) {",
+    'doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });',
+    '}',
     "doc.addEventListener('keydown', onKey);",
     "doc.addEventListener('click', e => onChapterLink(e, index));",
     "doc.addEventListener('click', onChapterTap);",
@@ -1117,6 +1120,11 @@ def test_the_media_test_books_are_pinned(fixed):
 # comment). No test runs them: their test is the browser check by hand (docs/deps.md, "Updating it").
 TAP_TURNS = ['if (at < 1 / 3) requestAnimationFrame(() => view.goLeft());',
              'else if (at > 2 / 3) requestAnimationFrame(() => view.goRight());']
+ON_PLAYER_TOUCH = [
+    'function onPlayerTouch(e) {',
+    "if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();",
+    '}',
+]
 
 
 def test_a_taps_page_turn_waits_a_frame(shipped, client):
@@ -1125,6 +1133,17 @@ def test_a_taps_page_turn_waits_a_frame(shipped, client):
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     tap = code_lines(top_level_function(script, 'onTap'))
     assert [line for line in tap if 'view.go' in line] == TAP_TURNS
+
+
+def test_a_players_touch_is_the_players(shipped, client):
+    """A touch on a player with controls stops at the chapter's root, before the listeners on its document (a drag
+    along a player turned the page; where the root's listeners are added is onLoad's, pinned whole with the frame
+    fill), and a finger's sideways overscroll stays in the page (Chromium took a drag on a player's controls as
+    "back")."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    assert code_lines(top_level_function(script, 'onPlayerTouch')) == ON_PLAYER_TOUCH
+    css = client.get('/p/epub/static/reader.css').get_data(as_text=True)
+    assert re.search(r'^@media \(pointer: coarse\) \{\n +html \{\n +overscroll-behavior-x: none;\n', css, re.M)
 
 
 def test_reader_script_keeps_its_rules(shipped, client):

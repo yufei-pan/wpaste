@@ -418,6 +418,18 @@ function onTouchEnd(e) {
 	else view.goLeft();
 }
 
+// A touch on a player (a sound or video with its controls) is the player's: a
+// drag along its slider must not turn the page, as the renderer's swipe and the
+// reader's own both did (Firefox's controls let their touches through to the
+// chapter; Chromium's and WebKit's keep most to themselves). Both listen on the
+// chapter's document, so the touch stops at the root, after the player has had
+// it. A swipe that starts beside a player still turns the page, and a video
+// without controls swipes as a picture does. A drag the browser gets itself is
+// kept from going back to the board by reader.css.
+function onPlayerTouch(e) {
+	if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();
+}
+
 // A link out of the book opens in a new tab that can't reach this one (no
 // opener, no referrer), and only to a web or mail address: foliate counts any
 // scheme as external, javascript: too, and opens it with no noopener.
@@ -475,10 +487,13 @@ function onChapterLink(e, index) {
 	if (target && view.book.resolveHref(target)?.index >= 0) goSoon(target);
 }
 
-// A chapter loaded: its document gets the keys, its links, the taps and (for a
-// fixed layout) the swipe; the reflowable renderer writes the book's colours
-// into it itself.
+// A chapter loaded: its document gets the keys, its links, the taps, its
+// players' touches (above) and (for a fixed layout) the swipe; the reflowable
+// renderer writes the book's colours into it itself.
 function onLoad({ detail: { doc, index } }) {
+	for (const type of ['touchstart', 'touchmove', 'touchend']) {
+		doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });
+	}
 	doc.addEventListener('keydown', onKey);
 	doc.addEventListener('click', e => onChapterLink(e, index));
 	doc.addEventListener('click', onChapterTap);

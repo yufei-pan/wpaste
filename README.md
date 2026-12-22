@@ -293,20 +293,21 @@ book opens to a line, below the reader's bar, saying it can't be shown, and the 
 whose content is encrypted (DRM), with a line saying so. Any other file is not opened in the reader.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
-Page Down, and Space (Shift+Space back). A link to a page of the book goes there, by a tap, a click or Enter; a link to
-an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no referrer (that page can't reach the
-reader's tab, nor learn its address); any other link does nothing when tapped or clicked (one to `//host` too). A link
-opened in a new tab by a middle click, or the browser's menu, goes to its own address instead (the reader sees clicks
-only): a link relative to the book (most are) opens a Not Found page, a root-relative one (`/messages`, say, the public
-board's list as JSON) opens that path of the site, shown with your login, and `//host` opens that host; each is a GET,
-which changes no post or setting beyond what any visit to the board does. The bar has the file's name, a link back to
-the board, previous and next, how far in you are ("Opening…" until the first page shows), and Download. It keeps your
-place in that browser only, in its local storage under `wpaste-epub:<board>:<post id>` (the board's slug, empty for the
-public board); nothing goes to the server, and in a browser set to block site data a book opens at its start. Safari
-deletes what a site's scripts stored (a place, a theme choice) after 7 days with no click, tap or key press on the site
-(scrolling doesn't count; WebKit's tracking prevention, webkit.org/tracking-prevention); a web app added to the Home
-Screen is exempt for its own site. The reader follows the board's theme as it changes; the pages of a fixed-layout book
-keep their own colours (its bar follows).
+Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,
+so that its slider drags: swipe beside the player to turn the page. A link to a page of the book goes there, by a tap,
+a click or Enter; a link to an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no
+referrer (that page can't reach the reader's tab, nor learn its address); any other link does nothing when tapped or
+clicked (one to `//host` too). A link opened in a new tab by a middle click, or the browser's menu, goes to its own
+address instead (the reader sees clicks only): a link relative to the book (most are) opens a Not Found page, a
+root-relative one (`/messages`, say, the public board's list as JSON) opens that path of the site, shown with your
+login, and `//host` opens that host; each is a GET, which changes no post or setting beyond what any visit to the board
+does. The bar has the file's name, a link back to the board, previous and next, how far in you are ("Opening…" until
+the first page shows), and Download. It keeps your place in that browser only, in its local storage under
+`wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes to the server, and in a
+browser set to block site data a book opens at its start. Safari deletes what a site's scripts stored (a place, a theme
+choice) after 7 days with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking
+prevention, webkit.org/tracking-prevention); a web app added to the Home Screen is exempt for its own site. The reader
+follows the board's theme as it changes; the pages of a fixed-layout book keep their own colours (its bar follows).
 
 The book is drawn by foliate-js (vendored with three lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a

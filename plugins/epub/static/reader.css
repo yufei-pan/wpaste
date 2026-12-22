@@ -69,6 +69,15 @@ body.reader {
     height: 100%;
 }
 
+/* Chromium's player controls keep their touches to themselves, so neither the renderer nor the reader can hold a
+   sideways drag on them, and the browser took it as "back" and left the book (seen 2026-12-22, Chromium 160 with touch
+   emulated). Only where a finger drags: a trackpad's swipe back stays. */
+@media (pointer: coarse) {
+    html {
+        overscroll-behavior-x: none;
+    }
+}
+
 .reader-error {
     margin: 2rem auto;
     padding: 0 1rem;

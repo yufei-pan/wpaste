@@ -386,6 +386,15 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   A second tap while a chapter is still loading still snaps the half-loaded frame: of 35 pairs of taps 20 to 80 ms
   apart at a chapter's end (Chromium, its CPU slowed 4 times), 2 went one chapter too far, none stayed locked; two
   quick swipes there turned two pages.
+- **A player's touches reach the chapter in some browsers:** the paginator hears the touches of each chapter's
+  document, moves the page with them and snaps at their end, so a drag along a sound's or video's slider turned the
+  page wherever the browser's controls let the touches through: Firefox's do (its `videocontrols.js` listens to the
+  slider's touches without stopping them), and so does a touch on a video's picture. WebKit's controls stop the touches
+  on their own parts (`_stopPropagationOnTouchEvents`, its modern media controls), and Chromium 160's sent none to the
+  document from a button or the slider (real touches, 2026-12-22). The reader stops a player's touch events at the
+  chapter's root (`onPlayerTouch`), before both listeners on the document. Chromium, its controls keeping their
+  touches, took a sideways drag on them as "back" and left the book; `touch-action` on the player did not stop that,
+  and reader.css's `overscroll-behavior-x: none` does.
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
   always with a line in the console. The reader checks that a place was shown and opens the book at its start
