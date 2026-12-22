@@ -1288,6 +1288,16 @@ def test_every_rule_that_names_the_card_box_or_a_plugin_button_is_pinned_whole(c
             if re.search(r'\.content-container|\.plugin-button', selector)] == CARD_AND_BUTTON_RULES
 
 
+def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):
+    """At most one `em`, one `strong` and one `s` make a box, however many stand inside one another (`display: contents`
+    on the others): many nested ones made the browser's layout slow. The text keeps the weight, slant and line-through
+    it had, which the page in a browser is the check for."""
+    css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
+    assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
+            if '.markdown-body' in selector and 'contents' in body] == [
+        (0, '.markdown-body em em, .markdown-body strong strong, .markdown-body s s', 'display: contents;')]
+
+
 def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():
     """css_blocks is the one parse behind the stylesheet tests: a comment hides what is in it, a quoted string or an
     unquoted url(...) holds a `/*` or a `;` without a comment or a declaration, a brace in one of them or a comment

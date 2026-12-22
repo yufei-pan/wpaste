@@ -669,6 +669,8 @@ textarea#message::placeholder { color: var(--muted); }
 }
 .markdown-body a { color: var(--accent); text-decoration: underline; }
 .markdown-body img { margin: 0.5em 0; border-radius: var(--radius-sm); }
+/* At most one element of each kind makes a box: many nested ones made the browser's layout slow. */
+.markdown-body em em, .markdown-body strong strong, .markdown-body s s { display: contents; }
 
 /* --- Toast ----------------------------------------------------------------- */
 .toast {
