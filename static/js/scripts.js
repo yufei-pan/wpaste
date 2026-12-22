@@ -564,8 +564,7 @@ function looksLikeMarkdown(str) {
 	return MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str);
 }
 
-// `renderHTML` and what it needs (`sanitize`, the Markdown renderer and its caps) are in render.js, loaded before this
-// script.
+// `renderHTML` and what it needs (`sanitize`, the Markdown renderers) are in render.js, loaded before this script.
 
 // A post that sets its own colours (an inline style, a color or bgcolor
 // attribute) or holds an inline SVG (black unless it says otherwise) was made
@@ -855,9 +854,8 @@ function buildMessage(message, time) {
 		try {
 			view.el = buildTextElement(message.content, view.mode, view.rawHTML);
 		} catch (e) {
-			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), the text may make
-			// more than TOKENS_MAX tokens or ATTRS_MAX characters of attributes (render.js), and anyone may post to a
-			// public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
+			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
+			// a public board (marked, before 2026-12-12, overflowed its stack on 20,000 nested `> `). That
 			// one card shows its text as plain text, with no Show Raw; the others, and the draw, go on
 			// (a throw here, among the first FIRST_CARDS new cards, left the whole list undrawn and every poll
 			// fetched it again; a later one stopped the cards after it until the list changed).

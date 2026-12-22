@@ -887,19 +887,23 @@ def test_a_file_replaced_after_send_file_has_sized_the_answer_is_sent_with_its_o
 
 # --- the Markdown renderer --------------------------------------------------------------------------------------------
 MARKDOWN_IT = 'js/vendor/markdown-it.min.js'
-MARKDOWN_IT_SHA256 = '391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e'
+MARKDOWN_IT_SHA256 = '4e22618f13a4e5ed03233c744cc7f4fbf39fb37904af7afed1828cf4329e3cbc'
 
 
-def test_the_markdown_renderer_is_markdown_it_15_0_3_as_npm_ships_it():
-    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.0.3
+def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
+    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.2.0
     byte for byte (its integrity and how to check it: docs/deps.md, markdown-it), marked is gone, and the licence file
-    beside it carries every bundled package's notice, which the minified file does not."""
+    beside it carries every bundled package's notice, which the minified file does not. The file still reads
+    `env.tableCellBudget`, which render.js sets: a later version that did not would fall back to its own limit in
+    silence."""
     with open(os.path.join(ROOT, 'static', MARKDOWN_IT), 'rb') as f:
-        assert hashlib.sha256(f.read()).hexdigest() == MARKDOWN_IT_SHA256
+        data = f.read()
+    assert hashlib.sha256(data).hexdigest() == MARKDOWN_IT_SHA256
+    assert b'.env.tableCellBudget' in data
     assert not os.path.exists(os.path.join(ROOT, 'static', 'js', 'vendor', 'marked.min.js'))
     with open(os.path.join(ROOT, 'static', MARKDOWN_IT + '.LICENSE'), encoding='utf-8') as f:
         heads = re.findall(r'^==== (\S+ \S+) \(', f.read(), re.M)
-    assert heads == ['markdown-it 15.0.3', 'linkify-it 6.1.0', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
+    assert heads == ['markdown-it 15.2.0', 'linkify-it 6.1.2', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
                      'punycode.js 2.3.1']
 
 
@@ -908,63 +912,32 @@ RENDER_CODE = [
     "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });",
     '}',
     'const markdownRenderers = new Map();',
-    'const TOKENS_MAX = 150000;',
-    'const ATTRS_MAX = 1024 * 1024;',
-    'function checkTokens(tokens) {',
-    'if (tokens.length > TOKENS_MAX) throw new RangeError(`Markdown made ${tokens.length} tokens, over ${TOKENS_MAX}`);',
-    '}',
-    'function attrChars(tokens) {',
-    'let sum = 0;',
-    'for (const token of tokens) {',
-    'for (const [, value] of token.attrs || []) sum += String(value).length;',
-    'if (token.children) sum += attrChars(token.children);',
-    '}',
-    'return sum;',
-    '}',
+    'const PADDED_CELLS_MAX = 8000;',
     'function makeMarkdownRenderer(html) {',
-    'const md = markdownit({ html: html, linkify: true, breaks: true });',
+    'const md = markdownit({ html: html, linkify: true, breaks: true, maxNesting: 30 });',
     "md.linkify.add('//', null);",
-    "md.block.ruler.before('table', 'tokens_max', (state) => {",
-    'checkTokens(state.tokens);',
-    'return false;',
-    '});',
     'return md;',
     '}',
     'function renderHTML(content, mode, rawHTML) {',
     "if (mode !== 'markdown') return sanitize(content);",
     'const html = rawHTML === true;',
     'if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));',
-    'const md = markdownRenderers.get(html);',
-    'const env = {};',
-    'const tokens = md.parse(content, env);',
-    'checkTokens(tokens);',
-    'const attrs = attrChars(tokens);',
-    'if (attrs > ATTRS_MAX) throw new RangeError(`Markdown made ${attrs} characters of attributes, over ${ATTRS_MAX}`);',
-    'return sanitize(md.renderer.render(tokens, md.options, env));',
+    'return sanitize(markdownRenderers.get(html).render(content, { tableCellBudget: PADDED_CELLS_MAX }));',
     '}']
 
 
 def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
-    """static/js/render.js holds `sanitize`, the Markdown renderer and its two caps, and `renderHTML`; scripts.js has
-    none of them and only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every
-    line is a decision: a renderer is made at the first Markdown post that needs it, not when the script runs, so one
-    that failed to load (an old browser, a blocked file) throws inside the card's rendering, which shows that card as
-    plain text (buildMessage's catch), and the rest of the page works; two renderers, by `html`: raw HTML is kept for
-    DOMPurify only when the caller passes `rawHTML` as `true` (a board only its owner may post to), and anything else,
-    an argument left out too, shows it as text, so no stranger's raw HTML is parsed by default; bare https://, http://
-    and ftp:// addresses and e-mail addresses are linked and a `//host` one is not (linkify-it's `//` schema re-read up
-    to 10,000 characters at every `//`: docs/deps.md, markdown-it), a line break is a <br>; TOKENS_MAX is a rule of
-    ours, tried first at every block so a post of many padded or dense tables stops at the first block after the tokens
-    made so far pass TOKENS_MAX (the second table, when the first is padded), and a check after `parse`, because one
-    table's tokens come all at once; ATTRS_MAX is counted over the parsed tokens and their children before
-    anything is rendered (an ordered list's `start` is a number, hence `String`), so a link definition's address,
-    copied into every use, never reaches the renderer; then the renderer's own `render` from those tokens and the same
-    env, then DOMPurify. No line of scripts.js names marked."""
+    """static/js/render.js holds `sanitize`, the Markdown renderers and `renderHTML`; scripts.js names none of them and
+    only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every line is a
+    decision: a renderer is made at the first Markdown post that needs it, so one that failed to load costs only the
+    Markdown cards their rendering; raw HTML is kept only when `rawHTML` is `true`; bare addresses with a scheme and
+    e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br>; nesting stops
+    at 30; a post's tables get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of
+    scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    names = (r'\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX|ATTRS_MAX'
-             r'|DOMPurify|markdownit)\b')
+    names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|DOMPurify|markdownit)\b'
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
         'div.innerHTML = renderHTML(content, mode, rawHTML);',
@@ -996,36 +969,31 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 
 JUDGING = [
-    "const WANT = { renders: '', tokens: 'tokens', attrs: 'attrs' };",
     'const run = (s, raw) => {',
     'const t = performance.now();',
-    "let failed = '', cut = '';",
+    "let failed = '';",
     'try {',
     "const el = document.createElement('div');",
     "el.innerHTML = renderHTML(s, 'markdown', raw);",
     '} catch (e) {',
-    'const cap = e instanceof RangeError && /^Markdown made \\d+ (tokens|characters of attributes), over /.exec(e.message);',
-    "if (cap) cut = cap[1] === 'tokens' ? 'tokens' : 'attrs';",
-    'else failed = ` (throws ${e.name})`;',
+    'failed = ` (throws ${e.name})`;',
     '}',
-    'return { ms: performance.now() - t, failed, cut };',
+    'return { ms: performance.now() - t, failed };',
     '};',
     'const median = (runs) => runs.map((r) => r.ms).sort((a, b) => a - b)[1];',
     'const check = (renderer, raw) => {',
     'const rows = [];',
-    'for (const [expect, group] of Object.entries(SHAPES)) {',
-    'for (const [name, make] of Object.entries(group)) {',
+    'for (const [name, make] of Object.entries(SHAPES)) {',
     'const small = run(make(16384), raw);',
     'if (small.ms > SKIP_MS) {',
-    'rows.push({ name, expect, big: Infinity,',
+    'rows.push({ name, big: Infinity,',
     'notRun: `not run at 64 KiB: ${Math.round(small.ms)} ms at 16 KiB, over ${SKIP_MS}` });',
     'continue;',
     '}',
     'const text = make(65536);',
     'const runs = [run(text, raw), run(text, raw), run(text, raw)];',
-    'rows.push({ name, expect, big: median(runs), length: text.length, cut: runs[0].cut,',
+    'rows.push({ name, big: median(runs), length: text.length,',
     "failed: small.failed || runs.map((r) => r.failed).find((f) => f) || '' });",
-    '}',
     '}',
     'rows.sort((a, b) => b.big - a.big);',
     'const ref = rows.find((r) => r.name === REF).big;',
@@ -1034,15 +1002,10 @@ JUDGING = [
     'const problems = (r) => r.notRun ? [r.notRun] : [',
     "judged && r.big > RATIO * ref && `over ${RATIO} times ${REF}`, r.failed && 'throws',",
     "r.length > 65536 && 'longer than 64 KiB',",
-    "r.cut !== WANT[r.expect] && `expected ${WANT[r.expect] ? 'a cut by ' + WANT[r.expect] : 'to render'}, ` +",
-    "`${r.cut ? 'cut by ' + r.cut : 'rendered'}`,",
-    'judged && r.cut && r.big > ref && `cut, but slower than ${REF}`,',
     '].filter((why) => why);',
     'const ran = rows.filter((r) => !r.notRun), slowest = ran.slice(0, 5);',
     'return { shapes: rows.length, ref: judged ? `${renderer}: ${REF}: ${Math.round(ref)} ms` : `${renderer}: ${REF}: not run, no ratio judged`,',
     "slowest: slowest.map(line), slowestRatio: judged ? (slowest[0].big / ref).toFixed(2) : 'not judged',",
-    "cutByTokens: rows.filter((r) => r.cut === 'tokens').map(line),",
-    "cutByAttrs: rows.filter((r) => r.cut === 'attrs').map(line),",
     'over: [...(judged ? [] : [`${renderer}: ${REF} was not run: no ratio was judged`]),',
     "...rows.filter((r) => problems(r).length).map((r) => `${line(r)} [${problems(r).join(', ')}]`)] };",
     '};',
@@ -1050,22 +1013,12 @@ JUDGING = [
     '}, [REF, RATIO, SKIP_MS, renderer]);']
 
 
-def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_its_own_group(client):
-    """tests/markdown_shapes.js loads render.js with addScriptTag after DOMPurify and markdown-it and draws each shape
-    through the page's own `renderHTML`, so it has no copy of the renderer, the caps (by name, and by value as 150000,
-    1048576 or `1024 * 1024`) or `sanitize` that could drift (it once had, and pins to keep them the same), and it runs
-    in the three engines. It runs every shape under both of the page's renderers, in a page of its own for each
-    (`RENDERERS`: raw HTML kept, which a board only its owner may post to uses, and raw HTML as text, which every
-    stranger's Markdown gets; the second has no HTML tokens, so other rules run on `<`-heavy text, and it was not timed
-    at all before), each judged by the same rules against its own REF. Its budget is RATIO times REF's time, one line,
-    pinned here (a RATIO of 40 would pass everything); each shape is listed in the group of what it must do (`renders`,
-    `tokens`, `attrs`), so a shape renamed keeps its expectation, and the three groups are there. The judging is pinned
-    whole, from WANT to the answer's `over`, since each part of it is a way for the check to pass what it should fail:
-    REF as the row of that name (not the slowest, not the first), the median of three runs, the 16 KiB run that keeps a
-    shape that would hold the check from being run at 64 KiB and reports it as not run, and only as that, `failed` (a
-    renderer that throws on a post that must render is reported as that, never taken for a cut or for nothing), the
-    length, the group's expectation, a cut that costs more than REF, and `over`, which is the answer: without REF's
-    own time no ratio is judged, and `over` says so."""
+def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_the_same_rules(client):
+    """tests/markdown_shapes.js draws each shape through the page's own `renderHTML` (render.js loaded with addScriptTag
+    after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`), in the three engines, under
+    both renderers, each in a page of its own and judged against its own REF. The judging is pinned whole, from `run` to
+    the answer's `over`, and so is its budget, RATIO times REF's time: each part of it is a way to pass what should
+    fail."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
     assert [line for line in shapes if 'addScriptTag(' in line] == [
@@ -1083,13 +1036,10 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });',
         'out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {']
-    names = (r'markdownit\(|\b(sanitize|markdownRenderers?|makeMarkdownRenderer|checkTokens|attrChars|TOKENS_MAX'
-             r'|ATTRS_MAX|DOMPurify|150000|1048576)\b|1024 \* 1024')
+    names = r'markdownit\(|\b(sanitize|markdownRenderers|PADDED_CELLS_MAX|DOMPurify|8000)\b'
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes
     assert "const ENGINES = ['webkit', 'chromium', 'firefox'];" in shapes
-    assert [line for line in shapes if line in ('renders: {', 'tokens: {', 'attrs: {')] == [
-        'renders: {', 'tokens: {', 'attrs: {']
     start = shapes.index(JUDGING[0])
     assert shapes[start:start + len(JUDGING) + 1] == JUDGING + ['await p.close();']
 
@@ -1104,7 +1054,7 @@ def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_renderin
     start = render.index('function renderHTML(content, mode, rawHTML) {')
     assert [line for line in render[start:] if 'return ' in line] == [
         "if (mode !== 'markdown') return sanitize(content);",
-        'return sanitize(md.renderer.render(tokens, md.options, env));']
+        'return sanitize(markdownRenderers.get(html).render(content, { tableCellBudget: PADDED_CELLS_MAX }));']
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
@@ -1258,7 +1208,7 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     theme = code_lines(client.get('/static/js/theme.js').get_data(as_text=True))
     names = {name for line in render for name in re.findall(r'^(?:const|let|var|function)\s+(\w+)', line)}
-    assert {'sanitize', 'renderHTML', 'TOKENS_MAX', 'makeMarkdownRenderer'} <= names
+    assert {'sanitize', 'renderHTML', 'PADDED_CELLS_MAX', 'markdownRenderers'} <= names
     theme_names = {name for line in theme for name in re.findall(r'^window\.(\w+)\s*=', line)}
     assert 'wpasteTheme' in theme_names
     names |= theme_names | {'markdownit', 'DOMPurify', 'qrcode'}

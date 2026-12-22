@@ -122,7 +122,7 @@ RULE = [
     ('in a list', '- ```options\n  A\n  ```\n', []),
     ('in a quote', '> ```options\n> A\n> ```\n', []),
     # A code fence in a list item is read by its own indentation (README, "Options reply"): the page reads it from
-    # the item's indent, so the first four rows differ from the page (checked on markdown-it 15.0.3, 2026-12-13): the
+    # the item's indent, so the first four rows differ from the page (checked on markdown-it 15.2.0, 2026-12-21): the
     # first three draw the block (['A']) and get no button, the fourth draws `options` as text in a plain fence and
     # gets one. The fifth, a well-formed list fence, is the same on both (['A']).
     ('a list fence closed four spaces in', '- item\n\n  ```\n  code\n    ```\n\n```options\nA\n```\n', []),

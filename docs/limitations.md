@@ -288,23 +288,20 @@ don't raise these again without new evidence.
 - Approved: 2026-12-13, chief's decision (C720), option "Known limitation (Recommended)"; undo words: "read a part's
   headers as Latin-1 when they are not UTF-8".
 
-### A 64 KiB post of deeply nested lists or quotes takes 1.6 to 2.7 times as long to draw as a dense table
+### A 64 KiB post of deeply nested lists or quotes takes up to 2.2 times as long to draw as a dense table
 - Kind: known limitation.
-- What the operator sees: a Markdown post of lines of 49 nested `- `, or of blocks of quotes 99 deep with a blank line
-  between, at the 64 KiB bound (about 64,000 elements: 63,536 and 64,200) takes the page 1.6 to 2.7 times as long to
-  draw as a dense table of the same 64 KiB (two cells a row, 32,766 elements: the reference of the shapes check).
-  Measured 2026-12-12 in the real page, the post alone on a board, 390 px wide, from navigation until the card is laid
-  out, medians of three: Chromium 160 0.68 to 0.77 s (the table 0.38 s), Firefox 162 0.64 to 0.75 s (0.38 s),
-  Playwright's WebKit 27.2 0.85 to 1.42 s (0.52 s);
-  the worst post the caps let through, nested lists followed by padded table cells up to the token cap, 0.89, 0.80 and
-  1.59 s in Chromium, Firefox and WebKit (2.3, 2.1 and 3.1 times the table). In `tests/markdown_shapes.js` (parse,
-  render, DOMPurify and insert, no layout) the slowest shape took 2.2 to 2.8 times the table of the same run with raw
-  HTML as text, and with raw HTML kept 1.4 to 2.5 times in five runs and 4.85 in one (six runs on 2026-12-13: two in
-  Chromium, three in WebKit, one in Firefox; the 4.85 a WebKit run at a host load of 31, where the table ran low, 167
-  ms, and two shapes took 810 and 709 ms; its rerun gave 1.75; `docs/deps.md`, markdown-it). A board of such posts
-  costs that for each of them: on a board of ten (Chromium 160, 390 px, medians of three, two runs on 2026-12-13, the
-  first on a loaded host), ten posts of 64 KiB of nested lists took 4.1 to 5.9 s to draw, ten of quotes 4.6 to 5.8 s,
-  ten dense tables 2.5 to 3.8 s, and ten small posts 0.05 to 0.06 s.
+- What the operator sees: a Markdown post of lines of 14 nested `- `, or of blocks of quotes 29 deep with a blank line
+  between, the deepest that render whole (`maxNesting`), at the 64 KiB bound (58,969 and 61,440 elements) takes the page
+  1.2 to 2.1 times as long to draw as a dense table of the same 64 KiB (two cells a row, 32,766 elements: the reference
+  of the shapes check). Measured 2026-12-21 in the real page, the post alone on a board, 390 px wide, from navigation
+  until the card is laid out, medians of three: Chromium 160 0.63 to 0.74 s (the table 0.35 s), Firefox 162 0.60 to
+  0.74 s (0.44 s), Playwright's WebKit 27.2 0.77 to 1.21 s (0.66 s). Lines of those nested lists, then padded table
+  cells as many as `PADDED_CELLS_MAX` lets through (8,000; 64,181 elements in the card) took 0.78, 0.76 and 1.41 s in
+  Chromium, Firefox and WebKit (2.2, 1.7 and 2.2 times the table); quotes before them (66,451) 0.66, 0.57 and 0.93 s.
+  A board of such posts costs that for each of them: on a board of ten (Chromium 160, 390 px, medians of three, two runs
+  on 2026-12-13, the first on a loaded host; nested 49 and 99 deep, before the nesting limit), ten posts of 64 KiB of
+  nested lists took 4.1 to 5.9 s to draw, ten of quotes 4.6 to 5.8 s, ten dense tables 2.5 to 3.8 s, and ten small posts
+  0.05 to 0.06 s.
 - Why: the browser's own layout of that many elements, and DOMPurify's walk of them: linear in the elements, and
   capped by the 64 KiB text bound.
 - Revisit when: such a post is seen on a board, or Safari shows a long list slowly (real Safari was not measured, only
@@ -330,21 +327,6 @@ don't raise these again without new evidence.
   so it reads every text post the same way.
 - Revisit when: a real post meets it.
 - Approved: 2026-12-13, chief's decision C690 (undo words: "read list items as the page does in the options plugin").
-
-### markdown-it and linkify-it amplify some posts; our caps and one removed schema are the workaround
-- Kind: deferred.
-- What the operator sees: nothing while the caps hold. A post past a cap shows as plain text: more than 150,000 parse
-  tokens (`TOKENS_MAX`, the padded table of a wide header), or more than 1 MiB of attribute characters (`ATTRS_MAX`:
-  links, images and table cells' alignment; a link definition's long address used again and again); a bare `//host`
-  address shows as text, not a link.
-- Why: the faults are upstream. markdown-it copies a reference definition's address and title into every use of it and
-  limits a table's padding per table only (reported upstream as markdown-it issue #1244,
-  https://github.com/markdown-it/markdown-it/issues/1244); linkify-it's `//` schema reads up to 10,000 characters at
-  every `//` before it rejects one that follows `:` or `/` (a report is drafted, not posted). By the engineering rules,
-  one workaround in one place each, `static/js/render.js`: the two caps, the token rule, and `linkify.add('//', null)`.
-  The proper fixes are upstream's.
-- Revisit when: markdown-it or linkify-it ship fixes: the caps or the `//` removal can go (run
-  `tests/markdown_shapes.js` without them, `docs/deps.md`, markdown-it, "Updating it").
 
 ### On a private or read board, raw HTML whose formatting tags the browser rebuilds in every block can hold the tab
 - Kind: known limitation.
