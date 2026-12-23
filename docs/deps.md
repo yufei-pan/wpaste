@@ -415,9 +415,11 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   document from a button or the slider (real touches, 2026-12-22). The reader stops a player's touch events at the
   chapter's root (`onPlayerTouch`), before both listeners on the document. Chromium, its controls keeping their
   touches, took a sideways drag on them as "back" and left the book; `touch-action` on the player did not stop that,
-  and reader.css's `overscroll-behavior-x: none` does, set wherever a finger can drag (`any-pointer: coarse`: on a
+  and reader.css's `overscroll-behavior: none` does, set wherever a finger can drag (`any-pointer: coarse`: on a
   laptop with a touchscreen the first pointer is the trackpad, and with `pointer: coarse` the drag left the book in a
-  Chromium made to report such a laptop's pointers, 2026-12-22).
+  Chromium made to report such a laptop's pointers, 2026-12-22). Both axes: the page hides no overflow, so a drag down
+  could bounce it in Safari and pull Chrome for Android into a reload of the book, and `none` stops both
+  (developer.chrome.com/blog/overscroll-behavior; a headless browser shows neither).
 - **A saved place that doesn't resolve shows nothing:** `init({ lastLocation })` with a CFI of a chapter the book
   doesn't have returns without loading a chapter (`paginator.js`, `goTo`), and one it can't parse is ignored, not
   always with a line in the console. The reader checks that a place was shown and opens the book at its start
@@ -564,12 +566,14 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
        Playwright drags by touch in Chromium only (CDP `Input.dispatchTouchEvent`), whose controls keep their touches,
        so dispatch `touchstart`, `touchmove`s and `touchend` at the player in each engine, on the fixed-layout book's
        first page too, and in Chromium also drag for real over the video's picture. WebKit has no `new Touch()`: in each
-       engine a plain `Event` of each type with `touches` and `changedTouches` defined on it does (or in WebKit
-       `document.createTouch` and `createTouchList`). Without `onLoad`'s
+       engine a plain `Event` of each type that bubbles (`bubbles: true`), with `touches` and `changedTouches` defined
+       on it, does (or in WebKit `document.createTouch` and `createTouchList`). Without `onLoad`'s
        `addEventListener(type, onPlayerTouch` line each of these drags turns the page;
      - in Chromium, with the board opened and then the reader's address in the same tab (the board's Open makes a new
        one, which has nowhere to go back to), a real drag to the right from the sound's play button stays in the reader;
-       without reader.css's `overscroll-behavior-x: none` it goes back to the board;
+       without reader.css's `overscroll-behavior: none` it goes back to the board;
+     - on a phone (no headless browser does either), a drag down on a fixed-layout page, the bar, a player or the error
+       line neither bounces the page (Safari) nor reloads the book (Chrome for Android);
      - on the sound's page, reached by Next, a turn of the screen (760 x 390) shows the player whole, and so does a
        reload. Turn the screen before the reload, or after Previous and Next: right after a reload the paginator holds
        the place it was given, and the turn's control can't fail. In Chromium and WebKit, without `player.prepend('')`
@@ -579,6 +583,14 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
        `onRelocate`, Chromium and WebKit open the chapter's start;
      - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
        `BOOK_CONTROLS`, Firefox never shows it;
+   - in Chromium at 390 x 760, the Players chapter's second page, reached by Next from its first, shows the sound's
+     player, and a tap on its play button plays it; with `overflow: hidden;` put back into reader.css's `body.reader`,
+     the page is blank there and the tap does nothing (Chromium 160, 2026-12-22: look at the painted page, as the
+     player is in its document either way; Playwright's headless WebKit paints no player past a chapter's first page,
+     whatever the reader does);
+   - the page itself can't scroll (`document.scrollingElement`'s `scrollWidth` and `scrollHeight` are the window's) at
+     320 x 568 and 844 x 390, with a long file name, the error line or a fixed-layout book, nor at 240 x 320, where
+     the bar scrolls on its own;
    - the slow book (`slow.epub`: its second chapter's 600 pictures take a second or more to load), at 390 px: on the
      first chapter's last page (reached by Next), two taps on the right third 100 to 500 ms apart land on the second
      chapter's first page, and a tap, a key and the bar's Next then each turn; the same for a tap and then a swipe

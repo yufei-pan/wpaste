@@ -530,6 +530,11 @@ ON_LOAD = [
 ]
 
 
+def declarations(body):
+    """The declarations of a CSS block's body (css_blocks, comments out), each with its spaces made one."""
+    return [' '.join(d.split()) for d in body.split(';') if d.strip()]
+
+
 def top_level_function(script, name):
     """The function `name` of a script, from its header to the brace that closes it (the first in column 0)."""
     return re.search(r'^(?:async )?function ' + name + r'\b.*?^}$', script, re.M | re.S).group(0)
@@ -1234,14 +1239,27 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
 def test_a_players_touch_is_the_players(shipped, client):
     """A touch on a player with controls stops at the chapter's root, before the listeners on its document (a drag
     along a player turned the page; where the root's listeners are added is onLoad's, pinned whole with the frame
-    fill), and wherever a finger can drag (a touchscreen laptop too) its sideways overscroll stays in the page
-    (Chromium took a drag on a player's controls as "back")."""
+    fill), and wherever a finger can drag (a touchscreen laptop too) the page takes no overscroll either way (Chromium
+    took a sideways drag on a player's controls as "back"; a drag down would bounce the page or reload it)."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     assert code_lines(top_level_function(script, 'onPlayerTouch')) == ON_PLAYER_TOUCH
     css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
-    [coarse] = [body for depth, selector, body in css if (depth, selector) == (0, '@media (any-pointer: coarse)')]
-    assert any(selector == 'html' and 'overscroll-behavior-x: none' in [' '.join(d.split()) for d in body.split(';')]
-               for _, selector, body in css_blocks(coarse))
+    coarse = [body for depth, selector, body in css if (depth, selector) == (0, '@media (any-pointer: coarse)')]
+    assert any(selector == 'html' and 'overscroll-behavior: none' in declarations(body)
+               for block in coarse for _, selector, body in css_blocks(block))
+
+
+def test_the_page_hides_no_overflow(shipped, client):
+    """The reader's page (html and body, by any of their selectors) sets no overflow: body's `overflow: hidden`, which a
+    browser takes for the whole window, had Chromium leave a sound player on the page after its chapter's first
+    unpainted, and dead to a tap, at some window widths below about 480 px (the browser check: docs/deps.md, "Updating
+    it"). The page has nothing to scroll without it: the bar alone, where its buttons don't fit, scrolls."""
+    css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
+    page = [d for _, selector, body in css if re.search(r'(?:^|,) *(?:html|body|:root|\.reader)(?![-\w])', selector)
+            for d in declarations(body)]
+    assert 'display: flex' in page and not [d for d in page if d.startswith('overflow')]
+    bar = [d for depth, selector, body in css if (depth, selector) == (0, '.reader-bar') for d in declarations(body)]
+    assert 'overflow: auto' in bar
 
 
 def test_a_place_with_no_box_is_kept(shipped, client):

@@ -1,13 +1,18 @@
 /* The EPUB reader's layout. Its colours are the board's palette (wpaste's
    style.css, loaded first): every colour here is one of its variables, so the
    reader follows the theme as the board does. The bar sits over the book, and
-   the book fills the rest of the window: on a phone of 320 px and on a desktop. */
+   the book fills the rest of the window: on a phone of 320 px and on a desktop.
+
+   Don't add `overflow: hidden` to the page (html or body) to "stop it
+   scrolling": it has nothing to scroll (the bar alone does, where its buttons
+   don't fit), and with it Chromium leaves a sound player past its chapter's
+   first page unpainted and dead to a tap, at some widths below about 480 px
+   (seen 2026-12-22, Chromium 160). */
 body.reader {
     display: flex;
     flex-direction: column;
     height: 100vh;
     height: 100dvh;              /* a phone's browser bars come and go: the window as it is now */
-    overflow: hidden;
     background: var(--surface);  /* the book's own background (reader.js), so its margins match */
 }
 
@@ -19,6 +24,8 @@ body.reader {
     padding: 0.4rem 0.5rem;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
+    overflow: auto;              /* under about 265 px (a zoomed phone) the buttons don't fit: the bar scrolls,
+                                    not the page */
 }
 
 .reader-bar .btn {
@@ -71,11 +78,12 @@ body.reader {
 
 /* Chromium's player controls keep their touches to themselves, so neither the renderer nor the reader can hold a
    sideways drag on them, and the browser took it as "back" and left the book (seen 2026-12-22, Chromium 160 with touch
-   emulated). Wherever a finger can drag, a laptop's touchscreen too (its first pointer is a trackpad). A trackpad's
-   swipe back goes with it there; the board opens the reader in a new tab, which has nowhere back to go. */
+   emulated). A drag down could bounce the page on an iPhone, or reload the book in Chrome for Android (not seen on a
+   phone). So no overscroll wherever a finger can drag, a laptop's touchscreen too (its first pointer is a trackpad). A
+   trackpad's swipe back goes with it there; the board opens the reader in a new tab, which has nowhere back to go. */
 @media (any-pointer: coarse) {
     html {
-        overscroll-behavior-x: none;
+        overscroll-behavior: none;
     }
 }
 
