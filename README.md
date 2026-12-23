@@ -293,7 +293,8 @@ book opens to a line, below the reader's bar, saying it can't be shown, and the 
 whose content is encrypted (DRM), with a line saying so. Any other file is not opened in the reader.
 A chapter, or a file a chapter uses, that can't be read (a damaged entry of the zip) doesn't stop the book: a picture
 shows broken, and in place of a damaged chapter a page says that this part of the book is damaged. When a file that
-describes the book is damaged (its `container.xml`, `.opf` or `encryption.xml`), the book can't be shown.
+describes the book is damaged (its `container.xml`, `.opf`, `encryption.xml` or a display options file), the book can't
+be shown.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,

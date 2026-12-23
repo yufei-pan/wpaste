@@ -285,9 +285,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     Done on the parsed tree, where nothing loads, so no hint, link or frame of the book is live before the strip has run
     (a `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the reader's
     whole address, with no click, in 859e6ee, the fill before the parse-first change (dba9186): Chromium, 2026-12-09).
-    The strip looks at the root's descendants (`querySelectorAll` never matches the root itself), which is all it needs:
-    the root is an `<html>` or an `<svg>`, and neither uses these attributes. An attribute written in capitals in an
-    XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document
+    The strip takes its attributes from the root too, which `querySelectorAll` never matches: a `tabindex` counts there
+    as on any element (below, "A tap on text that could take the focus was lost"). An attribute written in capitals in
+    an XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document
     (checked 2026-12-09) or in the copy in the frame (2026-12-21), so the exact names are enough. Checked in Chromium
     and Firefox with a logging server (no request carried a referrer, whatever the book set: a prerender hint, a link
     opened in a new tab by a middle click); Playwright's WebKit opens no tab by a middle click, so there the strip is
@@ -387,12 +387,13 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 - **A tap on text that could take the focus was lost:** what a tap focuses the paginator scrolls back to, a frame later
   (its `focusin` listener), to where that begins. A paragraph or a wrapper that a book gave a `tabindex`, the chapter's
   root too, can begin a page or more back, so a tap turned nothing or went pages back (Chromium 160, WebKit 27.2 and
-  Firefox 162, 2026-12-22). So the reader takes `tabindex` out of each chapter (`stripBookControls`), and a tapped page
-  turns at once: `go()`, below, holds the snap while a chapter loads, so the two can't each load one.
+  Firefox 162, the root's in the first two, 2026-12-22). So the reader takes `tabindex` out of each chapter
+  (`stripBookControls`), and a tapped page turns at once: `go()`, below, holds the snap while a chapter loads, so the
+  two can't each load one.
 - **Only `next()` and `prev()` take the lock, so a second chapter can be loaded beside a loading one:** the snap at the
   end of a touch loads a chapter without looking at the lock, and `goTo` looks at it but doesn't take it, so either can
   start a second load, and the new frame takes away the one the first load waits on: a chapter skipped, or the paginator
-  locked until a reload. A frame's delay for the reader's taps doesn't stop it, as a chapter can take far longer to
+  locked until a reload. A frame's delay on each tap would not stop it, as a chapter can take far longer to
   load: with a chapter of 60 pictures (0.7 to 0.9 s), a second tap 120 to 540 ms after the first locked it 10 times of
   16 in Firefox, 4 in WebKit and 2 in Chromium, and with each load held 1.5 s, of 26 sequences in Chromium 13 locked it
   and 6 more went a chapter too far (2026-12-22). Known upstream: https://github.com/johnfactotum/foliate-js/issues/149
@@ -415,8 +416,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   style sheet (as a picture, a sound, a font or a style sheet the line is nothing a browser can use), and a damaged
   chapter shows it. In a fixed-layout book a damaged page shows it in small type, and on a wide screen the page beside
   it is drawn small too, as the damaged one has no size of its own. The files that describe the book (`container.xml`,
-  the `.opf`, `encryption.xml`) are read without `onBookFile`: a damaged one still shows that the book can't be shown;
-  a damaged contents page changes nothing the reader shows.
+  the `.opf`, `encryption.xml`, a display options file of Apple's or Kobo's) are read without `onBookFile`: a damaged
+  one still shows that the book can't be shown. A damaged contents page shows only where it is one of the book's pages.
 - **A player's touches reach the chapter in some browsers:** the paginator hears the touches of each chapter's
   document, moves the page with them and snaps at their end, so a drag along a sound's or video's slider turned the
   page wherever the browser's controls let the touches through: Firefox's do (its `videocontrols.js` listens to the
@@ -546,7 +547,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      then turns on, and the same back by a tap on the left third of its first page; in the plain book's third chapter,
      whose numbered paragraphs have a `tabindex`, each tap on the right third turns one page, near the top of a page too,
      on a paragraph that began on the page before (real taps, 390 px; with `'tabindex'` out of `BOOK_CONTROLS`, such a
-     tap turns nothing, the three engines, 2026-12-22);
+     tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
+     2026-12-22);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
      their place, and no download starts, except for a file framed in a chapter (the hostile book's By address: the
      known limitation, `docs/limitations.md`);

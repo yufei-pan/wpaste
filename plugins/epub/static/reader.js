@@ -247,7 +247,7 @@ const { getAttribute, removeAttribute } = Element.prototype;
 // doesn't see, and the chapter's last page was then out of reach.
 // Its tabindex goes too, the root's as well, so that its text can't take the
 // focus: the paginator scrolls back to the start of what a tap focused, and a
-// tap on a paragraph that began a page back turned nothing.
+// tap on such text turned nothing or went pages back.
 // And a name that is a property of a document (close, body, documentElement):
 // an img, form, iframe, embed or object of that name (an object of that id
 // too; an img's id only beside a name) answers for the chapter document's own,

@@ -296,9 +296,10 @@ def test_the_book_files_pass_the_readers_hook():
     lines = code_lines(epub)
     assert lines.count('this.transformTarget = this.#loader.eventTarget') == 1
     # A file the zip can't give reaches `data` as a promise that rejects (a chapter's and a style sheet's by
-    # loadReplaced, a picture's or a font's by loadItem): onBookFile's catch rests on that.
+    # loadReplaced, a raster picture's or a font's by loadItem): onBookFile's catch rests on that.
     for line in ('return this.createURL(href, Promise.reject(e), mediaType, parent)',
-                 'const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))'):
+                 'const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))',
+                 'return this.createURL(href, tryLoadBlob, mediaType, parent)'):
         assert lines.count(line) == 1, line
     create = re.search(r'\n    async createURL\(href, data, type, parent\) \{\n(.*?)\n    \}\n', epub, re.S).group(1)
     statements = code_lines(create)
@@ -1278,7 +1279,7 @@ def test_a_players_touch_is_the_players(shipped, client):
     """A touch on a player with controls stops at the chapter's root, before the listeners on its document (a drag
     along a player turned the page; where the root's listeners are added is onLoad's, pinned whole with the frame
     fill), and wherever a finger can drag (a touchscreen laptop too) the page takes no overscroll either way (Chromium
-    took a sideways drag on a player's controls as "back"; a drag down would bounce the page or reload it)."""
+    took a sideways drag on a player's controls as "back"; a drag down could bounce the page or reload it)."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     assert code_lines(top_level_function(script, 'onPlayerTouch')) == ON_PLAYER_TOUCH
     css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
@@ -1288,7 +1289,7 @@ def test_a_players_touch_is_the_players(shipped, client):
 
 
 def test_the_page_hides_no_overflow(shipped, client):
-    """The reader's page (html and body, by any of their selectors) sets no overflow: body's `overflow: hidden`, which a
+    """The reader's page (as html, body, :root or .reader) sets no overflow: body's `overflow: hidden`, which a
     browser takes for the whole window, had Chromium leave a sound player on the page after its chapter's first
     unpainted, and dead to a tap, at some window widths below about 480 px (the browser check: docs/deps.md, "Updating
     it"). The page has nothing to scroll without it: the bar alone, where its buttons don't fit, scrolls."""
