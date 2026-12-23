@@ -177,6 +177,18 @@ don't raise these again without new evidence.
 - Revisit when: the owner loses a place to it.
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
 
+### Turning the screen can send an EPUB chapter back to its first page
+- Kind: known limitation.
+- What the operator sees: on a page where no element stands whole and the reader finds no text (the middle of a tall
+  empty box, or text that runs past a box of a fixed height), turning the phone, or resizing the window, shows the
+  chapter's first page, and turning back stays there. A reload without a turn opens at the last page before it that
+  had something on it; after a turn, the chapter's first page is the place kept. In a look at 10 public books, 47 of
+  3,625 pages were such pages (Chromium, 390 px).
+- Why: foliate-js itself holds the range it goes back to when the screen is turned; the reader would have to keep the
+  last good range and write it into foliate-js's own, one more state for a rare page.
+- Revisit when: a real book makes a reader meet it.
+- Approved: 2026-12-22, chief's decision (C1052), option "Known limitation (Recommended)".
+
 ### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.
 - What the operator sees: a link in a book to one of its files that the book's spine doesn't list (a picture, a PDF, a

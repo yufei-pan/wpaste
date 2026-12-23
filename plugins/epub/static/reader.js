@@ -567,9 +567,10 @@ function onRelocate({ detail }) {
 	shown = true;
 	// A page of pictures or a player alone can give a place whose range covers no box: foliate-js finds no page for it
 	// and opens the chapter at its start. So the range's end is kept instead: in storage (collapse, foliate-js's own),
-	// and in the range itself, which foliate-js holds and goes back to when the screen is turned. A range with boxes is
-	// kept whole: its end may be on a later page at another width. A page on which foliate-js sees nothing (no element
-	// wholly in view, no text) gives the chapter's body, which opens at the start: the place kept before it stays.
+	// and in the range itself, which foliate-js holds after a turn within a chapter and goes back to when the screen is
+	// turned. A range with boxes is kept whole: its end may be on a later page at another width. A page on which
+	// foliate-js sees nothing (no element wholly in view, no text) gives the chapter's body, which opens at the start:
+	// the place kept before it stays.
 	const { cfi, range } = detail;
 	const noBox = range?.getClientRects().length === 0;
 	const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';

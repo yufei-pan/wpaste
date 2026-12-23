@@ -439,16 +439,18 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   (`epubcfi(/6/2!/4/2,/22,/24)`, Chromium), so a reload lost the place. `onRelocate` then keeps the range's end
   (`collapse(cfi, true)`), and only then: a range with boxes is kept whole, since its end can be on a later page at
   another width (checked by reloads in Chromium 160, WebKit 27.2 and Firefox 162, 2026-12-22; Firefox lost no place
-  without it either). After a turn, a snap or a scroll the range reported is the one the paginator holds and goes back
-  to when the screen is turned (`this.#anchor = range`, in `#afterScroll`; after a reload it holds the place it was
-  given), so `onRelocate` moves that one to its end too; without that, a page of one picture or one player was lost when
-  the screen was turned (Chromium and WebKit). A range collapsed in an element is read as the child at the range's
-  offset, and only when that is an element (`uncollapse`), which at the start of a player with its `<source>` first is
-  that source, with no box, so a reload opened the chapter's start: `onLoad` puts an empty text first in each player,
-  which is no step of a CFI. A page on which the paginator sees nothing (no element wholly in view, and no text in an
-  element it looks into: the middle of a tall empty box, or the text that runs past a box of a fixed height) gives the
-  chapter's body, which opens at the chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the
-  screen on such a page still goes to the chapter's start, as the paginator holds that range.
+  without it either). After a turn within a chapter, a snap or a scroll the range reported is the one the paginator
+  holds and goes back to when the screen is turned (`this.#anchor = range`, in `#afterScroll`; after a turn into another
+  chapter it holds the 0 or 1 it went to, and after a reload the place it was given), so `onRelocate` moves that one to
+  its end too; without that, a page of one picture or one player was lost when the screen was turned (Chromium and
+  WebKit). A range collapsed in an element is read as the child at the range's offset, and only when that is an element
+  (`uncollapse`), which at the start of a player with its `<source>` first is that source, with no box, so a reload
+  opened the chapter's start: `onLoad` puts an empty text first in each player, which is no step of a CFI. A page on
+  which the paginator sees nothing (no element wholly in view, and no text in an element it looks into: the middle of a
+  tall empty box, or the text that runs past a box of a fixed height) gives the chapter's body, which opens at the
+  chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the screen on such a page still goes to
+  the chapter's start, as the paginator holds that range (`docs/limitations.md`, "Turning the screen can send an EPUB
+  chapter back to its first page").
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it

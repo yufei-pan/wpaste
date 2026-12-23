@@ -342,8 +342,8 @@ inside a book's page shows empty and its file is offered as a download; a frame 
 (`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing; a picture a book offers in
 several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on a dense screen; in a
 browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background
-of its own shows white on white; and, above, a book having the browser contact a site it names, and Safari's deletion of
-saved places.
+of its own shows white on white; turning the screen on a page where nothing stands whole can send the chapter back to
+its first page; and, above, a book having the browser contact a site it names, and Safari's deletion of saved places.
 
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or
