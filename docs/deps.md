@@ -380,15 +380,15 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   an image map's two areas) lands where it points; that chapter named other sites by `https:` addresses then, and
   9fea489 changed them to `http:` addresses on SITE: the check has not been re-run since).
   `tests/test_epub.py` pins the line (`LINK_LINE`).
-- **A move made at once meets the paginator's own:** foliate-js goes to a link's target in the click, while the
-  reflowable renderer may have a move of its own queued for the next frame: the snap at the end of every touch, or the
-  scroll back to the focused element. After a tap on a link to another chapter the snap carried the book one chapter
-  further (Chromium and WebKit), and a link within its chapter did nothing, by tap or click. The reader's taps turned
-  pages at once too, and at a chapter's edge (left on its first page, right on its last) the turn and the snap both
-  loaded the next chapter, the second removing the frame the first was waiting on: the paginator stayed locked, and no
-  tap, key or bar button turned a page until a reload (Chromium 160, WebKit 27.2, Firefox 162), where WebKit also
-  skipped a chapter. The reader cancels `link` and goes, and turns a tapped page, a frame later (checked by tap and
-  click, Chromium and WebKit, 390 and 1280 px; the chapter edges by real taps, the three engines, 390 px, 2026-12-22).
+- **A link followed at once meets the paginator's own move:** foliate-js goes to a link's target in the click, while
+  the reflowable renderer may have a move of its own queued for the next frame: the scroll back to what the tap or
+  click focused, or the snap at the end of a touch. Made at once, a link within its chapter did nothing. So the reader
+  cancels `link` and goes a frame later.
+- **A tap on text that could take the focus was lost:** what a tap focuses the paginator scrolls back to, a frame later
+  (its `focusin` listener), to where that begins. A paragraph or a wrapper that a book gave a `tabindex`, the chapter's
+  root too, can begin a page or more back, so a tap turned nothing or went pages back (Chromium 160, WebKit 27.2 and
+  Firefox 162, 2026-12-22). So the reader takes `tabindex` out of each chapter (`stripBookControls`), and a tapped page
+  turns at once: `go()`, below, holds the snap while a chapter loads, so the two can't each load one.
 - **Only `next()` and `prev()` take the lock, so a second chapter can be loaded beside a loading one:** the snap at the
   end of a touch loads a chapter without looking at the lock, and `goTo` looks at it but doesn't take it, so either can
   start a second load, and the new frame takes away the one the first load waits on: a chapter skipped, or the paginator
@@ -476,7 +476,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`, `touchstart`, `this.snap(`,
-   `.load()`, `#anchor`, `uncollapse`, `Promise.reject`), and for the events and fields
+   `.load()`, `#anchor`, `uncollapse`, `focusin`, `Promise.reject`), and for the events and fields
    reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
    (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
    `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),
@@ -484,21 +484,18 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    `detail.type`, `detail.name`),
    `id: item.href` (`sections[].id`), `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
    `mediaType`), and `export const collapse` (`epubcfi.js`) and `if (!rect) return` (what `onRelocate` keeps a range's
-   end by, and why it does: an upstream that finds a range with no box makes that line needless). Once a fix for issue
-   149 (above) is in the version taken, try the by-hand step with the slow book with the guard taken out (no
-   `watchLoads()` in `start`), and take the guard out if it passes. The update re-pins the
-   digests itself, so a green suite says nothing about these names: a renamed one fails the reader in silence, and it
-   is the diff read here and the browser check below that catch it. A new static
-   import is shipped too; a new dynamic one is shipped when an EPUB reaches it. A file of the book that becomes a
-   `blob:` URL anywhere but `createURL` (but for the media overlay's audio, `epub.js` line 454, which the reader never
-   plays), or a `createURL` that no longer dispatches `data` and builds its blob from the event's detail, would carry no
-   policy: stop there and change the reader first. So would a chapter loaded into its frame anywhere but the two load
-   lines: search the clone with `grep -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (in `78914ae`
-   `.src = src` matches only the two load lines and `['src']` nothing; the others match other lines too: read every
-   match), and for `srcdoc` (nothing matches it in `78914ae`), `location` and
-   `createElement('iframe')`, and read every helper that takes the attribute's name as a variable (`replace(el, 'src')`
-   in `epub.js` is one: it rewrites every `[src]`, a frame's too): a chapter's frame loaded by any of them would go to
-   its `blob:` address again, which Firefox for iPhone downloads.
+   end by, and why it does: an upstream that finds a range with no box makes that line needless). The update re-pins
+   the digests itself, so a green suite says nothing about these names: a renamed one fails the reader in silence, and
+   it is the diff read here and the browser check below that catch it. A new static import is shipped too; a new dynamic
+   one is shipped when an EPUB reaches it. A file of the book that becomes a `blob:` URL anywhere but `createURL` (but
+   for the media overlay's audio, `epub.js` line 454, which the reader never plays), or a `createURL` that no longer
+   dispatches `data` and builds its blob from the event's detail, would carry no policy: stop there and change the
+   reader first. So would a chapter loaded into its frame anywhere but the two load lines: search the clone with `grep
+   -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (in `78914ae` `.src = src` matches only the two
+   load lines and `['src']` nothing; the others match other lines too: read every match), and for `srcdoc` (nothing
+   matches it in `78914ae`), `location` and `createElement('iframe')`, and read every helper that takes the attribute's
+   name as a variable (`replace(el, 'src')` in `epub.js` is one: it rewrites every `[src]`, a frame's too): a chapter's
+   frame loaded by any of them would go to its `blob:` address again, which Firefox for iPhone downloads.
 3. Copy the shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`: 10 today, and any module step 2
    found a new import of, which also gets its entry in `FOLIATE_SHA256` in `tests/test_epub.py`) over
    `plugins/epub/static/foliate/`. Print upstream's line (`grep -n -F '[*|href]' epub.js` in the clone) beside
@@ -544,9 +541,10 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
      plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
      tap and by a click; a tap on the right third of a chapter's last page turns to the next chapter and the bar's Next
-     then turns on, and the same back by a tap on the left third of its first page (real taps, 390 px; with
-     `view.goLeft()` and `view.goRight()` called at once in `onTap` the buttons stop turning, in Chromium at every try,
-     in WebKit and Firefox at some, so try several: 2026-12-22);
+     then turns on, and the same back by a tap on the left third of its first page; in the plain book's third chapter,
+     whose numbered paragraphs have a `tabindex`, each tap on the right third turns one page, near the top of a page too,
+     on a paragraph that began on the page before (real taps, 390 px; with `'tabindex'` out of `BOOK_CONTROLS`, such a
+     tap turns nothing, the three engines, 2026-12-22);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
      their place, and no download starts, except for a file framed in a chapter (the hostile book's By address: the
      known limitation, `docs/limitations.md`);

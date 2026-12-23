@@ -219,7 +219,7 @@ function onBookFile({ detail }) {
 // so, which a book may set; stripBookControls takes out what a book may not
 // choose (BOOK_CONTROLS' attributes, and every referrer and refresh <meta>).
 // A blob: document sent no referrer at all.
-const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload'];
+const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];
 // Element's own, to call on a book's elements: a <form>'s control named
 // getAttribute or removeAttribute answers for the form's method.
 const { getAttribute, removeAttribute } = Element.prototype;
@@ -245,6 +245,9 @@ const { getAttribute, removeAttribute } = Element.prototype;
 // A sound's or video's preload goes for the count of pages too: a video with
 // preload="none" and no size grew when it was played, which Firefox's count
 // doesn't see, and the chapter's last page was then out of reach.
+// Its tabindex goes too, the root's as well, so that its text can't take the
+// focus: the paginator scrolls back to the start of what a tap focused, and a
+// tap on a paragraph that began a page back turned nothing.
 // And a name that is a property of a document (close, body, documentElement):
 // an img, form, iframe, embed or object of that name (an object of that id
 // too; an img's id only beside a name) answers for the chapter document's own,
@@ -254,7 +257,7 @@ function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
 	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();
 	for (const attribute of BOOK_CONTROLS) {
-		for (const el of root.querySelectorAll(`[${attribute}]`)) removeAttribute.call(el, attribute);
+		for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);
 	}
 	for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {
 		const hides = a => getAttribute.call(el, a) in document;
@@ -416,15 +419,15 @@ function onKey(e) {
 
 // `x` is where the tap landed on the page, in its own coordinates. A tap on a
 // link, a control or a picture's media does what that does, and one that ends
-// a text selection only selects. The page turns a frame later (goSoon, below).
+// a text selection only selects.
 function onTap(e, x) {
 	if (e.button !== 0 || e.defaultPrevented) return;
 	if (e.target.closest?.('a[*|href], area[href], button, input, select, textarea, label, summary, audio, video')) return;
 	if (e.view?.getSelection?.()?.type === 'Range') return;
 	const { left, width } = view.getBoundingClientRect();
 	const at = (x - left) / width;
-	if (at < 1 / 3) requestAnimationFrame(() => go(() => view.goLeft()));
-	else if (at > 2 / 3) requestAnimationFrame(() => go(() => view.goRight()));
+	if (at < 1 / 3) go(() => view.goLeft());
+	else if (at > 2 / 3) go(() => view.goRight());
 }
 
 // A tap inside a chapter: its frame's document gives where in the frame, and
@@ -497,13 +500,9 @@ function onExternalLink(e) {
 	openOutside(e.detail.href_);
 }
 
-// What a tap does in the book, a page turn or a link followed, waits a frame:
-// the paginator has a move of its own queued for that frame, the snap at the end
-// of the touch, and for a link the scroll back to the link the click focused.
-// Made at once, a turn met the snap (at a chapter's edge both loaded the next
-// chapter), the snap carried a link to another chapter one chapter on, and a
-// link within its chapter did nothing. Made after the paginator's own, the
-// reader's move wins.
+// A link is followed a frame later, after the paginator's own move in that
+// frame (the scroll back to the link the tap or click focused): followed at
+// once, a link within its chapter did nothing.
 function goSoon(target) {
 	requestAnimationFrame(() => go(() => view.goTo(target)));
 }

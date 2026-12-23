@@ -144,7 +144,8 @@ p.lead { font-style: italic; }
 def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000001'):
     '''A small valid EPUB 3: a contents page, `chapters` chapters of `paragraphs` numbered paragraphs each (several
     pages each on a phone), a style sheet, and in the first chapter an SVG picture and links: to that chapter's end,
-    to the next chapter, and, by an SVG link, to the last (each followed in the book by a tap, a click or Enter).'''
+    to the next chapter, and, by an SVG link, to the last (each followed in the book by a tap, a click or Enter). The
+    third chapter's numbered paragraphs have a tabindex, for the browser check's taps among them.'''
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/style.css': STYLE, 'OEBPS/picture.svg': PICTURE}
     manifest = [('nav', 'nav.xhtml', 'application/xhtml+xml', 'nav'), ('css', 'style.css', 'text/css', None),
                 ('pic', 'picture.svg', 'image/svg+xml', None)]
@@ -156,8 +157,9 @@ def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:
              f'SVG link</text></a></svg></p>') if chapters > 1 else ''
     for n in range(1, chapters + 1):
         href = f'chapter{n}.xhtml'
-        paras = '\n'.join(f'<p>Chapter {n}, paragraph {k}. ' + 'The quick brown fox jumps over the lazy dog. ' * 6 +
-                          '</p>' for k in range(1, paragraphs + 1))
+        focus = ' tabindex="0"' if n == 3 else ''
+        words = 'The quick brown fox jumps over the lazy dog. ' * 6
+        paras = '\n'.join(f'<p{focus}>Chapter {n}, paragraph {k}. {words}</p>' for k in range(1, paragraphs + 1))
         first = f'<p><img src="picture.svg" alt="a picture"/></p>\n{links}' if n == 1 else ''
         end = f'\n<p id="end">The end of chapter {n}.</p>' if n == 1 else ''
         files[f'OEBPS/{href}'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p class="lead">{escape(title)}</p>\n'

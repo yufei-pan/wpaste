@@ -435,18 +435,21 @@ WITH_POLICY = [
 # browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed
 # page's, left-clicked, sent none on 2026-12-09; Safari unchecked). The book's srcset, sizes, loading and preload are
 # taken out too: a picture the browser picks or sizes, or a video that grows when played, after foliate-js counted the
-# chapter's pages moved them (a chapter's end out of reach, a swipe undone). And a name that is a property of a
-# document, on an img, form, iframe, embed or object, is taken out, and such an id on an object: the element answered
-# for the chapter document's own (<img name="close"> made doc.close() throw and the chapter never loaded). The methods
-# are Element's own, as a form's control hides the form's. All of it is the rule, so it is pinned whole.
-BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload'];"
+# chapter's pages moved them (a chapter's end out of reach, a swipe undone). And its tabindex, the root's too, so that
+# its text can't take the focus: the paginator scrolls back to the start of what a tap focused. And a name that is a
+# property of a document, on an img, form, iframe, embed or object, is taken out, and such an id on an object: the
+# element answered for the chapter document's own (<img name="close"> made doc.close() throw and the chapter never
+# loaded). The methods are Element's own, as a form's control hides the form's. All of it is the rule, so it is pinned
+# whole.
+BOOK_CONTROLS = ("const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', "
+                 "'tabindex'];")
 ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
     """for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();""",
     """for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();""",
     'for (const attribute of BOOK_CONTROLS) {',
-    'for (const el of root.querySelectorAll(`[${attribute}]`)) removeAttribute.call(el, attribute);',
+    'for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);',
     '}',
     "for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {",
     'const hides = a => getAttribute.call(el, a) in document;',
@@ -604,9 +607,9 @@ def test_the_frame_fill_is_pinned(shipped, client):
       browser's XML error;
     - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, its root read by
       Document's own getter (a named element can answer .documentElement), the strip (stripBookControls: the book's
-      referrer controls, srcdoc, ping and refresh, its srcset, sizes, loading and preload, and names that hide a
-      document's own property) runs on that tree, and a copy of the stripped tree goes into the frame (FILL_COPY, the
-      only way a book's tree reaches it);
+      referrer controls, srcdoc, ping and refresh, its srcset, sizes, loading, preload and tabindex, and names that
+      hide a document's own property) runs on that tree, and a copy of the stripped tree goes into the frame
+      (FILL_COPY, the only way a book's tree reaches it);
     - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
       before anything of the book (a write of the book's text would run its markup through the live parser, where a
       <meta name="referrer"> met before a prerender hint sent the reader's whole address, with no click);
@@ -1161,22 +1164,32 @@ def test_the_damaged_test_book_has_damaged_files():
     assert re.findall(r'<itemref idref="(\w+)"', opf) == ['c1', 'c2', 'c3', 'c4']
 
 
+def test_the_plain_books_third_chapter_takes_the_focus():
+    """Every numbered paragraph of plain_book's third chapter has a tabindex, which the reader takes out: the control of
+    the browser check's taps among them (docs/deps.md, "Updating it"). The first chapter, with its links, has none."""
+    files = book_texts(epub_books.plain_book())
+    assert files['OEBPS/chapter3.xhtml'].count('<p tabindex="0">') == 40
+    assert 'tabindex' not in files['OEBPS/chapter1.xhtml']
+
+
 def test_the_slow_test_book_has_a_slow_second_chapter():
-    """slow_book's second chapter holds 600 pictures, each a file of its own that the reader reads from the zip before
-    the chapter shows, between two chapters of text: what the browser check's touches meet while it loads (one picture
-    used 600 times would be read once, and load at once)."""
+    """slow_book's second chapter holds 600 pictures, each a file of its own that the manifest names, so that the reader
+    reads each from the zip before the chapter shows, between two chapters of text: what the browser check's touches
+    meet while it loads (one picture used 600 times would be read once, and load at once)."""
     files = zipfile.ZipFile(io.BytesIO(epub_books.slow_book()))
     pictures = re.findall(r'<img src="([^"]+)"', files.read('OEBPS/chapter2.xhtml').decode())
     assert len(pictures) == len(set(pictures)) == 600 and set(f'OEBPS/{p}' for p in pictures) <= set(files.namelist())
-    assert re.findall(r'<itemref idref="(\w+)"', files.read('OEBPS/content.opf').decode()) == ['c1', 'c2', 'c3']
+    opf = files.read('OEBPS/content.opf').decode()
+    assert set(re.findall(r'<item [^>]*href="(\d+\.png)"', opf)) == set(pictures)     # else no file of the book's
+    assert re.findall(r'<itemref idref="(\w+)"', opf) == ['c1', 'c2', 'c3']
     assert all(files.read(f'OEBPS/chapter{n}.xhtml').count(b'<p>') == 30 for n in (1, 3))
 
 
 # The reader's answers to a tap and to a player's touch, what holds them while a chapter loads, and what it does with
 # each page's range (code_lines: no comment). No test runs them: their test is the browser check by hand
 # (docs/deps.md, "Updating it").
-TAP_TURNS = ['if (at < 1 / 3) requestAnimationFrame(() => go(() => view.goLeft()));',
-             'else if (at > 2 / 3) requestAnimationFrame(() => go(() => view.goRight()));']
+TAP_TURNS = ['if (at < 1 / 3) go(() => view.goLeft());',
+             'else if (at > 2 / 3) go(() => view.goRight());']
 # Nothing moves while the book opens or a chapter loads: go(), and what sets the flag it reads.
 HELD = ['let loading = false;', 'const held = () => loading || !shown;']
 GO = ['function go(move) {', 'if (!held()) move();', '}']
@@ -1235,14 +1248,6 @@ ON_RELOCATE = [
     "placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';",
     '}',
 ]
-
-
-def test_a_taps_page_turn_waits_a_frame(shipped, client):
-    """The paginator queues a snap for the frame after every touch's end; a tap's turn made at once, beside it, left
-    every later turn dead at a chapter's edge, so onTap makes it a frame later."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    tap = code_lines(top_level_function(script, 'onTap'))
-    assert [line for line in tap if 'view.go' in line] == TAP_TURNS
 
 
 def test_nothing_moves_while_a_chapter_loads(shipped, client):
@@ -1307,16 +1312,19 @@ def test_a_place_with_no_box_is_kept(shipped, client):
 def test_the_paginator_does_what_the_reader_rests_on():
     """Lines of foliate-js's paginator that reader.js's touches, loads and places rest on, so that an update which
     changes one fails here and sends its writer to docs/deps.md ("Updating it"): the chapter's touches are heard on its
-    document (a player's touch stops below it), each touch's end queues a snap for the next frame (a tap's turn follows
-    it; the reader replaces `snap`), a chapter is loaded by its section's `load` (which the reader wraps), the range a
-    page turn reports is the one the paginator holds to go back to (the reader moves it to its end), a range with no box
-    is not scrolled to, and a range collapsed in an element is read as the child at its offset, when that is an element
+    document (a player's touch stops below it), each touch's end queues a snap for the next frame (the reader replaces
+    `snap`), what a tap or click focused is scrolled back to a frame later (goSoon's wait, for a link), a chapter is
+    loaded by its section's `load` (which the reader wraps), the range a turn within a chapter
+    reports is the one the paginator holds to go back to (the reader moves it to its end), a range with no box is not
+    scrolled to, and a range collapsed in an element is read as the child at its offset, when that is an element
     (each player gets a text first)."""
     lines = code_lines(foliate_source('paginator.js'))
     for line in ("doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)",
                  "doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)",
                  "doc.addEventListener('touchend', this.#onTouchEnd.bind(this))",
                  'this.snap(this.#touchState.vx, this.#touchState.vy)',
+                 "doc.addEventListener('focusin', e => this.scrolled ? null :",
+                 'requestAnimationFrame(() => this.#scrollToAnchor(e.target)))',
                  'await this.#display(Promise.resolve(this.sections[index].load())',
                  'this.#anchor = range',
                  'const detail = { reason, range, index }',
