@@ -156,17 +156,25 @@ async function withPolicy(data, essence, name) {
 		'text/html;charset=utf-8'];
 }
 
-// foliate-js awaits the data and the type it is handed back.
+// foliate-js awaits the data and the type it is handed back. A file the zip
+// can't give (a damaged entry) gets a line of text in its place, of its own
+// kind, which a damaged chapter shows: left to fail, it failed its chapter's
+// load, and the chapter before was shown again in its place (one damaged
+// picture or style sheet hid a chapter, in the first one the whole book).
 function onBookFile({ detail }) {
-	const { data, type } = detail;
+	const data = detail.data = Promise.resolve(detail.data).catch(e => {
+		console.warn('wpaste epub: a file of the book could not be read', e);
+		return "This part of the book is damaged and can't be shown.";
+	});
+	const { type } = detail;
 	const essence = String(type ?? '').split(';')[0].trim().toLowerCase();
 	if (essence !== 'text/html' && !XML_ROOTS[essence]) {
 		if (!INERT.test(essence)) detail.type = FALLBACK;
 		return;
 	}
-	const file = Promise.resolve(data).then(given => withPolicy(given, essence, detail.name));
+	const file = data.then(given => withPolicy(given, essence, detail.name));
 	detail.data = file.then(([made]) => made);
-	detail.type = file.then(([, made]) => made, () => type);  // a file that can't be read fails on its data
+	detail.type = file.then(([, made]) => made, () => type);  // a failure here fails on the data
 }
 
 // --- A chapter in its frame. foliate-js sends each chapter's frame to the
@@ -351,10 +359,11 @@ function showTheme() {
 //
 // Every one of them, and the links, goes through go(): nothing moves while the
 // book opens, nor while a chapter of a reflowable book loads (watchLoads).
-// The paginator locks only its own next() and prev(); its snap at the end of a
-// touch, and goTo, load a chapter beside them, and the second load takes away
-// the frame the first one waits on: a chapter skipped, or the lock held for
-// good and no turn until a reload.
+// Only the paginator's own next() and prev() take its lock: goTo looks at it,
+// and the snap at the end of a touch does neither, so either can load a chapter
+// beside one that is loading, and the second load takes away the frame the
+// first one waits on: a chapter skipped, or the lock held for good and no turn
+// until a reload.
 let loading = false;
 const held = () => loading || !shown;
 
@@ -364,10 +373,11 @@ function go(move) {
 
 // A chapter is loading from the paginator's call of its section's load until a
 // frame after its document has loaded (onLoad), or until load gives no file. A
-// load that throws (a damaged file in the book) counts as no file: the
-// paginator's own catch loses its place, and soon no turn works. The snap at
-// the end of a touch goes through go() too: it runs a frame after the touch's
-// end, so one queued just before the load is held as well.
+// load that throws (foliate-js's loader on a chapter it can't take; a damaged
+// file of the book doesn't, as onBookFile's stand-in takes its place) counts as
+// no file: the paginator's own catch loses its place, and soon no turn works.
+// The snap at the end of a touch goes through go() too: it runs a frame after
+// the touch's end, so one queued just before the load is held as well.
 function watchLoads() {
 	const { renderer } = view;
 	const snap = renderer.snap.bind(renderer);

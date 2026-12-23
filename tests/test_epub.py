@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 from urllib.parse import unquote
 
 import pytest
@@ -294,6 +295,11 @@ def test_the_book_files_pass_the_readers_hook():
     epub = foliate_source('epub.js')
     lines = code_lines(epub)
     assert lines.count('this.transformTarget = this.#loader.eventTarget') == 1
+    # A file the zip can't give reaches `data` as a promise that rejects (a chapter's and a style sheet's by
+    # loadReplaced, a picture's or a font's by loadItem): onBookFile's catch rests on that.
+    for line in ('return this.createURL(href, Promise.reject(e), mediaType, parent)',
+                 'const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))'):
+        assert lines.count(line) == 1, line
     create = re.search(r'\n    async createURL\(href, data, type, parent\) \{\n(.*?)\n    \}\n', epub, re.S).group(1)
     statements = code_lines(create)
     order = ['const detail = { data, type }', "const event = new CustomEvent('data', { detail })",
@@ -358,13 +364,17 @@ HOOK_ATTACHED = [
 ]
 ON_BOOK_FILE = [
     'function onBookFile({ detail }) {',
-    'const { data, type } = detail;',
+    'const data = detail.data = Promise.resolve(detail.data).catch(e => {',
+    "console.warn('wpaste epub: a file of the book could not be read', e);",
+    'return "This part of the book is damaged and can\'t be shown.";',
+    '});',
+    'const { type } = detail;',
     "const essence = String(type ?? '').split(';')[0].trim().toLowerCase();",
     "if (essence !== 'text/html' && !XML_ROOTS[essence]) {",
     'if (!INERT.test(essence)) detail.type = FALLBACK;',
     'return;',
     '}',
-    'const file = Promise.resolve(data).then(given => withPolicy(given, essence, detail.name));',
+    'const file = data.then(given => withPolicy(given, essence, detail.name));',
     'detail.data = file.then(([made]) => made);',
     'detail.type = file.then(([, made]) => made, () => type);',
     '}',
@@ -545,7 +555,9 @@ def test_the_book_policy_is_pinned(shipped, client):
     script and no request but to the book's own files (no 'self': the board), each directive once, in any order. The
     rest of the boundary exactly as written (BOUNDARY_LINES, HOOK_ATTACHED, ON_BOOK_FILE, WITH_POLICY, INERT_ITEMS), a
     tripwire for honest edits (an edit that changes a pinned line, a harmless one too, fails here and sends its writer
-    to the browser check), no other line naming the hook, its function or foliate-js's `transformTarget`; and why
+    to the browser check; onBookFile's first lines give a file the zip can't give, a damaged entry, a stand-in of one
+    line of text, before the rules read it, so it gets its type's policy or type like any other), no other line
+    naming the hook, its function or foliate-js's `transformTarget`; and why
     INERT's items are those (by `anyOf`, anchored): no script can run from a file of one of those types (no document
     type, nothing ending +xml), text/plain in, and FALLBACK one of them. The rest of reader.js is the browser check's
     (docs/deps.md, "Updating it")."""
@@ -566,7 +578,7 @@ def test_the_book_policy_is_pinned(shipped, client):
     assert code_lines(top_level_function(script, 'onBookFile')) == ON_BOOK_FILE
     assert code_lines(top_level_function(script, 'withPolicy')) == WITH_POLICY
     assert [line for line in lines if 'onBookFile' in line] == [ON_BOOK_FILE[0], HOOK_ATTACHED[2]]
-    assert [line for line in lines if 'withPolicy' in line] == [WITH_POLICY[0], ON_BOOK_FILE[7]]
+    assert [line for line in lines if 'withPolicy' in line] == [WITH_POLICY[0], ON_BOOK_FILE[11]]
     assert [line for line in lines if 'transformTarget' in line] == HOOK_ATTACHED[1:]
     assert js_list(lines, 'const INERT = anyOf([', ']);') == INERT_ITEMS
     font_types = [item.replace('\\\\', '\\') for item in re.findall(r"'([^']*)'", BOUNDARY_LINES[2])]
@@ -856,7 +868,7 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
 
 @pytest.mark.parametrize('book', ['plain_book', 'hostile_book', 'js_control_book', 'fixed_layout_book', 'broken_book',
                                   'obfuscated_font_book', 'encrypted_book', 'aes_font_book', 'svg_pages_book',
-                                  'xml_stylesheet_book', 'media_book', 'slow_book'])
+                                  'xml_stylesheet_book', 'media_book', 'slow_book', 'damaged_book'])
 def test_every_test_book_gets_open(shipped, client, book):
     """The books of the browser checks (tests/epub_books.py) are EPUBs by their bytes, the broken one too (its first
     bytes are right; the reader then shows its error line)."""
@@ -990,9 +1002,10 @@ def test_the_hostile_book_names_every_script_wpaste_serves():
 
 
 BOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'epub_books.py')
-BOOK_NAMES = ['aes-font.epub', 'broken.epub', 'encrypted.epub', 'fixed-layout.epub', 'hostile.epub', 'js-control.epub',
-              'media-fixed.epub', 'media.epub', 'obfuscated-font.epub', 'plain.epub', 'second.epub', 'slow.epub',
-              'svg-pages-fixed.epub', 'svg-pages.epub', 'xml-stylesheet.epub']
+BOOK_NAMES = ['aes-font.epub', 'broken.epub', 'damaged.epub', 'encrypted.epub', 'fixed-layout.epub',
+              'hostile.epub', 'js-control.epub', 'media-fixed.epub', 'media.epub', 'obfuscated-font.epub',
+              'plain.epub', 'second.epub', 'slow.epub', 'svg-pages-fixed.epub', 'svg-pages.epub',
+              'xml-stylesheet.epub']
 
 
 def make_books(*args):
@@ -1057,7 +1070,7 @@ def test_the_book_command_refuses_a_short_or_inconsistent_command(tmp_path, args
     (['http://localhost:8000', '/b/slug/file/abc', '/b/slug', 'http://logger.test:9/'], 'logger.test:9', True),
 ])
 def test_the_book_command_makes_the_books(tmp_path, args, site, note):
-    """A good command writes the fifteen books and names them; the hostile one aims at its board and names its site (a
+    """A good command writes the sixteen books and names them; the hostile one aims at its board and names its site (a
     scheme and a slash at the end of SITE are dropped, with a line), and the js-control book names the post of the
     board it is told."""
     out = str(tmp_path / 'books')
@@ -1126,6 +1139,26 @@ def test_the_media_test_books_are_pinned(fixed):
     pictures = {name: struct.unpack('>II', files.pop(name)[16:24]) for name in list(files) if name.endswith('.png')}
     assert pictures == {**MEDIA_PICTURES, **({} if fixed else {'OEBPS/tall.png': (200, 600)})}
     assert {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} == MEDIA_SHA256[fixed]
+
+
+def test_the_damaged_test_book_has_damaged_files():
+    """damaged_book's second chapter's picture and style sheet, and its third chapter, are the files the zip can't give,
+    and every other file can be read, the manifest names the three and the third is in the reading order: what the
+    browser check opens (docs/deps.md, "Updating it")."""
+    unreadable = []
+    with zipfile.ZipFile(io.BytesIO(epub_books.damaged_book())) as z:
+        chapter = z.read('OEBPS/chapter2.xhtml').decode()
+        opf = z.read('OEBPS/content.opf').decode()
+        for name in z.namelist():
+            try:
+                z.read(name)
+            except zlib.error:
+                unreadable.append(name)
+    assert sorted(unreadable) == ['OEBPS/bad.css', 'OEBPS/bad.png', 'OEBPS/chapter3.xhtml']
+    assert '<img src="bad.png"' in chapter and '<link rel="stylesheet" href="bad.css"/>' in chapter
+    named = set(re.findall(r'<item [^>]*href="(bad\.\w+|chapter3\.xhtml)"', opf))
+    assert named == {'bad.png', 'bad.css', 'chapter3.xhtml'}
+    assert re.findall(r'<itemref idref="(\w+)"', opf) == ['c1', 'c2', 'c3', 'c4']
 
 
 def test_the_slow_test_book_has_a_slow_second_chapter():
@@ -1213,12 +1246,12 @@ def test_a_taps_page_turn_waits_a_frame(shipped, client):
 
 
 def test_nothing_moves_while_a_chapter_loads(shipped, client):
-    """The paginator locks only its own next() and prev(): its snap at the end of a touch, or goTo, loaded a second
-    chapter beside one that was loading and took away the frame the first waited on (a chapter skipped, or no turn
-    until a reload). So every move of the reader and the snap go through go(), which holds them until the first page
-    shows and, in a reflowable book, from a section's load until a frame after its document has loaded (onLoad, pinned
-    whole with the frame fill). A load that gives no file, or throws, clears the flag at once (a throw is no file: the
-    paginator's own catch loses its place in the book)."""
+    """Only the paginator's next() and prev() take its lock (goTo looks at it, the snap at the end of a touch does
+    neither), so a snap or a goTo loaded a second chapter beside one that was loading and took away the frame the first
+    waited on (a chapter skipped, or no turn until a reload). So every move of the reader and the snap go through go(),
+    which holds them until the first page shows and, in a reflowable book, from a section's load until a frame after its
+    document has loaded (onLoad, pinned whole with the frame fill). A load that gives no file, or throws, clears the
+    flag at once (a throw is no file: the paginator's own catch loses its place in the book)."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
     for line in HELD:

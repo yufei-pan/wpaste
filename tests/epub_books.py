@@ -15,6 +15,7 @@ base64), so no binary file is checked in.
     slow_book()             three chapters, the second slow to load (600 small pictures): for the taps and swipes made
                             while a chapter loads
     broken_book()           the right first bytes, then a zip cut short (no central directory)
+    damaged_book()          a book some of whose files the zip can't give: a picture, a style sheet and a chapter
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
                             (META-INF/encryption.xml): reading it needs a SHA-1 from Web Crypto, which only a secure
                             context has
@@ -690,6 +691,36 @@ def broken_book():
     return book[:len(book) * 3 // 5]
 
 
+def damaged_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d1'):
+    """Four short chapters, each saying what to see, with files the zip can't give: the second chapter's picture and
+    style sheet, and the third chapter itself (its page should say so). The first byte of each one's deflate stream
+    is a block of the reserved type 3 (RFC 1951, 3.2.3), which no inflater takes."""
+    chapters = [
+        'Turn on, to the end: every chapter should come in its turn.',
+        'Below is a damaged picture, shown broken; this chapter also names a damaged style sheet, and reads without it.'
+        '</p>\n<p><img src="bad.png" alt="a damaged picture"/>',
+        'This chapter\'s file is damaged: a line saying so stands in its place.',
+        'The end: turn back, to the start.',
+    ]
+    files = {'META-INF/container.xml': CONTAINER, 'OEBPS/bad.png': png(40, 40), 'OEBPS/bad.css': 'p { color: red; }\n'}
+    manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('pic', 'bad.png', 'image/png', None),
+                ('css', 'bad.css', 'text/css', None)]
+    for n, text in enumerate(chapters, 1):
+        head = '<link rel="stylesheet" href="bad.css"/>' if n == 2 else ''
+        files[f'OEBPS/chapter{n}.xhtml'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{text}</p>', head)
+        manifest.append((f'c{n}', f'chapter{n}.xhtml', XHTML_TYPE, None))
+    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in (1, 2, 3, 4)])
+    files['OEBPS/content.opf'] = package('A book with damaged files', manifest, ['c1', 'c2', 'c3', 'c4'], ident)
+    book = make_epub(files)
+    data = bytearray(book)
+    with zipfile.ZipFile(io.BytesIO(book)) as z:
+        for name in ('OEBPS/bad.png', 'OEBPS/bad.css', 'OEBPS/chapter3.xhtml'):
+            at = z.getinfo(name).header_offset
+            name_length, extra_length = struct.unpack_from('<HH', book, at + 26)     # its local header's
+            data[at + 30 + name_length + extra_length] = 0x07                       # a last block, of type 3
+    return bytes(data)
+
+
 FONT_ENCRYPTION = """<?xml version="1.0" encoding="UTF-8"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
   <enc:EncryptedData>
@@ -1025,7 +1056,7 @@ def write_books(outdir, origin, js_url, board, site='example.com'):
     books = {'plain.epub': plain_book(),
              'hostile.epub': hostile_book(origin, board, post_id=js_url.rsplit('/', 1)[-1], site=site),
              'js-control.epub': js_control_book(origin + js_url),
-             'fixed-layout.epub': fixed_layout_book(), 'broken.epub': broken_book(),
+             'fixed-layout.epub': fixed_layout_book(), 'broken.epub': broken_book(), 'damaged.epub': damaged_book(),
              'obfuscated-font.epub': obfuscated_font_book(), 'encrypted.epub': encrypted_book(),
              'aes-font.epub': aes_font_book(), 'svg-pages.epub': svg_pages_book(),
              'media.epub': media_book(), 'media-fixed.epub': media_book(fixed=True),

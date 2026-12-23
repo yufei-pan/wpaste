@@ -144,8 +144,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
   `renderer.setStyles([before, after])` (the reflowable renderer only); and, of a reflowable book, `renderer.snap`
-  and each `sections[].load`, both replaced by the reader's own around them (below, "Only `next()` and `prev()` are
-  locked"). The renderers' two changed lines call
+  and each `sections[].load`, both replaced by the reader's own around them (below, "Only `next()` and `prev()` take the
+  lock"). The renderers' two changed lines call
   `globalThis.wpasteFillFrame(this.#iframe, src)` and `globalThis.wpasteFillFrame(iframe, src)`, which reader.js
   defines (its `fillFrame`).
 
@@ -389,24 +389,34 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   tap, key or bar button turned a page until a reload (Chromium 160, WebKit 27.2, Firefox 162), where WebKit also
   skipped a chapter. The reader cancels `link` and goes, and turns a tapped page, a frame later (checked by tap and
   click, Chromium and WebKit, 390 and 1280 px; the chapter edges by real taps, the three engines, 390 px, 2026-12-22).
-- **Only `next()` and `prev()` are locked, so a second chapter can be loaded beside a loading one:** the snap at the end
-  of a touch, and `goTo`, load a chapter without looking at the lock, and the new frame takes away the one the first
-  load waits on: a chapter skipped, or the paginator locked until a reload. A frame's delay for the reader's taps
-  doesn't stop it, as a chapter can take far longer to load: with a chapter of 60 pictures (0.7 to 0.9 s), a second tap
-  120 to 540 ms after the first locked it 10 times of 16 in Firefox, 4 in WebKit and 2 in Chromium, and with each load
-  held 1.5 s, of 26 sequences in Chromium 13 locked it and 6 more went a chapter too far (2026-12-22). Known upstream:
-  https://github.com/johnfactotum/foliate-js/issues/149 (the same cause), and the open, unmerged pull request
-  https://github.com/johnfactotum/foliate-js/pull/179 (it drops a snap while a turn to another chapter runs; by its own
-  words it "does not serialize every possible overlapping input"). The guard is reader.js's: every turn and link goes
-  through `go()`, which does nothing until the first page shows, nor while a chapter loads (`watchLoads`: from the
-  paginator's call of a section's `load` until a frame after the document has loaded, or until `load` gives no file).
-  `renderer.snap` is replaced by one that goes through it too: the paginator calls it a frame after a touch's end, so a
-  snap queued before a load started is held as well. A `load` that throws (a damaged chapter, or a damaged picture in
-  one) counts as giving no file: left to the paginator's own `catch`, it lost its place in the book, and after a page or
-  so nothing turned (Chromium, WebKit and Firefox). As no file, such a chapter shows the one before again, as a missing
-  one does. With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a chapter's
-  end or start, with the next one loading as it is, held 1.5 s, or holding 600 pictures (Chromium by touch input; WebKit
-  and Firefox by taps and keys; 2026-12-22).
+- **Only `next()` and `prev()` take the lock, so a second chapter can be loaded beside a loading one:** the snap at the
+  end of a touch loads a chapter without looking at the lock, and `goTo` looks at it but doesn't take it, so either can
+  start a second load, and the new frame takes away the one the first load waits on: a chapter skipped, or the paginator
+  locked until a reload. A frame's delay for the reader's taps doesn't stop it, as a chapter can take far longer to
+  load: with a chapter of 60 pictures (0.7 to 0.9 s), a second tap 120 to 540 ms after the first locked it 10 times of
+  16 in Firefox, 4 in WebKit and 2 in Chromium, and with each load held 1.5 s, of 26 sequences in Chromium 13 locked it
+  and 6 more went a chapter too far (2026-12-22). Known upstream: https://github.com/johnfactotum/foliate-js/issues/149
+  (the same cause), and the open, unmerged pull request https://github.com/johnfactotum/foliate-js/pull/179 (it drops a
+  snap while a turn to another chapter runs; by its own words it "does not serialize every possible overlapping input").
+  The guard is reader.js's: every turn and link goes through `go()`, which does nothing until the first page shows, nor
+  while a chapter loads (`watchLoads`: from the paginator's call of a section's `load` until a frame after the document
+  has loaded, or until `load` gives no file). `renderer.snap` is replaced by one that goes through it too: the paginator
+  calls it a frame after a touch's end, so a snap queued before a load started is held as well. A `load` that throws
+  (the loader on a chapter it can't take, such as an HTML one holding an element named `querySelectorAll`, in WebKit and
+  Firefox) counts as giving no file: left to the paginator's own `catch`, it lost its place in the book, and after a
+  page or so nothing turned (WebKit and Firefox). As no file, such a chapter shows the one before again, as a
+  missing one does. With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a
+  chapter's end or start, with the next one loading as it is, held 1.5 s, or holding 600 pictures (Chromium by touch
+  input; WebKit and Firefox by taps and keys; 2026-12-22).
+- **A chapter, or a file a chapter uses, that the zip can't give** (a damaged entry) rejects its read, and with it the
+  `load` of the chapter that needs it, which then showed the one before again; in the first chapter the book didn't open
+  at all (the three engines, 2026-12-22). `onBookFile` gives foliate-js a line of text in the file's place, of the
+  file's own type: "This part of the book is damaged and can't be shown." A chapter then loads without that picture or
+  style sheet (as a picture, a sound, a font or a style sheet the line is nothing a browser can use), and a damaged
+  chapter shows it. In a fixed-layout book a damaged page shows it in small type, and on a wide screen the page beside
+  it is drawn small too, as the damaged one has no size of its own. The files that describe the book (`container.xml`,
+  the `.opf`, `encryption.xml`) are read without `onBookFile`: a damaged one still shows that the book can't be shown;
+  a damaged contents page changes nothing the reader shows.
 - **A player's touches reach the chapter in some browsers:** the paginator hears the touches of each chapter's
   document, moves the page with them and snaps at their end, so a drag along a sound's or video's slider turned the
   page wherever the browser's controls let the touches through: Firefox's do (its `videocontrols.js` listens to the
@@ -454,8 +464,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   browser's `DecompressionStream('deflate-raw')`: Chrome 103, Safari 16.4 (iOS 16.4) and Firefox 113 or later (MDN's
   compatibility data). The bundle has no codec of its own: its fallback, a WebAssembly codec, is a separate file
   (`core/streams/zlib-wasm/zlib-streams.wasm`) that foliate-js doesn't ship, and the page's policy has no
-  `'wasm-unsafe-eval'`. So in an older browser, or for an entry compressed with Deflate64, the book shows the reader's
-  error line.
+  `'wasm-unsafe-eval'`. So in an older browser the book shows the reader's error line, and an entry compressed with
+  Deflate64 does only when it is one of the files that describe the book (any other counts as damaged, above).
 - **Not a stable API** (its README: "This library itself is, however, *not* stable. Expect it to break and the API to
   change at any time."): it is pinned to a commit, and an update reads the diff of every shipped file.
 
@@ -466,7 +476,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 2. Read the diff since `78914ae` of every shipped file, for everything under "What we use" and the quirks above (search
    with `grep -F` for `sandbox`, `crypto`, `globalThis.open`, `isExternal`, `a[href]`, `import(`, `<style`,
    `useWebWorkers`, `transformTarget`, `createURL`, `createObjectURL`, `[*|href]`, `touchstart`, `this.snap(`,
-   `.load()`, `#anchor`, `uncollapse`), and for the events and fields
+   `.load()`, `#anchor`, `uncollapse`, `Promise.reject`), and for the events and fields
    reader.js reads, by the lines that make them (`grep -F`; each matches in `78914ae`): `emit('load', { doc, index }`
    (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
    `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),
@@ -591,6 +601,10 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    - the page itself can't scroll (`document.scrollingElement`'s `scrollWidth` and `scrollHeight` are the window's) at
      320 x 568 and 844 x 390, with a long file name, the error line or a fixed-layout book, nor at 240 x 320, where
      the bar scrolls on its own;
+   - the damaged book (`damaged.epub`) reads on to its end by Next and back again, chapter 2 with a broken picture and
+     no style sheet, chapter 3 as one page that says it is damaged, from which a tap on the left third goes back to
+     chapter 2. Without the `.catch` in `onBookFile`, chapter 1 shows again in place of chapters 2 and 3 (the three
+     engines, 2026-12-22);
    - the slow book (`slow.epub`: its second chapter's 600 pictures take a second or more to load), at 390 px: on the
      first chapter's last page (reached by Next), two taps on the right third 100 to 500 ms apart land on the second
      chapter's first page, and a tap, a key and the bar's Next then each turn; the same for a tap and then a swipe
