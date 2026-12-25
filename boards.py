@@ -95,8 +95,10 @@ def canonical_slug(raw, maxlen=64):
 
 def clean_display(raw, fallback):
     '''A board's display name as stored: stripped and cut to DISPLAY_MAX characters the way canonical_slug cuts a slug,
-    or `fallback` (the slug) when nothing is left.'''
-    return (str(raw or '').strip()[:DISPLAY_MAX].strip()) or fallback
+    or `fallback` (the slug) when it doesn't fold to that slug: a name that leads to another board, or to none, would
+    let one board pass for another.'''
+    display = str(raw or '').strip()[:DISPLAY_MAX].strip()
+    return display if canonical_slug(display) == fallback else fallback
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +301,11 @@ class Boards:
             if st is None and slug in self.registry:
                 base_dir = os.path.join(self.boards_dir, slug)
                 os.makedirs(base_dir, exist_ok=True)
-                index = TSVZ.TSVZed(os.path.join(base_dir, 'index.tsv'),
+                index_file = os.path.join(base_dir, 'index.tsv')
+                # Opened here first: a file that can't be written raises, where TSVZ keeps its rows in memory only (a
+                # restart then loses them); and one that TSVZ makes it names in the log, a private board's name.
+                open(index_file, 'ab').close()
+                index = TSVZ.TSVZed(index_file,
                                     header=['id', 'unix_time', 'path', 'type', 'filename'],
                                     rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
@@ -409,6 +415,15 @@ class Boards:
         aside = f'{folder}~{time.time_ns()}'
         os.rename(folder, aside)
         return aside
+
+    def holds_files(self, slug):
+        '''Whether the board's folder holds a post's file (each is in a folder of its day). Read from the disk; the
+        board is not loaded.'''
+        try:
+            with os.scandir(os.path.join(self.boards_dir, slug)) as entries:
+                return any(os.listdir(day.path) for day in entries if day.is_dir())
+        except FileNotFoundError:           # never opened, so it has no folder yet (or deleted this moment)
+            return False
 
     # --- sessions / tokens -------------------------------------------------
     def _tokens(self, slug):

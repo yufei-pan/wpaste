@@ -759,19 +759,32 @@ def delete_file_on_disk(index, message_id):
     '''Remove a message's file from disk. Delete (and retention expiry) means
     the content is gone and the space is back; there is no undo. The row is read once: the sweep, a list's build and
     a delete can each remove the same expired row, and a membership check followed by a read let the second one raise
-    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.'''
+    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.
+    True when the file is gone; False when it could not be removed, and the caller then keeps its row, so that nothing
+    is left on the disk that no board shows.'''
     row = index.get(message_id)
     if row is None:
-        print(f"Message {message_id} not found in index.")
-        return
+        return True
     file_path = row[2]
     try:
         os.remove(file_path)
     except FileNotFoundError:
         print(f"File not found: {file_path}")
     except OSError as e:
-        print(f"Could not delete {file_path}: {e}")
-    print(f"Message {message_id} deleted successfully.")
+        print(f"Could not delete {file_path}, so message {message_id} stays: {e}")
+        return False
+    return True
+
+def file_is_gone(path):
+    '''Whether a post's file is really not there. Any other error (a disk that fails for a moment) says nothing about
+    the file: os.path.exists takes it for "gone", which cost healthy posts their rows.'''
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
 
 
 # Default/root board: the original global, public, unowned board.
@@ -1165,11 +1178,14 @@ def board_retention(slug):
         return RETENTION_TIME
 
 def _purge(state, message_id):
-    '''Internal delete used by retention cleanup (no permission check).'''
+    '''Delete one post, its file and then its row (no permission check). False when the file could not be removed: then
+    the row stays and no clock moves (each rebuild would purge, and move the clock, again).'''
     if message_id in state.index:
-        delete_file_on_disk(state.index, message_id)
+        if not delete_file_on_disk(state.index, message_id):
+            return False
         del state.index[message_id]
         state.bump()
+    return True
 
 def _stale(row, retention, now):
     '''True if a message row is due for purging: older than `retention`
@@ -1194,7 +1210,7 @@ def live_rows(state):
         row = state.index.get(mid)
         if row is None:
             continue
-        if _stale(row, retention, now) or not os.path.exists(row[2]):
+        if _stale(row, retention, now) or file_is_gone(row[2]):
             stale.append(mid)
             continue
         rows.append((float(row[1]), mid, row))
@@ -1209,15 +1225,32 @@ def live_rows(state):
 # ---------------------------------------------------------------------------
 SWEEP_INTERVAL = 60   # seconds
 
+def remove_old_days(state):
+    '''Remove the folders of days whose every post has expired: what is left in one has no row (the server was killed in
+    the middle of an upload). A day more than the retention, as a post copied across midnight lies in the folder of the
+    day before. Decided by the folder's name alone: an index that can't be read must cost no file.'''
+    retention = board_retention(state.slug)
+    for day in os.listdir(state.base_dir) if retention else ():
+        with contextlib.suppress(ValueError):           # not a day's folder
+            if time.time() - datetime.strptime(day, '%Y-%m-%d').timestamp() > retention + 2 * DAY:
+                shutil.rmtree(os.path.join(state.base_dir, day), ignore_errors=True)
+
+
 def sweep():
-    states = [default_board] + [boards.state(m['slug']) for m in boards.list_boards()]
-    for state in states:
-        if state is None:             # deleted since the listing
-            continue
+    '''Purge what has expired on every board. A board that nobody has opened since the start is loaded (for good: a
+    thread, and its index in memory) only when it may have something to purge: a retention, and a post's file in its
+    folder. So a board that was made and never used costs its row in the registry. Each board is on its own: one that
+    can't be loaded or read stops no other's retention.'''
+    for slug in [None] + [m['slug'] for m in boards.list_boards()]:
         try:
-            live_rows(state)
+            state = default_board if slug is None else boards.loaded_state(slug)
+            if state is None and board_retention(slug) and boards.holds_files(slug):
+                state = boards.state(slug)
+            if state is not None:           # None: nothing to purge, or deleted since the listing
+                live_rows(state)
+                remove_old_days(state)
         except Exception as e:
-            print(f"Sweep of board {state.slug or '(default)'} failed: {e}")
+            print(f"Sweep of board {slug or '(default)'} failed: {e}")
 
 def _sweep_loop():
     while True:
@@ -1495,13 +1528,14 @@ def _build_list(state, clock, perm, authed):
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
-    messages, oldest = [], None
+    messages, oldest, unread = [], None, False
     for unix_time, id, row in live_rows(state):
         file_path, msg_type = row[2], row[3]
         if msg_type == 'text':
             try:
                 content = read_text(file_path)
-            except OSError:               # purged since live_rows() looked
+            except OSError:               # purged since live_rows() looked, or the disk fails for a moment
+                unread |= not file_is_gone(file_path)
                 continue
         elif msg_type in ('image', 'video', 'file'):
             content = f'{prefix}/{msg_type}/{id}'
@@ -1515,9 +1549,10 @@ def _build_list(state, clock, perm, authed):
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
     body = list_json(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
-    # and live_rows purges (and bumps) as it always has.
+    # and live_rows purges (and bumps) as it always has. A list that lacks a post whose file is there but could not be
+    # read goes to its caller alone.
     retention = board_retention(state.slug)
-    fresh_until = oldest + retention if retention and oldest is not None else math.inf
+    fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     small = len(body) < COMPRESS_MIN
     return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body,
                      gz=None if small else gzip_body(body),
@@ -2012,16 +2047,11 @@ def parse_limit(value):
 
 
 def board_clock(slug):
-    '''The clock of the board a request names, as of now; a 404 when there is no such board, as resolve answers. For
-    a request that must read the clock before resolve reads the permission and the login (get_messages). A board not
-    loaded yet is loaded here, before the permission check (the sweep loads every board anyway).'''
-    if slug is None:
-        return default_board.last_update
-    cslug = canonical_slug(slug)
-    state = boards.state(cslug) if cslug else None
-    if state is None:
-        abort(404)
-    return state.last_update
+    '''The clock of the board a request names, as of now, for a request that must read it before resolve reads the
+    permission and the login (get_messages). None for a board that is not loaded: only a request that may read it loads
+    it (resolve, which also answers for a board that doesn't exist).'''
+    state = default_board if slug is None else boards.loaded_state(canonical_slug(slug))
+    return state and state.last_update
 
 
 @app.route('/messages', methods=['GET'], defaults={'slug': None})
@@ -2037,6 +2067,9 @@ def get_messages(slug):
     # clock from before it and the page fetches again.
     clock = board_clock(slug)
     state, perm, authed = resolve(slug, 'read')
+    if clock is None:               # this request loaded the board, so it has a clock now: again, in the same order
+        clock = state.last_update
+        state, perm, authed = resolve(slug, 'read')
     limit = request.args.get('limit')
     if limit is not None:
         try:
@@ -2180,11 +2213,18 @@ def get_file(slug, message_id):
 @app.route('/delete_all', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/delete_all', methods=['POST'])
 def delete_all_messages(slug):
+    '''Every post the board holds now; one that arrives meanwhile stays, whole.'''
     state, perm, authed = resolve(slug, 'delete')
+    left = 0
     for id in list(state.index):
-        delete_file_on_disk(state.index, id)
-    state.index.clear()
+        if delete_file_on_disk(state.index, id):
+            state.index.pop(id, None)
+        else:
+            left += 1
     state.bump()
+    if left:
+        return jsonify({"success": False,
+                        "message": f"{left} of the files could not be removed: these posts stay."}), 500
     return jsonify({"success": True, "message": "All messages have been deleted."})
 
 
@@ -2193,9 +2233,8 @@ def delete_all_messages(slug):
 def delete_message(slug, message_id):
     state, perm, authed = resolve(slug, 'delete')
     if message_id in state.index:
-        delete_file_on_disk(state.index, message_id)
-        del state.index[message_id]
-        state.bump()
+        if not _purge(state, message_id):
+            return jsonify({"success": False, "message": "The post's file could not be removed: the post stays."}), 500
         return jsonify({"success": True, "message": f"Message {message_id} deleted successfully."})
     return jsonify({"success": False, "message": "Message not found."})
 
@@ -2649,9 +2688,9 @@ def board_setup(slug):
 def bump_sessions(cslug):
     '''A login, or the logout of a live session, moves the board's clock, so every page of it that still polls fetches
     /messages again on its next poll and draws who is logged in now: a browser's tabs share one cookie, and a login
-    may evict another session.'''
-    state = boards.state(cslug)
-    if state:                       # None when the board was deleted meanwhile
+    may evict another session. A board that is not loaded has no page that polls it.'''
+    state = boards.loaded_state(cslug)
+    if state:
         state.bump()
 
 
@@ -2698,6 +2737,11 @@ def board_logout(slug):
     return jsonify({"success": True})
 
 
+# The longest retention a board may be given, as text. A century in seconds is 10 characters, and the page sends what
+# was typed; the registry keeps the text, and writes it again at every login.
+RETENTION_MAX_CHARS = 32
+
+
 @app.route('/b/<slug>/settings', methods=['POST'])
 def board_settings(slug):
     state, perm, authed = resolve(slug, 'admin')
@@ -2715,6 +2759,8 @@ def board_settings(slug):
         retention = request.form['retention'].strip()
         if retention != '':
             try:
+                if len(retention) > RETENTION_MAX_CHARS:
+                    raise ValueError
                 parse_duration(retention)
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Invalid retention — use e.g. 4h or 7d, or 0 for never."}), 400

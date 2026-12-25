@@ -966,7 +966,7 @@ def test_page_is_drawn_logged_in_by_its_session_alone(client):
     assert page_body(anon, f'/b/{slug}')[1]['authed'] is True
 
 def test_page_state_keeps_a_display_name_with_quotes_and_markup(client):
-    slug = 'b-' + uuid.uuid4().hex[:12]
+    slug = 'it-s-mine-b-amp-b'
     secret = pyotp.random_base32()
     display = '''it's "mine" <b>&amp;</b>'''
     assert client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
@@ -1078,7 +1078,7 @@ def test_curl_view_prints_no_control_characters(client):
     body = client.get('/', headers=curl).get_data(as_text=True)
     assert '(evil_[2Jname.bin)' in body
     assert '(flip_gnp.bin)' in body       # U+202E is not a control character: it flips what follows it
-    slug = 'b-' + uuid.uuid4().hex[:12]
+    slug = 'bad-name'
     secret = pyotp.random_base32()
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
                                                 'display': 'bad\x07name\x9b'})
@@ -1193,9 +1193,8 @@ def test_setup_takes_only_a_well_formed_secret(client):
 
 
 def test_setup_stores_a_display_name_of_at_most_64_characters(client):
-    '''Setup is open to anyone and a form field may be 64 MiB: the display name is cut to 64 characters (the way a slug is
-    cut), and the reply, /access and the registry all hold that value. The page sends the slug as the name, so nothing it
-    sends is cut.'''
+    '''Setup is open to anyone: the display name is cut to 64 characters (the way a slug is cut), and the reply, /access
+    and the registry all hold that value. The page sends the slug as the name, so nothing it sends is cut.'''
     secret = pyotp.random_base32()
     huge = 'x' * 100_000
     slug = 'x' * 64
@@ -1207,10 +1206,10 @@ def test_setup_stores_a_display_name_of_at_most_64_characters(client):
     assert len(wpaste.boards.registry[slug][6]) == 64
 
     # cut where a slug is cut, then stripped: a space or a dash at the cut does not stay
-    cases = {'a' * 63 + ' ' + 'b' * 10: 'a' * 63, '  padded name  ': 'padded name', 'é' * 100: 'é' * 64,
-             '   ': None, '': None}            # nothing left: the slug stands in
+    cases = {'a' * 63 + ' ' + 'b' * 10: 'a' * 63, '  Padded name  ': 'Padded name',
+             '   ': None, '': None, 'Another board': None}      # nothing left, or another board's name: the slug stands in
     for display, want in cases.items():
-        slug = 'cap-' + uuid.uuid4().hex[:12]
+        slug = wpaste.canonical_slug(want) or 'cap-' + uuid.uuid4().hex[:12]
         r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': display})
         assert r.status_code == 200, (display, r.get_json())
         assert r.get_json()['display'] == (want or slug), display
@@ -1220,7 +1219,7 @@ def test_setup_stores_a_display_name_of_at_most_64_characters(client):
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': slug})
     assert r.get_json()['display'] == slug
     # /access offers what setup would store
-    assert client.get('/b/another-new/access', query_string={'display': 'y' * 5000}).get_json()['display'] == 'y' * 64
+    assert client.get(f"/b/{'y' * 64}/access", query_string={'display': 'y' * 5000}).get_json()['display'] == 'y' * 64
 
 
 # --- admin CLI -----------------------------------------------------------------
@@ -1232,7 +1231,7 @@ def test_admin_list_prints_no_control_characters(tmp_path):
     appdir.mkdir()
     for name in ('app.py', 'boards.py'):
         shutil.copy(os.path.join(ROOT, name), appdir)
-    script = ("import app; app.boards.create('evil-board', 'bad\\x1b[2Jname\\x07\\x9b\\u202e\\u200b', secret=%r); "
+    script = ("import app; app.boards.create('bad-2jname', 'bad\\x1b[2Jname\\x07\\x9b\\u202e\\u200b', secret=%r); "
               "app.boards.registry.close(); app.mainIndex.close()" % pyotp.random_base32())
     subprocess.run([sys.executable, '-c', script], cwd=appdir, check=True, capture_output=True)
     out = subprocess.run([sys.executable, str(appdir / 'app.py'), 'admin', 'list'],

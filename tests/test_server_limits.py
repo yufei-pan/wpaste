@@ -898,3 +898,254 @@ def test_the_login_dialog_sends_the_code_before_in_front_of_the_next(client):
     at = lines.index("fd.append('code', typed.length > 6 ? typed : before + typed);")
     assert "let before = '';" in lines[at - 6:at]
     assert "if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }" in lines[at:at + 6]
+
+
+# --- boards nobody uses, and what goes from the disk ------------------------------------------------------------------
+@pytest.mark.parametrize('value, status', [('0' * 31 + '4', 200), ('0' * 32 + '4', 400), ('4' + ' ' * 40 + 'h', 400)])
+def test_a_boards_retention_is_short(client, value, status):
+    slug, _ = new_board(client)
+    assert client.post(f'/b/{slug}/settings', data={'retention': value}).status_code == status
+    assert wpaste.boards.meta(slug)['retention'] == (value if status == 200 else '')
+
+
+@pytest.mark.parametrize('display, stored', [('My  Board!', 'My  Board!'), ('other', 'my-board'), ('\u6f22', 'my-board'),
+                                             ('', 'my-board'), ('default', 'my-board')])
+def test_a_boards_display_name_leads_to_that_board(display, stored):
+    assert boards.clean_display(display, 'my-board') == stored
+
+
+def made_and_not_loaded(client):
+    '''A board as it is after a restart: in the registry, its folder as its posts left it, not loaded.'''
+    slug, secret = new_board(client)
+    return slug, secret
+
+
+def unload(slug):
+    state = wpaste.boards._states.pop(slug)
+    state.index.close()
+    return state
+
+
+def test_a_board_that_is_made_and_never_used_is_never_loaded(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    slug, secret = new_board(client)
+    assert login(slug, pyotp.TOTP(secret).now(), '203.0.113.7') == 200
+    anon = wpaste.app.test_client()
+    assert anon.get(f'/b/{slug}/messages').status_code == 401 and anon.get(f'/b/{slug}').status_code == 200
+    wpaste.sweep()
+    assert wpaste.boards.loaded_state(slug) is None and not os.path.exists(f'boards/{slug}')
+    listed = client.get(f'/b/{slug}/messages').get_json()              # its owner opens it
+    assert listed['last_update'] == wpaste.boards.loaded_state(slug).last_update and listed['authed'] is True
+
+
+def test_a_change_that_lands_while_a_board_is_loaded_for_its_list_is_in_the_list(client, monkeypatch):
+    '''The first request for a board that isn't loaded has no clock to read before it reads the permission: it reads
+    both again, or its list would carry the change's clock and the permission from before it, until the next change.'''
+    slug, _ = new_board(client, 'public')
+    unload(slug)
+    real, calls = wpaste.resolve, []
+
+    def resolve(name, action):
+        got = real(name, action)
+        calls.append(action)
+        if len(calls) == 1:
+            wpaste.boards.set_perm(slug, 'append')
+            got[0].bump()
+        return got
+    monkeypatch.setattr(wpaste, 'resolve', resolve)
+    listed = client.get(f'/b/{slug}/messages').get_json()
+    assert (listed['perm'], listed['last_update']) == ('append', wpaste.boards.loaded_state(slug).last_update)
+
+
+def test_the_sweep_loads_a_board_only_when_it_may_have_something_to_purge(client, monkeypatch):
+    slug, _ = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'old'})
+    [mid] = wpaste.boards.state(slug).index
+    unload(slug)
+    wpaste.sweep()                                      # no retention: nothing to purge
+    assert wpaste.boards.loaded_state(slug) is None
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    wpaste.sweep()                                      # loaded, and kept: nothing has expired
+    assert list(wpaste.boards.loaded_state(slug).index) == [mid]
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1e-9)
+    unload(slug)
+    wpaste.sweep()
+    assert list(wpaste.boards.loaded_state(slug).index) == [] and glob.glob(f'boards/{slug}/*/*') == []
+    unload(slug)
+    wpaste.sweep()                                      # its day's folder is empty
+    assert wpaste.boards.loaded_state(slug) is None
+
+
+def test_a_board_that_cannot_be_loaded_stops_no_others_retention(client, monkeypatch, capsys):
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1e-9)
+    slugs = []
+    for _ in range(3):
+        slug, _ = new_board(client)
+        client.post(f'/b/{slug}/message', data={'message': 'old'})
+        slugs.append(slug)
+    for slug in slugs:
+        unload(slug)
+    real = wpaste.boards.state
+
+    def state(slug):
+        if slug == slugs[0]:
+            raise OSError(errno.EIO, 'Input/output error')
+        return real(slug)
+    monkeypatch.setattr(wpaste.boards, 'state', state)
+    wpaste.sweep()
+    assert f'Sweep of board {slugs[0]} failed' in capsys.readouterr().out
+    assert [len(glob.glob(f'boards/{slug}/*/*')) for slug in slugs] == [1, 0, 0]
+    monkeypatch.setattr(wpaste.boards, 'state', real)
+    wpaste.sweep()
+
+
+def test_a_post_that_arrives_during_delete_all_stays_whole(client, monkeypatch):
+    client.post('/message', data={'message': 'before'})
+    state, real = wpaste.default_board, wpaste.delete_file_on_disk
+    arrived = []
+
+    def deletes(index, mid):
+        if not arrived:
+            arrived.append(wpaste.store_paste(state, 'during'))
+        return real(index, mid)
+    monkeypatch.setattr(wpaste, 'delete_file_on_disk', deletes)
+    assert client.post('/delete_all').get_json()['success']
+    assert [m['content'] for m in messages(client)] == ['during']
+
+
+def cannot_be_removed(monkeypatch, *paths):
+    real = os.remove
+
+    def remove(path):
+        if path in paths:
+            raise PermissionError(errno.EACCES, 'Permission denied')
+        real(path)
+    monkeypatch.setattr(wpaste.os, 'remove', remove)
+
+
+def test_a_post_whose_file_cannot_be_removed_stays(client, monkeypatch, capsys):
+    for text in ('one', 'two', 'three'):
+        client.post('/message', data={'message': text})
+    state = wpaste.default_board
+    kept = messages(client)[1]
+    cannot_be_removed(monkeypatch, state.index[kept['id']][2])
+    r = client.post(f"/delete/{kept['id']}")
+    assert r.status_code == 500 and r.get_json()['success'] is False
+    assert f"message {kept['id']} stays" in capsys.readouterr().out
+    clock = state.last_update
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1e-9)
+    assert client.get(f"/text/{kept['id']}").status_code == 404      # expired: not shown, though its file is there
+    assert wpaste.live_rows(state) == [] and list(state.index) == [kept['id']]
+    after = state.last_update
+    assert after != clock                                               # the two others went
+    wpaste.sweep()
+    assert state.last_update == after                                   # and the one that can't go moves no clock
+    r = client.post('/delete_all')
+    assert r.status_code == 500 and r.get_json()['success'] is False and list(state.index) == [kept['id']]
+    monkeypatch.undo()
+    assert client.post('/delete_all').get_json()['success'] and list(state.index) == []
+
+
+def test_a_disk_that_fails_for_a_moment_costs_no_post_its_row(client, monkeypatch):
+    client.post('/message', data={'message': 'healthy'})
+    upload(client, 'file', b'x', 'f.bin')
+    state, real_stat, real_open = wpaste.default_board, os.stat, open
+    paths = {row[2] for row in state.index.values()}
+
+    def fails(real):
+        def call(path, *args, **kwargs):
+            if path in paths:
+                raise OSError(errno.EIO, 'Input/output error')
+            return real(path, *args, **kwargs)
+        return call
+    with monkeypatch.context() as m:
+        m.setattr(wpaste.os, 'stat', fails(real_stat))
+        m.setattr('builtins.open', fails(real_open))
+        wpaste.sweep()
+        during = client.get('/messages').get_json()
+        assert client.get('/', headers={'User-Agent': 'curl/8'}).status_code == 200
+    assert len(state.index) == 2 and [m['type'] for m in during['messages']] == ['file']
+    # the list made meanwhile lacks a post that is there: it is not the one the next visitor gets
+    assert sorted(m['type'] for m in client.get('/messages').get_json()['messages']) == ['file', 'text']
+    os.remove(next(p for p in paths if p.endswith('.txt')))
+    wpaste.sweep()
+    assert len(state.index) == 1
+
+
+def test_a_board_set_up_again_does_not_take_over_a_leftover_folder(client, capsys):
+    slug = 'left-over'
+    os.makedirs(f'boards/{slug}/2026-01-01')
+    for path in (f'boards/{slug}/index.tsv', f'boards/{slug}/2026-01-01/old.txt'):
+        with open(path, 'w') as f:
+            f.write('id\tunix_time\tpath\ttype\tfilename\nold\t1e10\tboards/left-over/2026-01-01/old.txt\ttext\told.txt\n')
+    secret = pyotp.random_base32()
+    assert client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now()}).status_code == 200
+    assert messages(client, f'/b/{slug}') == []
+    [aside] = glob.glob(f'boards/{slug}~*')
+    assert aside in capsys.readouterr().out and os.path.exists(f'{aside}/2026-01-01/old.txt')
+    shutil.rmtree(aside)
+
+
+def test_a_board_that_was_never_opened_is_deleted(client):
+    '''As `admin remove-board` finds the boards somebody made and left: they have no folder.'''
+    slug, _ = new_board(client)
+    assert not os.path.exists(f'boards/{slug}')
+    assert wpaste.boards.delete(slug) is True and not wpaste.boards.exists(slug)
+    assert wpaste.boards.delete(slug) is False
+
+
+def test_a_deleted_board_gives_its_name_back_whatever_becomes_of_its_files(client, monkeypatch, capsys):
+    slug, secret = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'secret'})
+    real = boards.shutil.rmtree
+    monkeypatch.setattr(boards.shutil, 'rmtree', lambda *a, **k: None)
+    assert client.post(f'/b/{slug}/delete_board').status_code == 200
+    [aside] = glob.glob(f'boards/{slug}~*')
+    assert aside in capsys.readouterr().out and not os.path.exists(f'boards/{slug}')
+    monkeypatch.undo()
+    real(aside)
+    slug, _ = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'secret'})
+    writer = wpaste.boards.state(slug).index.appendThread
+    assert client.post(f'/b/{slug}/delete_board').status_code == 200
+    writer.join(5)
+    assert not writer.is_alive()                    # its index's thread ends, or it would write where nothing is left
+    assert glob.glob(f'boards/{slug}*') == [] and 'could not be removed' not in capsys.readouterr().out
+
+
+def test_the_folders_of_expired_days_go_with_what_has_no_row(client, monkeypatch):
+    '''A file whose post never got its row, as after a kill in the middle of an upload.'''
+    base = wpaste.default_board.base_dir
+    day = lambda ago: time.strftime('%Y-%m-%d', time.localtime(time.time() - ago * wpaste.DAY))
+    folders = [day(0), day(1), day(3), day(9), '2001-01-01', 'not-a-day']
+    try:
+        for folder in folders:
+            os.makedirs(os.path.join(base, folder), exist_ok=True)
+            open(os.path.join(base, folder, 'orphan.bin'), 'w').close()
+        left = lambda: [f for f in folders if os.path.exists(os.path.join(base, f, 'orphan.bin'))]
+        wpaste.sweep()                                              # no retention: nothing expires
+        assert left() == folders
+        monkeypatch.setattr(wpaste, 'RETENTION_TIME', 4 * wpaste.DAY)
+        wpaste.sweep()
+        assert left() == [day(0), day(1), day(3), 'not-a-day']
+        monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1)
+        wpaste.sweep()
+        assert left() == [day(0), day(1), 'not-a-day'] and os.path.exists(wpaste.INDEX_FILE)
+    finally:
+        shutil.rmtree(os.path.join(base, 'not-a-day'))
+        for folder in left():
+            os.remove(os.path.join(base, folder, 'orphan.bin'))
+
+
+def test_what_the_browser_and_the_journal_keep_of_a_private_board(client, capsys):
+    assert client.get('/b/a-new-name/access').headers['Cache-Control'] == 'no-store'
+    capsys.readouterr()
+    slug, _ = new_board(client)
+    upload(client, 'file', b'x', 'f.bin', f'/b/{slug}')
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    for m in messages(client, f'/b/{slug}'):
+        client.post(f"/b/{slug}/delete/{m['id']}")
+    client.post(f'/b/{slug}/delete_all')
+    client.post(f'/b/{slug}/logout')
+    wpaste.sweep()
+    assert slug not in capsys.readouterr().out

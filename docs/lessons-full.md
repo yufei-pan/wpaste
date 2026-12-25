@@ -811,6 +811,19 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   what stands still the longest is ended, never what is slow, and never whoever comes last; and whoever holds a large
   part of it alone goes first.
 
+## 2026-12-24 A post's row goes when its file is gone, not before and not without it
+- Changed: `/delete/<id>` and `/delete_all` answer `500` when a file can't be removed, and that post stays; a post is
+  dropped for a missing file only when the file is really not there. A `video` part that doesn't start as a video or a
+  sound is kept as a file. A board's display name is kept only when it leads to that board (`canonical_slug`); any other
+  is stored as the slug. A board's retention is at most 32 characters. A new board never takes over a folder that
+  is there under its name.
+- Why we had to change: a moment's error of the disk read as "the file is gone" and dropped healthy posts, and a file
+  that could not be removed stayed for good with nothing to show it.
+- Original design was wrong because: `os.path.exists` answers False when it could not look.
+- Lesson: an absence counts only when the question was answered; a record and the thing it stands for go in the order in
+  which a failure in between leaves the thing visible; and a name one visitor picks is shown to others only as far as
+  it can't pass for another's.
+
 ## 2026-12-25 A post can't act as the page
 - Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
   gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's
