@@ -191,14 +191,15 @@ the soft hyphen), and so do spaces of every kind. The flags of England, Scotland
 characters, which are replaced, so they show with `_` after the black flag (a known limitation). Newlines and tabs in a text body stay too. `/text/<id>` still sends the stored bytes as they are.
 
 A text file sent as a `text` part (as `curl -F text=@notes.md` does; the page itself sends
-only `.md`, `.markdown`, `.html` and `.htm` files so, picked, pasted or dropped, and every other text file as
+only `.md` and `.markdown` files so, picked, pasted or dropped, and every other text file as
 a file card) keeps its name,
 and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` and
 `.htm` as HTML, anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
 a line break in a paste kept as a line break, and in a `.md` or `.markdown` file a space, as in
 other Markdown viewers, unless the line ends in two spaces or a backslash (markdown-it); a task list's `[ ]` and `[x]`
-show as written. Bold, italic and strikethrough beside a Chinese, Japanese or Korean character need no space:
-`**结论：**可以上线` is bold up to the colon. A bare address is a link when it starts with `https://`,
+show as written. Bold and strikethrough beside a Chinese, Japanese or Korean character need no space:
+`**结论：**可以上线` is bold up to the colon. A single `*` there keeps CommonMark's rule, so the stars of a formula or of
+a masked name stay. A bare address is a link when it starts with `https://`,
 `http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
 link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick to
 draw, its tables get at most 8,000 cells added to short rows, and all its link
@@ -217,10 +218,12 @@ is Markdown when it has a fence, a link to an `http://`,
 weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
 no code hint (a shebang, a line ending in `;`, `{` or `}`, two `key:` lines), whatever tag it starts with; an HTML
 comment and one heading are not enough. What starts as git's or diff's output does, or is JSON, is plain text whatever
-it holds, and a whole page (`<!doctype` or `<html` first) is HTML. A hostile post's Show
+it holds, and a whole page (`<!doctype` or `<html` first) is HTML. On a private or Read-only board so is a paste that
+starts with `<`, ends with `>` and holds only elements of HTML's, such as a log in a `<pre>`. A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
 click is the visitor's. On a private or Read-only board raw HTML renders; in a Markdown post there a tag that is no
-element of HTML's, or that would hide what follows it (`<int>`, `<branch>`, `<script>`), shows as the text it is. A post of
+element of HTML's, or that would hide what follows it (`<int>`, `<branch>`, `<script>`), shows as the text it is; an
+element left open, such as `<details>` or `<s>`, still does what it does. A post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as

@@ -127,7 +127,7 @@ async (page) => {
             // of the post's 64 KiB
             '**重。': (n) => fill('**重。', n / 2), '重*': (n) => fill('重*', n / 2),
             'star ladder in Chinese': (n) => ladder('*', n - 1000, '重'), 'stars between Chinese': (n) => fill('*', n - 4, '重', '重'),
-            // tags that are text, and those inside a block of raw HTML (render.js, TAGS)
+            // tags that are text, and those inside a block of raw HTML (render.js, tagsIn)
             '<int> ': (n) => fill('<int> ', n), '![<](/)': (n) => fill('![<](/)', n), '<int> lines': (n) => fill('<int>\n\n', n),
             'html block of <int>': (n) => fill('<int>', n, '<div>\n'), '</svg ': (n) => fill('</svg ', n),
             // linkify-it 6.1.0's `//` schema (render.js removes it) read up to 10,000 characters at each `//` before it
