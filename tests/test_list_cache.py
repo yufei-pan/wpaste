@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 
 import brotli
+import flask
 import pyotp
 import pytest
 from gunicorn.config import Config
@@ -720,6 +721,41 @@ def test_a_request_takes_no_list_that_was_begun_before_it_came(client, monkeypat
     join_started(request)
     assert [m['content'] for m in answers['entry'].answer['messages']] == ['two', 'one']
     assert state.lists[False] is answers['entry']
+
+
+def test_a_change_after_a_builds_reads_is_in_a_later_requests_list(client, monkeypatch):
+    '''A build has read the clock and the permission when the permission changes, and a request comes: it takes no list
+    that was begun before it came, so it waits and gets the next one, with the new permission. (A build is stamped as
+    begun before its first read.)'''
+    slug, _ = new_board(client, 'append')
+    client.post(f'/b/{slug}/message', data={'message': 'one'})
+    state, lock, answers = wpaste.boards.state(slug), CountsWaiting(), {}
+    monkeypatch.setitem(state.build_locks, False, lock)
+    reading, go, real, first = threading.Event(), threading.Event(), wpaste.boards.meta, []
+
+    def held(name):
+        meta = real(name)
+        if not first and not flask.has_request_context():       # the build's read, not resolve's
+            first.append(1)
+            reading.set()
+            assert go.wait(10)
+        return meta
+    monkeypatch.setattr(wpaste.boards, 'meta', held)
+
+    def get(name):
+        answers[name] = wpaste.app.test_client().get(f'/b/{slug}/messages').get_json()
+    one, two = threading.Thread(target=get, args=('one',)), threading.Thread(target=get, args=('two',))
+    one.start()
+    try:
+        assert reading.wait(10)
+        assert wpaste.boards.set_perm(slug, 'read')
+        state.bump()
+        two.start()
+        assert lock.waiting.acquire(timeout=10)
+    finally:
+        go.set()
+        join_started(one, two)
+    assert answers['two']['perm'] == 'read'
 
 
 def test_a_list_that_lacks_a_post_is_for_those_who_waited_and_nobody_later(client, builds, monkeypatch):
