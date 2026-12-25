@@ -359,14 +359,16 @@ function go(move) {
 }
 
 // A chapter is loading from the paginator's call of its section's load until a
-// frame after its document has loaded (onLoad), or until load gives no file. A
-// load that throws (foliate-js's loader on a chapter it can't take; a damaged
-// file of the book doesn't, as onBookFile's stand-in takes its place) counts as
-// no file: the paginator's own catch loses its place, and soon no turn works.
+// frame after its document has loaded (onLoad). A load that gives no file (the
+// zip lacks the chapter's, or it is empty) or throws (foliate-js's loader on a
+// chapter it can't take) gives the page that says so: with no file the paginator
+// showed the chapter before again and lost the place, and its own catch loses
+// where it is in the book, so that soon no turn works.
 // The snap at the end of a touch goes through go() too: it runs a frame after
 // the touch's end, so one queued just before the load is held as well.
 function watchLoads() {
 	const { renderer } = view;
+	const damaged = URL.createObjectURL(new Blob([`text/html\n${DAMAGED}`], { type: FALLBACK }));
 	const snap = renderer.snap.bind(renderer);
 	renderer.snap = (vx, vy) => go(() => snap(vx, vy));
 	for (const section of view.book.sections) {
@@ -379,8 +381,7 @@ function watchLoads() {
 			} catch (e) {
 				console.warn('wpaste epub: a chapter could not be loaded', e);
 			}
-			if (!src) loading = false;      // no file: no frame, and no load event
-			return src;
+			return src || damaged;
 		};
 	}
 }

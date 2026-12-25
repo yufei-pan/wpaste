@@ -16,6 +16,7 @@ base64), so no binary file is checked in.
                             while a chapter loads
     broken_book()           the right first bytes, then a zip cut short (no central directory)
     damaged_book()          a book some of whose files the zip can't give: a picture, a style sheet and a chapter
+                            damaged, and two chapters it doesn't hold
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
                             (META-INF/encryption.xml): reading it needs a SHA-1 from Web Crypto, which only a secure
                             context has
@@ -766,14 +767,16 @@ def broken_book():
 
 
 def damaged_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d1'):
-    """Four short chapters, each saying what to see, with files the zip can't give: the second chapter's picture and
-    style sheet, and the third chapter itself (its page should say so). The first byte of each one's deflate stream
-    is a block of the reserved type 3 (RFC 1951, 3.2.3), which no inflater takes."""
+    """Five short chapters, each saying what to see, with files the zip can't give: the second chapter's picture and
+    style sheet, and the third chapter itself (its page should say so), whose deflate streams each start with a block
+    of the reserved type 3 (RFC 1951, 3.2.3), which no inflater takes; and the first and the fourth chapters, which the
+    zip does not hold (their pages should say so too)."""
     chapters = [
-        'Turn on, to the end: every chapter should come in its turn.',
+        None,
         'Below is a damaged picture, shown broken; this chapter also names a damaged style sheet, and reads without it.'
         '</p>\n<p><img src="bad.png" alt="a damaged picture"/>',
         'This chapter\'s file is damaged: a line saying so stands in its place.',
+        None,
         'The end: turn back, to the start.',
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/bad.png': png(40, 40), 'OEBPS/bad.css': 'p { color: red; }\n'}
@@ -781,10 +784,11 @@ def damaged_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d1'):
                 ('css', 'bad.css', 'text/css', None)]
     for n, text in enumerate(chapters, 1):
         head = '<link rel="stylesheet" href="bad.css"/>' if n == 2 else ''
-        files[f'OEBPS/chapter{n}.xhtml'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{text}</p>', head)
+        if text:
+            files[f'OEBPS/chapter{n}.xhtml'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{text}</p>', head)
         manifest.append((f'c{n}', f'chapter{n}.xhtml', XHTML_TYPE, None))
-    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in (1, 2, 3, 4)])
-    files['OEBPS/content.opf'] = package('A book with damaged files', manifest, ['c1', 'c2', 'c3', 'c4'], ident)
+    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in (1, 2, 3, 4, 5)])
+    files['OEBPS/content.opf'] = package('A book with damaged files', manifest, ['c1', 'c2', 'c3', 'c4', 'c5'], ident)
     book = make_epub(files)
     data = bytearray(book)
     with zipfile.ZipFile(io.BytesIO(book)) as z:

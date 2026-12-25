@@ -308,10 +308,10 @@ whose name ends in `.epub`, in any case. Some books put that file later in the z
 Open only under a `.epub` name, so rename it before you upload it if it has another. A zip named `.epub` that holds no
 book opens to a line, below the reader's bar, saying it can't be shown, and the bar keeps Download; so does a book
 whose content is encrypted (DRM), with a line saying so. Any other file is not opened in the reader.
-A chapter, or a file a chapter uses, that can't be read (a damaged entry of the zip) doesn't stop the book: a picture
-shows broken, and in place of a damaged chapter a page says that this part of the book is damaged. When a file that
-describes the book is damaged (its `container.xml`, `.opf`, `encryption.xml` or a display options file), the book can't
-be shown.
+A chapter, or a file a chapter uses, that can't be read (a damaged entry of the zip, or one the zip lacks) doesn't stop
+the book: a picture shows broken, and in place of a damaged or missing chapter a page says that this part of the book is
+damaged (in a fixed-layout book a missing page is blank, or passed over). When a file that describes the book is damaged
+(its `container.xml`, `.opf`, `encryption.xml` or a display options file), the book can't be shown.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,
@@ -342,16 +342,15 @@ picture is a page of no site, which knows neither your login nor the board. Any 
 can run from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
-off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
-stops there, when the last is missing) and loses the place saved there; a link to a file the book's spine doesn't list
-(a picture, a PDF), or to `tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a
-middle click, Open in New Tab) goes to its own address: a Not Found page for a link to another page of the book, the
-reader again for one to a place in its page; a frame in a page of the book doesn't show, and a declarative shadow root
-in an HTML chapter shows nothing; a picture a book offers in several files (`srcset`, `<picture>`) shows the one its
-`src` names, which can be less sharp on a dense screen; in a browser whose colour scheme is dark, a fixed-layout page
-that declares `color-scheme: light dark` and sets no background of its own shows white on white; turning the screen on a
-page where nothing stands whole can send the chapter back to its first page; an SVG picture of the book opened in a tab
-of its own can contact the sites it names; and, above, Safari's deletion of saved places.
+off localhost; a link to a file the book's spine doesn't list (a picture, a PDF), or to `tel:` or `sms:`, does nothing
+when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab) goes to its own address: a Not
+Found page for a link to another page of the book, the reader again for one to a place in its page; a frame in a page of
+the book doesn't show, and a declarative shadow root in an HTML chapter shows nothing; a picture a book offers in
+several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on a dense screen; in a
+browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background
+of its own shows white on white; turning the screen on a page where nothing stands whole can send the chapter back to
+its first page; an SVG picture of the book opened in a tab of its own can contact the sites it names; and, above,
+Safari's deletion of saved places.
 
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or

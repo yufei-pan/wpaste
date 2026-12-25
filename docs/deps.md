@@ -430,12 +430,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   snap while a turn to another chapter runs; by its own words it "does not serialize every possible overlapping input").
   The guard is reader.js's: every turn and link goes through `go()`, which does nothing until the first page shows, nor
   while a chapter loads (`watchLoads`: from the paginator's call of a section's `load` until a frame after the document
-  has loaded, or until `load` gives no file). `renderer.snap` is replaced by one that goes through it too: the paginator
-  calls it a frame after a touch's end, so a snap queued before a load started is held as well. A `load` that throws
-  (the loader on a chapter it can't take, such as an HTML one holding an element named `querySelectorAll`, in WebKit and
-  Firefox) counts as giving no file: left to the paginator's own `catch`, it lost its place in the book, and after a
-  page or so nothing turned (WebKit and Firefox). As no file, such a chapter shows the one before again, as a
-  missing one does. With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a
+  has loaded; a `load` that gives no file gets one, below). `renderer.snap` is replaced by one that goes through it too:
+  the paginator calls it a frame after a touch's end, so a snap queued before a load started is held as well. A `load`
+  that throws (the loader on a chapter it can't take, such as an HTML one holding an element named `querySelectorAll`,
+  in WebKit and Firefox) gets the page that says this part of the book is damaged, as one that gives no file does
+  (below): left to the paginator's own `catch`, it lost its place in the book, and after a page or so nothing turned
+  (WebKit and Firefox). With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a
   chapter's end or start, with the next one loading as it is, held 1.5 s, or holding 600 pictures (Chromium by touch
   input; WebKit and Firefox by taps and keys; 2026-12-22).
 - **A chapter, or a file a chapter uses, that the zip can't give** (a damaged entry) rejects its read, and with it the
@@ -447,6 +447,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   it is drawn small too, as the damaged one has no size of its own. The files that describe the book (`container.xml`,
   the `.opf`, `encryption.xml`, a display options file of Apple's or Kobo's) are read without `onBookFile`: a damaged
   one still shows that the book can't be shown. A damaged contents page shows only where it is one of the book's pages.
+- **A chapter the zip lacks, or an empty one,** gives no file: `loadItem` answers `null` (`if (!str) return null`,
+  before the `data` event, so `onBookFile` never sees it), and the paginator then takes the new chapter's index and
+  keeps the old chapter on screen; in the first chapter the book didn't open. So `watchLoads` gives it a page of the
+  reader's own with the same line, and the place kept there is that chapter's. In a fixed-layout book such a page is
+  blank, or passed over beside another (`fixed-layout.js`, `#createFrame`: `if (!src) return { blank: true`).
 - **A player's touches reach the chapter in some browsers:** the paginator hears the touches of each chapter's
   document, moves the page with them and snaps at their end, so a drag along a sound's or video's slider turned the
   page wherever the browser's controls let the touches through: Firefox's do (its `videocontrols.js` listens to the
@@ -633,10 +638,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - the page itself can't scroll (`document.scrollingElement`'s `scrollWidth` and `scrollHeight` are the window's) at
      320 x 568 and 844 x 390, with a long file name, the error line or a fixed-layout book, nor at 240 x 320, where
      the bar scrolls on its own;
-   - the damaged book (`damaged.epub`) reads on to its end by Next and back again, chapter 2 with a broken picture and
-     no style sheet, chapter 3 as one page that says it is damaged, from which a tap on the left third goes back to
-     chapter 2. Without the `.catch` in `onBookFile`, chapter 1 shows again in place of chapters 2 and 3 (the three
-     engines, 2026-12-22);
+   - the damaged book (`damaged.epub`) opens on a page that says it is damaged (its first chapter is not in the zip) and
+     reads on to its end by Next and back again, chapter 2 with a broken picture and no style sheet, chapters 3
+     (damaged) and 4 (not in the zip) as one such page each, from which a tap on the left third goes back a chapter; a
+     reload on chapter 4 opens chapter 4. Without the `.catch` in `onBookFile`, chapter 2 is such a page too; with
+     `return src;` for `return src || damaged;` in `watchLoads`, the book doesn't open (2026-12-25, the three engines);
    - the slow book (`slow.epub`: its second chapter's 600 pictures take a second or more to load), at 390 px: on the
      first chapter's last page (reached by Next), two taps on the right third 100 to 500 ms apart land on the second
      chapter's first page, and a tap, a key and the bar's Next then each turn; the same for a tap and then a swipe

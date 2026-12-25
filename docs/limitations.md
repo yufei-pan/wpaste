@@ -147,17 +147,6 @@ don't raise these again without new evidence.
   (Recommended)". Cut down 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out
   (Recommended)", which reverses both.
 
-### A broken EPUB book with a chapter file missing repeats a chapter
-- Kind: known limitation.
-- What the operator sees: in a book whose reading order names a chapter file the zip doesn't hold (not the first),
-  the reader shows the chapter shown before it again for some pages, then goes on (when the missing one is the last,
-  it stops at the end of the one before); the place saved there is lost on the next opening, which starts at the
-  beginning.
-- Why: foliate-js carries on past a chapter it can't load and keeps the previous one on screen; skipping it with a
-  notice would reach into the library's internals for broken books only.
-- Revisit when: a real book shows it.
-- Approved: 2026-12-08, chief's decision (C598), option "Known limitation (Recommended)".
-
 ### Safari may delete the EPUB reader's saved places
 - Kind: known limitation.
 - What the operator sees: Safari deletes what a site's scripts stored, the reader's saved places and the board's

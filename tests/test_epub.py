@@ -1161,22 +1161,24 @@ def test_the_media_test_books_are_pinned(fixed):
 
 def test_the_damaged_test_book_has_damaged_files():
     """damaged_book's second chapter's picture and style sheet, and its third chapter, are the files the zip can't give,
-    and every other file can be read, the manifest names the three and the third is in the reading order: what the
-    browser check opens (docs/deps.md, "Updating it")."""
+    its first and fourth chapters are not in the zip, and every other file can be read; the manifest names the five and
+    the three chapters are in the reading order: what the browser check opens (docs/deps.md, "Updating it")."""
     unreadable = []
     with zipfile.ZipFile(io.BytesIO(epub_books.damaged_book())) as z:
         chapter = z.read('OEBPS/chapter2.xhtml').decode()
         opf = z.read('OEBPS/content.opf').decode()
-        for name in z.namelist():
+        held = z.namelist()
+        for name in held:
             try:
                 z.read(name)
             except zlib.error:
                 unreadable.append(name)
     assert sorted(unreadable) == ['OEBPS/bad.css', 'OEBPS/bad.png', 'OEBPS/chapter3.xhtml']
     assert '<img src="bad.png"' in chapter and '<link rel="stylesheet" href="bad.css"/>' in chapter
-    named = set(re.findall(r'<item [^>]*href="(bad\.\w+|chapter3\.xhtml)"', opf))
-    assert named == {'bad.png', 'bad.css', 'chapter3.xhtml'}
-    assert re.findall(r'<itemref idref="(\w+)"', opf) == ['c1', 'c2', 'c3', 'c4']
+    named = set(re.findall(r'<item [^>]*href="(bad\.\w+|chapter\d\.xhtml)"', opf))
+    assert named == {'bad.png', 'bad.css', *(f'chapter{n}.xhtml' for n in range(1, 6))}
+    assert sorted(n for n in held if 'chapter' in n) == [f'OEBPS/chapter{n}.xhtml' for n in (2, 3, 5)]
+    assert re.findall(r'<itemref idref="(\w+)"', opf) == ['c1', 'c2', 'c3', 'c4', 'c5']
 
 
 def test_the_plain_books_third_chapter_takes_the_focus():
@@ -1211,6 +1213,7 @@ GO = ['function go(move) {', 'if (!held()) move();', '}']
 WATCH_LOADS = [
     'function watchLoads() {',
     'const { renderer } = view;',
+    "const damaged = URL.createObjectURL(new Blob([`text/html\\n${DAMAGED}`], { type: FALLBACK }));",
     'const snap = renderer.snap.bind(renderer);',
     'renderer.snap = (vx, vy) => go(() => snap(vx, vy));',
     'for (const section of view.book.sections) {',
@@ -1223,8 +1226,7 @@ WATCH_LOADS = [
     '} catch (e) {',
     "console.warn('wpaste epub: a chapter could not be loaded', e);",
     '}',
-    'if (!src) loading = false;',
-    'return src;',
+    'return src || damaged;',
     '};',
     '}',
     '}',
@@ -1270,8 +1272,9 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
     neither), so a snap or a goTo loaded a second chapter beside one that was loading and took away the frame the first
     waited on (a chapter skipped, or no turn until a reload). So every move of the reader and the snap go through go(),
     which holds them until the first page shows and, in a reflowable book, from a section's load until a frame after its
-    document has loaded (onLoad, pinned whole with the frame fill). A load that gives no file, or throws, clears the
-    flag at once (a throw is no file: the paginator's own catch loses its place in the book)."""
+    document has loaded (onLoad, pinned whole with the frame fill). A load that gives no file, or throws, gives the
+    page that says this part of the book is damaged, so every load ends in a document (with no file the paginator showed
+    the chapter before again; its own catch loses its place in the book)."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
     for line in HELD:
@@ -1279,7 +1282,7 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
     assert code_lines(top_level_function(script, 'go')) == GO
     assert code_lines(top_level_function(script, 'watchLoads')) == WATCH_LOADS
     assert [line for line in lines if re.search(r'\bloading\b', line) and line != BOOK_CONTROLS] == [
-        *HELD, 'loading = true;', 'if (!src) loading = false;', 'requestAnimationFrame(() => { loading = false; });']
+        *HELD, 'loading = true;', 'requestAnimationFrame(() => { loading = false; });']
     assert [line for line in lines if MOVE.search(line)] == MOVES
     assert code_lines(top_level_function(script, 'onKey'))[-3:] == ['e.preventDefault();', 'go(turn);', '}']
     # Installed once the book is open (there is a renderer), before the first chapter loads.
