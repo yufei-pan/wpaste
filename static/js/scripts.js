@@ -871,11 +871,11 @@ function drawCards(state, cards, ms) {
 // browser's own jump came at the load, before there was a card. The cards and pictures above it take their real heights
 // only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
 // goes to the card again each time the list's height changes, until the address names another place or the visitor
-// sends something (upload) or scrolls: the scroll is then not where this left it (to a pixel, as a browser may round it), and the address lets go
-// of the post, or every reload of the tab would jump back to it. Until the next go-to the page stays at least as tall
-// as that scroll needs (its min-height), so a list that gets shorter moves nothing, and every move is the visitor's.
-// The browsers that do keep the scroll are told not to for as long: what they keep in view may be the help, which the
-// growing list pushes down.
+// sends something (upload) or scrolls: the scroll is then not where this left it (to a pixel, as a browser may round
+// it), and the address lets go of the post, or every reload of the tab would jump back to it. Until the next go-to the
+// page stays at least as tall as that scroll needs (its min-height), so a list that gets shorter moves nothing, and
+// every move is the visitor's. The browsers that do keep the scroll are told not to for as long: what they keep in
+// view need not be that card.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
 function showLinked(card) {
 	leaveLinked();
