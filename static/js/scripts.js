@@ -612,6 +612,12 @@ function isJSON(str) {
 	}
 }
 
+// Markdown inside HTML (a report wrapped in <details>, a README with a tag at both ends): a fence or a heading after a blank
+// line. A <pre> may hold such lines of a log or a script, so with one the text is HTML.
+function holdsMarkdown(str) {
+	return /\n[ \t]*\n(?:```|#{1,6} )/.test(str) && !/<pre\b/i.test(str);
+}
+
 function looksLikeMarkdown(str) {
 	if (NO_MARKDOWN.test(str)) return false;
 	const signs = MARKDOWN_STRONG.some((re) => re.test(str))
@@ -671,7 +677,7 @@ const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a fil
 // its content.
 // Where raw HTML is kept (not `open`), a paste that starts with `<`, ends with
 // `>` and isHTML takes is HTML, whatever Markdown signs it holds (a log in a
-// <pre>, a page led by a comment). For every other paste, and on every paste of
+// <pre>, a page led by a comment), but for holdsMarkdown's. For every other paste, and on every paste of
 // an open board, whether it is Markdown is asked first: a README often starts
 // with an HTML tag (`<h1 align="center">`) or a comment, and its signs (a strong
 // one, or two weak ones and no code hint) say what it is.
@@ -687,7 +693,7 @@ function detectTextMode(content, message, open) {
 		if (/\.html?$/i.test(message.filename)) return 'html';
 		return 'plain';
 	}
-	if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return 'html';
+	if (!open && content.trimEnd().endsWith('>') && !holdsMarkdown(content) && isHTML(content)) return 'html';
 	if (looksLikeMarkdown(content)) return 'markdown';
 	if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';
 	return 'plain';

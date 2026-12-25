@@ -532,7 +532,7 @@ CARD_MODE = [
 
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
-PRIVATE_HTML = "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return 'html';"
+PRIVATE_HTML = "if (!open && content.trimEnd().endsWith('>') && !holdsMarkdown(content) && isHTML(content)) return 'html';"
 OPEN_HTML = "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';"
 # What writes or parses markup in scripts.js, by the parser's own entry points (innerHTML, DOMParser and the like;
 # Copy's text/html goes through renderHTML on a click and is pinned by its own lines; most here take no post text: see

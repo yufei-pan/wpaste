@@ -917,9 +917,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
      `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*`, `王**、李**`, `好的~~，明天见~~` and `**/*.md` are as
      CommonMark has them.
-   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown; a log
-     with `**` in it inside a `<pre>`, and a page led by a comment with `**bold**` in it, are HTML on a board only its
-     owner posts to.
+   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">`, one that ends with a
+     tag too, and a report with a heading and a fence inside a `<details>` are Markdown; a log with `**` and a `# ` line in
+     it inside a `<pre>`, and a page led by a comment with `**bold**` in it, are HTML on a board only its owner posts to.
    - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
      five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
      have no `dir`. After `<hr>مرحبا` and a blank line, an English paragraph and a list read from the left.

@@ -219,7 +219,8 @@ weaker signs (a heading, a list item, a quote, inline code, an underlined headin
 no code hint (a shebang, a line ending in `;`, `{` or `}`, two `key:` lines), whatever tag it starts with; an HTML
 comment and one heading are not enough. What starts as git's or diff's output does, or is JSON, is plain text whatever
 it holds, and a whole page (`<!doctype` or `<html` first) is HTML. On a private or Read-only board so is a paste that
-starts with `<`, ends with `>` and holds only elements of HTML's, such as a log in a `<pre>`. A hostile post's Show
+starts with `<`, ends with `>` and holds only HTML's elements or names with a hyphen, such as a log in a `<pre>`, unless a
+fence or a heading follows a blank line in it and no `<pre>` is there (a report wrapped in `<details>`). A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
 click is the visitor's. On a private or Read-only board raw HTML renders. In a Markdown post there that is HTML's elements
 for text, lists, tables and pictures, and an SVG, a video or an audio player from its opening tag, with an attribute, to its
