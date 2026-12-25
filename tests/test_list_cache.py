@@ -1052,10 +1052,11 @@ def test_buttons_never_see_a_request(plugin_dir, client, capsys):
     ('board/day/<up>/elsewhere/f.txt', False)])
 @pytest.mark.parametrize('absolute', [False, True])
 @pytest.mark.parametrize('linked', [False, True])
-def test_a_row_reaches_no_file_outside_its_boards_folder(plugin_dir, client, monkeypatch, tmp_path, place, inside,
-                                                         absolute, linked):
-    '''Neither its bytes nor, to a plugin, its Post: by a link in the folder, by dots, or in a folder whose name starts
-    the same. The board's own folder may be a link, to another disk.'''
+def test_a_file_posts_bytes_and_post_reach_no_file_outside_its_boards_folder(plugin_dir, client, monkeypatch, tmp_path,
+                                                                             place, inside, absolute, linked):
+    '''Neither a file post's bytes nor, to a plugin, its Post: by a link in the folder, by dots, or in a folder whose
+    name starts the same. Not said of a text row in the list, which is read from the path its row names. The board's own
+    folder may be a link, to another disk.'''
     plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'Open', 'kind': 'page'}]\n"
                           "def page(post, ctx):\n    return 'page'\n")
     board = tmp_path / 'board'
