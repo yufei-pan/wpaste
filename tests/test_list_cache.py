@@ -917,8 +917,8 @@ def unit_problems(unit):
 
 
 def test_the_example_unit_leaves_the_threads_to_gunicorn_conf():
-    '''The thread count comes from gunicorn.conf.py (32: 24 of them hold polls), and the unit runs one worker: no
-    setting of the unit's [Service] sets threads on ExecStart or by GUNICORN_CMD_ARGS (at 8 or fewer either turns held
+    '''The thread count comes from gunicorn.conf.py (128: 24 of them hold polls), and the unit runs one worker: no
+    setting of the unit's [Service] sets threads on ExecStart or by GUNICORN_CMD_ARGS (at 12 or fewer either turns held
     polls off), ExecStart's gunicorn arguments, read as gunicorn reads them, give one worker, and nothing in it makes
     gunicorn read another configuration file than gunicorn.conf.py (no `-c`, no `$` for systemd to expand, no
     EnvironmentFile).'''

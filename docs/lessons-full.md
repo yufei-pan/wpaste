@@ -751,6 +751,19 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   at its next tick, usually seconds later, and a held poll answers the instant the clock moves, which can be before the
   browser has what the change gives the page.
 
+## 2026-12-24 The threads that wait on a client are counted
+- Changed: `gunicorn.conf.py` runs 128 threads (32 before): 96 for uploads and downloads, 24 for held polls, 8 for the
+  rest; a `--threads` given to gunicorn is split the same way from 32 on, and under that no poll is held (before, from 9
+  on) and nothing is counted. When all 96 are taken, the transfer that has moved nothing for the longest is ended, one
+  of an address that holds over a quarter of them first.
+- Why we had to change: a client that stops sending, or never reads what it asked for, holds a thread for as long as it
+  likes, and the proxies in front pass its pace on.
+- Original design was wrong because: it relied on a proxy that takes a request whole before it passes it on, which nginx
+  does and others don't.
+- Lesson: a thread that waits on a client is taken from a bounded share, so the rest always answers; when it runs out,
+  what stands still the longest is ended, never what is slow, and never whoever comes last; and whoever holds a large
+  part of it alone goes first.
+
 ## 2026-12-25 A post can't act as the page
 - Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
   gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's

@@ -5,6 +5,7 @@ import contextlib
 import json
 import os
 import re
+import resource
 import runpy
 import shutil
 import signal
@@ -110,7 +111,7 @@ def plugins_loaded():
     loads at the first request that takes the plugins, which moves every board's clock and logs a line. A test that
     read a board's clock before that request would then hold or answer on a clock already out of date (the first
     request of test_without_the_servers_hook_no_poll_is_held), and one that reads the log
-    (test_slots_are_the_threads_past_eight) would find the load line in it; run after any other test of the process,
+    (test_the_threads_are_split) would find the load line in it; run after any other test of the process,
     both passed. Each test of this file passes run alone.'''
     wpaste.plugins.take()
 
@@ -416,7 +417,7 @@ def test_a_stop_takes_no_lock_a_request_thread_holds_across_a_disk_read(client, 
         ended.join(AT_ONCE)
         assert not ended.is_alive(), 'end() waited for the registry lock'
         assert wpaste.held_polls.stopping
-        assert state in wpaste.boards.loaded_states_now()
+        assert state in wpaste.boards.loaded_states()
     finally:
         release.set()
         locker.join(5)
@@ -459,25 +460,14 @@ def test_the_module_holds_no_poll_until_the_hook_says_so():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_slots_are_the_threads_past_eight(client, capsys):
-    """The threads gunicorn runs, less the 8 every other request had before held polls; the page is told the most the
-    server holds a poll (data-wait, in s) only when it holds any. With none, the log line says why (a --threads on the
-    command line or in GUNICORN_CMD_ARGS, which both win over gunicorn.conf.py)."""
+def test_the_page_is_told_how_long_a_poll_is_held_only_when_the_server_holds_any(client, capsys):
+    """The most the server holds a poll (data-wait, in s). How the threads are split is test_server_limits' part."""
     slug, _ = new_board(client, 'public')
     pages = '/', f'/b/{slug}'
-    capsys.readouterr()                   # the board's creation logs a line
-    assert wpaste.serve_held_polls(9) == 1
-    assert wpaste.serve_held_polls(8) == 0
-    assert wpaste.serve_held_polls(4) == 0
-    none = ("Held polls: none ({} threads; held polls need more than 8, and a --threads on gunicorn's command line or "
-            'in GUNICORN_CMD_ARGS wins over gunicorn.conf.py)')
-    assert capsys.readouterr().out.splitlines() == [
-        'Held polls: 1 of 9 threads (8 kept for every other request)', none.format(8), none.format(4)]
+    assert wpaste.serve_threads(8) == 0
     for page in pages:
         assert 'data-wait' not in BODY.search(client.get(page).get_data(as_text=True)).group()
-    assert wpaste.serve_held_polls(32) == 24
-    assert wpaste.held_polls.slots == 24
-    assert capsys.readouterr().out == 'Held polls: 24 of 32 threads (8 kept for every other request)\n'
+    assert wpaste.serve_threads(128) == 24
     for page in pages:
         assert 'data-wait="25"' in BODY.search(client.get(page).get_data(as_text=True)).group()
 
@@ -510,15 +500,15 @@ def worker_signals():
 
 
 def test_the_gunicorn_hook_tells_the_app_its_threads_and_chains_the_stop_signals(worker_signals, monkeypatch):
-    """gunicorn.conf.py runs one worker of 32 threads, and its post_worker_init tells the app the thread count (24 held
+    """gunicorn.conf.py runs one worker of 128 threads, and its post_worker_init tells the app the thread count (24 held
     polls) and chains the stop signals: each ends every held poll, THEN runs the handler gunicorn's worker installed
     before the hook, which for INT and QUIT raises SystemExit (handle_quit), so anything after it would never run: a
     Ctrl+C or a quick stop would otherwise wait out the longest hold."""
     ran, handler = worker_signals
     monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)           # put back whatever the hook installs
     conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
-    assert conf['workers'] == 1 and conf['threads'] == 32
-    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
+    assert conf['workers'] == 1 and conf['threads'] == 128
+    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=128)))
     assert wpaste.held_polls.slots == 24
     for sig in STOP_SIGNALS:
         wpaste.held_polls.stopping = False
@@ -536,7 +526,7 @@ def test_the_gunicorn_hook_runs_the_workers_handler_whatever_ending_the_polls_do
     ran, handler = worker_signals
     monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)
     conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
-    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=32)))
+    conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=128)))
 
     def broken(self):
         raise RuntimeError('end() failed')
@@ -548,7 +538,7 @@ def test_the_gunicorn_hook_runs_the_workers_handler_whatever_ending_the_polls_do
 
 
 def test_the_gunicorn_hook_leaves_the_handlers_alone_when_no_poll_can_be_held(worker_signals, monkeypatch):
-    """With no slots (a --threads of 8 or fewer on gunicorn's command line) there is nothing to end at a stop: the
+    """With no slots (a --threads under 32 on gunicorn's command line) there is nothing to end at a stop: the
     handlers stay the worker's own, and the app holds none."""
     ran, handler = worker_signals
     monkeypatch.setattr(wpaste, 'held_polls', wpaste.held_polls)
@@ -569,8 +559,10 @@ class RealGunicorn:
     """A gunicorn started from gunicorn.conf.py (`-c`, with the file's own threads and its `workers = 1`; the example
     unit's `--workers 1 -t 0` are not given here, and a test of the unit only parses them), in a session of its own:
     whatever happens in a test, the session's processes (the master and its worker) can all be killed at its end, by
-    the master's pid, which is the session's."""
-    def __init__(self, tmp, log):
+    the master's pid, which is the session's. `open_files` is its soft limit on open files (systemd's is 1,024)."""
+    def __init__(self, tmp, log, open_files=None):
+        def limit():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (open_files, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
         self.port = free_port()
         self.base = f'http://127.0.0.1:{self.port}'
         self.log = log
@@ -579,7 +571,7 @@ class RealGunicorn:
             [sys.executable, '-m', 'gunicorn', '-c', os.path.join(ROOT, 'gunicorn.conf.py'), '--pythonpath', ROOT,
              '-b', f'127.0.0.1:{self.port}', 'app:app'],
             cwd=tmp, env={**os.environ, 'HOME': tmp, 'XDG_RUNTIME_DIR': tmp, 'PYTHONDONTWRITEBYTECODE': '1'},
-            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=limit if open_files else None)
 
     def get(self, path, timeout=40):
         with urllib.request.urlopen(self.base + path, timeout=timeout) as r:
@@ -629,7 +621,7 @@ class RealGunicorn:
 
 
 @contextlib.contextmanager
-def real_gunicorn():
+def real_gunicorn(open_files=None):
     """A running RealGunicorn, its folder and log made inside the try and everything removed at the end, so a test that
     fails (a stop that waited out the hold, say) leaves no server and no folder behind."""
     tmp = log = server = None
@@ -638,7 +630,7 @@ def real_gunicorn():
         with open(os.path.join(tmp, 'wpaste.config.json'), 'w') as f:
             json.dump({'DEBUG': False}, f)
         log = open(os.path.join(tmp, 'server.log'), 'w+')
-        server = RealGunicorn(tmp, log)
+        server = RealGunicorn(tmp, log, open_files)
         deadline = time.monotonic() + 30           # it starts in about a second
         while True:
             try:
@@ -663,7 +655,7 @@ def test_under_gunicorn_24_held_polls_leave_the_other_threads_free_and_a_post_en
     the post ends all 24 held polls at once, each with a clock that moved."""
     with real_gunicorn() as server:
         assert 'data-wait="25"' in server.get('/')[1]
-        assert 'Held polls: 24 of 32 threads' in server.log_text()
+        assert 'Held polls: 24 of 128 threads' in server.log_text()
         seen = server.clock()
         polls = [server.hold(f'/last-update?wait={seen}') for _ in range(24)]
         time.sleep(1)

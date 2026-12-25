@@ -78,6 +78,7 @@ def fresh_state(monkeypatch):
     monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)
     monkeypatch.setattr(wpaste, 'held_polls', wpaste.HeldPolls(0))   # no slots, not stopping: as with no gunicorn hook
+    monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(0))
 
 
 @pytest.fixture

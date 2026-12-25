@@ -2,19 +2,33 @@
 from __future__ import annotations     # annotations such as `str | None` stay unevaluated: imports on Python 3.9 too
 from flask import (Flask, request, jsonify, render_template, send_file, send_from_directory, abort,
                    session, g, make_response, Response)
-from werkzeug.exceptions import HTTPException, InternalServerError
+from werkzeug.datastructures import FileStorage, MultiDict
+from werkzeug.exceptions import ClientDisconnected, HTTPException, InternalServerError, RequestEntityTooLarge
+from werkzeug.http import parse_options_header
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.security import safe_join
+from werkzeug.utils import cached_property
+from werkzeug.wsgi import get_content_length
+from collections import Counter
 from datetime import datetime
+from urllib.parse import unquote_plus, unquote_to_bytes
 import time
 import os
 import ast
+import errno
+import functools
+import io
 import re
+import shutil
+import socket
+import struct
 import sys
 import math
 import random
 import json
 import secrets
+import contextlib
 import contextvars
 import dataclasses
 import gc
@@ -36,7 +50,7 @@ import jinja2
 import filetype
 
 from boards import (Boards, BoardState, RateLimiter, canonical_slug, clean_display, can,
-                    new_secret, valid_secret_form, verify_code, provisioning_uri,
+                    new_secret, valid_secret_form, verify_code, client_network, provisioning_uri,
                     PERMS, DEFAULT_PERM, PUBLIC_PERM)
 
 version = '1.7.0'
@@ -860,6 +874,11 @@ def get_client_ip():
     # spoofable and would let an attacker dodge per-IP rate limits/lockouts.
     return request.remote_addr or 'unknown'
 
+def visitor_network():
+    '''What every limit counts this visitor by (client_network).'''
+    return client_network(get_client_ip())
+
+
 # TOTP lockout is keyed two ways: per IP (cheap, stops a single host) AND per
 # board across all IPs (so header/IP rotation cannot reset the counter). A
 # verification is locked out if EITHER ceiling is hit within the window.
@@ -1024,8 +1043,9 @@ _background_started = threading.Lock()   # acquired once, by whoever starts the 
 
 @app.before_request
 def start_background():
-    # Started by the first request rather than at import, so only the serving process sweeps and rebuilds lists
-    # (never the debug reloader's parent or the admin CLI).
+    # Started with the server by gunicorn.conf.py's hook, so retention holds from the start on; under flask run and
+    # python app.py by the first request, so that only the serving process sweeps and rebuilds lists (never the debug
+    # reloader's parent or the admin CLI).
     if _background_started.acquire(blocking=False):
         threading.Thread(target=_sweep_loop, name='wpaste-sweep', daemon=True).start()
         threading.Thread(target=board_lists.run, name='wpaste-lists', daemon=True).start()
@@ -1600,9 +1620,14 @@ def get_last_update(slug):
 # bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the page's deadline for
 # a held poll (scripts.js).
 WAIT_MAX = 25
-# The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
-# held polls, which take only the threads past these (serve_held_polls).
+# The most polls held at once, one for each visible tab of the site (serve_threads): what the server held when polls
+# were first held, and far more tabs than its boards have open.
+HELD_POLLS_MAX = 24
+# The threads every request shared before held polls (the example unit's --threads 8 then): kept for every request that
+# waits on nobody (serve_threads).
 PLAIN_THREADS = 8
+# The fewest threads worth splitting: what this server ran before transfers were counted.
+THREADS_MIN = 32
 
 
 def parse_wait(value):
@@ -1619,7 +1644,7 @@ def parse_wait(value):
 class HeldPolls:
     '''The server's held polls: at most `slots` at a time (a BoundedSemaphore, taken without waiting), one thread each
     for up to WAIT_MAX; past them a poll answers at once, as a plain poll, and the page polls at its 5 s tick. The slots
-    come from the threads gunicorn runs (serve_held_polls); with no gunicorn hook there are none, and every poll is
+    come from the threads gunicorn runs (serve_threads); with no gunicorn hook there are none, and every poll is
     plain. `stopping` is set by end(), at the server's stop.'''
     def __init__(self, slots):
         self.slots = slots
@@ -1646,10 +1671,9 @@ class HeldPolls:
         hold (the pool's threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python
         runs it on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code,
         so it holds no board's condition when the signal lands (a re-entrant lock besides); and it takes no lock that a
-        request thread holds for long, which is why the boards come from loaded_states_now (no registry lock, held
-        across the load of a board's index) and not loaded_states.'''
+        request thread holds for long (Boards.loaded_states takes none).'''
         self.stopping = True
-        for state in [default_board, *boards.loaded_states_now()]:
+        for state in [default_board, *boards.loaded_states()]:
             with state.changed:
                 state.changed.notify_all()
 
@@ -1657,17 +1681,104 @@ class HeldPolls:
 held_polls = HeldPolls(0)       # none until gunicorn's hook tells the app its threads (flask run, python app.py: none)
 
 
-def serve_held_polls(threads):
-    '''Called by gunicorn.conf.py's post_worker_init with the worker's thread count: the threads past PLAIN_THREADS
-    hold polls. Logs one line, and returns the slot count.'''
-    global held_polls
-    held_polls = HeldPolls(max(0, threads - PLAIN_THREADS))
-    if held_polls.slots:
-        print(f'Held polls: {held_polls.slots} of {threads} threads ({PLAIN_THREADS} kept for every other request)')
+# ---------------------------------------------------------------------------
+# Transfers: the threads that wait on a client
+#
+# A thread that reads a request's body, or sends an answer that the socket doesn't take at once, goes at its client's
+# pace, and the reverse proxies in front (frp, Caddy) pass that pace on: a client that stops sending, or never reads,
+# holds the thread for good. So these threads are counted and bounded, and every other request has threads of its own.
+# ---------------------------------------------------------------------------
+# An answer up to this size takes no thread for longer than it takes to make: the socket's buffers take it at once (a
+# loopback socket took 2.6 MB from a sender whose other side read nothing, measured 2026-12-24; one of another
+# interface starts at 85 KB or more).
+SOCKET_TAKES = 64 * 1024
+
+class Transfers:
+    '''The threads that wait on a client, at most `slots` at a time (0: no bound, with no gunicorn hook; `flask run`
+    makes a thread for every request). Nothing waits for a slot and nothing is refused for want of one: when all are
+    taken, the one that has moved no data for the longest is ended, among those of an address that holds over a quarter
+    of them, if one does. So a stranger who opens any number of uploads that stall, or of downloads that nobody reads,
+    ends their own, from one address or from many, and a transfer that moves, however slowly, goes on. (Ending one of
+    whoever holds the most, by itself, cut the owner's when strangers came from many addresses.)'''
+    def __init__(self, slots):
+        self.slots = slots
+        self._held = {}                 # socket -> (the visitor's address, since when)
+        self._lock = threading.Lock()
+
+    def take(self, sock, address):
+        if sock is None or not self.slots:
+            return
+        with self._lock:
+            if len(self._held) >= self.slots and sock not in self._held:
+                counts = Counter(held_by for held_by, _ in self._held.values())
+                self._end(max(self._held, key=lambda s: (counts[self._held[s][0]] > self.slots / 4, self._idle(s))))
+            self._held[sock] = (address, time.monotonic())
+
+    def release(self, sock):
+        with self._lock:
+            self._held.pop(sock, None)
+
+    def _idle(self, sock):
+        '''For how many seconds the connection has moved no data, either way, since the transfer began: Linux keeps it
+        for each TCP connection (struct tcp_info: tcpi_last_data_sent and tcpi_last_data_recv, in ms). Where the kernel
+        can't say (another system, a unix socket): how long the transfer has run.'''
+        held = time.monotonic() - self._held[sock][1]
+        try:
+            sent, received = struct.unpack_from('=I4xI', sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 56), 44)
+        except (OSError, AttributeError, struct.error):
+            return held
+        return min(held, sent / 1000, received / 1000)
+
+    def _end(self, sock):
+        '''Shut the connection down: its thread, wherever it waits (recv, send, sendfile), wakes with an error at once,
+        and goes the way it goes when a client hangs up.'''
+        del self._held[sock]
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+
+transfers = Transfers(0)        # no bound until gunicorn's hook tells the app its threads
+
+
+@contextlib.contextmanager
+def waiting_on_client():
+    '''Around the reading of a request's body.'''
+    sock = request.environ.get('gunicorn.socket')
+    transfers.take(sock, visitor_network())
+    try:
+        yield
+    finally:
+        transfers.release(sock)
+
+
+@app.after_request
+def count_a_long_answer(response):
+    '''An answer over SOCKET_TAKES is a transfer from here until it is sent: gunicorn.conf.py's post_request ends it.
+    Defined before every other after_request function, so that it runs last, on the answer as it goes out. The answer to
+    a HEAD and a 304 name a length that they don't send.'''
+    length = response.content_length
+    if request.method != 'HEAD' and response.status_code != 304 and (
+            response.is_streamed if length is None else length > SOCKET_TAKES):
+        transfers.take(request.environ.get('gunicorn.socket'), visitor_network())
+    return response
+
+
+def serve_threads(threads):
+    '''Called by gunicorn.conf.py's post_worker_init with the worker's thread count, which it splits: PLAIN_THREADS for
+    the requests that wait on nobody, a fifth of the rest for held polls, up to HELD_POLLS_MAX, and what is left for
+    transfers. Under THREADS_MIN there is nothing to split: no poll is held and no transfer counted. Logs one line, and
+    returns how many polls it holds.'''
+    global held_polls, transfers
+    polls = min(HELD_POLLS_MAX, (threads - PLAIN_THREADS) // 5) if threads >= THREADS_MIN else 0
+    held_polls, transfers = HeldPolls(polls), Transfers(threads - PLAIN_THREADS - polls if polls else 0)
+    if polls:
+        print(f'Held polls: {polls} of {threads} threads ({transfers.slots} for uploads and downloads, {PLAIN_THREADS} '
+              f'kept for every other request)')
     else:
-        print(f'Held polls: none ({threads} threads; held polls need more than {PLAIN_THREADS}, and a --threads on '
-              f"gunicorn's command line or in GUNICORN_CMD_ARGS wins over gunicorn.conf.py)")
-    return held_polls.slots
+        print(f'Held polls: none, and slow uploads can hold every thread ({threads} threads; it takes {THREADS_MIN} '
+              f"for both, and a --threads on gunicorn's command line or in GUNICORN_CMD_ARGS wins over "
+              f"gunicorn.conf.py)")
+    return polls
 
 
 ASCII_DIGITS = re.compile('[0-9]+')       # fullmatch: ASCII digits only (str.isdigit takes other scripts' digits)
@@ -2276,7 +2387,7 @@ def cache_versioned_static(response):
 def board_access(slug):
     '''Tell the client what to do for `slug`: open / setup / login.
     Rate-limited per IP (this is also the board-enumeration oracle).'''
-    if not rate_limiter.allow(f'access:{get_client_ip()}', ACCESS_RATE_LIMIT, ACCESS_RATE_WINDOW):
+    if not rate_limiter.allow(f'access:{visitor_network()}', ACCESS_RATE_LIMIT, ACCESS_RATE_WINDOW):
         abort(429)
     cslug = canonical_slug(slug)
     if cslug is None:
@@ -2338,7 +2449,7 @@ def bump_sessions(cslug):
 def bump_loaded_boards():
     '''A plugin reload moves the clock of every loaded board, because the buttons in its list answer may have changed:
     a poll's clock moves whenever anything in the answer it guards changes. A board not loaded yet has no open page
-    polling it. loaded_states() copies the list under the registry's lock, so a board being loaded can't race it.'''
+    polling it. One that is being loaded builds its first list after this, with the new plugins.'''
     default_board.bump()
     for state in boards.loaded_states():
         state.bump()

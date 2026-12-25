@@ -17,8 +17,9 @@ Group=wpaste
 # account only: the data folder may sit on a shared or backed-up disk.
 UMask=0077
 WorkingDirectory=/opt/wpaste
-# The thread count comes from gunicorn.conf.py (32: 24 of them hold board polls); a --threads here would win over
-# it and, at 8 or fewer, turn held polls off.
+# The thread count comes from gunicorn.conf.py (128: 96 for uploads and downloads, 24 to hold board polls, 8 for the
+# rest); a --threads here would win over it and, under 32, turn held polls off and let slow uploads hold every thread.
+# Clients must reach this port only through an HTTP proxy, or from this machine (gunicorn.conf.py says why).
 ExecStart=/opt/wpaste/venv/bin/python3 -m gunicorn app:app --workers 1 -t 0 -b 127.0.0.1:18000
 Restart=always
 # No ExecReload: on HUP gunicorn starts a new worker before the old one stops, two writers of the same indexes. Use

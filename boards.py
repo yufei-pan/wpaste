@@ -21,6 +21,7 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
             [5]=created [6]=display
 '''
 import datetime
+import ipaddress
 import os
 import re
 import time
@@ -127,6 +128,21 @@ def verify_code(secret, code, now=None):
                                          for_time=now or datetime.datetime.now(datetime.timezone.utc))
     except Exception:
         return False
+
+
+def client_network(address):
+    '''What the limits count a visitor by: an IPv4 address as it is, an IPv6 one by its /64, the least any line or phone
+    is given (RFC 6177), so its holder can't be 2**64 visitors. Anything else (a unix socket's empty address) is
+    itself.'''
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return str(address)
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((int(ip), 64), strict=False))
 
 
 # ---------------------------------------------------------------------------
@@ -304,15 +320,10 @@ class Boards:
             return st
 
     def loaded_states(self):
-        '''The boards loaded so far, copied under the lock (a board may be loading or deleted meanwhile).'''
-        with self._lock:
-            return list(self._states.values())
-
-    def loaded_states_now(self):
-        '''The boards loaded so far, copied with no lock taken: for the stop's signal handler (app.py, HeldPolls.end),
-        which must not wait for the registry's lock, held by a request thread across the load of a board's index from
-        disk. dict.copy() is one atomic call (the free-threaded build's too), so the copy is whole; a board loaded after
-        it holds no poll that began before the stop.'''
+        '''The boards loaded so far, copied with no lock: the stop's signal handler asks too (app.py, HeldPolls.end),
+        and must not wait for the registry's lock, which a request thread holds across the load of a board's index from
+        disk. dict.copy() is one atomic call (the free-threaded build's too), so the copy is whole. A board that is
+        loaded after it has no page yet that polls it.'''
         return list(self._states.copy().values())
 
     def loaded_state(self, slug):
