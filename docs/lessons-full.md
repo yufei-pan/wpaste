@@ -766,23 +766,28 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   counts everything that is kept while they come, headers and the number of parts too; what may be large goes to the
   disk from the first byte; and a body that ends early is refused, never taken as whole.
 
-## 2026-12-24 After ten wrong codes a board asks for two in a row
+## 2026-12-24 After ten wrong codes a board asks for three in a row
 - Changed: `TOTP_BOARD_MAX_FAILURES` (10; was 20 in five minutes) counts a board's wrong codes over a day, from
-  everybody. Past it a code alone no longer gets in, and the code before it with the code (twelve digits) does, from
-  anywhere, for `/login` and `X-TOTP` alike; twelve digits are taken on any day. A `/login` past the count answers `429`
-  with `next_code: true`, and the page keeps the code and asks for the next one. A right code takes nothing off the
-  count. A text that is no code (an empty field) is refused and not counted; "123 456" and other scripts' digits are
-  read. `TOTP_MAX_FAILURES` and `TOTP_LOCKOUT_TIME` are gone, and so is the limit on wrong codes at setup, where the
-  secret is the visitor's own.
+  everybody. Past it a code alone no longer gets in, and the two codes before it with the code (eighteen digits) do, from
+  anywhere, for `/login` and `X-TOTP` alike; twelve and eighteen digits are taken on any day, for the last codes in
+  them. A `/login` past the count answers `429` with `next_code: true`, and the page keeps the last two codes and asks
+  for the next one. A right code takes nothing off the count; a board's deletion does. A text that is no code (an empty
+  field, anything over 64 characters) is refused and not counted; "123 456" and other scripts' digits are read. One log
+  line names a board that was sent its tenth. `TOTP_MAX_FAILURES` and `TOTP_LOCKOUT_TIME` are gone, and so is the limit
+  on wrong codes at setup, where the secret is the visitor's own.
 - Why we had to change: twenty wrong codes from anywhere refused the right one to everybody for five minutes, for as
   long as somebody went on; and a right code cleared the count, so a board in daily use allowed far more guesses than
   the bound said.
 - Original design was wrong because: it answered too many wrong codes by refusing right ones, so the bound on guessing
   was also a way to shut the owner out. Telling the owner from a stranger instead, by address, cookie or host, needs
-  memory, a rule and an exception for each, and still shuts out a new phone.
-- Lesson: a bound on guessing is worked out from the chance it leaves over a year, and nothing resets it; past the bound
-  the server asks for more proof instead of refusing, or whoever uses it up shuts out the owner; and the count is read,
-  the guess checked and the count raised in one step.
+  memory, a rule and an exception for each, and still shuts out a new phone. (Two codes in a row would be
+  found with a chance of 27% in a year at the 3,400 tries a second this server can look at; three, with one of 3 in ten
+  million. The owner's wait, simulated from the first code sent: a median of 46 s and 69 s at most, where two would take
+  16 and 38. 2026-12-25.)
+- Lesson: a bound on guessing is worked out from the chance it leaves over a year, at the rate the server can really look
+  at guesses, and nothing resets it; past the bound the server asks for more proof instead of refusing, enough that no
+  number of tries matters, or whoever uses the bound up shuts out the owner; the count is read and raised in one step,
+  lives with what it protects and goes with it; and the log says once that a bound was reached.
 
 ## 2026-12-24 In a browser only the page's own script writes
 - Changed: a POST that carries a `Cookie` or an `Origin` header, as every browser's does, is a `403` on every route
@@ -801,15 +806,21 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 ## 2026-12-24 The threads that wait on a client are counted
 - Changed: `gunicorn.conf.py` runs 128 threads (32 before): 96 for uploads and downloads, 24 for held polls, 8 for the
   rest; a `--threads` given to gunicorn is split the same way from 32 on, and under that no poll is held (before, from 9
-  on) and nothing is counted. When all 96 are taken, the transfer that has moved nothing for the longest is ended, one
-  of an address that holds over a quarter of them first.
+  on) and nothing is counted. When all 96 are taken, one transfer is ended for the next: first one with no login, then
+  one on the board that was made last, and of equals the one that has moved nothing for the longest. What is still to
+  come once a request is answered (the rest of a refused body, the client's end of a connection that closes) is a
+  transfer too, read past in the request's own thread; a client that rests two seconds is hung up on. An answer over
+  1 MiB made in memory (a list, the curl view) goes out of a temp file with no name. A form of any route but `/message`
+  has at most 100 fields (a `413` past them).
 - Why we had to change: a client that stops sending, or never reads what it asked for, holds a thread for as long as it
   likes, and the proxies in front pass its pace on.
 - Original design was wrong because: it relied on a proxy that takes a request whole before it passes it on, which nginx
   does and others don't.
-- Lesson: a thread that waits on a client is taken from a bounded share, so the rest always answers; when it runs out,
-  what stands still the longest is ended, never what is slow, and never whoever comes last; and whoever holds a large
-  part of it alone goes first.
+- Lesson: a thread that waits on a client is taken from a bounded share, so the rest always answers, and every wait on a
+  client counts: for its body, for its reading of the answer, for what it still sends once it is answered, and for its
+  end of the connection, each in the request's own thread; when the share runs out, who gives way is decided by what a
+  stranger can't have (a login, and one on a board as old as the owner's), never by what costs them nothing; whoever
+  comes is let in; and what is made in memory to be sent slowly waits on the disk.
 
 ## 2026-12-24 A post's row goes when its file is gone, not before and not without it
 - Changed: `/delete/<id>` and `/delete_all` answer `500` when a file can't be removed, and that post stays; a post is

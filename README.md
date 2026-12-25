@@ -71,7 +71,7 @@ leave a link to it at the old path, as the posts stored before keep that path. `
 `python app.py`: gunicorn has its own. The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
 be up to 64 MiB (so can a whole `curl -d` body), one POST can hold 2,000 files, and every other
-request's body (a login, a setting, a plugin's action) up to 128 KiB; a larger one is a `413`. An upload is
+request's body (a login, a setting, a plugin's action) up to 128 KiB and 100 fields; a larger one is a `413`. An upload is
 written to a temp file in `BASE_DIR` or `BOARDS_DIR` first, then copied to its post, so that disk needs twice its size
 for a moment; one that breaks off on the way is refused (`400`), and one that finds the disk full is a `507` and leaves
 nothing behind. A text over 64 KiB (a paste, or a text file sent as text) is kept
@@ -138,15 +138,19 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
 > that add `X-Forwarded-For` to a request (e.g. `1` for a single nginx). Otherwise every visitor
-> looks like the proxy's IP, and all of them share one limit on board lookups and
-> count as one when uploads are many. Only a proxy, or this machine itself, should
+> looks like the proxy's IP, and all of them share one limit on board lookups.
+> Only a proxy, or this machine itself, should
 > reach gunicorn's port: a proxy passes on requests with their heads whole, and
 > gunicorn itself waits for the rest of one that a client begins.
 
 **When strangers can reach it.** Uploads and downloads go at their client's pace, and a proxy that passes them on
-as they come (frp, Caddy) can't shield the server from a client that stops: so they have 96 threads of their own, and when all
-are taken, the transfer that has moved nothing for the longest is ended (first one of an address that holds over a
-quarter of them). An upload that moves, however slowly, goes on. In a browser, only the board's own page can write: a
+as they come (frp, Caddy) can't shield the server from a client that stops: so they have 96 threads of their own, and
+every other request has others. When all 96 are taken, the next one gets its place all the same, and
+one transfer is ended for it: first one of a visitor with no login (on the public board that is everybody), then one on
+the board that was made last, and of equals the one that has moved nothing for the longest. So whatever visitors with no
+login, or with boards made after yours, send, an upload or a download on your board goes on, however slow it is. A
+request that is answered before its body has come has the rest read past and thrown away; a client that sends nothing
+for two seconds after its answer is hung up on. In a browser, only the board's own page can write: a
 POST that carries a cookie or an `Origin` header, as every browser's does, needs the header `X-Wpaste` too (any value),
 which the page's script sends and nothing else in a browser can: not a form in a post, a page of another site, or a PDF.
 `curl` and scripts send neither and need no such header, except a script that logs in and keeps the cookie: `curl -b jar
@@ -182,18 +186,20 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   (see `docs/limitations.md`).
 
 **Wrong codes.** A board takes 10 wrong codes in a day (`TOTP_BOARD_MAX_FAILURES`), from everybody together. After that
-a code alone no longer gets in, from anywhere, and the board asks for two in a row: the login dialog keeps the one you
-typed and waits for the next, which your app shows within 30 seconds. So a stranger who sends wrong codes costs you that
-half minute, never the board; a login that still lasts needs no code at all. Three codes of a million are right at any
-moment, so ten tries a day, every day for a year, find one with a chance of about 1%, and no number of tries finds two
-in a row. The count is in memory: a restart forgets it.
+a code alone no longer gets in, from anywhere, and the board asks for three in a row: the login dialog keeps the ones you
+typed and waits for the next, which your app shows within 30 seconds. So a stranger who sends wrong codes costs you
+about a minute, never the board; a login that still lasts needs no code at all. The server's log says when a board has
+had its tenth, and names the board. Three codes of a million are right at any moment, so ten tries a day, every day for
+a year, find one with a chance of about 1%. Three in a row are safe from any number of tries: a year of wrong ones, as
+many as the server can look at (3,400 a second, measured), finds them with a chance of 3 in ten million, where two in a
+row would be found with one of 27%. The count is in memory: a restart forgets it, and it goes with a deleted board.
 
 ### curl / headless
 
 The front page renders as plain text for `curl`/`wget`. Scripts authenticate by
 passing a live code in an `X-TOTP` header (stateless — it does not consume a
-session slot), or the code before it and the live one together (twelve digits),
-which gets in on every day, also after ten wrong codes (above):
+session slot), or the two codes before it and the live one together (eighteen
+digits), which gets in on every day, also after ten wrong codes (above):
 
 ```bash
 curl https://host/                                   # public board, plain text
@@ -587,7 +593,8 @@ abort`):
   in a page, but can't stop code of yours from writing (a plugin is trusted code). Anything that writes is an
   action.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
-  `value`, read as `flask.request.form.get('value')` (a button without a value sends none). It needs post permission:
+  `value`, read as `flask.request.form.get('value')` (a button without a value sends none; a page of your own may post
+  a form of up to 100 fields and 128 KiB). It needs post permission:
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
   action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
   redirected), so every open page of the board fetches the list again and draws the buttons your action may have
