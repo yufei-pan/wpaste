@@ -1701,12 +1701,16 @@ def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):
 def test_a_markdown_posts_lists_and_quotes_are_never_a_letter_wide(client):
     """A list item or a quote inside another is at least 8em wide, however deep: a long text one letter wide is slow to lay
     out. The card scrolls sideways where they don't fit. One that is in no other has the card's width, or a raw HTML
-    table's cell, which stays as narrow as it was. Right-to-left ones, which only raw HTML's `dir` makes, are left out:
-    they would stick out on the left, where the card can't scroll to."""
+    table's cell, which stays as narrow as it was. What sticks out of a right-to-left block does so on its left, where
+    the card can't scroll to, so such a block scrolls by itself, and its lists and quotes are indented on the right."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if '.markdown-body' in selector and 'width' in body] == [
-        (0, '.markdown-body :is(li, blockquote) :is(li, blockquote):dir(ltr)', 'min-width: 8em;')]
+        (0, '.markdown-body :is(li, blockquote) :is(li, blockquote)', 'min-width: 8em;')]
+    assert [(depth, ' '.join(body.split())) for depth, selector, body in css if selector == '.markdown-body > :dir(rtl)'] == [
+        (0, 'overflow-x: auto;')]
+    sides = [body for _, selector, body in css if '.markdown-body' in selector and re.search(r'(padding|border|margin)-(left|right)', body)]
+    assert sides == [] and sum('inline-start' in body for _, selector, body in css if '.markdown-body' in selector) == 2
 
 
 def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():
