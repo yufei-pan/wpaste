@@ -84,9 +84,9 @@ const PARAGRAPH_PARTS_MAX = 500;
 //   backtick between (it is Markdown's code there) and no second opening one. So none is left open over what follows.
 const TAG = /<(?:!--|(?!a>)\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
 const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');
-// Of an SVG or a video as a whole: whether a blank line is in it, and whether its closing tag stands where markup has it, at
-// a line's start or after another tag, and not in a sentence ("add </svg> at the end").
-const HOLDS_BLANK = /\n[ \t>]*\n/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;
+// Whether the closing tag of an SVG or a video stands where markup has it, at a line's start or after another tag, and not
+// in a sentence ("add </svg> at the end").
+const CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;
 function tagAt(text, at) {
 	TAG.lastIndex = at;
 	return TAG.exec(text);
@@ -158,19 +158,21 @@ function makeMarkdownRenderer(html, breaks) {
 			// pattern at each, 64 KiB of lines under 99 quotes took twice as long to read.
 			if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;
 			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
-			// A blank line ends a block, and a paragraph, but not in the middle of an SVG or a video that starts a line: with one
-			// in it such an element is raw HTML up to its closing tag's line. One left open takes nothing along when the prose
-			// below only names its closing tag.
+			// An SVG or a video of more than one line that starts a line is raw HTML up to its closing tag's line, over what
+			// would end a block or a paragraph (a blank line, a comment), but not past the list item or the quote it is in. One
+			// left open takes nothing along when the prose below names its closing tag inside a line.
 			const drawnOver = (line) => {
 				const tag = tagOn(line);
-				return tag?.[1] && HOLDS_BLANK.test(tag[0]) && CLOSES_MARKUP.test(tag[0]);
+				return tag?.[1] && tag[0].includes('\n') && CLOSES_MARKUP.test(tag[0]);
 			};
 			if (!tagOn(line)) return false;
 			if (!silent && drawnOver(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
 			else if (!blockOfTags(state, line, end, silent)) return false;
 			if (silent) return true;
 			for (let at = line; at < state.line; at++) {
-				if (drawnOver(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
+				if (!drawnOver(at)) continue;
+				while (state.line < end && state.bMarks[state.line] < TAG.lastIndex
+					&& (state.isEmpty(state.line) || state.sCount[state.line] >= state.blkIndent)) state.line++;
 			}
 			state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)
 				.replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);

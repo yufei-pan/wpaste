@@ -987,7 +987,7 @@ RENDER_CODE = [
     (rf'const TAG = /<(?:!--|(?!a>)\/?(?:{TAG_NAMES})(?=[\s\/>])|({WHOLE_NAMES})\s'
      r'(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;'),
     "const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');",
-    r'const HOLDS_BLANK = /\n[ \t>]*\n/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;',
+    r'const CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;',
     'function tagAt(text, at) {',
     'TAG.lastIndex = at;',
     'return TAG.exec(text);',
@@ -1049,14 +1049,16 @@ RENDER_CODE = [
     'const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);',
     'const drawnOver = (line) => {',
     'const tag = tagOn(line);',
-    'return tag?.[1] && HOLDS_BLANK.test(tag[0]) && CLOSES_MARKUP.test(tag[0]);',
+    "return tag?.[1] && tag[0].includes('\\n') && CLOSES_MARKUP.test(tag[0]);",
     '};',
     'if (!tagOn(line)) return false;',
     "if (!silent && drawnOver(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];",
     'else if (!blockOfTags(state, line, end, silent)) return false;',
     'if (silent) return true;',
     'for (let at = line; at < state.line; at++) {',
-    'if (drawnOver(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;',
+    'if (!drawnOver(at)) continue;',
+    'while (state.line < end && state.bMarks[state.line] < TAG.lastIndex',
+    '&& (state.isEmpty(state.line) || state.sCount[state.line] >= state.blkIndent)) state.line++;',
     '}',
     'state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)',
     ".replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);",
@@ -1198,34 +1200,32 @@ def test_an_svg_or_a_video_is_a_tag_only_whole_so_none_is_left_open_over_what_fo
     assert page_tags(client, text) == tags
 
 
-# A post that starts with a whole SVG or video, and whether the page draws it over the blank line in it: with none it stays
-# where Markdown has it, and so does one that was left open, whose closing tag is only named in the prose below.
-OVER_BLANK = {
-    'on a line of its own': ('<svg a="1">\n\n<g/>\n</svg>\n\n**b**', True),
-    'its opening tag over lines, its closing one after the last shape': ('<svg\n a="1"><g>\n\n</g></svg>  \nx', True),
+# A post that starts with a whole SVG or video, and whether that is a block of raw HTML of its own: one on a single line
+# stays where Markdown has it, and so does one that was left open, whose closing tag is only named in the prose below.
+DRAWN = {
+    'on lines of its own': ('<svg a="1">\n\n<g/>\n</svg>\n\n**b**', True),
+    'its opening tag over lines, a comment in it': ('<svg\n a="1">\n  <!-- bars -->\n  <g></g></svg>  \nx', True),
     'in a quote': ('<svg a="1"><g/>\n>\n> </svg>', True),
     'after text on a line before it': ('<video a="1">\n\nno player\n</video>', True),
-    'a line break or a caption after it': ('<svg a="1">\n\n</svg><br> *Figure 1*', True),
     'left open, then named inside a line': ('<svg a="1">\n\nadd </svg> at the end', False),
     'left open, then named at a line\'s end': ('<svg a="1">\n\n- it renders once you add </svg>\n\n**b**', False),
     'on one line': ('<svg a="1"><g/></svg> **Status**', False),
-    'over lines with no blank one': ('<svg\n a="1">\n<g/>\n</svg>\n\n**b**', False),
 }
 
 
-@pytest.mark.parametrize('name', OVER_BLANK)
-def test_an_svg_or_a_video_is_drawn_over_blank_lines_unless_its_closing_tag_is_only_named_in_prose(client, name):
-    """A blank line cut a chart in two, and its second half showed as source. An `<svg ...>` left open takes nothing along,
-    though: what tells the two apart is what stands before the closing tag, markup or a line's start, or a word. The
-    page's own patterns (pinned above), asked of TAG's match as its block rule asks them. What the page then draws is
+@pytest.mark.parametrize('name', DRAWN)
+def test_an_svg_or_a_video_over_lines_is_drawn_unless_a_word_stands_before_its_closing_tag(client, name):
+    """A blank line or a comment cut a chart in two, and it showed as source. An `<svg ...>` left open takes nothing along,
+    though: what tells the two apart is what stands before the closing tag, a tag's end or a line's start, or a word. The
+    page's own pattern (pinned above), asked of TAG's match as its block rule asks it. What the page then draws is
     checked by hand (docs/deps.md, markdown-it)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    blank, closes = re.search(r'^const HOLDS_BLANK = /(.*)/, CLOSES_MARKUP = /(.*)/;$', render, re.M).groups()
+    closes = re.search(r'^const CLOSES_MARKUP = /(.*)/;$', render, re.M).group(1)
     pattern = re.search(r'^const TAG = /(.*)/iy;$', render, re.M).group(1)
-    text, over = OVER_BLANK[name]
+    text, drawn = DRAWN[name]
     found = re.compile(pattern, re.I).match(text)
     assert found and found.group(1)
-    assert bool(re.search(blank, found.group(0)) and re.search(closes, found.group(0))) is over
+    assert bool('\n' in found.group(0) and re.search(closes, found.group(0))) is drawn
 
 
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):

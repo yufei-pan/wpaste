@@ -933,19 +933,20 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     and the like as a whole, from an opening tag with an attribute to its closing one, so that none is left open over what
     follows. `<a>` with no attribute is a word. In a paragraph any opening tag with none is one too when no closing one
     is left for it (the `words` rule, on the paragraph's finished tokens, so a closing tag in code closes none); a line
-    that starts with the tag of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag, is HTML whatever
-    follows. An SVG or a video with a blank line in it that starts a line is raw HTML up to its closing tag's line, on
-    its own or in a block (`HOLDS_BLANK`), when that tag stands at a line's start or after another tag, and not in a
-    sentence (`CLOSES_MARKUP`). Every other `<` of a block is written as `&lt;`. The rules ask where the parser stands,
-    so what a code span or a fence of backticks names never comes to them. A tag that is text no longer holds what
-    follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the script; DOMPurify cleans
-    it all the same.
+    that starts with the tag of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag and doesn't go on
+    with a paragraph, is HTML whatever follows. An SVG or a video of more than one line that starts a line is raw HTML
+    up to its closing tag's line, on its own or in a block, over blank lines and comments, but not past its list item or
+    quote, when its closing tag stands at a line's start or after a `>` (`CLOSES_MARKUP`): one that was left open, and
+    is closed by a word of the prose below, is text. Every other `<` of a block is written as `&lt;`. The rules ask
+    where the parser stands, so what a code span or a fence of backticks names never comes to them. A tag that is text
+    no longer holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the
+    script; DOMPurify cleans it all the same.
     Of 17,139 Markdown files with a `<name` in them (one machine's packages, documents and agents' reports, many of them
     versions of one text), 4,167 come out other than by markdown-it's rules alone: the words in angle brackets show, and
     in 126 the lines around one are paragraphs or lists again (2026-12-25). Three hold a video or an SVG as an element. A
     word with more after its name (`<a trip>`) is still taken for a tag, in about 20. An SVG shows as source, and none
     of these files has such a one, when it has no attribute, has a backtick or another SVG in it (which is drawn), or has
-    a blank line in it and anything before it, on its line or in a paragraph that runs into it.
+    a blank line in it and stands after text (on its line, or on the line above it) or is closed right after a word.
   Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens
@@ -1047,16 +1048,17 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - These are drawn (as source where strangers may post), and the paragraph after each shows: an SVG with a blank line in
      it, on its own, in a list item after a blank line, inside a `<div>`, and with `</svg><br>` at its end; one with its
      opening tag over three lines and a blank line further on; two `<progress value="1"></progress>` on lines of their
-     own, one under the other in a paste; `<video controls>`, a `<source>`, a blank line, a line of text, `</video>`; a `<details>` with a list
+     own, one under the other when pasted with a `**bold**` line after them; `<video controls>`, a `<source>`, a blank line, a line of text, `</video>`; a `<details>` with a list
      in it. An `<svg ...>` left open on its line, with `Close it with </svg>` in the prose below, shows as text, and so
      does all the rest.
    - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
      `支持 **kwargs 参数（**必填**）` has one bold word; `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*`,
      `王**、李**`, `好的~~，明天见~~` and `**/*.md` are as CommonMark has them.
-   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown, as is
-     one that also ends with a tag and has a `##` heading, and a `<details>` that holds a heading and a fence, or only a
-     plain list; a log with `**` and a `# ` line in it inside a `<pre>`, and a page led by a comment with `**bold**` in it,
-     are HTML on a board only its owner posts to.
+   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown. On a
+     board only its owner posts to so are one that also ends with a tag and has a `##` heading, and a `<details>` that
+     holds a heading and a fence, or only a plain list, and these are HTML: a log with `**` and a `# ` line in it inside a
+     `<pre>`, a page led by a comment with `**bold**` in it, and a `<style>` with `* { ... }` after a blank line, then a
+     `<div>`.
    - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
      five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
      have no `dir`. After `<hr>مرحبا` and a blank line, an English paragraph and a list read from the left.
