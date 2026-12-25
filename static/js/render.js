@@ -127,12 +127,13 @@ function makeMarkdownRenderer(html, breaks) {
 			return ruler.getRules('')[0];
 		};
 		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
-		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when its closing
-		// one doesn't follow there; <br>, <hr> and <wbr> have none.
+		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when no closing
+		// one of its name follows there; <br>, <hr> and <wbr> have none.
 		const isWord = (state, tag) => {
 			if (state.src[TAG.lastIndex] !== '>' || /^<(?:\/|w?br$|hr$)/i.test(tag)) return false;
 			// Where each closing tag stands last, looked up once for the paragraph.
-			state.closings ??= new Map(Array.from(state.src.matchAll(/<\/\w+/g), (tag) => [tag[0].toLowerCase(), tag.index]));
+			state.closings ??= new Map(Array.from(state.src.matchAll(/<\/\w+/g),
+				(closing) => [closing[0].toLowerCase(), closing.index]));
 			return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);
 		};
 		md.inline.ruler.at('html_inline', (state, silent) => {
@@ -143,6 +144,9 @@ function makeMarkdownRenderer(html, breaks) {
 			return true;
 		});
 		md.block.ruler.at('html_block', (state, line, end, silent) => {
+			// Asked at each line once for every quote and list around it, so one character is looked at first: with the
+			// pattern at each, 64 KiB of lines under 99 quotes took twice as long to read.
+			if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;
 			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
 			if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;
 			if (silent) return true;

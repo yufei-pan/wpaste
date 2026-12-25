@@ -1023,8 +1023,8 @@ RENDER_CODE = [
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
     'const isWord = (state, tag) => {',
     "if (state.src[TAG.lastIndex] !== '>' || /^<(?:\\/|w?br$|hr$)/i.test(tag)) return false;",
-    ('state.closings ??= new Map(Array.from(state.src.matchAll(/<\\/\\w+/g), (tag) => [tag[0].toLowerCase(), '
-     'tag.index]));'),
+    'state.closings ??= new Map(Array.from(state.src.matchAll(/<\\/\\w+/g),',
+    '(closing) => [closing[0].toLowerCase(), closing.index]));',
     "return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);",
     '};',
     "md.inline.ruler.at('html_inline', (state, silent) => {",
@@ -1035,6 +1035,7 @@ RENDER_CODE = [
     'return true;',
     '});',
     "md.block.ruler.at('html_block', (state, line, end, silent) => {",
+    "if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;",
     'const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);',
     'if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;',
     'if (silent) return true;',
