@@ -407,7 +407,7 @@ def test_a_named_text_file_is_shown_by_its_name():
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
         "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
-        "if (!open && content.trimEnd().endsWith('>') && !holdsMarkdown(content) && isHTML(content)) return 'html';",
+        "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return holdsMarkdown(content) ? 'markdown' : 'html';",
         "if (looksLikeMarkdown(content)) return 'markdown';",
         "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';", "return 'plain';", '}']
     for name, mode in FILE_NAMES.items():
@@ -420,13 +420,14 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
     by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
     would make a comment and one heading Markdown, and every one-sign paste with it), in a text that does not start as
     git's or diff's output and is no JSON; and its one caller, detectTextMode, asks it first on an open board, and on the
-    others once isHTML has had a paste that starts with `<` and ends with `>` and holds no Markdown (holdsMarkdown, below). looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
-    a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
+    others once isHTML has had a paste that starts with `<` and ends with `>`, whose answer holdsMarkdown (below) gives.
+    looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
     start = SCRIPT.index('function isJSON(str) {')
     assert SCRIPT[start:start + 16] == [
         'function isJSON(str) {', 'try {', "return typeof JSON.parse(str) === 'object';", '} catch (e) {', 'return false;',
         '}', '}', 'function holdsMarkdown(str) {',
-        r'return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str) && !/<\/pre>/i.test(str);', '}',
+        r'return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str) && !/<\/pre>/i.test(str) && !NO_MARKDOWN.test(str);',
+        '}',
         'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
         'const signs = MARKDOWN_STRONG.some((re) => re.test(str))',
         '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
@@ -491,9 +492,9 @@ OPEN_BOARD_MODES = {
 @pytest.mark.parametrize('name', OPEN_BOARD_MODES)
 def test_a_paste_that_starts_with_a_tag_on_a_board_anyone_may_post_to(name):
     '''On a board anyone may post to a paste that starts with `<` is HTML, shown as its source, unless it looks like
-    Markdown (on the other boards one that also ends with `>` and that isHTML takes, every tag of it known, is HTML before
-    this is asked, but for holdsMarkdown's; the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
-    JavaScript reads them); any other paste is Markdown when it looks like it, else plain, as on every board. The
+    Markdown (on the other boards one that also ends with `>` and that isHTML takes, every tag of it known, is HTML, or
+    Markdown by holdsMarkdown, before this is asked; the same looksLikeMarkdown as for every other paste, run here by the
+    patterns the page has, read as JavaScript reads them); any other paste is Markdown when it looks like it, else plain, as on every board. The
     hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
     text, mode = OPEN_BOARD_MODES[name]
     assert len(text) <= TEXT_MAX
@@ -510,10 +511,12 @@ HTML_AROUND = {
         '<h2>Build</h2>\n<div>\n<PRE>\n$ make\n\n# building target\n- compiled a.c\n\n    **2** files\n</PRE>\n</div>', False),
     'a log in a pre, with a list after a blank line': ('<div>\n<pre>\n$ ls\n\n- a.c\n\n**2** files\n</pre>\n</div>', False),
     'a report that only names a pre': ('<details>\n<summary>The <code><pre></code> bug</summary>\n\n## Cause\n\n- `a`\n\n</details>', True),
-    'a wrapped list': ('<details>\n<summary>Done</summary>\n\n- `make` passes\n- tests pass\n\n</details>', True),
-    'a wrapped list with stars': ('<div>\n\n* `a`\n* b\n\n</div>', True),
-    'a wrapped list with plus signs': ('<div>\n\n+ `a`\n+ b\n\n</div>', True),
-    'a wrapped numbered list': ('<div>\n\n1. run `make`\n2. done\n\n</div>', True),
+    'a wrapped list': ('<details>\n<summary>Done</summary>\n\n- one\n- two\n\n</details>', True),
+    'a wrapped list with stars': ('<div>\n\n* a\n* b\n\n</div>', True),
+    'a wrapped list with plus signs': ('<div>\n\n+ a\n+ b\n\n</div>', True),
+    'a wrapped numbered list': ('<div>\n\n1. run it\n2. done\n\n</div>', True),
+    'a wrapped heading': ('<h1 align="center">x</h1>\n\n## Install\n\nRun it.\n\n<p align="center">MIT</p>', True),
+    'a whole page with a dash after a blank line': ('<!doctype html>\n<p>Menu\n\n- soup\n</p>', False),
     'a wrapped table': ('<details>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</details>', True),
     'wrapped bold': ('<div>\n\n**Status:** ok\n\n</div>', True),
     'an indented page with a bold word': ('<div>\n  <h2>Plan</h2>\n\n    <p>the word **bold** stays</p>\n\n    <ul><li>x</li></ul>\n</div>', False),
@@ -526,14 +529,13 @@ HTML_AROUND = {
 @pytest.mark.parametrize('name', HTML_AROUND)
 def test_html_that_wraps_markdown_is_markdown_and_a_log_in_a_pre_is_html(name):
     '''Where raw HTML is kept, a paste that starts and ends with a tag, all of them HTML's, is HTML whatever signs it holds,
-    so a report wrapped in `<details>` showed its fences and headings as source. One with a fence, a heading, a list, a
-    table or bold text after a blank line and no closed `<pre>` is asked looksLikeMarkdown first (holdsMarkdown, pinned
-    above and run here by its two patterns). Of 27 such real files with Markdown's signs it leaves the 16 HTML ones as
-    they are and makes 10 of the 11 Markdown ones Markdown (2026-12-25).'''
-    line, pre = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', 'pre>'))
+    so a report wrapped in `<details>` showed its fences and headings as source, and its list on one line. One with a
+    fence, a heading, a list, a table or bold text after a blank line and no closed `<pre>`, and no whole page, is Markdown
+    (holdsMarkdown, pinned above and run here by its patterns). Of 1,004 real pieces of HTML one is by it, and of 51
+    Markdown files that start and end with a tag the 10 it can tell (2026-12-25).'''
+    line, pre, page = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', 'pre>', '<!doctype'))
     text, markdown = HTML_AROUND[name]
-    assert (bool(line.search(text)) and not pre.search(text)) is markdown
-    assert now(text) or not markdown      # and then its signs make it Markdown
+    assert (bool(line.search(text)) and not pre.search(text) and not page.search(text)) is markdown
 
 
 def test_the_mirror_reads_digits_and_word_characters_as_javascript_does():

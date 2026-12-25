@@ -84,7 +84,9 @@ const PARAGRAPH_PARTS_MAX = 500;
 //   backtick between (it is Markdown's code there) and no second opening one. So none is left open over what follows.
 const TAG = /<(?:!--|(?!a>)\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
 const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');
-const LINE_ENDS = /(?:[ \t]|<\/\w+>)*$/my;
+// Of an SVG or a video as a whole: whether a blank line is in it, and whether its closing tag stands where markup has it, at
+// a line's start or after another tag, and not in a sentence ("add </svg> at the end").
+const HOLDS_BLANK = /\n[ \t>]*\n/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;
 function tagAt(text, at) {
 	TAG.lastIndex = at;
 	return TAG.exec(text);
@@ -137,17 +139,18 @@ function makeMarkdownRenderer(html, breaks) {
 			return true;
 		});
 		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when no closing
-		// one of its name follows it there; <br>, <hr> and <wbr> have none. Asked of the finished tokens, among which what a
+		// one of its name is left for it there; <br>, <hr> and <wbr> have none. Asked of the finished tokens, among which what a
 		// code span names is no closing tag. From the end, by index: Safari before 16 has no toReversed.
 		md.inline.ruler2.push('words', ({ tokens }) => {
 			let closed;		// made at the first tag: a table has thousands of cells without one
 			for (let at = tokens.length - 1; at >= 0; at--) {
 				const token = tokens[at];
 				if (token.type !== 'html_inline') continue;
-				closed ??= new Set(['br', 'hr', 'wbr']);
-				const [, slash, name, bare] = /^<(\/?)(\w+)(>)?/.exec(token.content) || [];
-				if (slash) closed.add(name.toLowerCase());
-				else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';
+				closed ??= { br: Infinity, hr: Infinity, wbr: Infinity };
+				const [, slash, tag = '', bare] = /^<(\/?)(\w+)(>)?/.exec(token.content) || [], name = tag.toLowerCase();
+				if (slash) closed[name] = (closed[name] ?? 0) + 1;
+				else if (closed[name] > 0) closed[name]--;
+				else if (bare) token.type = 'text';
 			}
 		});
 		md.block.ruler.at('html_block', (state, line, end, silent) => {
@@ -155,20 +158,19 @@ function makeMarkdownRenderer(html, breaks) {
 			// pattern at each, 64 KiB of lines under 99 quotes took twice as long to read.
 			if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;
 			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
-			// An SVG or a video whose closing tag ends its line (others may close beside it) is raw HTML up to there, over blank
-			// lines too and whatever its first line looks like. One left open, with its closing tag only named in the prose
-			// below, takes nothing along.
-			const wholeOn = (line) => {
+			// A blank line ends a block, and a paragraph, but not in the middle of an SVG or a video that starts a line: with one
+			// in it such an element is raw HTML up to its closing tag's line. One left open takes nothing along when the prose
+			// below only names its closing tag.
+			const drawnOver = (line) => {
 				const tag = tagOn(line);
-				LINE_ENDS.lastIndex = TAG.lastIndex;
-				return tag?.[1] && LINE_ENDS.test(state.src);
+				return tag?.[1] && HOLDS_BLANK.test(tag[0]) && CLOSES_MARKUP.test(tag[0]);
 			};
 			if (!tagOn(line)) return false;
-			if (!silent && wholeOn(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
+			if (!silent && drawnOver(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
 			else if (!blockOfTags(state, line, end, silent)) return false;
 			if (silent) return true;
 			for (let at = line; at < state.line; at++) {
-				if (wholeOn(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
+				if (drawnOver(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
 			}
 			state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)
 				.replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);

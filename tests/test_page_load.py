@@ -533,7 +533,7 @@ CARD_MODE = [
 
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
-PRIVATE_HTML = "if (!open && content.trimEnd().endsWith('>') && !holdsMarkdown(content) && isHTML(content)) return 'html';"
+PRIVATE_HTML = "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return holdsMarkdown(content) ? 'markdown' : 'html';"
 OPEN_HTML = "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';"
 # What writes or parses markup in scripts.js, by the parser's own entry points (innerHTML, DOMParser and the like;
 # Copy's text/html goes through renderHTML on a click and is pinned by its own lines; most here take no post text: see
@@ -987,7 +987,7 @@ RENDER_CODE = [
     (rf'const TAG = /<(?:!--|(?!a>)\/?(?:{TAG_NAMES})(?=[\s\/>])|({WHOLE_NAMES})\s'
      r'(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;'),
     "const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');",
-    r'const LINE_ENDS = /(?:[ \t]|<\/\w+>)*$/my;',
+    r'const HOLDS_BLANK = /\n[ \t>]*\n/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;',
     'function tagAt(text, at) {',
     'TAG.lastIndex = at;',
     'return TAG.exec(text);',
@@ -1037,26 +1037,26 @@ RENDER_CODE = [
     'for (let at = tokens.length - 1; at >= 0; at--) {',
     'const token = tokens[at];',
     "if (token.type !== 'html_inline') continue;",
-    "closed ??= new Set(['br', 'hr', 'wbr']);",
-    "const [, slash, name, bare] = /^<(\\/?)(\\w+)(>)?/.exec(token.content) || [];",
-    'if (slash) closed.add(name.toLowerCase());',
-    "else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';",
+    'closed ??= { br: Infinity, hr: Infinity, wbr: Infinity };',
+    ("const [, slash, tag = '', bare] = /^<(\\/?)(\\w+)(>)?/.exec(token.content) || [], name = tag.toLowerCase();"),
+    'if (slash) closed[name] = (closed[name] ?? 0) + 1;',
+    'else if (closed[name] > 0) closed[name]--;',
+    "else if (bare) token.type = 'text';",
     '}',
     '});',
     "md.block.ruler.at('html_block', (state, line, end, silent) => {",
     "if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;",
     'const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);',
-    'const wholeOn = (line) => {',
+    'const drawnOver = (line) => {',
     'const tag = tagOn(line);',
-    'LINE_ENDS.lastIndex = TAG.lastIndex;',
-    'return tag?.[1] && LINE_ENDS.test(state.src);',
+    'return tag?.[1] && HOLDS_BLANK.test(tag[0]) && CLOSES_MARKUP.test(tag[0]);',
     '};',
     'if (!tagOn(line)) return false;',
-    "if (!silent && wholeOn(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];",
+    "if (!silent && drawnOver(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];",
     'else if (!blockOfTags(state, line, end, silent)) return false;',
     'if (silent) return true;',
     'for (let at = line; at < state.line; at++) {',
-    'if (wholeOn(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;',
+    'if (drawnOver(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;',
     '}',
     'state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)',
     ".replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);",
@@ -1145,26 +1145,30 @@ def test_a_name_in_angle_brackets_is_a_tag_only_when_it_is_an_html_element_that_
     assert set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|')) | set(WHOLE_NAMES.split('|')) <= kept
 
 
-def test_a_bare_opening_tag_that_no_closing_one_follows_in_its_paragraph_is_a_word(client):
+def test_a_bare_opening_tag_with_no_closing_one_left_for_it_in_its_paragraph_is_a_word(client):
     """`Wrap it in <details> (closed by `</details>`).` hid all that followed: a closing tag that code only names is no
-    tag. The rule reads the paragraph's finished tokens, from the end, so it is asked of the tags markdown-it made of it,
-    by the page's own pattern, in the loop the page has (pinned above); here the tags alone, as their tokens hold them."""
+    tag, and one closes one. The rule reads the paragraph's finished tokens, from the end, so it is asked of the tags
+    markdown-it made of it, by the page's own pattern, in the loop the page has (pinned above); here the tags alone, as
+    their tokens hold them."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    pattern = re.search(r"const \[, slash, name, bare\] = /(.*)/\.exec\(token\.content\)", render).group(1)
-    closed_at_start = re.search(r"closed \?\?= new Set\(\[(.*)\]\);", render).group(1)
+    pattern = re.search(r"const \[, slash, tag = '', bare\] = /(.*?)/\.exec\(token\.content\)", render).group(1)
+    closed_at_start = re.search(r"closed \?\?= \{(.*)\};", render).group(1)
 
     def words(tags):
-        closed, found = set(re.findall(r"'(\w+)'", closed_at_start)), []
+        closed, found = Counter({name: 1000 for name in re.findall(r'(\w+): Infinity', closed_at_start)}), []
         for tag in reversed(tags):
-            read = re.match(pattern, tag)
-            if read and read.group(1):
-                closed.add(read.group(2).lower())
-            elif read and read.group(3) and read.group(2).lower() not in closed:
+            slash, name, bare = (re.match(pattern, tag) or re.match('()()()', '')).groups()
+            if slash:
+                closed[name.lower()] += 1
+            elif closed[name.lower()]:
+                closed[name.lower()] -= 1
+            elif bare:
                 found.append(tag)
         return found
 
     assert words(['<details>']) == ['<details>']           # its closing one named in code is no token
     assert words(['<b>', '</B>', '<b>']) == ['<b>']
+    assert words(['<details>', '<details>', '</details>']) == ['<details>']
     assert words(['</kbd>', '<kbd>']) == ['<kbd>']
     assert words(['<kbd>', '</kbd >']) == []
     assert words(['<br>', '<hr>', '<wbr>', '<a href="x">', '<b/>', '<svg a></svg>', '<!-- x -->']) == []
@@ -1194,29 +1198,34 @@ def test_an_svg_or_a_video_is_a_tag_only_whole_so_none_is_left_open_over_what_fo
     assert page_tags(client, text) == tags
 
 
-# A post whose first tag is a whole SVG, and whether its closing tag ends its line: then the SVG is raw HTML up to there when
-# it starts a line, over blank lines too.
-CLOSES = {
-    'on a line of its own': ('<svg a="1">\n\n</svg>\n\n**b**', True),
+# A post that starts with a whole SVG or video, and whether the page draws it over the blank line in it: with none it stays
+# where Markdown has it, and so does one that was left open, whose closing tag is only named in the prose below.
+OVER_BLANK = {
+    'on a line of its own': ('<svg a="1">\n\n<g/>\n</svg>\n\n**b**', True),
     'its opening tag over lines, its closing one after the last shape': ('<svg\n a="1"><g>\n\n</g></svg>  \nx', True),
-    'before the closing tag of a block around it': ('<svg a="1">\n\n</svg></div>', True),
-    'named in the prose below': ('<svg a="1">\n\nadd </svg> at the end', False),
-    'text after it on its one line': ('<svg a="1"></svg> **Status**', False),
+    'in a quote': ('<svg a="1"><g/>\n>\n> </svg>', True),
+    'after text on a line before it': ('<video a="1">\n\nno player\n</video>', True),
+    'a line break or a caption after it': ('<svg a="1">\n\n</svg><br> *Figure 1*', True),
+    'left open, then named inside a line': ('<svg a="1">\n\nadd </svg> at the end', False),
+    'left open, then named at a line\'s end': ('<svg a="1">\n\n- it renders once you add </svg>\n\n**b**', False),
+    'on one line': ('<svg a="1"><g/></svg> **Status**', False),
+    'over lines with no blank one': ('<svg\n a="1">\n<g/>\n</svg>\n\n**b**', False),
 }
 
 
-@pytest.mark.parametrize('name', CLOSES)
-def test_an_svg_or_a_video_runs_over_blank_lines_only_when_its_closing_tag_ends_its_line(client, name):
-    """`<svg ...>` left open, and `add </svg> at the end` in the prose below, would take all between with it. The page's own
-    pattern (pinned above), asked as its block rule asks it, at the end of TAG's match. What the page then draws is checked
-    by hand (docs/deps.md, markdown-it)."""
+@pytest.mark.parametrize('name', OVER_BLANK)
+def test_an_svg_or_a_video_is_drawn_over_blank_lines_unless_its_closing_tag_is_only_named_in_prose(client, name):
+    """A blank line cut a chart in two, and its second half showed as source. An `<svg ...>` left open takes nothing along,
+    though: what tells the two apart is what stands before the closing tag, markup or a line's start, or a word. The
+    page's own patterns (pinned above), asked of TAG's match as its block rule asks them. What the page then draws is
+    checked by hand (docs/deps.md, markdown-it)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    ends = re.search(r'^const LINE_ENDS = /(.*)/my;$', render, re.M).group(1)
+    blank, closes = re.search(r'^const HOLDS_BLANK = /(.*)/, CLOSES_MARKUP = /(.*)/;$', render, re.M).groups()
     pattern = re.search(r'^const TAG = /(.*)/iy;$', render, re.M).group(1)
-    text, ends_line = CLOSES[name]
+    text, over = OVER_BLANK[name]
     found = re.compile(pattern, re.I).match(text)
-    assert found and found.group(1) == 'svg'
-    assert bool(re.compile(ends, re.M).match(text, found.end())) is ends_line
+    assert found and found.group(1)
+    assert bool(re.search(blank, found.group(0)) and re.search(closes, found.group(0))) is over
 
 
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):
@@ -1237,7 +1246,7 @@ def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japan
 def test_a_run_of_stars_beside_chinese_opens_nothing_before_a_closing_mark(client):
     """`王**、李**` and `好的~~，明天见~~` are masked names and drawn-out words, and their marks were gone. The marks before
     which our rule opens nothing are CLOSING's, as the page writes them: those that end a word, or close a bracket or a
-    quote, and no opening one and no full stop (`これは**「強調」**です`, `使用**.env**文件`)."""
+    quote, and no opening one and no ASCII full stop (`これは**「強調」**です`, `使用**.env**文件`)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
     marks = re.search(r'^const CLOSING = /\[\\p\{Pe\}\\p\{Pf\}(.*)\]/u;$', render, re.M).group(1)
 

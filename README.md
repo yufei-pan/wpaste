@@ -285,15 +285,15 @@ no code hint (a shebang, a line ending in `;`, `{` or `}`, two `key:` lines), wh
 comment and one heading are not enough. What starts as a diff does, or as a commit from `git log`, `git show` or
 `git format-patch`, or is JSON, is plain text whatever it holds, and a whole page (`<!doctype` or `<html` first) is
 never Markdown. On a private or Read-only board a paste that starts with `<`, ends with `>` and holds only HTML's
-elements or names with a hyphen is HTML, such as a log in a `<pre>`, unless a fence, a heading, a list, a table or bold
-text follows a blank line in it and no `<pre>` is closed in it (a report wrapped in `<details>`). A hostile post's Show
+elements or names with a hyphen is HTML, such as a log in a `<pre>`, but Markdown when a fence, a heading, a list, a
+table or bold text follows a blank line in it and no `<pre>` is closed in it (a report wrapped in `<details>`). A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
 click is the visitor's. On a private or Read-only board raw HTML renders. In a Markdown post there that is comments
 (which stay hidden), HTML's elements for text, lists, tables and pictures, and, whole, from an opening tag with an
 attribute to its closing one, `<svg>`, `<video>`, `<audio>`, `<math>`, `<meter>` and `<progress>`; anything else in
 angle brackets shows as the text it is (`<int>`, `<branch>`, `<script>`, a `<button>`), and so does a tag with no
 attribute that its paragraph doesn't close (`pass -t <s>`, "the `<details>` element"). A line that starts with the tag
-of a block (`<details>`, `<div>`, `<table>`) is HTML whatever follows. A post of
+of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag, is HTML whatever follows. A post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as
