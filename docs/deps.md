@@ -384,12 +384,15 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   element and `setStyles` writes `<style>` elements into each chapter (the fixed-layout renderer uses
   `adoptedStyleSheets`); the book's own `<style>` and `style=""` need it too: without it a book loses its colours and
   its pagination.
-- **Fonts obfuscated by the IDPF algorithm** (`META-INF/encryption.xml`, `http://www.idpf.org/2008/embedding`): the
-  key is a SHA-1 that `epub.js` takes from Web Crypto (`crypto.subtle`), which browsers give only to secure contexts
-  (HTTPS, or localhost). Over plain HTTP at any other address `crypto.subtle` is missing, the book's `init()` throws,
-  and the whole book fails to open: the reader shows its error line and Download (checked 2026-12-08 in Chromium and
-  WebKit; the same book opens on `http://localhost`). `view.js` gives the book no SHA-1 of its own, so the reader
-  can't pass one without building the book itself (`makeZipLoader` isn't exported).
+- **Fonts obfuscated by the IDPF algorithm** (`META-INF/encryption.xml`, `http://www.idpf.org/2008/embedding`): the key
+  is a SHA-1 that `epub.js` takes from Web Crypto (`crypto.subtle`), which browsers give only to secure contexts (HTTPS,
+  or localhost). Over plain HTTP at any other address `crypto.subtle` is missing: the book's `init()` threw, and the
+  whole book failed to open (checked 2026-12-08 in Chromium and WebKit). `view.js` gives the book no SHA-1 of its own,
+  and `makeZipLoader` isn't exported, so there the reader puts a `crypto.subtle` of its own, whose `digest` gives 20
+  zeros: the XOR then leaves the font as it is, noise, and the text shows in the next font. zip.js looks for `importKey`
+  and `deriveBits` in `crypto.subtle`, for a zip with a password, and does without them. Upstream has an open pull
+  request with a SHA-1 of its own (https://github.com/johnfactotum/foliate-js/pull/135, open since 2026-05-05, looked at
+  2026-12-25).
 - **External links:** `view.js` opens a link to another site with `globalThis.open(href_, '_blank')` (no `noopener`)
   unless a listener cancels `external-link`, and counts any scheme but `blob:` as external, `javascript:` too. The
   reader cancels it and opens only `http:`, `https:` and `mailto:` links, with `noopener,noreferrer`.
@@ -659,8 +662,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      (Chromium: CDP), back on that page by Previous. Without `watchLoads()` in `start` the reader stops turning until a
      reload, in Chromium and WebKit at most tries and in Firefox at some, so try several (2026-12-22);
    - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
-     obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and
-     shows the error line over plain HTTP at another address;
+     obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and over
+     plain HTTP at another address too, its digits drawn as digits (without the reader's `crypto.subtle` it shows the
+     error line there; 2026-12-25, the three engines);
    - a chapter with a refresh (the hostile book's chapters 12 to 14: to another site, with no address, by a relative
      address) shows, and Next and Previous turn on past it and back: the reader takes the refresh out
      (`stripBookControls`); left in, Chromium puts its error page in the chapter and the buttons do nothing;

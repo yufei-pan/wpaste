@@ -120,16 +120,17 @@ don't raise these again without new evidence.
 - Approved: 2026-12-15, chief's decision (C869), option "Known limitation (Recommended)"; undo words: "hold polls only
   when the page came over HTTP/2 or 3".
 
-### An EPUB book with obfuscated fonts doesn't open over plain HTTP
+### Over plain HTTP, an EPUB book's obfuscated fonts give way to the browser's
 - Kind: known limitation.
 - What the operator sees: on a board reached over plain HTTP at an address other than localhost, a book whose fonts
-  are obfuscated (META-INF/encryption.xml naming the IDPF algorithm) opens to the reader's line saying it can't be
-  shown, with Download; over HTTPS, or on localhost, it opens.
-- Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain
-  HTTP off localhost doesn't have, and it fails the whole book before it opens. A fix would build the book in the
-  reader with a SHA-1 of our own (a copy of foliate-js's zip loader and about 30 lines).
+  are obfuscated (META-INF/encryption.xml naming the IDPF algorithm) shows its text in the browser's own fonts; over
+  HTTPS, or on localhost, in the book's. A text that needs its own font (a script the device has no font for) reads
+  badly there.
+- Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain HTTP
+  off localhost doesn't have; the reader gives it a key that leaves the font as it is, so the book opens (before
+  2026-12-25 it didn't). The font itself would take a SHA-1 of our own, about 20 lines.
 - Revisit when: an operator serving the board over plain HTTP reports it.
-- Approved: 2026-12-08, chief's decision (C597), option "Known limitation (Recommended)".
+- Approved: TO BE APPROVED.
 
 ### An EPUB book's SVG picture, opened in a tab of its own, can contact a site it names
 - Kind: known limitation.

@@ -752,6 +752,22 @@ def test_the_font_book_obfuscates_a_well_formed_font():
         assert bytes(b ^ key[i % len(key)] for i, b in enumerate(z.read('OEBPS/font.ttf'))) != font
 
 
+# The key of an obfuscated font where the page has no Web Crypto: as many zeros as a SHA-1 has bytes.
+NO_WEB_CRYPTO = 'crypto.subtle ??= { digest: async () => new ArrayBuffer(20) };'
+
+
+def test_a_font_the_page_cant_restore_stops_no_book(shipped, client):
+    """foliate-js takes the SHA-1 of an IDPF-obfuscated font's key from crypto.subtle.digest, which a page over plain
+    HTTP off localhost doesn't have, and the whole book failed to open. The reader gives such a page a digest of zeros
+    before it opens the book, which leaves the font as it is (the text then shows in the next font), and foliate-js asks
+    Web Crypto for nothing else."""
+    lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
+    assert lines.count(NO_WEB_CRYPTO) == 1 and lines.index(NO_WEB_CRYPTO) < lines.index('start();')
+    asked = [line for name in FOLIATE_SHA256 if name.endswith('.js') and not name.startswith('vendor/')
+             for line in code_lines(foliate_source(name)) if 'crypto' in line]
+    assert asked == ["const buffer = await globalThis.crypto.subtle.digest('SHA-1', data)"]
+
+
 def test_the_encrypted_book_says_so():
     """encrypted_book's encryption.xml names AES for every chapter, as a book sold with DRM has it, and its chapters
     are no XHTML: the reader shows its line for an encrypted book (a method other than the two font obfuscations)."""

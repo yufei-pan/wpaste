@@ -614,6 +614,11 @@ async function encrypted(epub) {
 	});
 }
 
+// foliate-js makes the key of a font hidden the IDPF's way with crypto.subtle, which a page over plain HTTP off
+// localhost doesn't have, and without it the whole book failed to open. There this key of zeros leaves the font as it
+// is, noise: no browser takes it, and the text shows in the next font.
+crypto.subtle ??= { digest: async () => new ArrayBuffer(20) };
+
 async function start() {
 	document.getElementById('book').append(view);
 	try {

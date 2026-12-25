@@ -18,8 +18,8 @@ base64), so no binary file is checked in.
     damaged_book()          a book some of whose files the zip can't give: a picture, a style sheet and a chapter
                             damaged, and two chapters it doesn't hold
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
-                            (META-INF/encryption.xml): reading it needs a SHA-1 from Web Crypto, which only a secure
-                            context has
+                            (META-INF/encryption.xml): restoring the font needs a SHA-1 from Web Crypto, which only a
+                            secure context has
     encrypted_book()        a plain book whose chapters are encrypted (DRM): the reader says so
     aes_font_book()         a plain book whose font alone is encrypted, named in encryption.xml by a percent-encoded
                             URI with no font extension: the reader opens it
@@ -882,8 +882,9 @@ def minimal_font():
 
 def obfuscated_font_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f0', key=None):
     """A plain book whose font (minimal_font) is obfuscated by the IDPF algorithm with the book's identifier, or with
-    `key`, another, for a check that a wrong key fails: as encryption.xml says. It opens only where foliate-js can
-    restore the font, which takes a SHA-1 from Web Crypto; restored, the font sets the book's digits as squares."""
+    `key`, another, for a check that a wrong key fails: as encryption.xml says. foliate-js can restore the font only
+    where the page has a SHA-1 from Web Crypto (HTTPS, or localhost); restored, the font sets the book's digits as
+    squares, and elsewhere the text shows in the next font."""
     with zipfile.ZipFile(io.BytesIO(plain_book(title='A book with an obfuscated font', ident=ident))) as z:
         files = {name: z.read(name) for name in z.namelist() if name != 'mimetype'}
     files['META-INF/encryption.xml'] = FONT_ENCRYPTION

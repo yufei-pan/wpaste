@@ -341,15 +341,15 @@ page of wpaste's when it is opened on its own (its address pasted into a tab): a
 picture is a page of no site, which knows neither your login nor the board. Any other file keeps its type when no script
 can run from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text.
 
-Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
-off localhost; a link to a file the book's spine doesn't list (a picture, a PDF), or to `tel:` or `sms:`, does nothing
-when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab) goes to its own address: a Not
-Found page for a link to another page of the book, the reader again for one to a place in its page; a frame in a page of
-the book doesn't show, and a declarative shadow root in an HTML chapter shows nothing; a picture a book offers in
-several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on a dense screen; in a
-browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background
-of its own shows white on white; an SVG picture of the book opened in a tab of its own can contact the sites it names;
-and, above, Safari's deletion of saved places.
+Known limits of the reader (each in `docs/limitations.md`): a book's obfuscated fonts don't show over plain HTTP off
+localhost (its text takes the browser's); a link to a file the book's spine doesn't list (a picture, a PDF), or to
+`tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab)
+goes to its own address: a Not Found page for a link to another page of the book, the reader again for one to a place in
+its page; a frame in a page of the book doesn't show, and a declarative shadow root in an HTML chapter shows nothing; a
+picture a book offers in several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on
+a dense screen; in a browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark`
+and sets no background of its own shows white on white; an SVG picture of the book opened in a tab of its own can
+contact the sites it names; and, above, Safari's deletion of saved places.
 
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or
