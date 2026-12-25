@@ -131,73 +131,70 @@ don't raise these again without new evidence.
 - Approved: 2026-12-15, chief's decision (C869), option "Known limitation (Recommended)"; undo words: "hold polls only
   when the page came over HTTP/2 or 3".
 
-### An EPUB book with obfuscated fonts doesn't open over plain HTTP
+### Over plain HTTP, an EPUB book's obfuscated fonts give way to the browser's
 - Kind: known limitation.
 - What the operator sees: on a board reached over plain HTTP at an address other than localhost, a book whose fonts
-  are obfuscated (META-INF/encryption.xml naming the IDPF algorithm) opens to the reader's line saying it can't be
-  shown, with Download; over HTTPS, or on localhost, it opens.
-- Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain
-  HTTP off localhost doesn't have, and it fails the whole book before it opens. A fix would build the book in the
-  reader with a SHA-1 of our own (a copy of foliate-js's zip loader and about 30 lines).
+  are obfuscated (META-INF/encryption.xml naming the IDPF algorithm) shows its text in the browser's own fonts; over
+  HTTPS, or on localhost, in the book's. A text that needs its own font (a script the device has no font for) reads
+  badly there.
+- Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain HTTP
+  off localhost doesn't have; the reader gives it a key that leaves the font as it is, so the book opens (before
+  2026-12-25 it didn't). The font itself would take a SHA-1 of our own, about 20 lines.
 - Revisit when: an operator serving the board over plain HTTP reports it.
-- Approved: 2026-12-08, chief's decision (C597), option "Known limitation (Recommended)".
+- Approved: 2026-12-25, chief's decision (C1353), option "Known limitation (Recommended)"; it takes the place of the
+  entry approved as C597; undo words: "unscramble such fonts with our own code".
 
-### An EPUB book can make the browser contact a site it names
+### An EPUB book's SVG picture, opened in a tab of its own, can contact a site it names
 - Kind: known limitation.
-- What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in Safari
-  a `preconnect` hint opens a bare connection (Playwright's WebKit reported it preconnected; Safari itself unchecked);
-  in Chromium a `prerender` hint sends a GET. That site learns the reader's IP address and when the page was opened,
-  never the page's own address (no referrer goes: measured in Chromium and Firefox). When the site a book names is the
-  board itself, Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the
-  book can't read. The reader takes a chapter's pings, frames and `<meta http-equiv>` out; a file of the book opened in
-  a tab of its own keeps its own: a link's ping there may go out without the reader's login (Playwright's WebKit once
-  sent one from a chapter, on 2026-12-08, before chapters lost theirs; a middle click there was not tried; a file in its
-  own tab was tried in WebKit only as its bytes served from another origin, where a middle-clicked ping link sent none
-  on 2026-12-08, since Playwright's WebKit can't open a `blob:` address in a tab; Safari is unchecked), a frame there
-  that the policy refuses may still open a bare connection (seen in Chromium, in a chapter, before chapters lost
-  theirs), and a meta refresh there takes that tab to the address it names (measured 2026-12-09 in Chromium, WebKit and
-  Firefox).
-- Why: no CSP directive covers these hints or the connection before a refusal, Playwright's WebKit once sent a ping in
-  spite of the policy, and a refresh in a tab of its own is that tab's own navigation; the reader takes things out only
-  of the chapters it fills.
+- What the operator sees: an SVG picture of a book whose address someone copies and pastes into a tab is a page of no
+  site there, with no login; like any page a link of the book opens, it can run its own script and ask the sites it
+  names for anything, and so tell them the reader's IP address. (An SVG page of a book goes by the same kind of address,
+  which the reader offers no way to copy unless the book also shows it as a picture.) In the reader a book asks nothing
+  of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari itself
+  unchecked).
+- Why: an `<img>` takes an SVG picture only as an SVG document, and a policy written into one doesn't hold in every
+  browser once it is opened by its address. Until 2026-12-25 a chapter's frames and hint links could reach a site; the
+  reader now takes them out.
 - Revisit when: books from strangers are read on a board.
-- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 (the reader's IP address goes,
-  never its page's address; the board's own hint carries the login; a framed page or a file opened on its own keeps its
-  ping and its refresh), the user: "Correct the entry (Recommended)".
+- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09, the user: "Correct the entry
+  (Recommended)". Cut down to this on 2026-12-24 by the user's pick on frames and hint links, "Take them out
+  (Recommended)": what is left, a file of the book in a tab of its own reaching a site, was part of what they approved.
 
-### A broken EPUB book with a chapter file missing repeats a chapter
+### A fixed-layout EPUB book with a chapter file missing shows a blank page, or passes over it
 - Kind: known limitation.
-- What the operator sees: in a book whose reading order names a chapter file the zip doesn't hold (not the first),
-  the reader shows the chapter shown before it again for some pages, then goes on (when the missing one is the last,
-  it stops at the end of the one before); the place saved there is lost on the next opening, which starts at the
-  beginning.
-- Why: foliate-js carries on past a chapter it can't load and keeps the previous one on screen; skipping it with a
-  notice would reach into the library's internals for broken books only.
+- What the operator sees: in a fixed-layout book whose reading order names a chapter file the zip doesn't hold, or an
+  empty one, that page is blank, or passed over with no word; a chapter file that is damaged shows the line that this
+  part of the book is damaged, and so does any of these in a reflowable book.
+- Why: the reader's stand-in page is the reflowable renderer's; the fixed-layout one draws a page with no file as blank
+  (`fixed-layout.js`, `#createFrame`), and changing that would reach into the library's internals for broken books only.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C598), option "Known limitation (Recommended)".
+
+### An SVG page's own :first-child style may change in a fixed-layout EPUB book
+- Kind: known limitation.
+- What the operator sees: in an SVG page of a fixed-layout book that names a style sheet by `<?xml-stylesheet?>` and
+  whose own style picks elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in
+  the wrong colour.
+- Why: only the page's root goes into the chapter's frame, so the reader puts that style sheet in as a `<link>`, the
+  first child of the `<svg>`; a `<link>` put last would move the fault to `:last-child` and change the order of the
+  style sheets.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
 ### Safari may delete the EPUB reader's saved places
 - Kind: known limitation.
 - What the operator sees: Safari deletes what a site's scripts stored, the reader's saved places and the board's
-  theme choice, after 7 days with no click, tap or key press on the site (scrolling doesn't count); a book then
-  opens at its start. A web app added to the Home Screen is exempt for its own site.
+  theme choice, after 30 days of use with no click, tap or key press on the site or another of its registrable domain
+  (scrolling doesn't count; only days on which Safari is used count); a book then opens at its start. A web app added to
+  the Home Screen is exempt for its own site.
 - Why: the place is kept in the browser only, by the owner's pick ("Yes, per browser (Recommended)", 2026-12-07);
-  this is WebKit's tracking prevention (webkit.org/tracking-prevention). Keeping it on the server would reverse that
-  pick.
-- Revisit when: the owner loses a place to it.
+  this is WebKit's tracking prevention. Keeping it on the server would reverse that pick. The 30 days are WebKit's
+  source's (`shouldRemoveAllButCookiesFor` in `ResourceLoadStatisticsStore.cpp`, branches safari-7625 and safari-7626,
+  read 2026-12-24; not timed in Safari); webkit.org/tracking-prevention still says 7, which the source keeps for a site
+  reached from a tracker by a link that carries tracking data.
+- Revisit when: the owner loses a place to it, or a Safari has WebKit's change e5f3353 (2026-12-10), which ends this
+  deletion for every other site while Safari takes tracking data out of links (then the entry can go).
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
-
-### Turning the screen can send an EPUB chapter back to its first page
-- Kind: known limitation.
-- What the operator sees: on a page where no element stands whole and the reader finds no text (the middle of a tall
-  empty box, or text that runs past a box of a fixed height), turning the phone, or resizing the window, shows the
-  chapter's first page, and turning back stays there. A reload without a turn opens at the last page before it that
-  had something on it; after a turn, the chapter's first page is the place kept. In a look at 10 public books, 47 of
-  3,625 pages were such pages (Chromium, 390 px).
-- Why: foliate-js itself holds the range it goes back to when the screen is turned; the reader would have to keep the
-  last good range and write it into foliate-js's own, one more state for a rare page.
-- Revisit when: a real book makes a reader meet it.
-- Approved: 2026-12-22, chief's decision (C1052), option "Known limitation (Recommended)".
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.
@@ -205,8 +202,9 @@ don't raise these again without new evidence.
   page left out of the spine), or to a `tel:` or `sms:` address, does nothing when tapped or clicked, with no message;
   links to its pages (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses
   work when tapped or clicked (a link the browser opens itself: the next entry).
-- Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
-  the book's policy too; such links are rare in books.
+- Why: opening such a file needs an address made outside foliate-js's hooked path, where the reader gives each file its
+  type (`onBookFile`); such links are rare in books, and EPUB 3.3 ("The spine element") requires every content document
+  that a book links to in its spine, so such a link is the book's own error.
 - Revisit when: a real book needs it.
 - Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
 
@@ -224,49 +222,15 @@ don't raise these again without new evidence.
 - Revisit when: the owner wants a chapter in a tab of its own.
 - Approved: 2026-12-09, chief's decision (C636), option "Known limitation (Recommended)".
 
-### An SVG picture's own :first-child style may change in the EPUB reader
-- Kind: known limitation.
-- What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style picks
-  elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in the wrong colour.
-- Why: each file of a book carries its policy ahead of anything that could run: in an SVG file the reader puts a
-  `<head>` holding the policy in as the first child of its root, so the picture's own first child is no longer the
-  first. No other place keeps the policy ahead of the picture.
-- Revisit when: a real book shows it.
-- Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
-
 ### A frame in an EPUB book's page doesn't show
 - Kind: known limitation.
-- What the operator sees: a page of a book that holds a frame (`<iframe>`, `<frame>`) shows nothing in its place; the
-  rest of the page and the book read as usual.
-- Why: a frame of the book's own markup had the page's address, one that showed another page of the book let that page
-  speak to the browser for itself, and one of another site told that site the reader's IP address though it was refused
-  (measured in Chromium). The reader takes every frame out of a chapter. None of the real books checked (2026-12-09) has
-  one.
+- What the operator sees: where a book's page holds a frame (`<iframe>`, `<frame>`) of another file of the book, of a
+  page written into it (`srcdoc`) or of another site, nothing shows in its place.
+- Why: a frame reaches the site it names even when the policy refuses it, Firefox for iPhone downloads a framed file of
+  the book, and a frame written into a page has the reader's own address. The reader takes every frame out of a chapter.
+  Of 283 public books only 8 frame anything, all of them tests of the W3C's (2026-12-24).
 - Revisit when: a real book shows one.
-- Approved: 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out (Recommended)".
-
-### A declarative shadow root in an EPUB book's HTML chapter shows nothing
-- Kind: known limitation.
-- What the operator sees: what an HTML chapter puts in a `<template shadowrootmode="open">` doesn't show; before
-  2026-12-09 it did.
-- Why: the reader parses each chapter where nothing in it can act (`DOMParser`) and takes out what a book may not
-  choose before the chapter goes into its frame; that parser leaves a declarative shadow root an inert template.
-  Showing it needs another parser and a second strip inside it. None of the real books checked (2026-12-09) has one.
-- Revisit when: a real book shows one.
-- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
-
-### In a dark colour scheme, a dark-capable fixed-layout EPUB page with no background shows white on white
-- Kind: known limitation.
-- What the operator sees: in a browser whose colour scheme is dark, a page of a fixed-layout book that declares it can
-  be dark (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it
-  looks blank; before 2026-12-09 it showed on the reader's surface (dark in the reader's dark theme). The reader's theme
-  doesn't reach a fixed-layout page, which keeps its own colours.
-- Why: each frame of a fixed-layout book gets a white background, so that the usual page with no background and dark
-  text reads in WebKit's dark theme (Playwright's WebKit showed it black on dark; Safari unchecked); keeping a
-  dark-capable page dark would mean reading each page's colour scheme, another part. None of the 15 fixed-layout books
-  among the real books checked (2026-12-09) declares a colour scheme in its pages.
-- Revisit when: a real book shows it.
-- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
+- Approved: 2026-12-24, the user: "Take them out (Recommended)".
 
 ### A picture an EPUB book offers in several files shows the one its `src` names
 - Kind: known limitation.
