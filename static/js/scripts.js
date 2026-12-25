@@ -407,7 +407,7 @@ async function readLastByte(file) {
 async function upload(formData, stop = new AbortController()) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
-	leaveLinked();
+	letLinkedGo();
 	showUpload('uploading', '0%', 0);
 	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
 	try {
@@ -899,11 +899,16 @@ function drawCards(state, cards, ms) {
 // only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
 // goes to the card again each time the list's height changes, until the address names another place or the visitor
 // sends something (upload) or scrolls: the scroll is then not where this left it (to a pixel, as a browser may round
-// it), and the address lets go of the post, or every reload of the tab would jump back to it. Until the next go-to the
-// page stays at least as tall as that scroll needs (its min-height), so a list that gets shorter moves nothing, and
-// every move is the visitor's. The browsers that do keep the scroll are told not to for as long: what they keep in
-// view need not be that card.
+// it). Until the next go-to the page stays at least as tall as that scroll needs (its min-height), so a list that gets
+// shorter moves nothing, and every move is the visitor's. The browsers that do keep the scroll are told not to for as
+// long: what they keep in view need not be that card.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
+// The visitor is done with a linked post, by a send or a scroll of their own: its hold ends, and the address lets go of
+// it, or every reload of the tab would jump back to it. An address that names another place ends the hold without this.
+function letLinkedGo() {
+	leaveLinked();
+	if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);
+}
 function showLinked(card) {
 	leaveLinked();
 	const page = document.documentElement;
@@ -922,8 +927,7 @@ function showLinked(card) {
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;
-		leaveLinked();
-		if (named()) history.replaceState(history.state, '', location.pathname + location.search);
+		if (named()) letLinkedGo(); else leaveLinked();    // else another `#` was followed in this very frame: it stays
 	};
 	leaveLinked = () => {
 		hold.disconnect();

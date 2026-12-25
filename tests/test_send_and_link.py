@@ -76,20 +76,30 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
     list the card comes in, so an id that is gone does nothing. showLinked marks the card, gives it the focus when nothing
     has it, and goes to it at each change of the list's height (a picture above that loads, a card above drawn at its real
     height), after that frame's layout, until the address names another place (Chromium follows a `#` only as it lays the
-    frame out, just before the observer runs, which would pull the page back) or the scroll is not where it left it: the
-    visitor's own (not the pull up to the page's end that a list that got shorter makes), which also takes the post out of the address, or every reload of the tab would jump back to it (the
-    post alone: a `#` followed in the same frame stays). The browser's own keeping of the scroll is off meanwhile: opened
+    frame out, just before the observer runs, which would pull the page back) or the visitor sends something (upload) or
+    scrolls, the scroll then not where this left it (not the pull up to the page's end that a list that got shorter
+    makes). A send or a scroll also takes the post out of the address, or every reload of the tab would jump back to it
+    (letLinkedGo; the post alone: a `#` followed in the same frame stays, and so does the one a hashchange names, so that
+    A, another place and A again goes to A). The browser's own keeping of the scroll is off meanwhile: opened
     at a card among the first drawn, Chromium followed the help box to the page's end as the list grew, which looked like
     the visitor's scroll.'''
     scripts = page_code(client)
     assert 'messageElement.id = `message-${message.id}`;' in scripts
     assert [line for line in scripts if 'showLinked(' in line or 'location.hash' in line] == [
-        LINKED_LINE, 'function showLinked(card) {', "const named = () => location.hash === '#' + card.id;",
+        LINKED_LINE,
+        "if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);",
+        'function showLinked(card) {', "const named = () => location.hash === '#' + card.id;",
         "const entry = renderedMessages.get(location.hash.replace('#message-', ''));", 'if (entry) showLinked(entry.el);']
     at = scripts.index(LINKED_LINE)
     assert scripts[at - 2:at] == ['} else {', 'messagesDiv.insertBefore(entry.el, state.next);']
-    assert block(scripts, 'let leaveLinked = () => {};', 39) == [
+    assert [line for line in scripts if 'letLinkedGo()' in line] == [
+        'letLinkedGo();', 'function letLinkedGo() {', 'if (named()) letLinkedGo(); else leaveLinked();']
+    assert block(scripts, 'let leaveLinked = () => {};', 42) == [
         'let leaveLinked = () => {};',
+        'function letLinkedGo() {',
+        'leaveLinked();',
+        "if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);",
+        '}',
         'function showLinked(card) {',
         'leaveLinked();',
         'const page = document.documentElement;',
@@ -108,8 +118,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         '});',
         'const moved = () => {',
         'if (at === null || Math.abs(scrollY - at) <= 1) return;',
-        'leaveLinked();',
-        "if (named()) history.replaceState(history.state, '', location.pathname + location.search);",
+        'if (named()) letLinkedGo(); else leaveLinked();',
         '};',
         'leaveLinked = () => {',
         'hold.disconnect();',
@@ -233,7 +242,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         "if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');",
         '}',
         'async function upload(formData, stop = new AbortController()) {',
-        'leaveLinked();',
+        'letLinkedGo();',
         "showUpload('uploading', '0%', 0);",
         "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
         'try {',
