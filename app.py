@@ -1551,16 +1551,26 @@ class BoardList:
     answer: dict                  # the whole answer, as it goes out as JSON
     body: bytes                   # the answer as JSON (list_json)
     ends: tuple                   # ends[n]: where in body its first n posts end (list_body)
-    gz: bytes | None              # body gzipped (gzip_body), or None under COMPRESS_MIN
     br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
+    gz_lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+
+    def gz(self):
+        '''body gzipped: made when a request first asks for it, once however many ask at once. Browsers take the brotli
+        over HTTPS, and the gzip was a sixth to a fifth of a build's CPU time (measured 2026-12-25).'''
+        with self.gz_lock:
+            return self._gz
+
+    @cached_property
+    def _gz(self):
+        return gzip_body(self.body)
 
 
 # Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
 # quality 11's 199,013 in 686 ms and gzip-6's 257,304 in 16 ms (in memory, host load average 9 to 14, 2026-12-12):
 # 8% more bytes than 11 for a thirtieth of the time, which a request that builds its list itself would wait for, so it
-# is made in the build, beside the gzip, and every kept list has it at once. It is 16% fewer bytes than the gzip of the
-# same list, and 26% fewer than the gzip of the ASCII JSON the list went out as before (290,583). Only the whole list:
-# a short one (?limit) and every other answer stay gzip.
+# is made in the build, and every kept list has it at once. It is 16% fewer bytes than the gzip of the same list, and
+# 26% fewer than the gzip of the ASCII JSON the list went out as before (290,583). Only the whole list: a short one
+# (?limit) and every other answer stay gzip.
 BROTLI_QUALITY = 9
 
 
@@ -1656,10 +1666,8 @@ def _build_list(state, authed):
     # not be read: it is never current, and goes to its caller alone (BoardLists.get).
     retention = board_retention(state.slug)
     fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
-    small = len(body) < COMPRESS_MIN
     return BoardList(begun=begun, clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
-                     gz=None if small else gzip_body(body),
-                     br=None if small else brotli.compress(body, quality=BROTLI_QUALITY))
+                     br=None if len(body) < COMPRESS_MIN else brotli.compress(body, quality=BROTLI_QUALITY))
 
 
 def list_is_current(entry, state):
@@ -1751,8 +1759,8 @@ def list_response(entry):
     tells compress_answer that the body is already encoded; it still adds Vary.'''
     if entry.br is not None and request.accept_encodings.quality('br') > 0:
         data, coding = entry.br, 'br'
-    elif entry.gz is not None and accepts_gzip():
-        data, coding = entry.gz, 'gzip'
+    elif entry.br is not None and accepts_gzip():
+        data, coding = entry.gz(), 'gzip'
     else:
         return app.response_class(entry.body, mimetype='application/json')
     response = app.response_class(data, mimetype='application/json')

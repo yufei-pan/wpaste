@@ -90,13 +90,13 @@ list, plugin pages and actions and the files of `static/` and of each plugin's `
 Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no ranges
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
-made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
-not) that may read it (changes made before the background rebuild runs are one build; a request that finds its list
-missing or out of date builds it, for every other that waits for it too); it is sent to a browser that accepts `br`
-(Chromium 160 and Playwright's WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15): smaller
-than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5%
-on a seeded board of 538 posts whose text is drawn at random from CJK characters and English words (2026-12-13), so the
-saving depends on the text.
+made as brotli (quality 9), at most once per change of the board for each kind of visitor (logged in or not) that may
+read it (changes made before the background rebuild runs are one build; a request that finds its list missing or out of
+date builds it, for every other that waits for it too), and its gzip once, when a browser that doesn't accept `br` first
+asks for the list; the brotli is sent to a browser that accepts `br` (Chromium 160 and Playwright's WebKit 27.2 ask for
+it over HTTPS and not over plain HTTP, measured 2026-12-15): smaller than its gzip by 16% on a copy of the largest live
+board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts whose text is drawn at
+random from CJK characters and English words (2026-12-13), so the saving depends on the text.
 
 **Upgrading?** Install the requirements again (Werkzeug 3.1.9 and TSVZ 5.21 or later are new ones) and take `--threads`
 out of a unit that has one (below). Where TSVZ 3.39 is left in place, the first row of a file that was empty when TSVZ

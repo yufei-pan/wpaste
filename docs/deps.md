@@ -76,9 +76,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
   quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: at most once per change of the board for
-  each kind of visitor that may read it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
-  (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
-  makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
+  each kind of visitor that may read it), from `COMPRESS_MIN` bytes: quality 9, the default window (`lgwin` 22) and
+  mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress` makes one per
+  call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
   (`?limit`), the page, static files and plugin answers stay gzip.
 - **Why:** brotli is the standard encoder browsers ask for beside gzip, and the list's bytes are what a far-away visitor
   waits for. It is Google's Python binding of its own C library, which implements RFC 7932 (MIT), with no Python
@@ -94,8 +94,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   once, with no second stage to keep in step with the list; 11 would have needed one. A whole build of a seeded board of
   538 posts (733,122 bytes of JSON, text drawn at random from CJK characters and English words) took a median of 72.5
   and 74.1 ms in two runs of 15 builds (2026-12-13, host load average about 13, `build_list` called directly): brotli-9
-  33 ms of it (median 33.2 and 33.5), gzip-6 23, the JSON 2, and the rest, reading the posts' files and asking the
-  plugins for buttons, about 13.5. A fetch that finds its list kept is in CLAUDE.md, List cache.
+  33 ms of it (median 33.2 and 33.5), gzip-6 23 (made in the build then), the JSON 2, and the rest, reading the posts'
+  files and asking the plugins for buttons, about 13.5. A fetch that finds its list kept is in CLAUDE.md, List cache.
 - **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
   1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so brotli's own time doesn't stop the server's other threads (a
   Python loop on the main thread kept 99% of its speed while quality 11 ran on another, measured 2026-12-12; the build's

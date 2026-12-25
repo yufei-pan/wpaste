@@ -969,9 +969,10 @@ def test_a_request_gets_the_kept_lists_gzip_or_its_plain_body(client):
     for i in range(6):
         client.post('/message', data={'message': f'post {i}: ' + 'some text ' * 10})
     entry = listed(wpaste.default_board)
-    assert entry.gz is not None and len(entry.body) >= wpaste.COMPRESS_MIN
+    assert len(entry.body) >= wpaste.COMPRESS_MIN
     r = client.get('/messages', headers=GZ)
-    assert r.data == entry.gz and r.headers['Content-Encoding'] == 'gzip'
+    assert r.data == entry.gz() and r.headers['Content-Encoding'] == 'gzip'
+    assert gzip.decompress(r.data) == entry.body
     assert 'Accept-Encoding' in r.headers['Vary'] and 'ETag' not in r.headers
     for headers in ({}, {'Accept-Encoding': 'gzip;q=0'}):
         r = client.get('/messages', headers=headers)
@@ -980,7 +981,7 @@ def test_a_request_gets_the_kept_lists_gzip_or_its_plain_body(client):
     wpaste.default_board.index.clear()
     wpaste.default_board.bump()
     entry = listed(wpaste.default_board)
-    assert len(entry.body) < wpaste.COMPRESS_MIN and entry.gz is None
+    assert len(entry.body) < wpaste.COMPRESS_MIN
     r = client.get('/messages', headers=GZ)
     assert r.data == entry.body and 'Content-Encoding' not in r.headers
 
@@ -1014,34 +1015,59 @@ def test_each_request_gets_a_coding_it_accepts(client, header, coding):
     entry = listed(wpaste.default_board)
     r = client.get('/messages', headers={} if header is None else {'Accept-Encoding': header})
     assert r.headers.get('Content-Encoding') == coding
-    assert r.data == {'br': entry.br, 'gzip': entry.gz, None: entry.body}[coding]
+    assert r.data == {'br': entry.br, 'gzip': entry.gz(), None: entry.body}[coding]
 
 
 def test_no_brotli_under_compress_min(client):
     entry = listed(wpaste.default_board)      # an empty board
-    assert len(entry.body) < wpaste.COMPRESS_MIN and entry.br is None and entry.gz is None
+    assert len(entry.body) < wpaste.COMPRESS_MIN and entry.br is None
     r = client.get('/messages', headers={'Accept-Encoding': 'br, gzip'})
     assert 'Content-Encoding' not in r.headers and r.data == entry.body
 
 
 def test_a_kept_list_is_compressed_once_for_all_its_hits(client, monkeypatch):
-    '''The gzip and the brotli are made with the list, in its build, not per request: any number of hits compress
-    nothing, and a rebuild after a change makes each once more.'''
+    '''The brotli is made with the list, in its build, and the gzip when a request first asks for it: any number of hits
+    make neither again, and a new list each once more.'''
     fill(client)
     client.get('/messages')
     calls = []
     real_gzip, real_br = wpaste.gzip_body, wpaste.brotli.compress
     monkeypatch.setattr(wpaste, 'gzip_body', lambda data: calls.append('gzip') or real_gzip(data))
     monkeypatch.setattr(wpaste.brotli, 'compress', lambda *a, **k: calls.append('br') or real_br(*a, **k))
-    for headers in ({'Accept-Encoding': 'br, gzip'}, {'Accept-Encoding': 'gzip'}, {}, {'Accept-Encoding': 'br'}):
-        assert client.get('/messages', headers=headers).status_code == 200
-    assert calls == []
-    client.post('/message', data={'message': 'a change'})
-    client.get('/messages')                         # a request that takes neither: its build makes both copies
-    assert sorted(calls) == ['br', 'gzip']
-    for headers in ({'Accept-Encoding': 'br'}, {'Accept-Encoding': 'gzip'}):
-        client.get('/messages', headers=headers)
-    assert sorted(calls) == ['br', 'gzip']          # and none for the next
+    for made in (['gzip'], ['br', 'gzip']):
+        for headers in ({'Accept-Encoding': 'br, gzip'}, {}, {'Accept-Encoding': 'br'}):
+            assert client.get('/messages', headers=headers).status_code == 200
+        assert calls == made[:-1]
+        for _ in range(2):
+            assert client.get('/messages', headers=GZ).headers['Content-Encoding'] == 'gzip'
+        assert calls == made
+        calls.clear()
+        client.post('/message', data={'message': 'a change'})
+
+
+def test_requests_that_ask_for_the_gzip_at_once_share_it(client, monkeypatch):
+    fill(client)
+    entry, real, calls, making, go, got = listed(wpaste.default_board), wpaste.gzip_body, [], threading.Event(), \
+        threading.Event(), []
+
+    def held(data):
+        calls.append(1)
+        making.set()
+        assert go.wait(10)
+        return real(data)
+    monkeypatch.setattr(wpaste, 'gzip_body', held)
+    asking = [threading.Thread(target=lambda: got.append(entry.gz())) for _ in range(3)]
+    asking[0].start()
+    try:
+        assert making.wait(10)
+        for thread in asking[1:]:
+            thread.start()
+            thread.join(0.05)           # it waits for the first one's
+            assert thread.is_alive()
+    finally:
+        go.set()
+        join_started(*asking)
+    assert len(calls) == 1 and got == [got[0]] * 3 and gzip.decompress(got[0]) == entry.body
 
 
 def test_the_example_unit_sets_cpuweight_1000():
