@@ -979,11 +979,21 @@ RENDER_CODE = [
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
-    rf'const TAGS = /<(?:!--|\/?(?:{TAG_NAMES})(?![^\s/>]))/iy;',
-    rf'const CLOSED = /<\/(?:{CLOSED_NAMES})\s*>/i;',
-    'function isTag(text, at) {',
-    'TAGS.lastIndex = at;',
-    'return TAGS.test(text);',
+    rf'const SHOWN = /^(?:{TAG_NAMES})$/i;',
+    rf'const CLOSED = /^(?:{CLOSED_NAMES})$/i;',
+    'function tagsIn(text) {',
+    'const tags = new Set(), waiting = [], open = new Map();',
+    'for (const { index, 1: end, 2: name } of text.matchAll(/<(?:!--|(\\/?)([a-z][^\\s\\/>]*))/gi)) {',
+    'if (!name || SHOWN.test(name)) { tags.add(index); continue; }',
+    'waiting.push(index);',
+    'const key = name.toLowerCase();',
+    'if (!CLOSED.test(name)) continue;',
+    'if (!end && !open.has(key)) open.set(key, waiting.length - 1);',
+    'if (!end || !open.has(key)) continue;',
+    'for (const at of waiting.splice(open.get(key))) tags.add(at);',
+    'for (const [other, at] of open) if (at >= waiting.length) open.delete(other);',
+    '}',
+    'return tags;',
     '}',
     ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
      '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
@@ -1016,15 +1026,14 @@ RENDER_CODE = [
     "return ruler.getRules('')[0];",
     '};',
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
-    ("const starts = (state, at) => state.src[at] === '<' && ((state.allTags ??= CLOSED.test(state.src))"
-     ' || isTag(state.src, at));'),
+    "const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);",
     "md.inline.ruler.at('html_inline', (state, silent) => starts(state, state.pos) && inlineTag(state, silent));",
     "md.block.ruler.at('html_block', (state, line, end, silent) =>",
     'starts(state, state.bMarks[line] + state.tShift[line]) && blockOfTags(state, line, end, silent),',
     "{ alt: ['paragraph', 'reference', 'blockquote'] });",
     'md.renderer.rules.html_block = (tokens, i) => {',
-    'const block = tokens[i].content;',
-    "return CLOSED.test(block) ? block : block.replace(/</g, (lt, at) => isTag(block, at) ? lt : '&lt;');",
+    'const block = tokens[i].content, tags = tagsIn(block);',
+    "return tags.has(block.indexOf('<')) ? block.replace(/</g, (lt, at) => tags.has(at) ? lt : '&lt;') : block;",
     '};',
     '}',
     'const isPart = (token) => token.tag && token.nesting >= 0;',
@@ -1056,7 +1065,7 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
     throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
-    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among TAGS shows as text (below); a run of `*`
+    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among SHOWN shows as text (below); a run of `*`
     or `~~` beside a Chinese, Japanese or Korean character opens and closes wherever no blank stops it; DOMPurify cleans
     what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
@@ -1072,31 +1081,26 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
 
 
-# A `<` in a post on a board only its owner posts to, and whether it starts a tag: else it shows as the text it is.
-RAW_TAGS = {
-    '<b>': True, '</b>': True, '<BR/>': True, '<h2 id="x">': True, '<img\nsrc="a.png">': True, '<!-- a note -->': True,
-    '<details>': True, '<s>': True, '<summary': True, '<p align="center">': True,
-    '<script>': False, '</script>': False, '<style>': False, '<title>': False, '<textarea>': False, '<iframe src="x">': False,
-    '<xmp>': False, '<noembed>': False, '<noframes>': False, '<plaintext>': False,        # the nine GitHub shows as text
-    '<int>': False, '<branch>': False, '<post-id>': False, '<path>': False, '<T, U>': False, '<my@example.com>': False,
-    '<h7>': False, '<bold>': False, '<b-c>': False, '<b:c>': False, '<form>': False, '<body>': False, '<link>': False,
-    '<dialog>': False, '<select>': False, '<video>': False, '<svg>': False, '<dir>': False,
-    '<!DOCTYPE html>': False, '<?php ?>': False, '< b>': False, '<': False}
+# The name of a tag in a post on a board only its owner posts to, and whether it is a tag wherever it stands: else it shows
+# as the text it is, but between the two tags of an element of CLOSED.
+RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary', 'p', 'td', 'sup', 'kbd'], True) | dict.fromkeys(
+    ['title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext',     # GitHub's nine
+     'int', 'branch', 'post-id', 'path', 'T,', 'my@example.com', 'h7', 'bold', 'b-c', 'b:c', 'form', 'body', 'link',
+     'dialog', 'select', 'video', 'svg', 'dir'], False)
 
 
 def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(client):
     """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
-    all that followed: a tag is one only when its name is among TAGS (an element that shows what is written in it), or
-    where the paragraph or the HTML block closes an element of CLOSED. Read here by the page's own patterns, which the
-    test above pins; what the browsers draw is checked by hand (docs/deps.md, markdown-it)."""
+    all that followed: a tag is one only when its name is among SHOWN (an element that shows what is written in it), or
+    from an opening tag of CLOSED to its closing one. Read here by the page's own two lists; `tagsIn`, pinned above, and
+    what the browsers draw are checked by hand (docs/deps.md, markdown-it)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    tags, closed = (re.compile(re.search(rf'^const {name} = /(.*)/iy?;$', render, re.M).group(1), re.I)
-                    for name in ('TAGS', 'CLOSED'))
-    assert {text: bool(tags.match(text)) for text in RAW_TAGS} == RAW_TAGS
-    for text in ('<svg width="9"><path d="M0 0"/></svg>', '<video src="a.mp4" controls></video >', '<SELECT></SELECT>'):
-        assert closed.search(text)
-    for text in ('the <svg> and <video> tags', '<p></p>', '<table></table>', '</svgx>'):
-        assert not closed.search(text)
+    shown, closed = (re.compile(re.search(rf'^const {name} = /(.*)/i;$', render, re.M).group(1), re.I)
+                     for name in ('SHOWN', 'CLOSED'))
+    assert {name: bool(shown.match(name)) for name in RAW_TAGS} == RAW_TAGS
+    for name in ('svg', 'VIDEO', 'select', 'template', 'dialog'):
+        assert closed.match(name) and not shown.match(name)
+    assert not closed.match('svgx') and not closed.match('path')
     # The cleaner keeps every one of these names, so none is a tag here and gone there, and none is in both patterns.
     with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
         source = f.read()
