@@ -152,9 +152,11 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 **When strangers can reach it.** Uploads and downloads go at their client's pace, and a proxy that passes them on
 as they come (frp, Caddy) can't shield the server from a client that stops: so they have 96 threads of their own, and
 every other request has others. When all 96 are taken, the next one gets its place all the same, and
-one transfer is ended for it: first one of a visitor with no login (on the public board that is everybody), then one on
-the board that was made last, and of equals the one that has moved nothing for the longest. So whatever visitors with no
-login, or with boards made after yours, send, an upload or a download on your board goes on, however slow it is. A
+one transfer is ended for it: first one of a visitor who is logged in to no board, then one of the visitor whose oldest
+board was made last, and of equals the one that has moved nothing for the longest. A login counts wherever the transfer
+goes: a browser that is logged in to a board of yours counts by it on every board, the public one and your newer boards
+too; a script counts by the cookie it keeps, or by the code in its `X-TOTP` header on that code's board. So whatever
+visitors with no login, or with boards made after yours, send, your upload or download goes on, however slow it is. A
 request that is answered before its body has come has the rest read past and thrown away; a client that sends nothing
 for two seconds after its answer is hung up on. In a browser, only the board's own page can write: a
 POST that carries a cookie or an `Origin` header, as every browser's does, needs the header `X-Wpaste` too (any value),

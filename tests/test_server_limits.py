@@ -180,6 +180,149 @@ def test_a_transfer_is_as_old_as_the_board_its_request_is_logged_in_to(client):
         assert wpaste.board_made() == math.inf
 
 
+def board_made_at(client, made, perm=None):
+    '''A new board made at `made` (the registry keeps whole seconds, so a test says when); `client` is logged in to it.'''
+    slug, secret = new_board(client, perm)
+    m = wpaste.boards.meta(slug)
+    wpaste.boards._write_row(slug, secret=m['secret'], perm=m['perm'], retention=m['retention'],
+                             tokens=wpaste.boards._tokens(slug), created=made, display=m['display'])
+    return slug, secret
+
+
+class Meanwhile(io.BytesIO):
+    '''A request's body: as it is first read (the request holds its place then), something happens.'''
+    def __init__(self, body, happens):
+        super().__init__(body)
+        self.happens = happens
+
+    def read(self, size=-1):
+        happens, self.happens = self.happens, lambda: None
+        happens()
+        return super().read(size)
+
+
+def post_while(client, conns, path, happens, headers=(), data=b'hi'):
+    '''Upload `data` to `path`; `happens` (of the socket) runs as the body is read. The answer and the socket.'''
+    sock = conns.new()
+    body, kind = multipart(('file', 'a.bin', data))
+    environ = {'gunicorn.socket': sock, **{'HTTP_' + k.upper().replace('-', '_'): v for k, v in dict(headers).items()}}
+    return send(client, path, Meanwhile(body, lambda: happens(sock)), kind, CONTENT_LENGTH=str(len(body)), **environ), sock
+
+
+def place_of(client, conns, path, headers=()):
+    '''Whose an upload to `path` is counted as: the `made` of its place.'''
+    seen = []
+    r, _ = post_while(client, conns, path, lambda sock: seen.append(wpaste.transfers._held[sock][0]), headers)
+    assert r.status_code == 200, r.get_json()
+    return seen[0]
+
+
+def test_a_browser_logged_in_to_an_old_board_keeps_its_places_on_every_board(client, conns, monkeypatch):
+    '''On the public board and on a newer board of the owner's, against visitors with no login and against visitors
+    logged in to boards made after the owner's first one.'''
+    monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(3))
+    stranger = wpaste.app.test_client()
+    board_made_at(client, 100)
+    younger = float(wpaste.boards.meta(board_made_at(stranger, 200)[0])['created'])
+    newer, _ = board_made_at(client, 400)
+
+    def flood(sock=None):
+        for made in [math.inf, younger] * 10:
+            wpaste.transfers.take(conns.new(), made)
+
+    for prefix in ('', f'/b/{newer}'):
+        data = b'\0' + os.urandom(2 * wpaste.SOCKET_TAKES)
+        r, sock = post_while(client, conns, f'{prefix}/message', flood, data=data)
+        assert r.status_code == 200 and not conns.ended(sock), prefix
+        link, sock = messages(client, prefix)[0]['content'], conns.new()
+        r = client.get(link, environ_overrides={'gunicorn.socket': sock})
+        assert r.data == data and wpaste.transfers._held[sock][0] == 100.0, prefix
+        flood()
+        assert not conns.ended(sock), prefix
+        wpaste.transfers.release(sock)
+    # The flood does end what nothing spares: an upload with no login, and the owner's against boards older than theirs.
+    for who in (wpaste.app.test_client(), client):
+        if who is client:
+            younger = 50.0
+        r, sock = post_while(who, conns, '/message', flood)
+        assert conns.ended(sock)
+        wpaste.transfers.release(sock)
+
+
+def test_a_transfer_is_of_the_oldest_board_of_every_login_that_holds(client, conns, monkeypatch):
+    monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(3))
+    monkeypatch.setattr(wpaste.boards, 'max_sessions', 2)
+    old, secret = board_made_at(client, 100, 'public')
+    newer, _ = board_made_at(client, 400, 'public')
+    anon = wpaste.app.test_client()
+    code = lambda: {'X-TOTP': pyotp.TOTP(secret).now()}
+    for path in ('/message', f'/b/{newer}/message', f'/b/{old}/message'):
+        assert place_of(client, conns, path) == 100.0, path
+        assert place_of(anon, conns, path) == math.inf, path
+    # A code counts on its own board only, and beside a cookie's logins the older of the two counts.
+    assert place_of(anon, conns, f'/b/{old}/message', code()) == 100.0
+    assert place_of(anon, conns, '/message', code()) == math.inf
+    assert place_of(anon, conns, f'/b/{newer}/message', code()) == math.inf      # the code is not that board's
+    only_newer = wpaste.app.test_client()
+    only_newer.set_cookie('session', client.get_cookie('session').value)
+    assert only_newer.post(f'/b/{old}/logout').status_code == 200
+    assert place_of(only_newer, conns, '/message') == 400.0                     # logged out of the old one
+    assert place_of(only_newer, conns, f'/b/{old}/message', code()) == 100.0
+    # A login that was revoked, or pushed out by newer logins, counts no more, whatever cookie still holds its token.
+    assert place_of(client, conns, '/message') == 400.0
+    third, _ = board_made_at(client, 300)
+    for _ in range(2):
+        wpaste.boards.issue_token(newer)
+    assert place_of(client, conns, '/message') == 300.0
+    # A board deleted since, a cookie that isn't ours, and no cookie at all.
+    stale = client.get_cookie('session').value
+    wpaste.boards.delete(third)
+    assert place_of(client, conns, '/message') == math.inf
+    # The last: a cookie with a login that holds, its signature changed.
+    held = wpaste.app.test_client()
+    board_made_at(held, 500)
+    signed = held.get_cookie('session').value
+    for forged in ('not-a-cookie', stale, signed[:-3] + ('abc' if signed[-3:] != 'abc' else 'xyz')):
+        liar = wpaste.app.test_client()
+        liar.set_cookie('session', forged)
+        assert place_of(liar, conns, '/message') == math.inf, forged
+
+
+@pytest.mark.filterwarnings("ignore:The 'session' cookie is too large")
+def test_a_cookie_that_names_thousands_of_boards_is_read_like_any_other(client, conns, monkeypatch):
+    monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(3))
+    slug, _ = board_made_at(client, 100)
+    with client.session_transaction() as s:
+        s['b'] = {**{f'gone-{n}': 'no-token' for n in range(5000)}, **s['b']}
+    assert place_of(client, conns, '/message') == 100.0
+
+
+@pytest.mark.parametrize('logged_in', [False, True])
+def test_the_look_at_the_logins_changes_no_answer(client, conns, monkeypatch, logged_in):
+    '''No answer gains a `Vary: Cookie` or sends a cookie by it: a static file, a public file, a list and a poll, each
+    with and without a cookie.'''
+    transfers = wpaste.Transfers(8)
+    monkeypatch.setattr(wpaste, 'transfers', transfers)
+    upload(client, 'file', b'\0' * (2 * wpaste.SOCKET_TAKES), 'long.bin')
+    for _ in range(2):
+        assert client.post('/message', data={'message': 'x' * 40_000}).status_code == 200
+    link = next(m['content'] for m in messages(client) if m['type'] == 'file')
+    owner = wpaste.app.test_client()
+    if logged_in:
+        board_made_at(owner, 100)
+    for path, counted in (('/static/js/vendor/markdown-it.min.js', True), (link, True), ('/messages', True),
+                          ('/last-update', False)):
+        sock = conns.new()
+        r = owner.get(path, environ_overrides={'gunicorn.socket': sock})
+        assert r.status_code == 200 and (sock in transfers._held) == counted, path
+        if counted:
+            assert transfers._held[sock][0] == (100.0 if logged_in else math.inf), path
+            assert r.content_length > wpaste.SOCKET_TAKES, path
+        assert r.headers.getlist('Set-Cookie') == [] and 'cookie' not in r.headers.get('Vary', '').lower(), path
+        r.close()
+        transfers.release(sock)
+
+
 def test_a_transfer_is_idle_since_it_began_at_the_earliest(conns):
     '''A connection kept alive for a while before its request is not idle for that time.'''
     transfers, old, young = wpaste.Transfers(2), conns.new(), conns.new()
@@ -683,9 +826,11 @@ def test_reading_a_body_holds_a_transfer_until_the_body_ends(client, conns, monk
     monkeypatch.setattr(wpaste, 'store_post', lambda *a: during_the_save.append(dict(transfers._held)) or real(*a))
     slug, _ = new_board(client)
     made = float(wpaste.boards.meta(slug)['created'])
-    for path, counted_as in (('', math.inf), (f'/b/{slug}', made)):
+    # On the public board too, the login of the cookie counts.
+    for who, path, counted_as in ((wpaste.app.test_client(), '', math.inf), (client, '', made),
+                                  (client, f'/b/{slug}', made)):
         body = Body(b'message=hi', transfers)
-        r = send(client, f'{path}/message', body, CONTENT_LENGTH='10', **{'gunicorn.socket': sock})
+        r = send(who, f'{path}/message', body, CONTENT_LENGTH='10', **{'gunicorn.socket': sock})
         assert r.status_code == 200 and body.seen == [{sock: counted_as}] and during_the_save.pop() == {}
         wpaste.finish_request(environs[-1], sent())
         assert len(body.seen) == 1                      # it was read whole: nothing is left to wait for

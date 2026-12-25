@@ -2063,10 +2063,11 @@ CLIENT_RESTS = 2
 class Transfers:
     '''The threads that wait on a client, at most `slots` at a time (0: no bound, with no gunicorn hook; `flask run`
     makes a thread for every request). Nothing waits for a slot and nothing is refused for want of one: when all are
-    taken, one is ended: first those with no login, then those on the board that was made last (board_made), and of
-    equals the one that has moved no data for the longest. Anybody can make a board and log in to it, but none older
-    than the owner's: so whatever strangers open, they end each other's, and none on an older board. (Neither an address
-    nor how much a transfer moves tells the owner from a stranger.)'''
+    taken, one is ended: first those with no login, then those whose oldest board is the one made last (board_made), and
+    of equals the one that has moved no data for the longest. Anybody can make a board and log in to it, but none older
+    than the owner's: so whatever strangers open, they end each other's, and none of one who is logged in to an older
+    board, whichever board it goes to. (Neither an address nor how much a transfer moves tells the owner from a
+    stranger.)'''
     def __init__(self, slots):
         self.slots = slots
         self._held = {}                 # socket -> (board_made() of its request, since when)
@@ -2107,8 +2108,15 @@ transfers = Transfers(0)        # no bound until gunicorn's hook tells the app i
 
 
 def board_made():
-    '''When the board this request is logged in to was made, as board_authed found it; math.inf with no login.'''
-    made = [boards.meta(slug) for slug, authed in g.get('_authed', {}).items() if authed]
+    '''When the oldest of the boards this request is logged in to was made; math.inf with no login. Its logins: those of
+    its session cookie whose token still holds, on every board, and the board its X-TOTP code opened (board_authed). The
+    page sends the cookie with every request, so the owner's browser counts on the public board and on their newer
+    boards too. The cookie is read into a session of its own: a look at flask.session would put `Vary: Cookie` on the
+    answer, and no answer is to change by this.'''
+    cookie = app.session_interface.open_session(app, request)
+    slugs = [slug for slug, token in (cookie.get('b') or {}).items() if boards.valid_token(slug, token)]
+    slugs += [slug for slug, authed in g.get('_authed', {}).items() if authed]
+    made = [boards.meta(slug) for slug in slugs]
     return min((float(meta['created']) for meta in made if meta), default=math.inf)
 
 

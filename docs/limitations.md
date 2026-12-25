@@ -89,6 +89,18 @@ don't raise these again without new evidence.
   chief's decision C870 (held polls: 32 threads, up to 24 held for at most 25 s each; the live dot of a tab that holds
   its polls); undo words: "leave the plugin-hang entry's facts as approved".
 
+### While somebody means to disturb the site, a long upload or download of a visitor who is logged in to no board can be cut
+- Kind: known limitation.
+- What the operator sees: when all 96 places for uploads and downloads are taken, one transfer is ended for each new
+  one, first those of visitors who are logged in to no board. So such a visitor's upload, on the public board too, can
+  fail and must be sent again, and a download can stop part way. A browser that is logged in to one of the operator's
+  boards is spared on every board, the public one too, and an agent that sends a board's code is spared on that board;
+  unless the others are logged in to an older one.
+- Why: a visitor who is logged in to no board can't be told from a stranger. Log in to a board before anything big.
+- Revisit when: it happens without anybody meaning harm.
+- Approved: 2026-12-25, chief's decision (C1354), option "Known limitation (Recommended)"; undo words: "give visitors
+  without a login a share of their own during a flood".
+
 ### A stranger can take every held-poll slot, and every open board then polls every 5 s
 - Kind: known limitation.
 - What the operator sees: anyone who may read a board (on the public default board, anyone) can hold every held-poll
