@@ -164,7 +164,7 @@ ONE_COLUMN = {
     '.topbar, .board-context': 'margin-bottom: 0.75rem;',
     '.layout': 'display: flex; flex-direction: column;',
     '.sidebar': 'display: contents;',
-    '.help': 'order: 1; margin-bottom: 0;',
+    '.help': 'order: 1; margin-bottom: 0; overflow-anchor: none;',
     '.compose': 'padding: 0.75rem; margin-bottom: 1rem;',
     '.uploads, .form-buttons, .progress': 'margin-top: 0.6rem;',
     '.file-upload': 'padding: 0.5em 0.7em;',
@@ -180,7 +180,8 @@ ONE_COLUMN = {
 def test_below_900_px_the_posts_start_as_high_as_the_compose_box_lets_them(client):
     '''The pickers side by side, the text box one line until it has the focus or text, the help after the list. An empty
     text box folds half a second after it lost the focus, not at once: a tap on a picker takes the focus from it first,
-    and would miss the picker that had moved.'''
+    and would miss the picker that had moved. The help is first in the page's source, so a browser would keep it in place
+    as the list grows, and move the compose box off the screen: it is no scroll anchor.'''
     rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
     narrow = css_rules(rules['@media (max-width: 899px)'])
     assert {selector: narrow.get(selector) for selector in ONE_COLUMN} == ONE_COLUMN
@@ -217,13 +218,14 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     assert [line for line in scripts if 'upload(formData' in line] == [
         'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 46) == [
+    assert block(scripts, 'function showUpload(state, said, percent) {', 47) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
         "document.getElementById('progressBar').style.width = percent + '%';",
         '}',
         'function upload(formData, xhr = new XMLHttpRequest()) {',
+        'leaveLinked();',
         'return new Promise((resolve) => {',
         'let gone = false, stopped = false;',
         "showUpload('uploading', '0%', 0);",

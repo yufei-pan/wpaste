@@ -975,7 +975,9 @@ textarea#message::placeholder { color: var(--muted); }
     .topbar, .board-context { margin-bottom: 0.75rem; }
     .layout { display: flex; flex-direction: column; }
     .sidebar { display: contents; }
-    .help { order: 1; margin-bottom: 0; }
+    /* The help is first in the page's source and shown last, and browsers keep in place what they find first as the list
+       grows: anchored on it, a send at the end of a short board took the compose box and its "Sent" off the screen. */
+    .help { order: 1; margin-bottom: 0; overflow-anchor: none; }
     .compose { padding: 0.75rem; margin-bottom: 1rem; }
     .uploads, .form-buttons, .progress { margin-top: 0.6rem; }
     .file-upload { padding: 0.5em 0.7em; }
