@@ -75,9 +75,9 @@ async (page) => {
           };
           const spaces = (i) => '  '.repeat(i), tabs = (i) => '\t'.repeat(i >> 1) + (i & 1 ? '  ' : '');
           const columns = (count, rule) => '|a'.repeat(count) + '|\n' + ('|' + rule).repeat(count) + '|\n';
-          const ladder = (ch, n) => {
+          const ladder = (ch, n, after = 'a ') => {
             let s = '';
-            for (let i = 1; s.length + i + 2 <= n; i++) s += ch.repeat(i) + 'a ';
+            for (let i = 1; s.length + i + 2 <= n; i++) s += ch.repeat(i) + after;
             return s;
           };
           const lines = (lead, n) => fill(lead + 'a\n', n);        // every line the same lead
@@ -123,6 +123,13 @@ async (page) => {
             'http:// then a.a.a': (n) => fill('a.', n, 'http://'), '`': (n) => fill('`', n),
             '``a': (n) => fill('``a', n), 'backtick ladder': (n) => ladder('`', n), 'star ladder': (n) => ladder('*', n),
             'underscore ladder': (n) => ladder('_', n), '\\*': (n) => fill('\\*', n),
+            // runs of stars beside Chinese, where each opens and closes (render.js, CJK). A Chinese character is three bytes
+            // of the post's 64 KiB
+            '**重。': (n) => fill('**重。', n / 2), '重*': (n) => fill('重*', n / 2),
+            'star ladder in Chinese': (n) => ladder('*', n - 1000, '重'), 'stars between Chinese': (n) => fill('*', n - 4, '重', '重'),
+            // tags that are text, and those inside a block of raw HTML (render.js, TAGS)
+            '<int> ': (n) => fill('<int> ', n), '![<](/)': (n) => fill('![<](/)', n), '<int> lines': (n) => fill('<int>\n\n', n),
+            'html block of <int>': (n) => fill('<int>', n, '<div>\n'), '</svg ': (n) => fill('</svg ', n),
             // linkify-it 6.1.0's `//` schema (render.js removes it) read up to 10,000 characters at each `//` before it
             // rejected one that follows `:` or `/` (the first four)
             'a, then ://a.b/': (n) => fill('://a.b/', n, 'a'), '///a.b': (n) => fill('///a.b', n),

@@ -101,8 +101,8 @@ function makeMarkdownRenderer(html, breaks) {
 		scanDelims(start, canSplitWord) {
 			const run = super.scanDelims(start, canSplitWord), end = start + run.length;
 			// The whole character on each side (a rare Chinese one is two code units); none counts as a blank.
-			const [before = ' '] = [...this.src.slice(Math.max(start - 2, 0), start)].slice(-1);
-			const [after = ' '] = this.src.slice(end, Math.min(end + 2, this.posMax));
+			const before = this.src.codePointAt(start - 2) > 0xFFFF ? this.src.slice(start - 2, start) : this.src[start - 1] ?? ' ';
+			const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';
 			if (canSplitWord && (CJK.test(before) || CJK.test(after))) {
 				run.can_open = /\S/.test(after);
 				run.can_close = /\S/.test(before);
@@ -117,15 +117,18 @@ function makeMarkdownRenderer(html, breaks) {
 	md.block.ruler.before('table', 'in_time', inTime);
 	md.inline.ruler.before('text', 'in_time', inTime);
 	if (html) {
-		// Just before markdown-it's own two rules for raw HTML, which read this option each time: off, the `<` is text.
-		const onlyTags = (state, at) => {
-			state.allTags ??= CLOSED.test(state.src);
-			md.options.html = state.allTags || isTag(state.src, at);
-			return false;
+		// markdown-it's own two rules for raw HTML, each asked only where a tag starts, or a comment.
+		const own = (part, name) => {
+			const { ruler } = markdownit()[part];
+			ruler.enableOnly(name);
+			return ruler.getRules('')[0];
 		};
-		md.inline.ruler.before('html_inline', 'only_tags', (state) => onlyTags(state, state.pos));
-		md.block.ruler.before('html_block', 'only_tags', (state, line) => onlyTags(state, state.bMarks[line] + state.tShift[line]),
-			{ alt: ['paragraph', 'reference', 'blockquote'] });
+		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
+		const starts = (state, at) => state.src[at] === '<' && ((state.allTags ??= CLOSED.test(state.src)) || isTag(state.src, at));
+		md.inline.ruler.at('html_inline', (state, silent) => starts(state, state.pos) && inlineTag(state, silent));
+		md.block.ruler.at('html_block', (state, line, end, silent) =>
+			starts(state, state.bMarks[line] + state.tShift[line]) && blockOfTags(state, line, end, silent),
+		{ alt: ['paragraph', 'reference', 'blockquote'] });
 		// The tags inside a block of raw HTML, which markdown-it passes through whole.
 		md.renderer.rules.html_block = (tokens, i) => {
 			const block = tokens[i].content;
