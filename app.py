@@ -1503,9 +1503,9 @@ def post_message(slug):
     if not os.path.exists(dir_path):
         os.makedirs(dir_path, exist_ok=True)
 
-    stored = 0      # a POST that stores nothing must not answer success
-    if store_paste(state, request.form.get('message', '')):
-        stored += 1
+    ids = []        # the new posts, in the order they are stored: a POST that stores nothing must not answer success
+    if pasted := store_paste(state, request.form.get('message', '')):
+        ids.append(pasted)
 
     # A text file sent as a `text` part keeps its name, so the page can show it
     # by its name (.md as Markdown, code as plain text). It is stored as sent:
@@ -1529,7 +1529,7 @@ def post_message(slug):
         print(f"{msg_type.capitalize()} saved to {file_path}")
         index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
         state.bump()
-        stored += 1
+        ids.append(file_id)
 
     for field in ('image', 'video', 'file'):
         for upload in request.files.getlist(field):
@@ -1551,11 +1551,14 @@ def post_message(slug):
             print(f"{msg_type.capitalize()} saved to {file_path}")
             index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
             state.bump()
-            stored += 1
+            ids.append(file_id)
 
-    if not stored:
+    if not ids:
         return jsonify({"success": False, "error": "nothing to post"}), 400
-    return jsonify({"success": True, "message": "Message saved successfully."})
+    # What each was stored as, by its row (a post deleted meanwhile has none, and is left out).
+    rows = [(file_id, index.get(file_id)) for file_id in ids]
+    posts = [{"id": file_id, "type": row[3], "filename": row[4]} for file_id, row in rows if row]
+    return jsonify({"success": True, "message": "Message saved successfully.", "posts": posts})
 
 
 @app.route('/last-update', methods=['GET'], defaults={'slug': None})

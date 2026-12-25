@@ -749,3 +749,20 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   browser holds what it gives the page (a login's cookie) needs the page to fetch again once it does: a plain poll came
   at its next tick, usually seconds later, and a held poll answers the instant the clock moves, which can be before the
   browser has what the change gives the page.
+
+## 2026-12-24 POST /message answers its new posts
+- Changed: a `POST /message` (and `/b/<slug>/message`) that stores something answers one more field, `posts`: each new
+  post's `id`, `type` and `filename`, as stored, in the order they were stored (the pasted message, then the `text`,
+  `image`, `video` and `file` parts, each in the order sent). Nothing else of the answer changed, and a POST that stores
+  nothing answers as before, with no `posts`. A card's DOM id, `message-<id>`, is now something links rely on: the page
+  opened at `#message-<id>` goes to that post and marks it, also when the card comes late in the list, and a login on the
+  board keeps it.
+- Why we had to: a link to the board opened it at the top, so whoever followed one had to look for the post it was sent
+  for, and a program that had just posted had to list the board to learn its post's id, and guess which was its own
+  when another client posted at the same moment. A plugin's `ctx.post_text` has given its new post's id from the start.
+- Original design was wrong because: the answer said only that the POST had worked, as if no one would refer to the
+  post again. The first form of this change, before it was released, answered the ids alone: a client that had sent
+  several parts then had to know the server's storing order to tell which id was which.
+- Lesson: a call that makes something answers what it made from the first version, each thing by its name with what tells
+  it from the others; else every client that needs it lists everything and guesses which is its own, or relies on an
+  order it has to know.

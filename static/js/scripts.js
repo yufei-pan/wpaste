@@ -797,12 +797,58 @@ function drawCards(state, cards, ms) {
 			state.next = state.next.nextSibling;
 		} else {
 			messagesDiv.insertBefore(entry.el, state.next);
+			if (location.hash === '#' + entry.el.id) showLinked(entry.el);
 		}
 		state.at++;
 	}
 	drawing = null;
 	return true;
 }
+
+// The card a link names (`#message-<id>`; the ids are /message's answer), once it is in place: scrolled to, marked for a
+// moment (.linked in style.css) and given the focus when nothing has it, so that Tab goes on from there. The browser's own
+// jump came at the load, before there was a card. The cards and pictures above it take their real heights only as they
+// are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page goes to the card
+// again each time the list's height changes, until the address names another place or the visitor scrolls: the scroll is
+// then not where this left it (to a pixel, as a browser may round it), and the address lets go of the post, or every
+// reload of the tab would jump back to it. The browsers that do keep the scroll are told not to for as long: what they
+// keep in view may be the help, which the growing list pushes down.
+let leaveLinked = () => {};     // ends the hold on the card a link named last
+function showLinked(card) {
+	leaveLinked();
+	const page = document.documentElement;
+	const named = () => location.hash === '#' + card.id;
+	let at = null;
+	const hold = new ResizeObserver(() => {
+		if (!named()) return leaveLinked();
+		if (at === null && document.activeElement === document.body) {
+			card.tabIndex = -1;
+			card.focus({ preventScroll: true });
+		}
+		card.scrollIntoView();
+		at = scrollY;
+	});
+	const moved = () => {
+		if (at === null || Math.abs(scrollY - at) <= 1) return;
+		leaveLinked();
+		if (named()) history.replaceState(history.state, '', location.pathname + location.search);
+	};
+	leaveLinked = () => {
+		hold.disconnect();
+		window.removeEventListener('scroll', moved);
+		page.style.overflowAnchor = '';
+	};
+	card.classList.add('linked');
+	page.style.overflowAnchor = 'none';
+	hold.observe(card.parentNode);
+	window.addEventListener('scroll', moved);
+}
+// A link to another post of this board, followed on the open page (one in a post, say).
+window.addEventListener('hashchange', () => {
+	leaveLinked();
+	const entry = renderedMessages.get(location.hash.replace('#message-', ''));
+	if (entry) showLinked(entry.el);
+});
 
 // The rest of the list being drawn, a chunk after each frame, until it is all
 // in place. One loop, which reads `drawing` at each step: a newer list
@@ -1120,7 +1166,7 @@ function copyFormats(formats) {
 	}
 	pendingCopy = null;
 	ta.remove();
-	if (previous && previous.focus) previous.focus();
+	if (previous && previous.focus) previous.focus({ preventScroll: true });      // the linked card may be far away
 	return ok;
 }
 
@@ -1503,7 +1549,12 @@ function openLoginModal(slug, display) {
 		const fd = new FormData();
 		fd.append('code', code);
 		const r = await fetch('/b/' + slug + '/login', { method: 'POST', body: fd });
-		if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }
+		if (r.ok) {
+			announceLogin(slug);
+			// This board again keeps the address's `#`, the post a link opened it at.
+			if (slug === BOARD) location.reload(); else window.location = '/b/' + slug;
+			return;
+		}
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};

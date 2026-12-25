@@ -437,6 +437,14 @@ textarea#message::placeholder { color: var(--muted); }
        after the owner found scrolling a long board in Safari fine (2026-12-12). */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 1000px;
+    scroll-margin-top: 1rem;     /* below the window's top edge when a link opens the page at this card */
+}
+/* The card a link opened the page at (showLinked in scripts.js), ringed for 2 s, then the ring fades. The 2 s are the
+   animation's delay: a visitor who asked for less motion keeps them, as only durations are cut (Focus & motion). */
+.message.linked { animation: linked 0.5s 2s backwards; }
+.message.linked:focus { outline: none; }     /* it has the focus only for Tab to go on from; the ring above marks it */
+@keyframes linked {
+    from { box-shadow: 0 0 0 3px var(--accent); }
 }
 /* The wide layout's mean card height (651 px measured at 1280 px, rounded), after the rule above so that it wins. */
 @media (min-width: 900px) {

@@ -14,7 +14,7 @@ import pytest
 
 import app as wpaste
 from boards import PERMS, can
-from conftest import DROPPED_LINE, POLL_LINE, ROOT, code_lines, new_board
+from conftest import DROPPED_LINE, LINKED_LINE, POLL_LINE, ROOT, code_lines, new_board
 
 
 # --- the list starts at once ------------------------------------------------------------------------------------
@@ -354,7 +354,7 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     assert [line for line in scripts if 'LOGIN_KEY' in line or 'announceLogin' in line] == [
         "const LOGIN_KEY = 'wpaste-login:';", STORAGE_GUARD, 'function announceLogin(slug) {',
         "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }",
-        "if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }"]
+        'announceLogin(slug);']
     # The setup's own success, which logs in too but moves no clock, and the logout, write nothing.
     assert scripts.count("if (r.ok) { window.location = '/b/' + slug; return; }") == 1
 
@@ -433,7 +433,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         '}',
     ]
     start = scripts.index('function drawCards(state, cards, ms) {')
-    assert scripts[start:start + 29] == [
+    assert scripts[start:start + 30] == [
         'function drawCards(state, cards, ms) {',
         "const messagesDiv = document.getElementById('messages');",
         'const end = performance.now() + ms;',
@@ -457,6 +457,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
         'state.next = state.next.nextSibling;',
         '} else {',
         'messagesDiv.insertBefore(entry.el, state.next);',
+        LINKED_LINE,
         '}',
         'state.at++;',
         '}',
@@ -692,23 +693,27 @@ LAYOUT_READS = ('offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offse
                 'clientTop', 'clientLeft', 'scrollWidth', 'scrollHeight', 'scrollTop', 'scrollLeft', 'scrollX',
                 'scrollY', 'pageXOffset', 'pageYOffset', 'innerWidth', 'innerHeight', 'visualViewport',
                 'elementFromPoint', 'elementsFromPoint', 'getBoundingClientRect', 'getClientRects', 'getComputedStyle',
-                'innerText', 'scrollIntoView', 'scrollTo', 'scrollBy', 'focus()')
+                'innerText', 'scrollIntoView', 'scrollTo', 'scrollBy', '.focus(')
 
 
 def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     '''pulseLive restarts the dot's animation by taking its class off and putting it back after the next frame, never
     by reading the layout (a read right after a long list goes in made the browser lay out the whole page then: 121 ms
     of the 420 ms to the first cards on the largest board). Nothing else in the page's script uses any of the calls
-    and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read (focus() is
-    called twice, neither inside the list's drawing: copyFormats gives the focus back after a copy, and openModal
-    puts it in the dialog's first control).'''
+    and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read, but on a page a
+    link opened at a post (showLinked, after the frame's own layout and as the visitor scrolls: test_send_and_link.py)
+    and focus(), called twice more, neither inside the list's drawing: copyFormats gives the focus back after a copy, and
+    openModal puts it in the dialog's first control.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function pulseLive() {')
     assert scripts[start:start + 6] == [
         'function pulseLive() {', "const el = document.getElementById('liveDot');", 'if (!el) return;',
         "el.classList.remove('pulse');", "afterNextFrame().then(() => el.classList.add('pulse'));", '}']
     reads = [line for line in scripts if any(name in line for name in LAYOUT_READS)]
-    assert reads == ['if (previous && previous.focus) previous.focus();', 'if (focusable) focusable.focus();']
+    assert reads == ['card.focus({ preventScroll: true });', 'card.scrollIntoView();', 'at = scrollY;',
+                     'if (at === null || Math.abs(scrollY - at) <= 1) return;',
+                     'if (previous && previous.focus) previous.focus({ preventScroll: true });',
+                     'if (focusable) focusable.focus();']
 
 
 # --- the page's static files under versioned URLs -----------------------------------------------------------------
@@ -1138,7 +1143,7 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
     start = scripts.index('function copyFormats(formats) {')
     assert scripts[start + 12:start + 21] == [
         "ok = document.execCommand('copy');", '} catch (e) {', 'ok = false;', '}', 'pendingCopy = null;',
-        'ta.remove();', 'if (previous && previous.focus) previous.focus();', 'return ok;', '}']
+        'ta.remove();', 'if (previous && previous.focus) previous.focus({ preventScroll: true });', 'return ok;', '}']
     listener = scripts.index("document.addEventListener('copy', function(e) {")
     assert scripts[listener:listener + 8] == [
         "document.addEventListener('copy', function(e) {", 'if (pendingCopy) {',
