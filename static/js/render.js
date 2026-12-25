@@ -88,11 +88,28 @@ function isTag(text, at) {
 	TAGS.lastIndex = at;
 	return TAGS.test(text);
 }
+// Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
+// `**结论：**可以上线` closes nothing and all four stars show. A run of `*` or `~~` beside one of these characters opens and
+// closes wherever no blank stops it: the published amendment (docs/deps.md, markdown-it).
+const CJK = /[\u1100-\u11FF\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFFEE\u{1B000}-\u{1B2FF}\u{20000}-\u{3FFFF}]/u;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
 function makeMarkdownRenderer(html, breaks) {
 	const md = markdownit({ html: html, linkify: true, breaks: breaks });
 	md.linkify.add('//', null);
+	md.inline.State = class extends md.inline.State {
+		scanDelims(start, canSplitWord) {
+			const run = super.scanDelims(start, canSplitWord), end = start + run.length;
+			// The whole character on each side (a rare Chinese one is two code units); none counts as a blank.
+			const [before = ' '] = [...this.src.slice(Math.max(start - 2, 0), start)].slice(-1);
+			const [after = ' '] = this.src.slice(end, Math.min(end + 2, this.posMax));
+			if (canSplitWord && (CJK.test(before) || CJK.test(after))) {
+				run.can_open = /\S/.test(after);
+				run.can_close = /\S/.test(before);
+			}
+			return run;
+		}
+	};
 	const inTime = (state) => {
 		if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');
 		return false;

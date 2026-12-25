@@ -988,9 +988,23 @@ RENDER_CODE = [
     'TAGS.lastIndex = at;',
     'return TAGS.test(text);',
     '}',
+    ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
+     '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
     'function makeMarkdownRenderer(html, breaks) {',
     'const md = markdownit({ html: html, linkify: true, breaks: breaks });',
     "md.linkify.add('//', null);",
+    'md.inline.State = class extends md.inline.State {',
+    'scanDelims(start, canSplitWord) {',
+    'const run = super.scanDelims(start, canSplitWord), end = start + run.length;',
+    "const [before = ' '] = [...this.src.slice(Math.max(start - 2, 0), start)].slice(-1);",
+    "const [after = ' '] = this.src.slice(end, Math.min(end + 2, this.posMax));",
+    'if (canSplitWord && (CJK.test(before) || CJK.test(after))) {',
+    'run.can_open = /\\S/.test(after);',
+    'run.can_close = /\\S/.test(before);',
+    '}',
+    'return run;',
+    '}',
+    '};',
     'const inTime = (state) => {',
     "if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');",
     'return false;',
@@ -1040,8 +1054,9 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
     throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
-    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among TAGS shows as text (below); DOMPurify
-    cleans what comes out. No line of scripts.js names marked."""
+    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among TAGS shows as text (below); a run of `*`
+    or `~~` beside a Chinese, Japanese or Korean character opens and closes wherever no blank stops it; DOMPurify cleans
+    what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1086,6 +1101,20 @@ def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(cli
     kept = {name for names in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source) for name in names.split('.')}
     names = set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'))
     assert names <= kept and set(CLOSED_NAMES.split('|')) <= kept and not names & set(CLOSED_NAMES.split('|'))
+
+
+def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):
+    """`**结论：**可以上线` is bold up to the colon although a letter follows the closing stars: the mark before them, or the
+    letter after, is among CJK, the published amendment's characters (East Asian wide, full and half width, no emoji, and
+    every Hangul letter). A curly quote, an ellipsis, a Latin or Cyrillic letter, a blank and an emoji are not, so
+    CommonMark's rule stands beside them. What the page draws is checked by hand (docs/deps.md, markdown-it)."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    written = re.search(r'^const CJK = /(.*)/u;$', render, re.M).group(1)
+    cjk = re.compile(re.sub(r'\\u\{?([0-9A-F]+)\}?', lambda code: chr(int(code.group(1), 16)), written))
+    for char in '结論か。、：，！（）「」《》【】アｱ｡한ᄀㄱㄅ𠮷々〇':
+        assert cjk.fullmatch(char), char
+    for char in 'a1é.,:*~“”…—·Жا🚀✅ \n':
+        assert not cjk.search(char), char
 
 
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):
