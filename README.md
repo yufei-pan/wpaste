@@ -197,9 +197,9 @@ and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` a
 `.htm` as HTML, anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
 a line break in a paste kept as a line break, and in a `.md` or `.markdown` file a space, as in
 other Markdown viewers, unless the line ends in two spaces or a backslash (markdown-it); a task list's `[ ]` and `[x]`
-show as written. Bold and strikethrough beside a Chinese, Japanese or Korean character need no space:
-`**结论：**可以上线` is bold up to the colon. A single `*` keeps CommonMark's rule, and so do two before a closing mark
-(`王**、李**` keeps its stars). A bare address is a link when it starts with `https://`,
+show as written. In Markdown, bold and strikethrough beside a Chinese, Japanese or Korean character need no space:
+`**结论：**可以上线` is bold up to the colon. A single `*` keeps CommonMark's rule, and so do two before a closing mark or
+after an opening one (`王**、李**` keeps its stars). A bare address is a link when it starts with `https://`,
 `http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
 link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick to
 draw, its tables get at most 8,000 cells added to short rows, and all its link
@@ -214,18 +214,21 @@ default board, or a board at the Public or Append level) none of it is parsed be
 not look like Markdown, which takes in a PHP or an XML paste) shows its source, and
 Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. On every board a paste
 is Markdown when it has a fence, a link to an `http://`,
-`https://`, `/`, `#`, `./` or `../` address, a table separator row or `**bold**`, or two
-weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
+`https://`, `/`, `#`, `./` or `../` address, a table separator row, or `**bold**` at a line's start or after a space or
+`(`, or two weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
 no code hint (a shebang, a line ending in `;`, `{` or `}`, two `key:` lines), whatever tag it starts with; an HTML
-comment and one heading are not enough. What starts as git's or diff's output does, or is JSON, is plain text whatever
-it holds, and a whole page (`<!doctype` or `<html` first) is HTML. On a private or Read-only board so is a paste that
-starts with `<`, ends with `>` and holds only HTML's elements or names with a hyphen, such as a log in a `<pre>`, unless a
-fence or a heading follows a blank line in it and no `<pre>` is there (a report wrapped in `<details>`). A hostile post's Show
+comment and one heading are not enough. What starts as a diff does, or as a commit from `git log`, `git show` or
+`git format-patch`, or is JSON, is plain text whatever it holds, and a whole page (`<!doctype` or `<html` first) is
+never Markdown. On a private or Read-only board a paste that starts with `<`, ends with `>` and holds only HTML's
+elements or names with a hyphen is HTML, such as a log in a `<pre>`, unless a fence, a heading, a list, a table or bold
+text follows a blank line in it and no `<pre>` is closed in it (a report wrapped in `<details>`). A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
-click is the visitor's. On a private or Read-only board raw HTML renders. In a Markdown post there that is HTML's elements
-for text, lists, tables and pictures, and an SVG, a video or an audio player from its opening tag, with an attribute, to its
-closing one; anything else in angle brackets shows as the text it is (`<int>`, `<branch>`, `<script>`, a `<button>`), and so
-does a tag with no attribute that its paragraph doesn't close (`pass -t <s>`, "the `<details>` element"). A post of
+click is the visitor's. On a private or Read-only board raw HTML renders. In a Markdown post there that is comments
+(which stay hidden), HTML's elements for text, lists, tables and pictures, and, whole, from an opening tag with an
+attribute to its closing one, `<svg>`, `<video>`, `<audio>`, `<math>`, `<meter>` and `<progress>`; anything else in
+angle brackets shows as the text it is (`<int>`, `<branch>`, `<script>`, a `<button>`), and so does a tag with no
+attribute that its paragraph doesn't close (`pass -t <s>`, "the `<details>` element"). A line that starts with the tag
+of a block (`<details>`, `<div>`, `<table>`) is HTML whatever follows. A post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as
@@ -396,8 +399,8 @@ so a file that is text there and binary after gets Open too, and shows its bytes
 A text post may offer choices in options blocks. A text post is a paste, or a text file that arrives as one: the
 `wpaste` command sends a UTF-8 file with no NUL byte, up to 64 KiB, as a text post, unless it is an image (an SVG, say),
 a PDF, PostScript or RTF document, or only blanks; those go as files. A longer text is stored as a file, and so is a
-UTF-16 file, and a file post gets no buttons; the page sends only a Markdown or HTML file as a text post, so any other
-text file picked, pasted or dropped on the page gets none. Each option becomes a button on the
+UTF-16 file, and a file post gets no buttons; the page sends only a `.md` or `.markdown` file as a text post, so any
+other text file picked, pasted or dropped on the page gets none. Each option becomes a button on the
 post for a visitor who may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the
 question's post id), which shows about half a second after the tap (later if its POST answers later), without waiting
 for the next poll; a "Sent" says so where the list's top is off screen. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a
@@ -678,13 +681,13 @@ def preview(post, ctx):
 ![The public board](etc/screenshot-board.png)
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
-- Text files keep their name and show by it (`.md` as Markdown, `.html` as HTML, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
+- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
 - Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended, *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again, which clears it in Chromium and WebKit; Firefox keeps it)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
 - Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes or its oldest post expires; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
-- Arabic and Hebrew read from the right: the text box, each line of a plain post and each block of a Markdown one take their direction from their first letter. Code in a Markdown post reads from the left, and each line of a code block takes its own direction
+- Arabic and Hebrew read from the right: the text box, each line of a plain post and each top-level block of a Markdown one take their direction from their first letter. Code in a Markdown post reads from the left, and each line of a code block takes its own direction
 - In a text post, the parts that hold a right-to-left character (Arabic, Hebrew and the like, or a direction mark) wrap after any character, mid-word, once those parts come to more than a bound (a plain post is one part, so a plain post over 1,600 characters that holds a single such character, such as the kaomoji `(๑•̀ㅂ•́)و✧` in a chat, wraps so from end to end), because WebKit's line breaking of text that runs in both directions takes time that grows about with the cube of its length, or faster ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked), and *Copy* still gives the text as it was posted (`docs/limitations.md` has the measurements and says where the exact rule is); it leaves three cases, each a known limitation in `docs/limitations.md`: raw HTML that a logged-in poster writes on a private or read board (markup that sets a direction, or long text beside such a letter in an inline element) can still hold WebKit for seconds; a text file of such letters opened with *Open* holds the tab of whoever opened it; and 64 KiB of Latin letters alternating with Devanagari, Bengali, Thai or Arabic-Indic digits takes WebKit about a second at desktop width (up to about 2 s)
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
