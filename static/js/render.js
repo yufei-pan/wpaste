@@ -79,18 +79,16 @@ const PARAGRAPH_PARTS_MAX = 500;
 // Where raw HTML is kept (`rawHTML` below), these are tags. Anything else in angle brackets shows as the text it is, as
 // every tag does where raw HTML is not kept: it is most often a word (`<int>`, `<post-id>`, "the <script> tag").
 // - A comment, which stays hidden.
-// - A tag of HTML's elements for text, lists, tables and pictures.
+// - A tag of HTML's elements for text, lists, tables and pictures; `<a>` only with an attribute.
 // - An element that draws or plays, whole: from an opening tag with an attribute to the first closing one, with no
 //   backtick between (it is Markdown's code there) and no second opening one. So none is left open over what follows.
-const TAG = /<(?:!--|\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
+const TAG = /<(?:!--|(?!a>)\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
 const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');
+const LINE_ENDS = /(?:[ \t]|<\/\w+>)*$/my;
 function tagAt(text, at) {
 	TAG.lastIndex = at;
 	return TAG.exec(text);
 }
-// Where the closing tag of an SVG or a video ends its line (asked at the end of TAG's match), and where it begins it
-// (asked of the match; a quote's marks stand among the blanks before it).
-const ENDS_LINE = /[ \t]*$/my, BEGINS_LINE = /\n[ \t>]*<\/[^<]*$/;
 // Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
 // `**结论：**可以上线` closes nothing and all four stars show. A run of two or more `*` or `~` beside one of these characters
 // opens before anything but a blank or a closing mark (CLOSING), and closes after anything but a blank or an opening one
@@ -133,16 +131,7 @@ function makeMarkdownRenderer(html, breaks) {
 		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
 		md.inline.ruler.at('html_inline', (state, silent) => {
 			const tag = tagAt(state.src, state.pos);
-			if (!tag?.[1]) {
-				const links = state.linkLevel;
-				if (!tag || !inlineTag(state, silent)) return false;
-				// A bare <a> that nothing closes is a word (below), not the start of a link: an address after it is linked
-				// as one, its `_` and `*` no emphasis.
-				if (/^<a>/i.test(state.src.slice(state.pos - 3, state.pos)) && !(state.closesA ??= /<\/a\s*>/i.test(state.src))) {
-					state.linkLevel = links;
-				}
-				return true;
-			}
+			if (!tag?.[1]) return tag && inlineTag(state, silent);
 			if (!silent) state.push('html_inline', '', 0).content = tag[0];
 			state.pos += tag[0].length;
 			return true;
@@ -166,33 +155,20 @@ function makeMarkdownRenderer(html, breaks) {
 			// pattern at each, 64 KiB of lines under 99 quotes took twice as long to read.
 			if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;
 			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
-			// Of a match TAG has just made: an SVG or a video with nothing but blanks after its closing tag on that line.
-			const endsLine = (tag) => {
-				ENDS_LINE.lastIndex = TAG.lastIndex;
-				return tag?.[1] && ENDS_LINE.test(state.src);
+			// An SVG or a video whose closing tag ends its line (others may close beside it) is raw HTML up to there, over blank
+			// lines too and whatever its first line looks like. One left open, with its closing tag only named in the prose
+			// below, takes nothing along.
+			const wholeOn = (line) => {
+				const tag = tagOn(line);
+				LINE_ENDS.lastIndex = TAG.lastIndex;
+				return tag?.[1] && LINE_ENDS.test(state.src);
 			};
-			// Whether that match, which starts on line `at`, runs past what holds the line: a quote (which ends at `end`), or
-			// a list item, at a line indented less than it.
-			const outruns = (at) => {
-				while (++at < end && state.bMarks[at] < TAG.lastIndex) {
-					if (!state.isEmpty(at) && state.sCount[at] < state.blkIndent) return true;
-				}
-				return TAG.lastIndex > state.eMarks[at - 1];
-			};
-			const tag = tagOn(line);
-			if (!tag) return false;
-			// Such a one at a line's start is a block of raw HTML whatever its first line looks like: an opening tag over
-			// several lines, or more after it on that line.
-			if (!silent && endsLine(tag) && !outruns(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
+			if (!tagOn(line)) return false;
+			if (!silent && wholeOn(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
 			else if (!blockOfTags(state, line, end, silent)) return false;
 			if (silent) return true;
-			// A blank line ends a block, but not inside an SVG or a video that starts a line of it and whose closing tag
-			// begins or ends a line: one left open, with its closing tag only named in the prose below, takes nothing along.
 			for (let at = line; at < state.line; at++) {
-				const inner = tagOn(at);
-				if (endsLine(inner) || (inner?.[1] && BEGINS_LINE.test(inner[0]))) {
-					while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
-				}
+				if (wholeOn(at)) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
 			}
 			state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)
 				.replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);
