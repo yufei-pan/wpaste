@@ -25,8 +25,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   (the worker installs them before it calls the hook, read in 27.0.1's `workers/base.py`, `init_process`) so a stop
   first ends every held poll; its `post_request` hook, which it calls in the request's own thread whatever became of the
   answer, ends a download's transfer (`Transfers`) and waits there for whatever is still to come from the client
-  (`finish_request`; it asks the hook's `resp` for `headers_sent` and `should_close()`); and
-  `environ['gunicorn.socket']`, the connection. The pitfall: gunicorn takes a setting from
+  (`finish_request`; it asks the hook's `resp` for `headers_sent` and `should_close()`); its `post_fork` hook, which
+  runs in the new worker before the app is loaded, holds glibc to two arenas there (`mallopt`, by the standard
+  library's `ctypes`); and `environ['gunicorn.socket']`, the connection. The pitfall: gunicorn takes a setting from
   `gunicorn.conf.py`, then `GUNICORN_CMD_ARGS`, then its command line, each winning over the one before, so a
   `--threads` on the command line or in that variable wins over the file (and under 32 turns held polls and the count of
   transfers off).

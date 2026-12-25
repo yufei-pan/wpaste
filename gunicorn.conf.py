@@ -37,6 +37,21 @@ threads = 128
 bind = "127.0.0.1:8000"
 
 
+def post_fork(server, worker):
+    '''Runs in the new worker before it loads the app, so before it has a second thread.
+
+    glibc keeps memory that was freed, in the arena of the thread that had it, and makes up to eight arenas a core, so
+    a worker with 128 threads stays as large as its busiest moment made it: after 96 answers of 5 MB, each made in a
+    thread of its own, 855 to 1,598 MiB with 20 to 30 MiB of it in use. M_ARENA_MAX (-8 in <malloc.h>) holds it to two
+    arenas, which the threads share: 104 to 123 MiB after the same (2026-12-25). A C library with no mallopt (musl,
+    macOS) is left as it is.'''
+    import ctypes
+
+    mallopt = getattr(ctypes.CDLL(None), 'mallopt', None)
+    if mallopt:
+        mallopt(-8, 2)
+
+
 def post_request(worker, req, environ, resp):
     '''Runs in a request's thread once its answer is sent, or the sending failed.'''
     import app

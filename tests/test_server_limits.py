@@ -2,6 +2,7 @@
 never cut, the threads that wait on clients are bounded, wrong codes lock nobody out, in a browser only the page's own
 script writes, a board that is made and never used costs nothing, nothing is left on the disk unseen or dropped from a
 board while its file is there, and the server starts only on a config and files it can use.'''
+import ctypes
 import errno
 import glob
 import io
@@ -27,6 +28,7 @@ from urllib.parse import quote, quote_plus
 import pyotp
 import pytest
 from flask.testing import FlaskClient
+from gunicorn.config import Config
 from werkzeug.exceptions import NotFound
 
 import app as wpaste
@@ -496,6 +498,18 @@ def test_the_hook_starts_the_background_threads_with_the_server(monkeypatch):
     conf = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py'))
     conf['post_worker_init'](types.SimpleNamespace(cfg=types.SimpleNamespace(threads=8)))
     assert started == [1]
+
+
+def test_a_new_worker_holds_the_c_library_to_two_arenas(monkeypatch):
+    '''gunicorn runs post_fork before the worker loads the app: memory that a long answer took comes back.'''
+    conf, calls = runpy.run_path(os.path.join(ROOT, 'gunicorn.conf.py')), []
+    library = types.SimpleNamespace(mallopt=lambda *args: calls.append(args))
+    monkeypatch.setattr(ctypes, 'CDLL', lambda name: calls.append(name) or library)
+    Config().set('post_fork', conf['post_fork'])            # gunicorn takes it under that name
+    conf['post_fork'](None, None)
+    assert calls == [None, (-8, 2)]                         # the program's own library; M_ARENA_MAX
+    monkeypatch.setattr(ctypes, 'CDLL', lambda name: types.SimpleNamespace())
+    conf['post_fork'](None, None)                           # a C library with no mallopt: nothing happens
 
 
 @pytest.fixture
