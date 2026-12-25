@@ -490,7 +490,7 @@ don't raise these again without new evidence.
   class (the sum over its right-to-left lines is 1,600, not over the bound; the Latin line alone was not timed, and why
   the two together are slow is not known); with the whole post counted that shape took 61 ms (0.34 s). Four such lines
   of 370 beside 60,000 unspaced Latin letters took 0.54 s without the rule (0.60 s) and 58 ms with it (0.34 s).
-  One workaround, in these places: `RTL_CAPABLE`, the two bounds and `mixedChars` in `static/js/scripts.js` above
+  One workaround, in these places: `RTL_CAPABLE` and the two bounds in `static/js/scripts.js` above
   `isHTML` (not in `render.js`: the comment above `RTL_CAPABLE` says why), the lines of `buildTextElement` that set
   the class, `.break-anywhere` in `static/css/style.css`, and, for what WebKit sizes wrongly in the same way (reported
   as WebKit bug 336291), `max-width: 100%` on the download button and on a plugin button. A file post's name is stored
@@ -505,9 +505,9 @@ don't raise these again without new evidence.
   Hebrew, a URL, Chinese, one with a single Arabic letter and a word of 150 letters) took the same size and line boxes
   as before, in both engines at both widths (2026-12-15). Chromium sized the hostile ones to the card on main already.
   The name line above a text post already wrapped such a name (`word-break: break-all`).
-- Revisit when: WebKit fixes its line breaking (bug 336117) and the fix ships: take the rule out (`RTL_CAPABLE`, the
-  bounds, `mixedChars` and the lines of `buildTextElement` that set the class in `static/js/scripts.js`,
-  `.break-anywhere` in `static/css/style.css`, and the tests that pin them), and draw the shapes above again, in
+- Revisit when: WebKit fixes its line breaking (bug 336117) and the fix ships: take the rule out (the
+  bounds and the lines of `buildTextElement` that set the class in `static/js/scripts.js`, `.break-anywhere` in
+  `static/css/style.css`, and the tests that pin them; `RTL_CAPABLE` stays, for `dir`), and draw the shapes above again, in
   WebKit and Safari. The buttons' width changes nothing else and can stay.
 
 ### A text post that holds that much right-to-left text wraps mid-word

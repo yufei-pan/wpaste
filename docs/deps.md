@@ -775,7 +775,24 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   Playwright's WebKit 27.2 (Firefox 162 draws nothing there; 2026-12-25): markdown-it has no option against that (its
   plugin markdown-it-cjk-breaks is a package of its own), so a Chinese file wrapped by hand shows a space at each join.
   No plugins (`use`); the other options, linkify-it's too, stay at
-  their defaults. Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
+  their defaults. What `makeMarkdownRenderer` changes besides, through what markdown-it exports:
+  - *Emphasis beside Chinese, Japanese and Korean:* CommonMark closes no `**` between a mark and a letter, and such text
+    has no spaces, so `**结论：**可以上线` showed its stars. `md.inline.State` is a subclass whose `scanDelims` lets a run
+    of `*` or `~~` beside a character of `CJK` open and close wherever no blank stops it. That is the published amendment
+    (https://github.com/tats-u/markdown-cjk-friendly), whose plugin, markdown-it-cjk-friendly 3.0.0 (2026-08-22, MIT,
+    437,000 downloads in the week to 2026-12-24), was read and not taken: it does the same in 90 lines of its own and 9
+    KB of its dependency get-east-asian-width (MIT), comes as an ES module only, which needs a build step to be served
+    here, and replaces `scanDelims` whole, so a change of markdown-it's own would not reach us. On 300,000 random texts
+    of such letters and marks, Latin, emoji and stars both gave the same HTML, 10,170 of them other than
+    markdown-it's (2026-12-25). `CJK` leaves out the plugin's rarest: Tangut, Nüshu, the vertical forms of marks, some
+    symbols (the won sign), and a mark followed by a variation selector.
+  - *Tags that are text:* where raw HTML is kept, markdown-it's own `html_inline` and `html_block` rules are asked only
+    where `tagsIn` found a tag (each taken from an instance of its own, by `enableOnly` and `getRules`, and put back by
+    `at`), and a renderer rule escapes the others inside a block. It only ever turns a tag into text, so what DOMPurify
+    gets is never more than before. With both changes 426 of 8,111 real Markdown files came out other than before: words in
+    angle brackets that had vanished, bold beside Chinese (11 files), and in 15 the lines around such a tag, which are
+    paragraphs now (2026-12-25).
+  Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens
   (`children`, `tag`, `nesting`). A renderer that failed to load (an old browser, a blocked file) throws at
@@ -866,6 +883,17 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    only the parse to differ). A shape still over is the reason this library was taken, gone: don't ship that version.
    The suite fails when the vendored file no longer holds `tableCellBudget`, which `renderHTML` sets: without it
    markdown-it's own limit, 100,000 cells, applies, so find what bounds the padding in that version first.
-5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
+5. Look at these on a board only its owner posts to and on one where strangers may, in the three engines, at 390 and
+   1280 px (the same after a change of `tagsIn`, `CJK`, the detection or `dir` in `buildTextElement`):
+   - `the <script> tag is removed.` then a paragraph, `reads <int> as a tag`, `cp <path> x`: each shows whole. An SVG with
+     a blank line in it and a `<details>` with a list in it are drawn (as source where strangers may post).
+   - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
+     `a**b.**c`, `5*3*2` and `**/*.md` are as CommonMark has them.
+   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown; an
+     `.html` file sent through the page shows by its name.
+   - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
+     five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
+     have no `dir`.
+6. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
    and the new version, each through DOMPurify as `sanitize` runs it, and read every difference: a quirk above that
    changed is written here and in the README.
