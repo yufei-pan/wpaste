@@ -1021,18 +1021,30 @@ RENDER_CODE = [
     "return ruler.getRules('')[0];",
     '};',
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
-    'const isWord = (state, tag) => {',
-    "if (state.src[TAG.lastIndex] !== '>' || /^<(?:\\/|w?br$|hr$)/i.test(tag)) return false;",
-    'state.closings ??= new Map(Array.from(state.src.matchAll(/<\\/\\w+/g),',
-    '(closing) => [closing[0].toLowerCase(), closing.index]));',
-    "return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);",
-    '};',
     "md.inline.ruler.at('html_inline', (state, silent) => {",
     'const tag = tagAt(state.src, state.pos);',
-    'if (!tag?.[1]) return tag && !isWord(state, tag[0]) && inlineTag(state, silent);',
+    'if (!tag?.[1]) {',
+    'const links = state.linkLevel;',
+    'if (!tag || !inlineTag(state, silent)) return false;',
+    ('if (/^<a>/i.test(state.src.slice(state.pos - 3, state.pos)) && '
+     '!(state.closesA ??= /<\\/a\\s*>/i.test(state.src))) {'),
+    'state.linkLevel = links;',
+    '}',
+    'return true;',
+    '}',
     "if (!silent) state.push('html_inline', '', 0).content = tag[0];",
     'state.pos += tag[0].length;',
     'return true;',
+    '});',
+    "md.inline.ruler2.push('words', ({ tokens }) => {",
+    "const closed = new Set(['br', 'hr', 'wbr']);",
+    'for (let at = tokens.length - 1; at >= 0; at--) {',
+    'const token = tokens[at];',
+    ("const [, slash, name, bare] = token.type === 'html_inline' && /^<(\\/?)(\\w+)(>)?/.exec(token.content) "
+     "|| [];"),
+    'if (slash) closed.add(name.toLowerCase());',
+    "else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';",
+    '}',
     '});',
     "md.block.ruler.at('html_block', (state, line, end, silent) => {",
     "if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;",
@@ -1111,8 +1123,8 @@ RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary
 def test_a_name_in_angle_brackets_is_a_tag_only_when_it_is_an_html_element_that_shows_what_is_in_it(client):
     """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
     all that followed. Its opening tag, with an attribute too, and its closing one are tags by the page's own pattern,
-    or none of the three is. What the page then draws, and which lone opening tag in a paragraph is a word (`isWord`, pinned
-    above), are checked by hand (docs/deps.md, markdown-it)."""
+    or none of the three is. Which lone opening tag in a paragraph is a word is below; what the page then draws is checked by
+    hand (docs/deps.md, markdown-it)."""
     for name, is_tag in RAW_TAGS.items():
         for tag in (f'<{name}>', f'<{name} x="1">', f'</{name}>', f'<{name}/>'):
             assert bool(page_tags(client, tag)) is is_tag, tag
@@ -1125,6 +1137,31 @@ def test_a_name_in_angle_brackets_is_a_tag_only_when_it_is_an_html_element_that_
     assert [names[0] for names in tags] == ['a', 'svg', 'math']
     kept = {name for names in tags for name in names}
     assert set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|')) | set(WHOLE_NAMES.split('|')) <= kept
+
+
+def test_a_bare_opening_tag_that_no_closing_one_follows_in_its_paragraph_is_a_word(client):
+    """`Wrap it in <details> (closed by `</details>`).` hid all that followed: a closing tag that code only names is no
+    tag. The rule reads the paragraph's finished tokens, from the end, so it is asked of the tags markdown-it made of it,
+    by the page's own pattern, in the loop the page has (pinned above); here the tags alone, as their tokens hold them."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    pattern = re.search(r"token\.type === 'html_inline' && /(.*)/\.exec\(token\.content\)", render).group(1)
+    closed_at_start = re.search(r"const closed = new Set\(\[(.*)\]\);", render).group(1)
+
+    def words(tags):
+        closed, found = set(re.findall(r"'(\w+)'", closed_at_start)), []
+        for tag in reversed(tags):
+            read = re.match(pattern, tag)
+            if read and read.group(1):
+                closed.add(read.group(2).lower())
+            elif read and read.group(3) and read.group(2).lower() not in closed:
+                found.append(tag)
+        return found
+
+    assert words(['<details>']) == ['<details>']           # its closing one named in code is no token
+    assert words(['<b>', '</B>', '<b>']) == ['<b>']
+    assert words(['</kbd>', '<kbd>']) == ['<kbd>']
+    assert words(['<kbd>', '</kbd >']) == []
+    assert words(['<br>', '<hr>', '<wbr>', '<a href="x">', '<b/>', '<svg a></svg>', '<!-- x -->']) == []
 
 
 SVG = '<svg width="9">\n<rect/>\n\n<text x="1">a</text>\n</svg>'

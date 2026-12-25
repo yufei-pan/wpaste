@@ -127,21 +127,33 @@ function makeMarkdownRenderer(html, breaks) {
 			return ruler.getRules('')[0];
 		};
 		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
-		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when no closing
-		// one of its name follows there; <br>, <hr> and <wbr> have none.
-		const isWord = (state, tag) => {
-			if (state.src[TAG.lastIndex] !== '>' || /^<(?:\/|w?br$|hr$)/i.test(tag)) return false;
-			// Where each closing tag stands last, looked up once for the paragraph.
-			state.closings ??= new Map(Array.from(state.src.matchAll(/<\/\w+/g),
-				(closing) => [closing[0].toLowerCase(), closing.index]));
-			return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);
-		};
 		md.inline.ruler.at('html_inline', (state, silent) => {
 			const tag = tagAt(state.src, state.pos);
-			if (!tag?.[1]) return tag && !isWord(state, tag[0]) && inlineTag(state, silent);
+			if (!tag?.[1]) {
+				const links = state.linkLevel;
+				if (!tag || !inlineTag(state, silent)) return false;
+				// A bare <a> that nothing closes is a word (below), not the start of a link: an address after it is linked
+				// as one, its `_` and `*` no emphasis.
+				if (/^<a>/i.test(state.src.slice(state.pos - 3, state.pos)) && !(state.closesA ??= /<\/a\s*>/i.test(state.src))) {
+					state.linkLevel = links;
+				}
+				return true;
+			}
 			if (!silent) state.push('html_inline', '', 0).content = tag[0];
 			state.pos += tag[0].length;
 			return true;
+		});
+		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when no closing
+		// one of its name follows it there; <br>, <hr> and <wbr> have none. Asked of the finished tokens, among which what a
+		// code span names is no closing tag. From the end, by index: Safari before 16 has no toReversed.
+		md.inline.ruler2.push('words', ({ tokens }) => {
+			const closed = new Set(['br', 'hr', 'wbr']);
+			for (let at = tokens.length - 1; at >= 0; at--) {
+				const token = tokens[at];
+				const [, slash, name, bare] = token.type === 'html_inline' && /^<(\/?)(\w+)(>)?/.exec(token.content) || [];
+				if (slash) closed.add(name.toLowerCase());
+				else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';
+			}
 		});
 		md.block.ruler.at('html_block', (state, line, end, silent) => {
 			// Asked at each line once for every quote and list around it, so one character is looked at first: with the
