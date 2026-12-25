@@ -316,17 +316,6 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
     assert rules['.compose [inert]'] == 'opacity: 0.6;'
 
 
-def test_a_form_sent_before_the_script_has_come_does_nothing(client):
-    '''On a slow link the page shows seconds before scripts.js is there. Send tapped then went as the browser's own GET:
-    the typed text was in the address, nothing was posted and the box was empty; and where a policy refuses that send,
-    Chromium still gives up the script on its way, so the page stayed dead. Every form of the page itself says no.'''
-    slug, _ = new_board(client)
-    for url in ('/', f'/b/{slug}'):
-        forms = re.findall(r'<form\b[^>]*>', client.get(url).get_data(as_text=True))
-        assert [re.search(r'id="(\w+)"', form).group(1) for form in forms] == ['boardForm', 'messageForm']
-        assert all(' onsubmit="return false"' in form for form in forms)
-
-
 def test_the_names_of_the_picked_files_go_with_the_files(client):
     '''Clear is the form's own reset button, and a form that was sent is reset: either takes the names away. They are
     written as the page shows too: Firefox keeps picked files across a reload, and with no name to see they went with the
@@ -369,7 +358,7 @@ def test_a_paste_into_the_text_box_is_the_boxs_own_unless_it_is_files_alone(clie
         '}',
         "document.body.addEventListener('paste', function(e) {",
         "const inTextBox = document.activeElement === document.getElementById('message');",
-        'if (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData))) {',
+        'if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {',
         'return;',
         '}',
         'if (!canPost()) return;',

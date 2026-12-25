@@ -58,8 +58,8 @@ const encryptedLine = document.getElementById('encrypted');
 // 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
 // Safari unchecked); on the public board a ping to a delete route would be
 // obeyed (its delete routes are open to anyone). So fillFrame removes a
-// CHAPTER's pings; a page a chapter frames, or a file of the book opened on
-// its own, keeps its ping. Two things are not the policy's to stop:
+// CHAPTER's pings; a file of the book opened on its own keeps its ping. Two
+// things are not the policy's to stop:
 // Chromium's prerender hint (a GET that a <link> names) and a link opened in a
 // new tab by a middle click or the menu (foliate-js takes clicks only), which
 // goes to the link's own address, a relative one resolved against the reader's.
@@ -217,7 +217,8 @@ function onBookFile({ detail }) {
 // which change no post or setting (docs/deps.md). And a document at that
 // address sends the reader's whole address as its referrer when its policy says
 // so, which a book may set; stripBookControls takes out what a book may not
-// choose (BOOK_CONTROLS' attributes, and every referrer and refresh <meta>).
+// choose (BOOK_CONTROLS' attributes, every frame, and every referrer and
+// http-equiv <meta>).
 // A blob: document sent no referrer at all.
 const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];
 // Element's own, to call on a book's elements: a <form>'s control named
@@ -225,14 +226,15 @@ const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'l
 const { getAttribute, removeAttribute } = Element.prototype;
 
 // Takes from a chapter's parsed tree its own referrer policy (every <meta
-// name="referrer"> and referrerpolicy attribute), its frame documents of their
-// own (srcdoc: they have the page's address too, and a policy the book set),
-// its pings and its refresh (<meta http-equiv="refresh">: it sent the frame to
-// the reader's page, the board or another site, which the page's frame-src
-// refuses, and Chromium put its error page in the chapter and paging stopped
-// there). The book's policy stops a ping only where a browser applies it to
-// pings: Playwright's WebKit sent one from a chapter's frame (seen once,
-// 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
+// name="referrer"> and referrerpolicy attribute), its pings, every frame it
+// holds (<iframe>, <frame>: another page of the book in one spoke for itself,
+// with nothing taken out of it) and every <meta http-equiv>, which speaks to
+// the browser in the server's name: only the reader's policy does that. No
+// chapter needs one: its text is decoded by then, and a refresh sent the frame
+// to the reader's page, the board or another site, which the page's frame-src
+// refuses: Chromium put its error page in the chapter and paging stopped there.
+// The book's policy stops a ping only where a browser applies it to pings:
+// Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08;
 // Safari unchecked). querySelectorAll doesn't enter a <template>'s content: a
 // declarative shadow root's link and hint stay in that <template>, inert.
 // Its srcset, sizes and loading go too, so a picture shows the file its src
@@ -255,7 +257,7 @@ const { getAttribute, removeAttribute } = Element.prototype;
 // loaded. Other ids stay (<img id="title">): links and styles go by them.
 function stripBookControls(root) {
 	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
-	for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();
+	for (const el of root.querySelectorAll('meta[http-equiv], iframe, frame')) el.remove();
 	for (const attribute of BOOK_CONTROLS) {
 		for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);
 	}

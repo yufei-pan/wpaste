@@ -622,9 +622,9 @@ function looksLikeMarkdown(str) {
 // (.own-colours in style.css).
 const OWN_COLOURS = '[style*="color" i], [style*="background" i], [color], [bgcolor], svg';
 
-// `rawHTML` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), and how long
-// its parse may run.
-function buildTextElement(content, mode, rawHTML, ms) {
+// `rawHTML`, `id` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), the
+// post's id, which its ids and names are prefixed with, and how long its parse may run.
+function buildTextElement(content, mode, rawHTML, id, ms) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
@@ -635,7 +635,7 @@ function buildTextElement(content, mode, rawHTML, ms) {
 	if (mode !== 'html') {
 		div.classList.add('markdown-body');
 	}
-	div.innerHTML = renderHTML(content, mode, rawHTML, ms);
+	div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
@@ -973,7 +973,7 @@ function buildMessage(message, time) {
 			contentContainer.appendChild(textName);
 		}
 		try {
-			view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);
+			view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);
 		} catch (e) {
 			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
 			// a public board (a parse that ran past MARKDOWN_MS, a paragraph of too many parts; marked, before 2026-12-12,
@@ -1020,7 +1020,12 @@ function buildMessage(message, time) {
 	} else if (message.type === 'file') {
 		// The server keeps an SVG as a file (its image check doesn't know
 		// SVG). Shown as an image, it runs no script; the download stays.
-		if (/\.svg$/i.test(message.filename || '')) {
+		// On an open board only the download: drawing one takes the browser
+		// as long as its maker likes, in every visitor's tab, with no click
+		// (as raw HTML there, above). The server sends it there as a plain
+		// download too (send_post_file), so no post's picture draws an SVG
+		// of this board.
+		if (!open && /\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
 			svg.loading = 'lazy';
 			svg.src = message.content;
@@ -1092,7 +1097,7 @@ function buildMessage(message, time) {
 		showRawButton.onclick = function() {
 			const isCurrentlyRaw = view.mode === 'plain';
 			const newMode = isCurrentlyRaw ? textMode : 'plain';
-			const newElement = buildTextElement(message.content, newMode, view.rawHTML);
+			const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);
 			contentContainer.replaceChild(newElement, view.el);
 			view.el = newElement;
 			view.mode = newMode;
@@ -1242,7 +1247,7 @@ function copyFormats(formats) {
 function messageFormats(message, view) {
 	if (message.type === 'text') {
 		const formats = { 'text/plain': message.content };
-		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);
+		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);
 		return formats;
 	}
 	return { 'text/plain': messageRawUrl(message) || '' };
@@ -1328,6 +1333,12 @@ function inEditableField() {
 	return isEditable(document.activeElement);
 }
 
+// The setup, login or Settings dialog is over the page: while it is shown, a paste, a drop or a Ctrl+C with nothing
+// selected posts to and copies from nothing behind it (a paste into its own field is the field's).
+function modalOpen() {
+	return !document.getElementById('modal').hidden;
+}
+
 function isEditable(el) {
 	return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }
@@ -1340,7 +1351,7 @@ document.addEventListener('copy', function(e) {
 		e.preventDefault();
 		return;
 	}
-	if (inEditableField() || window.getSelection().toString().trim()) {
+	if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {
 		return;
 	}
 	// Nothing selected: copy the newest message, as its Copy button would.
@@ -1398,7 +1409,7 @@ function pastesFiles(transfer) {
 
 document.body.addEventListener('paste', function(e) {
 	const inTextBox = document.activeElement === document.getElementById('message');
-	if (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData))) {
+	if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {
 		return;   // let the focused field (compose, board name, TOTP code…) paste normally
 	}
 	if (!canPost()) return;
@@ -1432,6 +1443,7 @@ document.body.addEventListener('drop', function(e) {
 	}
 	e.preventDefault();
 	e.stopPropagation();
+	if (modalOpen()) return;   // after preventDefault: else the browser opens a dropped file in the page's place
 	if (!canPost()) { showToast('This board is read-only.'); return; }
 	postTransfer(e.dataTransfer);
 });
@@ -1471,7 +1483,9 @@ function openModal(node) {
 	body.innerHTML = '';
 	body.appendChild(node);
 	modal.hidden = false;
-	const focusable = body.querySelector('input, button, textarea, select');
+	// A field before any button: what is typed or pasted then has a place to go (the setup dialog's first control is the
+	// secret's Copy button, not the code's field).
+	const focusable = body.querySelector('input') || body.querySelector('button, textarea, select');
 	if (focusable) focusable.focus();
 }
 
@@ -1486,6 +1500,19 @@ document.getElementById('modal').addEventListener('click', function(e) {
 document.addEventListener('keydown', function(e) {
 	if (e.key === 'Escape' && !document.getElementById('modal').hidden) closeModal();
 });
+
+// An address ending in `#name` can move the focus to what has that id, so the keyboard would act on what the address
+// picked, not the reader. None of the page's own buttons takes the focus that way (a click still presses it); a place
+// inside a post does, and so does a field to type in: a key there types, or sends what the reader typed, and blurred, a
+// click could not type in it either (the page's such fields are the ones with no `type`). Nor is a post's card one of
+// them: a link names it, showLinked focuses it, and no key presses it. Looked at once at the start too, as the browser
+// may have moved the focus before this ran.
+function dropAddressFocus() {
+	const el = document.activeElement;
+	if (el && el.matches(':target:not(textarea, input:not([type]), .message)') && !el.closest('.content-container')) el.blur();
+}
+document.addEventListener('focusin', dropAddressFocus);
+dropAddressFocus();
 
 function renderQR(container, text) {
 	try {

@@ -5,8 +5,8 @@ after a byte-order mark (what Windows PowerShell 5.1 writes when output is redir
 CSV or JSON dropped on the page, or a text over 64 KiB that wpaste stored as a file. Only the head is read, since
 can_preview is asked for every post on every list build, so a file that is text in its first 8 KiB and binary after
 gets Open too, and shows its bytes as text. Text posts show whole in their card and get no Open. An HTML or JavaScript
-file shows its source (an SVG too, when the picture viewer, which is asked first, is off): the post's bytes go out as
-text/plain, in the charset its head was read in, with nosniff and the sandbox policy (send_post_file), so nothing in it
+file shows its source (an SVG too, where the picture viewer, which is asked first, doesn't take it: on a board anyone may
+post to, or when it is off): the post's bytes go out as text/plain, in the charset its head was read in, with nosniff and the sandbox policy (send_post_file), so nothing in it
 runs. Any other encoding (Latin-1, Windows-1252, UTF-16 without a mark) keeps only its file link: a known limitation
 (docs/limitations.md).'''
 import codecs

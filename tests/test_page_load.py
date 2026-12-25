@@ -405,7 +405,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
     assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
     assert [line for line in scripts if 'MARKDOWN_MS' in line] == [
         'const MARKDOWN_MS = 500;', 'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);']
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);']
     assert [line for line in scripts if 'drawing' in line and 'drawing.' not in line] == [
         'let drawing = null;', 'let drawingLoop = false;', 'drawing = null;',
         'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
@@ -502,10 +502,10 @@ def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(clien
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(CARD_MODE[0])
     assert scripts[start:start + len(CARD_MODE) + 1] == CARD_MODE + ["if (message.type === 'text') {"]
-    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);')
+    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);')
     assert scripts[start - 1:start + 6] == [
         'try {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);',
         '} catch (e) {',
         "console.error('Showing a post as plain text, its rendering failed:', e);",
         "view.mode = 'plain';",
@@ -515,10 +515,10 @@ def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(clien
     # textMode is a const (CARD_MODE), so the button is there for every post that is not plain text, whatever it shows.
     assert scripts.count("if (textMode !== 'plain') {") == 1
     assert [line for line in scripts if 'buildTextElement(' in line] == [
-        'function buildTextElement(content, mode, rawHTML, ms) {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
+        'function buildTextElement(content, mode, rawHTML, id, ms) {',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);',
         "view.el = buildTextElement(message.content, 'plain');",
-        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);']
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);']
 
 
 # --- a stranger's raw HTML, on a board anyone may post to ----------------------------------------------------------
@@ -540,7 +540,7 @@ OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(con
 HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
     "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
-    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',  # buildTextElement: the one place a post's text is parsed
+    'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',  # buildTextElement: the one place a post's text is parsed
     "document.getElementById('messages').innerHTML = '';",  # three that empty a container
     "body.innerHTML = '';",
     "document.getElementById('modalBody').innerHTML = '';",
@@ -609,7 +609,7 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'showRawButton.onclick = function() {',
         "const isCurrentlyRaw = view.mode === 'plain';",
         "const newMode = isCurrentlyRaw ? textMode : 'plain';",
-        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);',
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);',
         'contentContainer.replaceChild(newElement, view.el);',
         'view.el = newElement;',
         'view.mode = newMode;',
@@ -623,18 +623,40 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     start = scripts.index('function messageFormats(message, view) {')
     assert scripts[start + 1:start + 5] == [
         "if (message.type === 'text') {", "const formats = { 'text/plain': message.content };",
-        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);",
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);",
         'return formats;']
     assert [line for line in scripts if 'messageFormats(' in line] == [
         'function messageFormats(message, view) {',
         "showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');",
         'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
-    start = scripts.index('function buildTextElement(content, mode, rawHTML, ms) {')
+    start = scripts.index('function buildTextElement(content, mode, rawHTML, id, ms) {')
     assert scripts[start + 1:start + 6] == [
         "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
         "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
         'return pre;']
+
+
+def test_an_svg_file_is_drawn_only_on_a_board_whose_posts_are_its_owners(client):
+    '''How long an SVG takes to draw is up to who made it, and any size is stored: on a board anyone may post to, a file
+    named .svg is a download like any other, with no picture, by the card's one `open` (CARD_MODE); the server sends it
+    there as one too, so no post's picture draws an SVG of this board (test_app). On a private or read board it shows
+    above its link, as it did. The two lines that give a post's address to a picture are the image post's (raster only:
+    the server's sniffer confirms it) and this one.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index("} else if (message.type === 'file') {")
+    assert scripts[start:start + 9] == [
+        "} else if (message.type === 'file') {",
+        r"if (!open && /\.svg$/i.test(message.filename || '')) {",
+        "const svg = document.createElement('img');",
+        "svg.loading = 'lazy';",
+        'svg.src = message.content;',
+        'svg.alt = message.filename;',
+        'contentContainer.appendChild(svg);',
+        '}',
+        'view.el = fileLink(message);']
+    assert [line for line in scripts if '.src = message.' in line] == [
+        'img.src = message.content;', 'video.src = message.content;', 'svg.src = message.content;']
 
 
 def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(client):
@@ -898,11 +920,11 @@ def test_a_file_replaced_after_send_file_has_sized_the_answer_is_sent_with_its_o
 
 # --- the Markdown renderer --------------------------------------------------------------------------------------------
 MARKDOWN_IT = 'js/vendor/markdown-it.min.js'
-MARKDOWN_IT_SHA256 = '4e22618f13a4e5ed03233c744cc7f4fbf39fb37904af7afed1828cf4329e3cbc'
+MARKDOWN_IT_SHA256 = '159c396ab8f3058ee9b7a831c42e9baecf325af16c099de6a632c642ced1e77c'
 
 
-def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
-    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.2.0
+def test_the_markdown_renderer_is_markdown_it_15_2_1_as_npm_ships_it():
+    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.2.1
     byte for byte (its integrity and how to check it: docs/deps.md, markdown-it), marked is gone, and the licence file
     beside it carries every bundled package's notice, which the minified file does not. The file still reads
     `env.tableCellBudget`, which render.js sets: a later version that did not would fall back to its own limit in
@@ -914,14 +936,41 @@ def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
     assert not os.path.exists(os.path.join(ROOT, 'static', 'js', 'vendor', 'marked.min.js'))
     with open(os.path.join(ROOT, 'static', MARKDOWN_IT + '.LICENSE'), encoding='utf-8') as f:
         heads = re.findall(r'^==== (\S+ \S+) \(', f.read(), re.M)
-    assert heads == ['markdown-it 15.2.0', 'linkify-it 6.1.2', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
+    assert heads == ['markdown-it 15.2.1', 'linkify-it 6.1.2', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
                      'punycode.js 2.3.1']
 
 
 RENDER_CODE = [
-    'function sanitize(html) {',
-    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });",
+    'let namePrefix;',
+    'let postNames;',
+    'function sanitize(html, id) {',
+    'namePrefix = `user-content-${id}-`;',
+    'postNames = null;',
+    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });",
     '}',
+    'const REFERENCES = [',
+    '[/^(id|name)$/, /^/],',
+    '[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/,'
+    r' /(^|\s)(?=\S)/g],',
+    '[/^((xlink:)?href|usemap)$/, /^#(?=.)/],',
+    '[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\\(\\s*["\']?#/gi],',
+    '];',
+    'const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;',
+    'const OUTSIDE = /^#(top|message-[a-z0-9]{8})$/i;',
+    "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {",
+    'const { attrName, attrValue } = attribute;',
+    "if (!attrValue.includes('#') && !HOLDS_NAMES.test(attrName)) return;",
+    'if (OUTSIDE.test(attrValue) && /^(xlink:)?href$/.test(attrName)) {',
+    "postNames ??= new Set(Array.from(element.getRootNode().querySelectorAll('[id]:not(form), a[name]'),",
+    "(named) => [named.getAttribute('id'), named.getAttribute('name')]).flat());",
+    'const name = attrValue.slice(1);',
+    'if (!postNames.has(name) && !postNames.has(namePrefix + name)) return;',
+    '}',
+    'for (const [names, start] of REFERENCES) {',
+    'if (names.test(attrName)) attribute.attrValue = attribute.attrValue.replace(start, (found) => found + '
+    'namePrefix);',
+    '}',
+    '});',
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
@@ -945,12 +994,12 @@ RENDER_CODE = [
     '});',
     'return md;',
     '}',
-    'function renderHTML(content, mode, rawHTML, ms = Infinity) {',
-    "if (mode === 'html') return sanitize(content);",
+    'function renderHTML(content, mode, rawHTML, id, ms = Infinity) {',
+    "if (mode === 'html') return sanitize(content, id);",
     "const html = rawHTML === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;",
     'if (!markdownRenderers.has(key)) markdownRenderers.set(key, makeMarkdownRenderer(html, breaks));',
     'const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };',
-    'return sanitize(markdownRenderers.get(key).render(content, env));',
+    'return sanitize(markdownRenderers.get(key).render(content, env), id);',
     '}']
 
 
@@ -970,8 +1019,8 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|PARAGRAPH_PARTS_MAX|DOMPurify|markdownit)\b'
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
-        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);"]
+        'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);"]
     assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
@@ -980,10 +1029,10 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):
     """A script with `async` or `defer`, or markdown-it.min.js, DOMPurify or render.js after scripts.js, would not be
     there when buildTextElement calls renderHTML, and every Markdown and HTML post would show as plain text, silently
-    (the card's catch). render.js needs DOMPurify and markdown-it only when renderHTML runs, but a reader of the page
-    expects its libraries first. So the page's script tags, in order: the head's inline one (only when secure cookies
-    are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries, render.js and scripts.js at
-    the end of the body, each a plain blocking script."""
+    (the card's catch). render.js needs DOMPurify as it runs (its hook), and markdown-it only when renderHTML does, but
+    a reader of the page expects its libraries first. So the page's script tags, in order: the head's inline one (only
+    when secure cookies are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries,
+    render.js and scripts.js at the end of the body, each a plain blocking script."""
     page = client.get('/').get_data(as_text=True)
     tags = re.findall(r'<script\b[^>]*>', page)
     assert [t for t in tags if re.search(r'\b(async|defer|type)\b', t)] == []
@@ -1000,7 +1049,7 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 CHECK_LIMIT = [
     'const checkLimit = (raw) => {',
-    'const cut = (s, ms) => { try { renderHTML(s, mode, raw, ms); return false; } catch (e) { return true; } };',
+    "const cut = (s, ms) => { try { renderHTML(s, mode, raw, 'Ab12Cd34', ms); return false; } catch (e) { return true; } };",
     "const parts = '*a* `a` ![a](b) a@b.co\\n'.repeat(100);",
     'let reads = 0;',
     'performance.now = () => reads++;',
@@ -1019,7 +1068,7 @@ JUDGING = [
     "const el = document.createElement('div');",
     "el.className = 'markdown-body';",
     'try {',
-    'el.innerHTML = renderHTML(s, mode, raw);',
+    "el.innerHTML = renderHTML(s, mode, raw, 'Ab12Cd34');",
     'box.appendChild(el);',
     'el.offsetHeight;',
     '} catch (e) {',
@@ -1068,8 +1117,8 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     """tests/markdown_shapes.js draws each shape through the page's own `renderHTML` (render.js loaded with addScriptTag
     after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`) into a `.markdown-body` in the
     page's structure, 390 px wide with style.css loaded, and forces its layout, as a layout alone can hold a tab; in the
-    three engines, under every renderer (a paste's and a file's, raw HTML kept and as text), each in a page of its own and judged against its own REF, with no limit on the
-    parse; `checkLimit` alone passes one. The page it draws in, and the judging, from `run` to the answer's `over`,
+    three engines, under every renderer (a paste's and a file's, raw HTML kept and as text), each in a page of its own
+    and judged against its own REF, with no limit on the parse; `checkLimit` alone passes one. The page it draws in, and the judging, from `run` to the answer's `over`,
     are pinned, and so is its budget, RATIO times REF's time: each part of them is a way to pass what should fail."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
         shapes = code_lines(f.read())
@@ -1079,7 +1128,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
     # Every renderer, each drawn through renderHTML with its own mode and rawHTML (`check`'s), never a fixed one.
     assert [line for line in shapes if 'renderHTML(' in line] == [
-        'el.innerHTML = renderHTML(s, mode, raw);', CHECK_LIMIT[1]]
+        "el.innerHTML = renderHTML(s, mode, raw, 'Ab12Cd34');", CHECK_LIMIT[1]]
     start = shapes.index("const RENDERERS = [['raw HTML kept', true, 'markdown'], ['raw HTML as text', false, 'markdown'],")
     assert shapes[start + 1] == "['a file, raw HTML kept', true, 'markdown-file'], ['a file, raw HTML as text', false, 'markdown-file']];"
     start = shapes.index('for (const renderer of RENDERERS) {')
@@ -1105,17 +1154,187 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     assert shapes[start:start + len(JUDGING) + 1] == JUDGING + ['await p.close();']
 
 
-def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_rendering_goes_through_it(client):
-    """DOMPurify runs with FORBID_TAGS: ['style'], on every rendering (HTML and Markdown alike): a <style> in a post
-    would restyle the whole page (a pasted HTML document could blank it). renderHTML returns only what `sanitize`
-    gave, in both of its returns, and render.js calls DOMPurify nowhere else."""
+def test_sanitize_keeps_what_acts_as_the_page_out_of_a_post_and_every_rendering_goes_through_it(client):
+    """DOMPurify runs on every rendering, HTML and Markdown alike: renderHTML returns only what `sanitize` gave, in both
+    of its returns, and render.js calls DOMPurify nowhere else. No <style> (it would restyle the whole page: a pasted
+    HTML document could blank it), no <form> (the browser would send it with the visitor's login), no `popover` or
+    `command` (what they open is drawn above the whole page, out of its card), and each id and name with a prefix of the
+    post's own, so a post's element is never found in place of the page's own or of another post's."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
-    assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
-        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
-    start = render.index('function renderHTML(content, mode, rawHTML, ms = Infinity) {')
+    assert [line for line in render if 'DOMPurify' in line] == [
+        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });",
+        "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {"]
+    start = render.index('function renderHTML(content, mode, rawHTML, id, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
-        "if (mode === 'html') return sanitize(content);",
-        'return sanitize(markdownRenderers.get(key).render(content, env));']
+        "if (mode === 'html') return sanitize(content, id);",
+        'return sanitize(markdownRenderers.get(key).render(content, env), id);']
+
+
+def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name():
+    """What else would let a post reach the page's controls, or take the visitor's keys, is not among the attributes
+    DOMPurify allows, so `sanitize` names none of it: an update that adds one fails here. It allows on every element the
+    union of its HTML, SVG, MathML and XML lists, so the union is what is asked. The control: it holds what `sanitize`
+    does name, what a report needs, and one name of each list."""
+    with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
+        source = f.read()
+    lists = [set(words.split('.')) for words in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source)]
+    html, = [words for words in lists if 'usemap' in words]
+    svg, = [words for words in lists if 'viewbox' in words]
+    mathml, = [words for words in lists if 'columnalign' in words]
+    xml, = [set(re.findall(r'`([^`]+)`', found)) for found in re.findall(r'\[(`xlink:href`[^\]]*)\]', source)]
+    allowed = html | svg | mathml | xml
+    assert {'action', 'method', 'for', 'popover', 'command', 'popovertarget', 'commandfor', 'id', 'name', 'href', 'style',
+            'headers', 'tabindex', 'viewbox', 'columnalign', 'xlink:href'} <= allowed
+    assert not allowed & {'form', 'formaction', 'formmethod', 'formtarget', 'accesskey', 'autofocus', 'contenteditable',
+                          'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv'}
+    tags, = [words for words in lists if 'blockquote' in words]
+    assert {'form', 'input', 'button', 'label'} <= tags and not tags & {'iframe', 'object', 'embed', 'base', 'meta', 'link'}
+
+
+def test_nothing_of_the_page_has_the_prefix_a_posts_names_get(client):
+    """The page looks its own elements up by id in the whole document, posts included. render.js gives each id and name
+    in a post its prefix, so none can be the page's as long as no element of the page's own has it: those of
+    index.html, and those scripts.js makes. The control: every id scripts.js looks up is among the ones found."""
+    assert 'namePrefix = `user-content-${id}-`;' in render_lines()
+    slug, _ = new_board(client)
+    scripts = client.get('/static/js/scripts.js').get_data(as_text=True)
+    pages = [client.get('/').get_data(as_text=True), client.get(f'/b/{slug}').get_data(as_text=True),
+             wpaste.app.test_client().get(f'/b/{slug}').get_data(as_text=True)]
+    ids = {name for text in [*pages, scripts] for name in re.findall(r'\bid="([^"]+)"', text)}
+    looked_up = set(re.findall(r"getElementById\('([^']+)'\)", scripts))
+    assert {'retentionInput', 'codeInput', 'modal', 'messages'} <= looked_up <= ids
+    assert [line for line in code_lines(scripts) if re.search(r"(?<!dataset)\.(id|name) = |getElementById\((?!')", line)] == [
+        'for (const file of document.getElementById(id).files) formData.append(uploadField(file, id), file);',
+        "const picker = document.getElementById(id), names = document.getElementById(id + '-name');",
+        'messageElement.id = `message-${message.id}`;']
+    # The two lines above look up the pickers and their names, elements of the page too.
+    assert {'image', 'video', 'file', 'image-name', 'video-name', 'file-name'} <= ids
+    assert not [text for text in [*pages, scripts] if 'user-content-' in text]
+
+
+PREFIX = 'user-content-M1-'          # what render.js puts before a name in the post `M1`
+
+
+def render_lines():
+    with open(os.path.join(ROOT, 'static', 'js', 'render.js'), encoding='utf-8') as f:
+        return code_lines(f.read())
+
+
+def reference(name, value):
+    """What render.js's hook makes of an attribute of the post `M1`: its REFERENCES, read by Python's `re` (the patterns
+    use nothing the two engines read differently)."""
+    render = render_lines()
+    rows = render[render.index('const REFERENCES = [') + 1:render.index('];')]
+    assert len(rows) == 4
+    for row in rows:
+        names, start, flags = re.fullmatch(r'\[/(.+)/, /(.+)/([gi]*)\],', row).groups()
+        if re.search(names, name):
+            value = re.sub(start, lambda found: found[0] + PREFIX, value, count=0 if 'g' in flags else 1,
+                           flags=re.I if 'i' in flags else 0)
+    return value
+
+
+@pytest.mark.parametrize('name, value, expected', [
+    # the names themselves, whatever they are written with: a post can write no other post's prefix
+    ('id', 'part', PREFIX + 'part'),
+    ('name', 'old', PREFIX + 'old'),
+    ('id', 'user-content-part', PREFIX + 'user-content-part'),
+    ('id', 'user-content-M2-part', PREFIX + 'user-content-M2-part'),
+    # a label, and the lists of ids
+    ('for', 'deleteAllBtn', PREFIX + 'deleteAllBtn'),
+    ('for', 'a b', f'{PREFIX}a {PREFIX}b'),
+    ('for', 'user-content-a', PREFIX + 'user-content-a'),
+    ('headers', 'c1 r1', f'{PREFIX}c1 {PREFIX}r1'),
+    ('aria-labelledby', 'title desc', f'{PREFIX}title {PREFIX}desc'),
+    # a place in the post
+    ('href', '#part', f'#{PREFIX}part'),
+    ('href', '#user-content-part', f'#{PREFIX}user-content-part'),
+    ('xlink:href', '#shade', f'#{PREFIX}shade'),
+    ('usemap', '#plan', f'#{PREFIX}plan'),
+    # an inline SVG's paint, arrowheads and clips
+    ('fill', 'url(#shade)', f'url(#{PREFIX}shade)'),
+    ('fill', 'URL(#shade)', f'URL(#{PREFIX}shade)'),
+    ('marker-end', "url('#arrow')", f"url('#{PREFIX}arrow')"),
+    ('style', 'fill:url(#a);stroke:Url( "#b" )', f'fill:url(#{PREFIX}a);stroke:Url( "#{PREFIX}b" )'),
+    # what refers to nothing in the post stays as it is
+    ('href', '#', '#'),
+    ('href', 'https://example.com/#part', 'https://example.com/#part'),
+    ('href', '/b/notes#part', '/b/notes#part'),
+    ('fill', '#fff', '#fff'),
+    ('style', 'color:#abc;background:url(/image/a#b)', 'color:#abc;background:url(/image/a#b)'),
+    ('title', 'url(#shade) for #part', 'url(#shade) for #part'),
+    ('aria-label', 'deleteAllBtn', 'deleteAllBtn'),
+    ('for', '', ''),
+])
+def test_a_posts_references_follow_its_names(name, value, expected):
+    """A post's names get a prefix of its own, so what refers to them in the same post (a table of contents, a label, an
+    SVG's arrowheads) gets it too and goes on working, and names no element of the page's own or of another post's. The
+    hook looks no further at a value with no `#` in it unless the attribute is one that holds bare names."""
+    assert reference(name, value) == expected
+    holds, = [line for line in render_lines() if line.startswith('const HOLDS_NAMES = ')]
+    if expected != value:
+        assert '#' in value or re.search(re.fullmatch(r'const HOLDS_NAMES = /(.+)/;', holds)[1], name)
+
+
+def test_only_a_link_to_the_top_or_to_a_card_may_mean_a_place_outside_its_post(monkeypatch):
+    """`#top`, in any case, is the top of the page to a browser, and `#message-<id>` is a card: such a link stays as it is
+    unless the post has an element of that name (the hook, pinned whole in RENDER_CODE). The id is a card's own, as
+    generate_random_id makes it, so a report's own `#message-format` follows its names like any other link."""
+    line, = [line for line in render_lines() if line.startswith('const OUTSIDE = ')]
+    pattern = re.fullmatch(r'const OUTSIDE = /(.+)/i;', line)[1]
+    made = wpaste.generate_random_id({})
+    asked = []                  # every letter an id can hold, not the ones one draw happened to pick
+    with monkeypatch.context() as patch:
+        patch.setattr(wpaste.random, 'choice', lambda letters: asked.append(letters) or letters[0])
+        wpaste.generate_random_id({})
+    assert len(asked) == len(made) == 8 and len(set(asked)) == 1
+    assert all(re.search(pattern, f'#message-{letter * len(made)}', re.I) for letter in asked[0])
+    assert [v for v in ['#top', '#Top', f'#message-{made}', '#topic', '#message-format', '#message', '#', 'top',
+                        '/b/notes#top', f'#{PREFIX}top'] if re.search(pattern, v, re.I)] == [
+        '#top', '#Top', f'#message-{made}']
+
+
+def test_the_page_carries_a_policy_of_its_own(client):
+    """The page's policy takes from a post what `sanitize` might let through: no form is sent by the browser, no <base>
+    moves the page's addresses, no other site frames the board. On every page index draws (the default board, a board
+    logged in and out, one that doesn't exist; gzipped too), once, and on nothing else that index or the list answers:
+    the control, as a header put on every answer would replace the policies posts and plugins are sent with."""
+    assert wpaste.PAGE_CSP == "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    slug, _ = new_board(client)
+    stranger = wpaste.app.test_client()
+    for r in (client.get('/'), client.get(f'/b/{slug}'), stranger.get(f'/b/{slug}'), client.get('/b/no-such-board'),
+              client.get('/', headers={'Accept-Encoding': 'gzip'})):
+        assert r.status_code == 200 and r.content_type == 'text/html; charset=utf-8'
+        assert r.headers.getlist('Content-Security-Policy') == [wpaste.PAGE_CSP]
+    for r in (client.get('/', headers={'User-Agent': 'curl/8.5.0'}), client.get('/messages')):
+        assert r.status_code == 200 and 'Content-Security-Policy' not in r.headers
+
+
+def test_the_page_sends_its_own_forms_by_script(client):
+    """The page's policy lets the browser send no form, so each form of the page's own is read by scripts.js, whose
+    handler stops the browser's send first; one left to the browser would do nothing, in silence. The two forms that are
+    on the page before scripts.js runs are `method="dialog"`: outside a <dialog> such a submit starts no navigation, so
+    what was typed stays and the script still loads (Chromium cancels a script on its way at a send the policy refuses).
+    The others are made by scripts.js. Every <form> of index.html and scripts.js, and every submit handler, in the order
+    they stand."""
+    page = client.get('/').get_data(as_text=True)
+    script = client.get('/static/js/scripts.js').get_data(as_text=True)
+    forms = re.findall(r'<form\b[^>]*>', page) + re.findall(r'<form\b[^>]*>', script)
+    assert [re.search(r'\bid="(\w+)"', form).group(1) for form in forms] == [
+        'boardForm', 'messageForm', 'codeForm', 'codeForm', 'settingsForm']
+    assert [re.findall(r'\b(action|method|target)\s*=\s*["\']?([^"\'\s>]*)', form, re.I) for form in forms] == [
+        [('method', 'dialog')], [('method', 'dialog')], [], [], []]
+    assert '<dialog' not in page + script
+    scripts = code_lines(script)
+    handlers = [i for i, line in enumerate(scripts) if re.search(r"'submit'|\.onsubmit\b", line)]
+    assert [scripts[i] for i in handlers] == [
+        "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
+        "document.getElementById('boardForm').addEventListener('submit', async function(e) {",
+        "document.getElementById('codeForm').onsubmit = async function(e) {",
+        "document.getElementById('codeForm').onsubmit = async function(e) {",
+        "document.getElementById('settingsForm').onsubmit = async function(e) {"]
+    assert all(scripts[i + 1] == 'e.preventDefault();' for i in handlers)
+    assert not re.search(r'\.submit\(|requestSubmit|formaction', page + script)
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
@@ -1157,6 +1376,51 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
         'for (const [type, data] of Object.entries(pendingCopy)) {']
 
 
+def listener(scripts, event, on='document.body'):
+    start = scripts.index(f"{on}.addEventListener('{event}', function(e) {{")
+    return scripts[start:scripts.index('});', start) + 1]
+
+
+def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_it(client):
+    """The setup dialog shows a new board's secret and takes a code: with one of its buttons focused, a paste of either
+    was posted to the board behind it. While `#modal` is shown the page's paste, drop and copy-the-newest do nothing; a
+    drop is still taken from the browser, which would open a dropped file in the page's place. Pinned as statements; the
+    browser check is by hand."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function modalOpen() {')
+    assert scripts[start:start + 3] == [
+        'function modalOpen() {', "return !document.getElementById('modal').hidden;", '}']
+    assert listener(scripts, 'paste') == [
+        "document.body.addEventListener('paste', function(e) {",
+        "const inTextBox = document.activeElement === document.getElementById('message');",
+        'if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {', 'return;',
+        '}', 'if (!canPost()) return;', 'e.preventDefault();', 'postTransfer(e.clipboardData);', '});']
+    assert listener(scripts, 'drop') == [
+        "document.body.addEventListener('drop', function(e) {", "e.target.classList.remove('drag-over');",
+        'if (isEditable(e.target) && !e.dataTransfer.files.length) {', 'return;', '}', 'e.preventDefault();',
+        'e.stopPropagation();', 'if (modalOpen()) return;',
+        "if (!canPost()) { showToast('This board is read-only.'); return; }", 'postTransfer(e.dataTransfer);', '});']
+    copy = scripts.index("document.addEventListener('copy', function(e) {")
+    assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
+    assert [line for line in scripts if 'postTransfer(' in line or 'upload(formData' in line] == [
+        'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
+        'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
+        'postTransfer(e.dataTransfer);']
+
+
+def test_a_dialog_opens_with_its_first_field_focused_before_any_button(client):
+    """The setup dialog's first control is the secret's Copy button: with it focused, a code typed or pasted had nowhere
+    to go."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function openModal(node) {')
+    assert scripts[start:start + 10] == [
+        'function openModal(node) {', "const modal = document.getElementById('modal');",
+        "const body = document.getElementById('modalBody');", "body.innerHTML = '';", 'body.appendChild(node);',
+        'modal.hidden = false;',
+        "const focusable = body.querySelector('input') || body.querySelector('button, textarea, select');",
+        'if (focusable) focusable.focus();', '}', 'function closeModal() {']
+
+
 # --- text that runs in both directions ------------------------------------------------------------------------------
 # The statements of scripts.js that make the rule: RTL_CAPABLE, the two bounds and mixedChars (above the detection's
 # patterns, which test_text_detection.py times), and buildTextElement as it is. Which characters, which bounds and what
@@ -1173,7 +1437,7 @@ TEXT_DIRECTION = [
     'return sum;',
     '}']
 BUILD_TEXT_ELEMENT = [
-    'function buildTextElement(content, mode, rawHTML, ms) {',
+    'function buildTextElement(content, mode, rawHTML, id, ms) {',
     "if (mode === 'plain') {",
     "const pre = document.createElement('pre');",
     'pre.textContent = content;',
@@ -1184,7 +1448,7 @@ BUILD_TEXT_ELEMENT = [
     "if (mode !== 'html') {",
     "div.classList.add('markdown-body');",
     '}',
-    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
+    'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
@@ -1279,13 +1543,14 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     assert [line for line in plain_path if re.search(r'\b(%s)\b' % '|'.join(names), line)] == []
     rest = scripts[scripts.index('return pre;'):scripts.index('return div;')]
     assert [line for line in rest if re.search(r'\b(%s)\b' % '|'.join(names), line)] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);']
+        'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);']
 
 
 # Every rule of style.css whose selector holds `.content-container` or `.plugin-button` (at any depth): (depth, selector,
 # declarations with the blanks folded and the comments out).
 CARD_AND_BUTTON_RULES = [
-    (0, '.content-container', 'padding: 1.1rem; overflow-x: auto; overflow-wrap: break-word;'),
+    (0, '.content-container',
+     'padding: 1.1rem; overflow-x: auto; overflow-wrap: break-word; contain: layout paint;'),
     (0, '.content-container:focus-visible', 'outline-offset: -2px;'),
     (0, '.content-container > p:first-child',
      'margin-top: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); word-break: break-all;'),
@@ -1321,6 +1586,18 @@ def test_every_rule_that_names_the_card_box_or_a_plugin_button_is_pinned_whole(c
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if re.search(r'\.content-container|\.plugin-button', selector)] == CARD_AND_BUTTON_RULES
+
+
+def test_a_posts_box_holds_it_in_so_it_reaches_nothing_of_its_card_or_the_page(client):
+    """`contain: layout paint` on the box that holds a post keeps all the post draws, what it puts at a fixed place too,
+    inside that box and clipped to it: nothing of a post lies over the page or over its card's own buttons, or takes a
+    click meant for them. The card's `content-visibility: auto` holds a post in the card only, which the buttons are
+    part of, and is there for speed. These two rules alone set either, and no other rule takes it back."""
+    css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
+    assert [(depth, selector, [' '.join(d.split()) for d in body.split(';')
+                               if re.match(r'\s*(contain|content-visibility)\s*:', d)])
+            for depth, selector, body in css if re.search(r'(?<![\w-])(contain|content-visibility)\s*:', body)] == [
+        (0, '.message', ['content-visibility: auto']), (0, '.content-container', ['contain: layout paint'])]
 
 
 def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):

@@ -171,8 +171,73 @@ def test_uploaded_html_is_sandboxed(client):
     upload(client, 'file', b'<script>alert(1)</script>', 'evil.html')
     r = client.get(messages(client)[0]['content'])
     assert r.status_code == 200
-    assert r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
+
+def policy(csp):
+    return dict((part.split()[0], part.split()[1:]) for part in csp.split('; '))
+
+def test_a_posts_own_bytes_load_no_style_sheet_font_picture_script_or_frame_from_elsewhere(client):
+    '''A page opened from its post runs no script, but what it loads tells another site about the visitor. So it may load
+    only what the file holds (data:, an inline style): no directive names a scheme or a host but data:, and a data: style
+    sheet may name nothing more than the file may (a font, a picture, another sheet). A browser's own resource hint (a
+    <link> that connects or fetches ahead) is not a load a policy holds. The page and the plugins are sent under policies
+    of their own.'''
+    assert policy(wpaste.POST_CSP) == {
+        'sandbox': [], 'default-src': ["'none'"], 'style-src': ["'unsafe-inline'", 'data:'], 'img-src': ['data:'],
+        'media-src': ['data:'], 'font-src': ['data:']}
+    upload(client, 'image', b'\x89PNG\r\n\x1a\n' + b'\x00' * 64, 'dot.png')
+    upload(client, 'file', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg')
+    upload(client, 'file', b'<p>hi</p>', 'x.html')
+    for m in messages(client):
+        assert client.get(m['content']).headers.getlist('Content-Security-Policy') == [wpaste.POST_CSP], m['type']
+    assert wpaste.POST_CSP not in (wpaste.PAGE_CSP, wpaste.DEFAULT_PLUGIN_CSP)
+
+def test_a_video_or_sound_keeps_the_boards_origin_to_load_itself_again(client):
+    '''Opened by its own address, a video or a sound plays in a page the browser makes around it, which loads it again:
+    without an origin Chromium plays nothing, and WebKit asks for 'self'. That page still runs no script (no
+    allow-scripts) and sends no form (no allow-forms). Only an audio/ or video/ type gets this; the rest is POST_CSP's.'''
+    assert policy(wpaste.MEDIA_CSP) == {**policy(wpaste.POST_CSP), 'sandbox': ['allow-same-origin'],
+                                        'media-src': ["'self'", 'data:']}
+    for name in ('a.mp4', 'a.webm', 'a.mp3', 'a.wav'):
+        upload(client, 'file', b'not really', name)
+    sent = [client.get(m['content']) for m in messages(client)]
+    assert sorted(r.mimetype.split('/')[0] for r in sent) == ['audio', 'audio', 'video', 'video']
+    for r in sent:
+        assert r.headers.getlist('Content-Security-Policy') == [wpaste.MEDIA_CSP], r.mimetype
+    row = uploaded_row(client, b'bytes', 'x.bin')
+    with wpaste.app.test_request_context():
+        for asked, csp in (('AUDIO/Ogg; codecs=opus', wpaste.MEDIA_CSP), ('video/mp4', wpaste.MEDIA_CSP),
+                           ('text/plain', wpaste.POST_CSP), ('image/png', wpaste.POST_CSP)):
+            response = wpaste.send_post_file(wpaste.default_board, row, asked)
+            assert response.headers['Content-Security-Policy'] == csp, asked
+
+@pytest.mark.parametrize('perm, sent', [('private', 'image/svg+xml'), ('read', 'image/svg+xml'),
+                                        ('append', 'application/octet-stream'), ('public', 'application/octet-stream')])
+def test_an_svg_file_is_a_download_where_strangers_may_post(client, perm, sent):
+    '''A browser draws an SVG as a picture, for as long as its maker likes, only when it comes as image/svg+xml: on a
+    board anyone may post to it comes as octet-stream, a download, so no post's picture draws it in a visitor's tab.
+    The board's permission is read as the file is asked for.'''
+    slug, _ = new_board(client, perm)
+    for name in ('x.svg', 'Y.SVG', 'z.svgz'):
+        upload(client, 'file', b'<svg xmlns="http://www.w3.org/2000/svg"/>', name, prefix=f'/b/{slug}')
+    listed = messages(client, prefix=f'/b/{slug}')
+    for m in listed:
+        r = client.get(m['content'])
+        assert r.headers['Content-Type'].split(';')[0] == sent, m['filename']
+        assert r.headers['Content-Disposition'].startswith('inline; filename=' + m['filename'])
+        assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    other = 'read' if sent == 'application/octet-stream' else 'append'
+    assert client.post(f'/b/{slug}/settings', data={'perm': other}).status_code == 200
+    assert client.get(listed[0]['content']).headers['Content-Type'].split(';')[0] != sent
+
+def test_on_the_default_board_an_svg_file_is_a_download_but_a_viewers_type_is_kept(client):
+    '''The default board is one anyone may post to. A viewer plugin that passes a type of its own to send_post keeps it.'''
+    row = uploaded_row(client, b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg')
+    assert client.get(messages(client)[0]['content']).headers['Content-Type'] == 'application/octet-stream'
+    with wpaste.app.test_request_context():
+        response = wpaste.send_post_file(wpaste.default_board, row, 'image/svg+xml')
+    assert response.mimetype == 'image/svg+xml' and response.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
 def test_pdf_is_not_sandboxed(client):
     upload(client, 'file', b'%PDF-1.4\n%%EOF', 'doc.pdf')
@@ -188,20 +253,33 @@ def test_a_javascript_post_is_served_as_plain_text(client, name):
     r = client.get(messages(client)[0]['content'])
     assert r.mimetype == 'text/plain'
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
-    assert r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
-@pytest.mark.parametrize('name', ['data:\u6587/x,a', 'data:\u00e9/x,a'])
-def test_a_type_guessed_from_a_name_that_is_not_ascii_is_sent_as_octet_stream(client, name):
-    '''Python's mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it holds;
-    gunicorn refuses a header holding a character past U+00FF, so every download of such a post was a 500 (U+00E9 it
-    would send; a real type is ASCII, so the rule is ASCII). The test client sends any header, so the type itself is
-    what is checked.'''
-    assert wpaste.mimetypes.guess_type(name)[0] == name[5:-2]       # what the guess gives, so the case is real
-    upload(client, 'file', b'plain bytes', name)
-    r = client.get(messages(client)[0]['content'])
+# The type each is sent under where strangers may post: a `data:` name is only a name, and one that ends in an
+# SVG's extension is an SVG by that, so the board's own rule makes it a download.
+DATA_NAMES = ['data:image/svg+xml x,a', 'DATA:IMAGE/SVG+XML X,A', 'data:image/svg+xml x,a.svg',
+              'DATA:IMAGE/SVG+XML X,A.SVG', 'data:text/javascript x,a', 'DATA:TEXT/JAVASCRIPT X,A',
+              'data:\u6587/x,a', 'data:\u00e9/x,a']
+
+@pytest.mark.parametrize('name', DATA_NAMES)
+@pytest.mark.parametrize('perm', [None, 'append'])          # None: the public board
+def test_a_name_never_states_its_own_type(client, perm, name):
+    '''The type by name comes from the extension alone. mimetypes reads a name that starts `data:` as an address and
+    gives the type written in it, which is one no check here knows and a browser still takes.'''
+    prefix = f'/b/{new_board(client, perm)[0]}' if perm else ''
+    upload(client, 'file', b'plain bytes', name, prefix=prefix)
+    r = client.get(messages(client, prefix=prefix)[0]['content'])
     assert r.status_code == 200 and r.data == b'plain bytes'
     assert r.headers['Content-Type'] == 'application/octet-stream'
     assert r.headers['Content-Type'].isascii() and r.headers['Content-Disposition'].isascii()
+
+@pytest.mark.parametrize('name, sent', [('x.svg', 'image/svg+xml'), ('a#1.svg', 'image/svg+xml'),
+                                        ('a.mp4', 'video/mp4'), ('report: final.html', 'text/html')])
+def test_an_ordinary_name_keeps_its_type(client, name, sent):
+    slug, _ = new_board(client, 'private')
+    upload(client, 'file', b'plain bytes', name, prefix=f'/b/{slug}')
+    r = client.get(messages(client, prefix=f'/b/{slug}')[0]['content'])
+    assert r.headers['Content-Type'].split(';')[0] == sent
 
 def uploaded_row(client, data, name):
     upload(client, 'file', data, name)
@@ -227,7 +305,7 @@ def test_send_post_file_takes_the_type_it_is_given(client):
         utf16 = wpaste.send_post_file(wpaste.default_board, row, 'text/plain; charset=utf-16')
         bare = wpaste.send_post_file(wpaste.default_board, row, 'text/plain')
     assert pdf.mimetype == 'application/pdf' and 'Content-Security-Policy' not in pdf.headers
-    assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == 'sandbox'
+    assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == wpaste.POST_CSP
     assert text.headers['Content-Type'] == bare.headers['Content-Type'] == 'text/plain; charset=utf-8'   # one charset
     assert utf16.headers['Content-Type'] == 'text/plain; charset=utf-16'
     for response in (pdf, text, utf16, bare):

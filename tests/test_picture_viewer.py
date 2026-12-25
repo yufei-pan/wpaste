@@ -1,5 +1,6 @@
-'''The picture viewer: Open for an image post and for a file named .svg, shown on its own in a new tab. The tests load copies
-of the shipped viewers into a plugin folder of their own (plugin_dir); one test loads the checkout's own folder.'''
+'''The picture viewer: Open for an image post and, where not anyone may post, for a file named .svg, shown on its own in a
+new tab. The tests load copies of the shipped viewers into a plugin folder of their own (plugin_dir); one test loads the
+checkout's own folder.'''
 import pytest
 
 import app as wpaste
@@ -26,18 +27,43 @@ def shipped(plugin_dir):
 ])
 def test_open_shows_a_picture_as_itself_and_runs_nothing(shipped, client, field, data, name, kind, mime):
     """Its own bytes, inline, under its own type and the sandbox of every upload, on a named board too. An SVG is text to
-    the text viewer, which would show its source: the picture viewer is asked first."""
+    the text viewer, which would show its source: the picture viewer is asked first. Not on the public board, where
+    anyone may post: there it takes no SVG (below)."""
     slug, _ = new_board(client)
     for prefix in ('', f'/b/{slug}'):
         assert upload(client, field, data, name, prefix).status_code == 200
         [m] = messages(client, prefix)
         assert m['type'] == kind and m['buttons'] == OPEN
         r = client.get(f'{prefix}/p/preview/{m["id"]}')
-        assert r.status_code == 200 and r.data == data and r.mimetype == mime
+        shown = 'text/plain' if kind == 'file' and not prefix else mime
+        assert r.status_code == 200 and r.data == data and r.mimetype == shown
         assert r.headers['Content-Disposition'].startswith('inline')
-        assert r.headers['Content-Security-Policy'] == 'sandbox'
+        assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
         assert r.headers['X-Content-Type-Options'] == 'nosniff'
     assert wpaste.app.test_client().get(f'/b/{slug}/p/preview/{m["id"]}').status_code == 401
+
+
+@pytest.mark.parametrize('perm, drawn', [('private', True), ('read', True), ('append', False), ('public', False),
+                                          (None, False)])
+def test_no_viewer_draws_an_svg_where_anyone_may_post(shipped, client, perm, drawn):
+    """A stranger's post may hold a Markdown picture of any post's viewer address (`![](.../p/preview/<id>)`), which the
+    page draws with no click, and how long drawing an SVG takes a browser is up to its maker. So where anyone may post (an
+    append or a public board, and the public board, None here) the picture viewer takes no SVG, and Open shows its source;
+    a file that doesn't read as text gets no Open there. A private or a read board draws it, until it is opened to
+    strangers. A picture the server knows shows as a picture on every board."""
+    prefix = f'/b/{new_board(client, perm)[0]}' if perm else ''
+    upload(client, 'file', b'\x1f\x8b\x08\x00packed', 'packed.svg', prefix)
+    upload(client, 'file', SVG, 'drawing.svg', prefix)
+    upload(client, 'image', PNG, 'shot.png', prefix)
+    shot, drawing, packed = messages(client, prefix)
+    assert shot['buttons'] == drawing['buttons'] == OPEN and packed['buttons'] == ([OPEN[0]] if drawn else [])
+    assert client.get(f'{prefix}/p/preview/{shot["id"]}').mimetype == 'image/png'
+    r = client.get(f'{prefix}/p/preview/{drawing["id"]}')
+    assert r.data == SVG and r.mimetype == ('image/svg+xml' if drawn else 'text/plain')
+    if drawn:
+        assert client.post(f'{prefix}/settings', data={'perm': 'append'}).status_code == 200
+        assert client.get(f'{prefix}/p/preview/{drawing["id"]}').mimetype == 'text/plain'
+        assert messages(client, prefix)[2]['buttons'] == []
 
 
 def test_an_svg_opened_as_its_source_before_shows_as_a_picture_now(shipped, client):
@@ -46,8 +72,9 @@ def test_an_svg_opened_as_its_source_before_shows_as_a_picture_now(shipped, clie
     though the file's own time, which it sends too, is the same; under the same type it still gets its 304, and ranges
     still work."""
     shipped.disable('picture')
-    upload(client, 'file', SVG, 'drawing.svg')
-    url = f'/p/preview/{messages(client)[0]["id"]}'
+    prefix = f'/b/{new_board(client)[0]}'          # a private board: where anyone may post, it stays its source
+    upload(client, 'file', SVG, 'drawing.svg', prefix)
+    url = f'{prefix}/p/preview/{messages(client, prefix)[0]["id"]}'
     source = client.get(url)
     had = {'If-None-Match': source.headers['ETag'], 'If-Modified-Since': source.headers['Last-Modified']}
     assert source.mimetype == 'text/plain' and client.get(url, headers=had).status_code == 304

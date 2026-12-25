@@ -107,6 +107,11 @@ async (page) => {
             'refs, long address of &': (n) => fill('[a] ', n, '[a]: /' + '&'.repeat(n >> 1) + '\n\n'),
             'refs, long title of "': (n) => fill('[a] ', n, '[a]: /x (' + '"'.repeat(n >> 1) + ')\n\n'),
             'ref images, long address': (n) => fill('![a] ', n, '[a]: /' + '&'.repeat(n >> 1) + '\n\n'),
+            // images in each other's alt texts, around brackets in each other, as deep as markdown-it's maxNesting lets
+            // through, around many lines: 15.2.0 read the lines again for each image and, in it, for each bracket, and
+            // looked each bracket's text up among the definitions
+            'images x 50, brackets x 49, around lines': (n) =>
+              fill('a\n', n, '!['.repeat(50) + '['.repeat(49), ']'.repeat(49) + '](b)'.repeat(50) + '\n\n[a]: /'),
             // an unquoted attribute value with a no-break space in it: at each such attribute markdown-it 15.0.3 had
             // twice as many ways to read the tag, so 26 of them (160 characters, 2.8 to 10.5 s) at either size
             '<a a=b\\u00a0c x 26': () => '<a' + ' a=b\u00a0c'.repeat(26) + ' "',
@@ -198,7 +203,7 @@ async (page) => {
             const el = document.createElement('div');
             el.className = 'markdown-body';
             try {
-              el.innerHTML = renderHTML(s, mode, raw);
+              el.innerHTML = renderHTML(s, mode, raw, 'Ab12Cd34');
               box.appendChild(el);
               el.offsetHeight;
             } catch (e) {
@@ -213,7 +218,7 @@ async (page) => {
           // 50 by the block rule alone, and the one paragraph of the second by the inline rule alone. Under a limit that
           // clock never reaches, a paragraph of 500 parts, 100 of each kind, passes and one of 501 does not.
           const checkLimit = (raw) => {
-            const cut = (s, ms) => { try { renderHTML(s, mode, raw, ms); return false; } catch (e) { return true; } };
+            const cut = (s, ms) => { try { renderHTML(s, mode, raw, 'Ab12Cd34', ms); return false; } catch (e) { return true; } };
             const parts = '*a* `a` ![a](b) a@b.co\n'.repeat(100);
             let reads = 0;
             performance.now = () => reads++;

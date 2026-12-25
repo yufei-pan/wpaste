@@ -334,17 +334,18 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Changed: when a post's bytes match no type `filetype` knows, `send_post_file` takes the type `mimetypes` guesses from
   the name only when it is ASCII; otherwise it sends `application/octet-stream`. A post named like `data:文/x,a` now
   downloads; it was a 500. Since 2026-12-08 the door also checks every plugin answer's status and headers against
-  gunicorn's rules ("A plugin answer is checked against what the server can send", below).
+  gunicorn's rules ("A plugin answer is checked against what the server can send", below). Since 2026-12-25 the guess is
+  made from the extension alone (the name is read behind `./`, so it is only ever a path), and the ASCII test is gone.
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
   header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to U+00FF
   only, so a C0 control but tab and DEL are refused too), so every download of such a post failed. It was there before
-  the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
+  the plugin work. The check was ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.
 - Lesson: anything outside text can steer (a guess from a name) is checked before it is sent against what the header
-  it goes into may hold (here ASCII, a real media type's alphabet, inside gunicorn's), with a plain fallback; a
-  library's guess is outside text too.
+  it goes into may hold, or made so that the text can't write it (here the type comes from the extension alone, the
+  name read behind `./`), with a plain fallback; a library's guess is outside text too.
 
 ## 2026-12-07 A replaced plugin load is freed once no request holds it
 - Changed: `load()` ties `weakref.finalize(registry, _drop_load, prefix, plugins)` to every registry it loads plugins
@@ -766,3 +767,50 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Lesson: a call that makes something answers what it made from the first version, each thing by its name with what tells
   it from the others; else every client that needs it lists everything and guesses which is its own, or relies on an
   order it has to know.
+
+## 2026-12-25 A post can't act as the page
+- Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
+  gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's
+  `url(#...)`, ARIA's lists of ids), the prefix `user-content-<the post's id>-`, so all of that goes on working inside
+  the post and nothing but a link to `#top` or to another card reaches out of it. The box that holds a post contains its
+  layout and paint. The page (`/`, `/b/<slug>`) is sent with a policy, `form-action 'none'; base-uri 'none';
+  frame-ancestors 'self'` (`PAGE_CSP`): the browser sends no form from it (its own are sent by its script, as before),
+  and no other site can show the board in a frame.
+- Why we had to change: a post is drawn inside the board's page, under the visitor's login, and only `<style>` was taken
+  out beyond DOMPurify's defaults. Those stop script, but not all that acts with the page's authority without one.
+- Original design was wrong because: "no script" was taken for "can do nothing". The sanitizer's defaults are made for a
+  page that has no names or logins of its own at stake; what is safe inside this page is for this page to say.
+- Lesson: what visitors write is drawn inside an app's own page only once all that acts with the page's authority is out
+  of it, not script alone: forms, what opens above the page or lies over its controls, and the names by which the page
+  finds its elements and labels press them; each item's names get a prefix of its own, which nothing of the page's has,
+  and what refers to them follows, so links, labels and
+  drawings inside an item go on working (what is lost: an animation that starts on another element's name); and the page carries a policy that refuses what the
+  cleaner may miss, each layer tested without the other.
+
+## 2026-12-25 An uploaded page opened by its address shows only what it holds
+- Changed: a post's own bytes (`/file/<id>` and the like, and a viewer plugin's `ctx.send_post`) go out under
+  `POST_CSP`: `sandbox`, as before, and `default-src 'none'` with inline and `data:` styles and `data:` pictures, sound,
+  video and fonts allowed; a video or sound goes out under `MEDIA_CSP`, the same but that its page keeps the board's
+  origin and may load its own address. An uploaded HTML page shows what its file holds; a style sheet, a font or a
+  picture at another address does not load. On a board anyone may post to, an SVG file goes out as a download. A PDF
+  still goes out with no policy.
+- Why we had to change: `sandbox` alone stops script and forms, not what a page loads, and what a page loads tells
+  another site about the visitor, while the page stands at the board's own address. `sandbox` alone also gives the page
+  the browser makes around a video or sound no origin, and Chromium then plays nothing.
+- Original design was wrong because: it asked what an upload could do to the board, not what it could learn from the
+  visitor and tell someone else.
+- Lesson: a page needs no script to tell another site about its visitor, so an upload shown at the app's own address is
+  served under a policy that lets it fetch no style sheet, font, picture or frame from elsewhere, not only under one
+  that stops script.
+
+## 2026-12-25 A viewer asks the core whether anyone may post
+- Changed: a plugin's `ctx` has `anyone_may_post()`, `True` on a board strangers may post to (the public board, and a
+  named board that is public or append). It is the question `send_post_file` asks before it draws an SVG. The picture
+  viewer gives such a board's SVG no Open of its own, so the text viewer's Open shows its source.
+- Why we had to change: on such a board an SVG goes out as a download, so that no post's picture draws a stranger's SVG,
+  but the picture viewer names the type it sends, `image/svg+xml`, and a named type is sent as named: a post holding a
+  Markdown picture of the viewer's address drew the SVG in every visitor's tab.
+- Original design was wrong because: the rule sat in the answer for a file sent with no type named, and a viewer that
+  names one had no way to ask whether it applied.
+- Lesson: a safety rule the core keeps in its default answer is passed by the code that may name an answer of its own, so
+  the core answers that code the rule's question, and the code never reads the permission a second time.

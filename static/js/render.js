@@ -3,14 +3,56 @@
 // (templates/index.html), so that tests/markdown_shapes.js runs this very file with addScriptTag and what it times is
 // what the page runs; scripts.js can't be loaded on a bare page (it reads the board's page at once).
 
-// <style> would restyle the whole page (a pasted HTML document could blank it).
-function sanitize(html) {
-	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });
+// A post is drawn inside the page, beside the page's own controls and under the visitor's login, so nothing in it may
+// act as the page. DOMPurify lets no script through; `sanitize` also takes out:
+// - <style>: it would restyle the whole page (a pasted HTML document could blank it);
+// - <form> (what it holds stays): the browser would send it to any address, the board's own too. The page's policy
+//   refuses that as well (PAGE_CSP in app.py); each is enough without the other;
+// - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its box;
+// - the page's names, and other posts': every id and name in a post gets the prefix `user-content-<its message's id>-`
+//   (the hook below), so the page never finds a post's element where it looks for its own (getElementById gives the
+//   document's first), and two posts made from one template keep to themselves.
+let namePrefix;		// of the post being cleaned
+let postNames;		// its elements' names, read at its first link that may mean a place outside it
+function sanitize(html, id) {
+	namePrefix = `user-content-${id}-`;
+	postNames = null;
+	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });
 }
 
+// A post's names, and its references to them, get the prefix, so that the references go on working (a table of contents,
+// a label, the arrowheads and gradients of an inline SVG) and never reach an element of the page's or of another post's
+// (a label clicks what it names). Each row: the attributes, and the place in their value where a name starts.
+const REFERENCES = [
+	[/^(id|name)$/, /^/],
+	[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/, /(^|\s)(?=\S)/g],
+	[/^((xlink:)?href|usemap)$/, /^#(?=.)/],
+	[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#/gi],
+];
+// Where no `#` is in the value, only these hold a name; most attributes of a big post (a table cell's style, a link's
+// address) are done with after this one look.
+const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;
+// A link to the top of the page (`#top`, in any case) or to another post's card (`#message-<id>`) stays as it is,
+// unless the post has an element of that name. No element of a post can have a card's id, its names all being prefixed.
+const OUTSIDE = /^#(top|message-[a-z0-9]{8})$/i;
+DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
+	const { attrName, attrValue } = attribute;
+	if (!attrValue.includes('#') && !HOLDS_NAMES.test(attrName)) return;
+	if (OUTSIDE.test(attrValue) && /^(xlink:)?href$/.test(attrName)) {
+		// A form's own properties can be hidden by its fields' names, and forms are taken out: none is asked.
+		postNames ??= new Set(Array.from(element.getRootNode().querySelectorAll('[id]:not(form), a[name]'),
+			(named) => [named.getAttribute('id'), named.getAttribute('name')]).flat());
+		const name = attrValue.slice(1);
+		if (!postNames.has(name) && !postNames.has(namePrefix + name)) return;
+	}
+	for (const [names, start] of REFERENCES) {
+		if (names.test(attrName)) attribute.attrValue = attribute.attrValue.replace(start, (found) => found + namePrefix);
+	}
+});
+
 // Markdown is rendered by markdown-it, not marked, whose time grew faster than the text on shapes anyone can paste to a
-// public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). A stranger's post can still
-// make markdown-it's parse run for seconds, so the parse has a time limit (`inTime`, below). Its options: `html` keeps
+// public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). The shapes tried on markdown-it
+// say nothing of the ones that weren't, so its parse has a time limit too (`inTime`, below). Its options: `html` keeps
 // raw HTML for DOMPurify to clean, as marked did, or shows it as text (`rawHTML` below); `linkify` links bare
 // `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
 // (marked linked it); `breaks` makes a line break a <br> in a paste, and not in a Markdown file (the mode
@@ -31,7 +73,8 @@ const PADDED_CELLS_MAX = 8000;
 // The most elements (emphasis, links, code spans, pictures, line breaks) one paragraph may hold when a post is first
 // drawn. A browser lays a paragraph out as one piece, in time that can grow much faster than its elements: 32 KiB of
 // code spans in nested quotes held WebKit for 15.6 s, and short lines of right-to-left text in emphasis held Firefox
-// for over 15 s. No real Markdown file of 19,304 needs more than 381 (2026-12-22).
+// for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
+// most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
@@ -67,10 +110,10 @@ function makeMarkdownRenderer(html, breaks) {
 // and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
 // `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes, and a
 // paragraph may hold any number of parts.
-function renderHTML(content, mode, rawHTML, ms = Infinity) {
-	if (mode === 'html') return sanitize(content);
+function renderHTML(content, mode, rawHTML, id, ms = Infinity) {
+	if (mode === 'html') return sanitize(content, id);
 	const html = rawHTML === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;
 	if (!markdownRenderers.has(key)) markdownRenderers.set(key, makeMarkdownRenderer(html, breaks));
 	const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };
-	return sanitize(markdownRenderers.get(key).render(content, env));
+	return sanitize(markdownRenderers.get(key).render(content, env), id);
 }

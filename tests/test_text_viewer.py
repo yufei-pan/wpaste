@@ -90,7 +90,7 @@ def test_a_text_file_post_gets_open_and_open_shows_it_as_plain_text(shipped, cli
         assert r.status_code == 200 and r.data == LOG
         assert r.headers['Content-Type'] == 'text/plain; charset=utf-8'
         assert r.headers['X-Content-Type-Options'] == 'nosniff'
-        assert r.headers['Content-Security-Policy'] == 'sandbox'
+        assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
         assert r.headers['Content-Disposition'].startswith('inline')
         r = client.get(url, headers={'Range': 'bytes=0-9'})
         assert r.status_code == 206 and r.data == LOG[:10]
@@ -106,7 +106,7 @@ def test_a_utf16_file_with_a_mark_opens_as_utf16(shipped, client):
             assert r.status_code == 200 and r.data == data, name      # the bytes as stored, the mark too
             assert r.headers['Content-Type'] == 'text/plain; charset=utf-16', name
             assert r.headers['X-Content-Type-Options'] == 'nosniff'
-            assert r.headers['Content-Security-Policy'] == 'sandbox'
+            assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
             assert r.headers['Content-Disposition'].startswith('inline')
             assert r.data.decode('utf-16') == TEXT16                  # what a reader of the label and mark gets
 
@@ -147,7 +147,7 @@ def test_html_and_svg_files_open_as_their_source(shipped, client):
         assert r.status_code == 200 and r.data == data, name
         assert r.headers['Content-Type'] == 'text/plain; charset=utf-8', name
         assert r.headers['X-Content-Type-Options'] == 'nosniff'
-        assert r.headers['Content-Security-Policy'] == 'sandbox'
+        assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
 
 def test_the_text_viewer_reads_its_head_and_no_more(shipped, client, monkeypatch):
