@@ -1522,9 +1522,10 @@ def version_static_urls(endpoint, values):
 # One build serves everyone who waits for it. A build takes nothing from who asked: it is made for its place, whoever
 # makes it, one at a time (the build lock of its place, state.build_locks). So a request that finds its list out of date
 # takes any that was begun after it came, whatever has changed since: it holds all that a list of the request's own
-# would. The request waits for the build in flight and for at most one more, however many wait and however often the
-# board changes; and never for another viewer's list. What a request may see can change while it waits, so it asks
-# resolve again once it has its list, and its answer is what that allows (list_for_visitor).
+# would. The request waits for the build in flight and, as a rule, for one more, however many wait and however often the
+# board changes (what was seen, not a promise: the lock is not fair, and one that loses it to a later request waits
+# again); and never for another viewer's list. What a request may see can change while it waits, so it asks resolve
+# again once it has its list, and its answer is what that allows (list_for_visitor).
 #
 # A list is built with an app context and no request, wherever it is built, so a plugin's buttons can't depend on who
 # asked (README, the plugin contract), and it is built with the plugins in place: a request that shows buttons has taken

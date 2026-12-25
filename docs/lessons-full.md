@@ -890,7 +890,8 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 ## 2026-12-25 Requests that wait for a list share the next one
 - Changed: a build of a board's list reads the permission itself and takes nothing from who asked (`build_list(state,
   authed)`). A request that finds its list out of date waits for the build in flight and takes any list that was begun
-  after it came (`BoardList.begun`), whatever has changed since, so it waits for at most one more build. A list is kept
+  after it came (`BoardList.begun`), whatever has changed since, so as a rule it waits for one more build (what was
+  seen, not a promise: the lock is not fair). A list is kept
   whatever landed during its build; a later request is served it only while it is current. A list request asks `resolve`
   again once it has its list: a login that has ended by then is answered as a visitor's, a board closed or deleted by
   then with its `401` or `404`, where the answer was the one from before the change, under the clock from before it.

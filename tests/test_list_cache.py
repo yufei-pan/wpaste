@@ -1,6 +1,7 @@
 '''The board's list, kept until it changes (BoardLists): a list is built at most once per change of its board for each
 kind of viewer that may read it (logged in or not), kept while the board's clock reads the same and none of its posts
-has expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list. The curl view is printed from the same list.
+has expired, and sent with its compressed copies (the brotli made with it, the gzip when first asked for); every change
+moves the clock, so it brings a new list. The curl view is printed from the same list.
 The clock is read first, before the permission and everything else a list is built from; one build serves every request
 that came before it began, and each is answered by what it may see once it has its list.'''
 import contextvars
