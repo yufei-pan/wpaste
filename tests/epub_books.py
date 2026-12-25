@@ -947,7 +947,8 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
     the reader every page shows and turns both ways: a reflowable book's SVG page in an XHTML page the reader puts it
     in, a fixed-layout one's as it is. The last chapter's style sheet names a picture (deco.svg) for a background, in
     which an id that reads as a length once it is in an address ("vw1") must stay as it is: the box under the heading
-    is green."""
+    is green. `fixed`, that chapter also says it can be dark (color-scheme: light dark), and must show black text on
+    white in the reader's dark theme too."""
     mark = "(top.wpHostile = top.wpHostile || []).push('{0}'); console.log('HOSTILE {0}')"
 
     def page(name, colour, before='', more=''):
@@ -978,7 +979,8 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
             last = n == len(pages)
             text = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n' + ('<p id="deco"></p>\n' if last else '')
                          + f'<p>{"An XHTML chapter between SVG pages. " * 20}</p>',
-                         viewport + ('<link rel="stylesheet" href="deco.css"/>' if last else ''))
+                         viewport + ('<link rel="stylesheet" href="deco.css"/>' if last else '')
+                         + ('<meta name="color-scheme" content="light dark"/>' if fixed and last else ''))
         files[f'OEBPS/{name}'] = text
         manifest.append((f'p{n}', name, 'image/svg+xml' if name.endswith('.svg') else XHTML_TYPE,
                          'scripted' if name.endswith('.svg') else None))

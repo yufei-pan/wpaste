@@ -204,19 +204,6 @@ don't raise these again without new evidence.
 - Revisit when: a real book shows one.
 - Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
-### In a dark colour scheme, a dark-capable fixed-layout EPUB page with no background shows white on white
-- Kind: known limitation.
-- What the operator sees: in a browser whose colour scheme is dark, a page of a fixed-layout book that declares it can
-  be dark (`color-scheme: light dark`) and sets no background of its own shows its white text on a white page, so it
-  looks blank; before 2026-12-09 it showed on the reader's surface (dark in the reader's dark theme). The reader's theme
-  doesn't reach a fixed-layout page, which keeps its own colours.
-- Why: each frame of a fixed-layout book gets a white background, so that the usual page with no background and dark
-  text reads in WebKit's dark theme (Playwright's WebKit showed it black on dark; Safari unchecked); keeping a
-  dark-capable page dark would mean reading each page's colour scheme, another part. None of the 15 fixed-layout books
-  among the real books checked (2026-12-09) declares a colour scheme in its pages.
-- Revisit when: a real book shows it.
-- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
-
 ### A picture an EPUB book offers in several files shows the one its `src` names
 - Kind: known limitation.
 - What the operator sees: where a book offers one picture in several files (`srcset`, `<picture>`), the reader shows the

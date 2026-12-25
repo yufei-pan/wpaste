@@ -493,7 +493,10 @@ FILL_FRAME = [
     'if (!doc) return;',
     'const parsed = parsePage(text);',
     FILL_STRIP,
-    "if (view.isFixedLayout) frame.style.backgroundColor = '#fff';",
+    'if (view.isFixedLayout) {',
+    "Object.assign(frame.style, { backgroundColor: '#fff', colorScheme: 'light' });",
+    "parsed?.style.setProperty('color-scheme', 'light', 'important');",
+    '}',
     'doc.open();',
     *POLICY_WRITE,
     'try {',
@@ -616,7 +619,7 @@ def test_the_frame_fill_is_pinned(shipped, client):
     - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
       before anything of the book (a write of the book's text would run its markup through the live parser, where a
       <meta name="referrer"> met before a prerender hint sent the reader's whole address, with no click);
-    - a fixed-layout page's frame is white; a picture, sound or video chapter is shown by an
+    - a fixed-layout page's frame is white, in the light scheme; a picture, sound or video chapter is shown by an
       element made in the frame's document, with no margin around it, whose src is the one address fillFrame sets;
     - the document is closed in `finally` (closing fires the load foliate-js waits for).
     Beside the whole pin, scans of the whole script, tripwires for honest edits (they don't stop an edit that means to
@@ -1124,13 +1127,17 @@ def test_the_book_command_makes_the_books(tmp_path, args, site, note):
 def test_a_fixed_layout_test_book_has_pages_with_no_background_of_their_own():
     """svg_pages_book(fixed=True)'s XHTML pages (Chapter 2 and Chapter 6) are pre-paginated and set no colour of their
     own, the case in which WebKit showed a filled frame's black text on the dark page (the browser check: docs/deps.md,
-    "Updating it", dark theme). Checks the fixture only, as text: no `background`, `<style`, `style=`, `bgcolor` or
-    "color" anywhere in either page (a style sheet it links, a `fill=` or a `stroke=` are not looked at, and the word
-    in prose would fail it); whether the reader gives the page a white frame is the browser check's."""
+    "Updating it", dark theme); Chapter 6 says it can be dark too, and showed white text on that white. Checks the
+    fixture only, as text: no `background`, `<style`, `style=`, `bgcolor` or "color" anywhere in either page but that
+    one <meta> (a style sheet it links, a `fill=` or a `stroke=` are not looked at, and the word in prose would fail
+    it); whether the reader gives the page a white frame in the light scheme is the browser check's."""
+    dark_capable = '<meta name="color-scheme" content="light dark"/>'
     files = book_texts(epub_books.svg_pages_book(fixed=True))
     assert '<meta property="rendition:layout">pre-paginated</meta>' in files['OEBPS/content.opf']
     for name in ('OEBPS/chapter2.xhtml', 'OEBPS/chapter6.xhtml'):
-        assert 'viewport' in files[name] and not re.search(r'background|<style|style=|bgcolor|color', files[name]), name
+        page = files[name].replace(dark_capable, '')
+        assert 'viewport' in page and not re.search(r'background|<style|style=|bgcolor|color', page), name
+    assert dark_capable in files['OEBPS/chapter6.xhtml'] and dark_capable not in files['OEBPS/chapter2.xhtml']
 
 
 # The media books as epub_books.media_book makes them, reflowable (False) and fixed-layout (True): the sha256 of each

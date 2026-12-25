@@ -327,7 +327,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     WebKit 27.2 left a filled frame transparent (Safari unchecked), so the page's black text showed on the dark page, in
     the dark theme (checked 2026-12-09, the svg-pages-fixed book's Chapter 2, 390x844), and `fillFrame` gives every
     frame of a fixed-layout book a white background (`#fff`; no change in Chromium or Firefox, where the page was white
-    already);
+    already). A page that can be dark (`color-scheme: light dark`) then showed white text on that white: on a dark
+    device in WebKit, on a dark device in the reader's dark theme in Chromium, and in that theme in Firefox
+    (2026-12-25). So its root gets `color-scheme: light` (important, over the book's), which its own colours follow, and
+    its frame the light scheme too, which its media queries follow in WebKit and Firefox (CSS Color Adjustment 1, on
+    embedded documents); Chromium answers those by the device, so a page with a dark design of its own shows it there on
+    a dark device, readable;
   - an `xml-stylesheet` instruction before the root that names a style sheet of the book becomes a `<link>` in the page
     (only the root goes into the frame); any other instruction (an XSL transform, a sheet from elsewhere) goes.
     foliate-js gives a `blob:` URL to the `href` of the first leading instruction that has data and to no other (its
@@ -680,7 +685,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - a fixed-layout page with no background of its own (the svg-pages-fixed book's Chapter 2), in the dark theme, shows
      black text on white in Chromium and WebKit (Playwright's WebKit left a filled frame transparent: `fillFrame` gives
      a fixed-layout book's frame a white background), and in the light theme white, as before 2026-12-09, when chapters
-     were `blob:` documents;
+     were `blob:` documents; so does its last page (Chapter 6), which says it can be dark, in the three engines, with
+     the device light or dark and the theme light or dark (without the line that sets `color-scheme` on the page's root,
+     WebKit shows it white on white with the device dark, whatever the theme; 2026-12-25);
    - no request carries a referrer, whatever the book sets: with SITE at a logging server of your own, a link opened in
      a new tab by a middle click (Chromium and Firefox; Playwright's WebKit opens no tab by one, so there only the last
      check of this item, the query on each chapter's document, is made) of the hostile book's Referrers and Referrers in

@@ -267,9 +267,14 @@ async function fillFrame(frame, url) {
 	if (!doc) return;                   // the frame left the page meanwhile
 	const parsed = parsePage(text);
 	if (parsed) stripBookControls(parsed);
-	// In WebKit a filled frame is transparent, where a document of its own had a white page: a fixed-layout
-	// page of no colour of its own would show its text on the dark page.
-	if (view.isFixedLayout) frame.style.backgroundColor = '#fff';
+	// A fixed-layout page is drawn on white, in the light scheme, whatever the reader's theme. In WebKit a filled
+	// frame is transparent, where a document of its own had a white page: a page of no colour of its own would show
+	// its text on the dark page. And a page that can be dark (color-scheme: light dark) had white text on that white:
+	// its root says light for its colours, and its frame for its media queries (Chromium answers those by the device).
+	if (view.isFixedLayout) {
+		Object.assign(frame.style, { backgroundColor: '#fff', colorScheme: 'light' });
+		parsed?.style.setProperty('color-scheme', 'light', 'important');
+	}
 	doc.open();
 	doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`
 		+ '<meta name="referrer" content="no-referrer">');
