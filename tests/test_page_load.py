@@ -1039,11 +1039,12 @@ RENDER_CODE = [
     'return true;',
     '});',
     "md.inline.ruler2.push('words', ({ tokens }) => {",
-    "const closed = new Set(['br', 'hr', 'wbr']);",
+    'let closed;',
     'for (let at = tokens.length - 1; at >= 0; at--) {',
     'const token = tokens[at];',
-    ("const [, slash, name, bare] = token.type === 'html_inline' && /^<(\\/?)(\\w+)(>)?/.exec(token.content) "
-     "|| [];"),
+    "if (token.type !== 'html_inline') continue;",
+    "closed ??= new Set(['br', 'hr', 'wbr']);",
+    "const [, slash, name, bare] = /^<(\\/?)(\\w+)(>)?/.exec(token.content) || [];",
     'if (slash) closed.add(name.toLowerCase());',
     "else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';",
     '}',
@@ -1163,8 +1164,8 @@ def test_a_bare_opening_tag_that_no_closing_one_follows_in_its_paragraph_is_a_wo
     tag. The rule reads the paragraph's finished tokens, from the end, so it is asked of the tags markdown-it made of it,
     by the page's own pattern, in the loop the page has (pinned above); here the tags alone, as their tokens hold them."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    pattern = re.search(r"token\.type === 'html_inline' && /(.*)/\.exec\(token\.content\)", render).group(1)
-    closed_at_start = re.search(r"const closed = new Set\(\[(.*)\]\);", render).group(1)
+    pattern = re.search(r"const \[, slash, name, bare\] = /(.*)/\.exec\(token\.content\)", render).group(1)
+    closed_at_start = re.search(r"closed \?\?= new Set\(\[(.*)\]\);", render).group(1)
 
     def words(tags):
         closed, found = set(re.findall(r"'(\w+)'", closed_at_start)), []

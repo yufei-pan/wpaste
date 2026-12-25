@@ -151,10 +151,12 @@ function makeMarkdownRenderer(html, breaks) {
 		// one of its name follows it there; <br>, <hr> and <wbr> have none. Asked of the finished tokens, among which what a
 		// code span names is no closing tag. From the end, by index: Safari before 16 has no toReversed.
 		md.inline.ruler2.push('words', ({ tokens }) => {
-			const closed = new Set(['br', 'hr', 'wbr']);
+			let closed;		// made at the first tag: a table has thousands of cells without one
 			for (let at = tokens.length - 1; at >= 0; at--) {
 				const token = tokens[at];
-				const [, slash, name, bare] = token.type === 'html_inline' && /^<(\/?)(\w+)(>)?/.exec(token.content) || [];
+				if (token.type !== 'html_inline') continue;
+				closed ??= new Set(['br', 'hr', 'wbr']);
+				const [, slash, name, bare] = /^<(\/?)(\w+)(>)?/.exec(token.content) || [];
 				if (slash) closed.add(name.toLowerCase());
 				else if (bare && !closed.has(name.toLowerCase())) token.type = 'text';
 			}
