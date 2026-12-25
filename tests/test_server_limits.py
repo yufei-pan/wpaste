@@ -953,7 +953,7 @@ def test_a_video_is_what_starts_as_one(client, name, start, kind):
 # --- codes ------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def clock(monkeypatch):
-    '''The limiter's clock, moved by the test (the codes go by the real time).'''
+    '''The clock of the limits, moved by the test (the codes go by the real time).'''
     fake = types.SimpleNamespace(monotonic=lambda: fake.now, time=time.time, time_ns=time.time_ns, now=1_000_000.0)
     monkeypatch.setattr(boards, 'time', fake)
     monkeypatch.setattr(wpaste, 'rate_limiter', boards.RateLimiter())
@@ -964,8 +964,8 @@ def code(secret, steps=0):
     return pyotp.TOTP(secret).at(time.time() + 30 * steps)
 
 
-def pair(secret, steps=0):
-    return code(secret, steps - 1) + code(secret, steps)
+def row(secret, steps=0, codes=3):
+    return ''.join(code(secret, steps - back) for back in reversed(range(codes)))
 
 
 def wrong_code(secret):
@@ -983,25 +983,58 @@ def headless(slug, typed, address='198.51.100.1'):
                                         environ_overrides={'REMOTE_ADDR': address}).status_code
 
 
-def test_ten_wrong_codes_a_day_from_anywhere_and_then_only_two_in_a_row_get_in(client, clock):
+def test_ten_wrong_codes_a_day_from_anywhere_and_then_only_three_in_a_row_get_in(client, clock):
     slug, secret = new_board(client)
     other, other_secret = new_board(wpaste.app.test_client())
     assert login(slug, code(secret)) == 200 and headless(slug, code(secret)) == 200
     tried = [ask(slug, wrong_code(secret), f'198.51.100.{i}') for i in range(1, 11) for ask in (login, headless)]
     assert tried == [401] * 10 + [429, 401] * 5
     for address in ('198.51.100.1', '192.0.2.9', '127.0.0.1', '::1'):       # one code no more, wherever it comes from
-        assert login(slug, code(secret), address) == 429 and headless(slug, code(secret), address) == 401
-        assert login(slug, pair(secret), address) == 200 and headless(slug, pair(secret), address) == 200
+        for few in (code(secret), row(secret, codes=2)):
+            assert login(slug, few, address) == 429 and headless(slug, few, address) == 401
+        assert login(slug, row(secret), address) == 200 and headless(slug, row(secret), address) == 200
     assert client.get(f'/b/{slug}/last-update').status_code == 200          # a login that lasts needs no code
     assert login(other, code(other_secret)) == 200                          # and another board has a count of its own
     clock.now += wpaste.DAY - 1
-    assert login(slug, wrong_code(secret) * 2) == 429 and login(slug, code(secret)) == 429
+    assert [login(slug, wrong_code(secret)) for _ in range(10)] == [429] * 10 and login(slug, code(secret)) == 429
     clock.now += 2                          # a day after the ten: what came since wasn't looked at as a code alone
     assert login(slug, code(secret)) == 200
 
 
-def test_a_board_deleted_meanwhile_takes_no_code():
-    assert wpaste.try_code('no-such-board', '123456') == (None, True)
+def test_a_boards_count_goes_with_the_board(client, monkeypatch):
+    slug, secret = new_board(client)
+    tried = lambda typed: wpaste.boards.try_code(slug, typed, 10)
+    assert [tried(wrong_code(secret)) for _ in range(11)] == [(False, True)] * 10 + [(False, False)]
+    wpaste.boards.delete(slug)
+    assert tried(code(secret)) == (None, True) and slug not in wpaste.boards._wrong
+    wpaste.boards.create(slug, slug, secret=secret)                 # made again, it starts afresh
+    assert tried(code(secret)) == (True, True)
+    real = boards.right_code
+
+    def meanwhile(*args):
+        wpaste.boards.delete(slug)
+        return real(*args)
+    monkeypatch.setattr(boards, 'right_code', meanwhile)            # deleted while the code is looked at
+    assert tried(code(secret)) == (None, True) and slug not in wpaste.boards._wrong
+
+
+def test_the_log_says_once_that_a_board_was_sent_its_tenth_wrong_code(client, clock, capsys):
+    slug, secret = new_board(client)
+    told = lambda: [line for line in capsys.readouterr().out.splitlines() if slug in line]
+    for _ in range(12):                                             # one every three hours: never ten within a day
+        login(slug, wrong_code(secret))
+        clock.now += 3 * 3600
+    assert told() == []
+    clock.now += wpaste.DAY
+    for _ in range(9):
+        login(slug, wrong_code(secret))
+    assert told() == []
+    login(slug, code(secret))
+    login(slug, wrong_code(secret))
+    assert told() == [f"Board '{slug}' was sent 10 wrong codes within a day: it now lets in only 3 codes in a row"]
+    for typed in (wrong_code(secret), wrong_code(secret) * 3, row(secret)):
+        login(slug, typed)
+    assert told() == []
 
 
 def test_a_login_takes_its_code_from_the_header_too(client):
@@ -1017,33 +1050,33 @@ def test_a_right_code_takes_nothing_off_the_count(client, clock):
     assert login(slug, wrong_code(secret)) == 401 and login(slug, code(secret)) == 429
 
 
-def test_which_pairs_are_two_codes_in_a_row(client):
+def test_how_many_codes_in_a_row_what_is_typed_ends_in(client):
     secret = pyotp.random_base32()
-    for alone in (True, False):
+    for codes in (1, 2, 3):
         # The code of the step before and of the step after are right too: a slow typist, a clock that is off.
-        assert [boards.right_code(secret, pair(secret, step), alone) for step in (-1, 0, 1)] == [True] * 3
-    now, before, wrong = code(secret), code(secret, -1), wrong_code(secret)
-    for typed in (now, now + before, now + now, wrong + now, before + wrong, code(secret, -2) + now):
-        assert boards.right_code(secret, typed, alone=False) is False, typed
-    assert boards.right_code(secret, wrong + now) is True                   # on a quiet day the last one is enough
-    assert boards.right_code(secret, pair(secret, 3)) is False
+        assert [boards.right_code(secret, row(secret, step, codes)) for step in (-3, -1, 0, 1, 3)] == [0, codes, codes, codes, 0]
+    now, before, first, wrong = code(secret), code(secret, -1), code(secret, -2), wrong_code(secret)
+    for typed, codes in ((first + before + wrong, 0), (first + wrong + now, 1), (wrong + before + now, 2), (first + first + now, 1),
+                         (now + before + first, 0), (before + before + now, 2), (now * 3, 1),
+                         (code(secret, -3) + before + now, 2), (first + now, 1), (wrong + now, 1), (before + wrong, 0)):
+        assert boards.right_code(secret, typed) == codes, typed
 
 
-def test_the_count_is_read_the_code_checked_and_the_try_counted_in_one_step(client, monkeypatch):
+def test_the_count_is_read_and_the_try_counted_in_one_step(client, monkeypatch):
     slug, secret = new_board(client)
-    looked_at = []
+    answers = []
 
-    def slow_check(secret, typed, alone):
-        time.sleep(0.01)
-        looked_at.append(alone)
-        return False
-    monkeypatch.setattr(wpaste, 'right_code', slow_check)
-    threads = [threading.Thread(target=login, args=(slug, '000000')) for _ in range(40)]
+    class Slow(boards.deque):
+        def append(self, at):
+            time.sleep(0.01)
+            super().append(at)
+    monkeypatch.setattr(boards, 'deque', Slow)
+    threads = [threading.Thread(target=lambda: answers.append(login(slug, wrong_code(secret)))) for _ in range(40)]
     for t in threads:
         t.start()
     for t in threads:
         t.join(20)
-    assert sorted(looked_at) == [False] * 30 + [True] * 10
+    assert sorted(answers) == [401] * 10 + [429] * 30
 
 
 def test_the_locked_answer_asks_for_the_next_code(client, clock):
@@ -1054,7 +1087,7 @@ def test_the_locked_answer_asks_for_the_next_code(client, clock):
         login(slug, wrong_code(secret))
     for typed in (code(secret), wrong_code(secret)):                # the answer doesn't tell a right one from a wrong
         r = ask(typed)
-        assert r.status_code == 429 and r.get_json()['next_code'] is True and 'two in a row' in r.get_json()['message']
+        assert r.status_code == 429 and r.get_json()['next_code'] is True and 'three in a row' in r.get_json()['message']
     r = ask('12345')
     assert r.status_code == 401 and 'next_code' not in r.get_json()
 
@@ -1063,14 +1096,14 @@ def test_spaces_and_other_scripts_digits_are_read_and_what_is_no_code_is_not_cou
     slug, secret = new_board(client)
     now = code(secret)
     scripts = [''.join(chr(zero + int(d)) for d in now) for zero in (0xff10, 0x660, 0x966)]     # wide, Arabic, Devanagari
-    for typed in (now, f' {now[:3]} {now[3:]}\n', f'{now[:3]}\u00a0{now[3:]}', *scripts, f'{code(secret, -1)} {now}'):
-        assert boards.right_code(secret, typed) is True, typed
+    for typed in (now, f' {now[:3]} {now[3:]}\n', f'{now[:3]}\u00a0{now[3:]}', *scripts, f'{code(secret, -1)} {now}', ' '.join(row(secret))):
+        assert boards.right_code(secret, typed), typed
         assert login(slug, typed) == 200, typed
     assert headless(slug, f'{now[:3]} {now[3:]}') == 200
-    for typed in ('', '   ', None, '12345', '1234567', '12345a', '123-456', '\u2460' * 6, now + now + now, '1' * 100_000):
+    for typed in ('', '   ', None, '12345', '1234567', '12345a', '123-456', '\u2460' * 6, now * 4, now + ' ' * 59, '1' * 100_000):
         assert boards.right_code(secret, typed) is None, typed
         assert [login(slug, typed or '') for _ in range(3)] == [401] * 3
-    assert login(slug, now) == 200
+    assert login(slug, now + ' ' * 58) == 200
 
 
 def test_setup_checks_its_code_and_counts_nothing(client):
@@ -1084,9 +1117,11 @@ def test_setup_checks_its_code_and_counts_nothing(client):
 def test_the_lookup_throttle_slides_and_forgets_its_visitors(clock):
     rl = boards.RateLimiter(sweep_interval=10)
     assert [rl.allow('a', 2, 60) for _ in range(3)] == [True, True, False]
-    clock.now += 60
-    assert not rl.allow('a', 2, 60)                 # still within the window, and the refused one was not counted
-    clock.now += 1
+    clock.now += 30
+    assert [rl.allow('a', 2, 60) for _ in range(2)] == [False, False]
+    clock.now += 30
+    assert not rl.allow('a', 2, 60)                 # still within the window
+    clock.now += 1                                  # and those that were refused were not counted
     assert rl.allow('a', 2, 60)
     rl.allow('gone', 2, 60)
     clock.now += 61
@@ -1147,11 +1182,14 @@ def test_every_post_of_the_page_carries_its_header(client):
     assert "const OURS = { 'X-Wpaste': '1' };" in lines
 
 
-def test_the_login_dialog_sends_the_code_before_in_front_of_the_next(client):
+def test_the_login_dialog_sends_the_two_codes_before_in_front_of_the_next(client):
     lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     at = lines.index("fd.append('code', typed.length > 6 ? typed : before + typed);")
-    assert "let before = '';" in lines[at - 6:at]
-    assert "if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }" in lines[at:at + 6]
+    # Kept from one Log in to the next: outside the handler.
+    assert lines[at - 5:at - 3] == ["let before = '';", "document.getElementById('codeForm').onsubmit = async function(e) {"]
+    kept = lines.index('if (j.next_code) {')
+    assert at < kept < at + 6 and lines[kept + 1:kept + 4] == [
+        'if (!before.endsWith(typed)) before = (before + typed).slice(-12);', "input.value = ''; input.focus();", '}']
 
 
 # --- boards nobody uses, and what goes from the disk ------------------------------------------------------------------

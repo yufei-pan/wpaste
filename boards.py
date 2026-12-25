@@ -119,22 +119,32 @@ def valid_secret_form(secret):
 def provisioning_uri(secret, display, issuer='wpaste'):
     return pyotp.TOTP(secret).provisioning_uri(name=display or 'board', issuer_name=issuer)
 
-CODES = re.compile(r'([0-9]{6})?([0-9]{6})')
+# How many codes in a row a board asks for after its wrong ones of the day (Boards.try_code). Of the 10**(6 n) ways to
+# write n codes three are right at any moment, and a server kept fully busy looks at 3,400 a second (measured
+# 2026-12-25): in a year that finds two in a row with a chance of 27%, three in a row with one of 3 in ten million.
+CODES_IN_A_ROW = 3
+CODES = re.compile(r'(?:[0-9]{6}){1,%d}' % CODES_IN_A_ROW)
+# What is typed or sent as a code is read up to this many characters: eighteen digits with a space between any two are 35.
+TYPED_MAX = 64
+DAY = 86400
 
-def right_code(secret, typed, alone=True, now=None):
-    '''Whether what somebody typed or sent is the secret's TOTP code at `now` (an aware datetime, default this moment)
-    or one step either side, and, unless one code is enough `alone`, the code before that one in front of it. None for
-    what can't be a code: anything but six digits, or twelve, once the spaces are out ("123 456") and every script's
-    digits are ASCII. The time handed to pyotp is always timezone-aware: given a naive one, it counts from local time
-    through time.mktime, which in the hour repeated when daylight saving ends reads an hour early.'''
-    digits = ''.join(str(unicodedata.decimal(c, c)) for c in str(typed or '') if not c.isspace())
-    typed = CODES.fullmatch(digits)
-    if typed is None:
+def right_code(secret, typed, now=None):
+    '''How many of the secret's TOTP codes in a row end what somebody typed or sent, the last of them the one at `now`
+    (an aware datetime, default this moment) or one step either side: 0 for a wrong one, CODES_IN_A_ROW at most. None
+    for what can't be codes: anything but six, twelve or eighteen digits, once the spaces are out ("123 456") and every
+    script's digits are ASCII. The time handed to pyotp is always timezone-aware: given a naive one, it counts from
+    local time through time.mktime, which in the hour repeated when daylight saving ends reads an hour early.'''
+    typed = str(typed or '')
+    if len(typed) > TYPED_MAX:
+        return None
+    digits = ''.join(str(unicodedata.decimal(c, c)) for c in typed if not c.isspace())
+    if not CODES.fullmatch(digits):
         return None
     totp, now = pyotp.TOTP(secret), now or datetime.datetime.now(datetime.timezone.utc)
-    return any(hmac.compare_digest(typed[2], totp.at(now, counter_offset=step)) and
-               (alone or hmac.compare_digest(typed[1] or '', totp.at(now, counter_offset=step - 1)))
-               for step in (-1, 0, 1))
+    at = [totp.at(now, counter_offset=step) for step in range(-CODES_IN_A_ROW, 2)]
+    rows = [''.join(at[:end]) for end in (-2, -1, None)]        # each ends in one of the three that are right now
+    return max((codes for codes in range(1, CODES_IN_A_ROW + 1) for row in rows
+                if hmac.compare_digest(digits[-6 * codes:], row[-6 * codes:])), default=0)
 
 
 def client_network(address):
@@ -156,11 +166,9 @@ def client_network(address):
 # Rate limiter — in-memory, single-process (wpaste runs one worker).
 # ---------------------------------------------------------------------------
 class RateLimiter:
-    '''A sliding-window event throttle (`allow`) and the count of each board's wrong codes (`attempt`). In memory: a
-    restart forgets both.'''
+    '''A sliding-window event throttle. In memory: a restart forgets it.'''
     def __init__(self, sweep_interval=60.0):        # the window of a board lookup, the key anybody can make most of
         self._events = {}               # key (client-derived, so swept) -> deque: when its last events came
-        self._wrong = {}                # board -> deque: when its last wrong codes came
         self._lock = threading.Lock()
         self._max_window = 0.0          # widest window seen, for the sweep horizon
         self._sweep_interval = sweep_interval
@@ -186,19 +194,6 @@ class RateLimiter:
                 return False
             at.append(now)
             return True
-
-    def attempt(self, board, most, window, check):
-        '''(check(alone), alone): `alone` is whether fewer than `most` wrong codes were counted for the board in the
-        last `window` seconds, and then a False is counted; None (no code at all) never is. Read, checked and counted
-        under one lock, so requests sent side by side get no more tries. Nothing takes one off.'''
-        now = time.monotonic()
-        with self._lock:
-            wrong = self._wrong.setdefault(board, deque(maxlen=most))
-            alone = len(wrong) < most or now - wrong[0] > window
-            right = check(alone)
-            if alone and right is False:
-                wrong.append(now)
-            return right, alone
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +253,7 @@ class Boards:
                                     rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
         self._states = {}             # slug -> BoardState
+        self._wrong = {}              # slug -> deque: when its last wrong codes came (try_code)
         # Reentrant: mutators hold it across a read-modify-write AND call the
         # readers below (which also take it).
         self._lock = threading.RLock()
@@ -388,6 +384,7 @@ class Boards:
             existed = slug in self.registry
             if existed:
                 del self.registry[slug]
+            self._wrong.pop(slug, None)
             st = self._states.pop(slug, None)
             if st is not None:
                 with st.rows:               # a post being stored has its row by now, or finds the board gone
@@ -424,6 +421,31 @@ class Boards:
                 return any(os.listdir(day.path) for day in entries if day.is_dir())
         except FileNotFoundError:           # never opened, so it has no folder yet (or deleted this moment)
             return False
+
+    # --- codes ---------------------------------------------------------------
+    def try_code(self, slug, typed, most):
+        '''The one place a board's code is tried, for a login and for X-TOTP alike. Gives (right, alone): `right` is None
+        for what is no code, and `alone` whether one code is enough today. After `most` wrong ones within a day, from
+        anybody, it isn't, and only CODES_IN_A_ROW get in, from anywhere: so nobody is locked out, and nobody guesses.
+        (Three codes of a million are right at any moment: ten tries a day, every day for a year, find one with a chance
+        of 1.1%.) The count is read and raised in one step, so requests sent side by side get no more tries; nothing
+        takes one off, and what is no code is not counted. In memory: a restart forgets it.'''
+        meta = self.meta(slug)
+        codes = meta and right_code(meta['secret'], typed)
+        if codes is None:
+            return None, True
+        with self._lock:
+            if slug not in self.registry:           # deleted meanwhile, and its count with it
+                return None, True
+            wrong, now = self._wrong.setdefault(slug, deque(maxlen=most)), time.monotonic()
+            enough = lambda: len(wrong) < most or now - wrong[0] > DAY
+            alone = enough()
+            if alone and not codes:
+                wrong.append(now)
+                if not enough():
+                    print(f"Board '{slug}' was sent {most} wrong codes within a day: it now lets in only "
+                          f'{CODES_IN_A_ROW} codes in a row')
+            return codes >= (1 if alone else CODES_IN_A_ROW), alone
 
     # --- sessions / tokens -------------------------------------------------
     def _tokens(self, slug):

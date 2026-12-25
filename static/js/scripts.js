@@ -1527,7 +1527,7 @@ function openLoginModal(slug, display) {
 		</form>
 		<div class="modal-err" id="modalErr"></div>`;
 	openModal(node);
-	let before = '';	// the code typed before this one, once the board has asked for two in a row
+	let before = '';	// the codes typed before this one, the last two, once the board has asked for three in a row
 	document.getElementById('codeForm').onsubmit = async function(e) {
 		e.preventDefault();
 		const input = document.getElementById('codeInput'), typed = input.value.replace(/\s/g, '');
@@ -1536,7 +1536,10 @@ function openLoginModal(slug, display) {
 		const r = await fetch('/b/' + slug + '/login', { method: 'POST', headers: OURS, body: fd });
 		if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
-		if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }
+		if (j.next_code) {
+			if (!before.endsWith(typed)) before = (before + typed).slice(-12);	// one sent twice counts once
+			input.value = ''; input.focus();
+		}
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};
 }

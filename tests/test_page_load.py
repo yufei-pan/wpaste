@@ -736,7 +736,7 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
         "el.classList.remove('pulse');", "afterNextFrame().then(() => el.classList.add('pulse'));", '}']
     reads = [line for line in scripts if any(name in line for name in LAYOUT_READS)]
     assert reads == ['if (previous && previous.focus) previous.focus();', 'if (focusable) focusable.focus();',
-                     "if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }"]
+                     "input.value = ''; input.focus();"]
 
 
 # --- the page's static files under versioned URLs -----------------------------------------------------------------

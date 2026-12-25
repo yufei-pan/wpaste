@@ -49,7 +49,7 @@ import jinja2
 import filetype
 
 from boards import (Boards, BoardState, RateLimiter, canonical_slug, clean_display, can,
-                    new_secret, valid_secret_form, right_code, client_network, provisioning_uri,
+                    new_secret, valid_secret_form, right_code, client_network, provisioning_uri, DAY,
                     PERMS, DEFAULT_PERM, PUBLIC_PERM)
 
 version = '1.7.0'
@@ -1165,22 +1165,6 @@ def visitor_network():
     return client_network(get_client_ip())
 
 
-DAY = 86400
-
-
-def try_code(slug, typed):
-    '''The one place a board's code is tried, for a login and for X-TOTP alike. Gives (right, alone): `right` as
-    right_code says it, and `alone`: whether six digits are enough today. After TOTP_BOARD_MAX_FAILURES (10) wrong ones
-    within a day, from anybody, they aren't, and only two codes in a row get in, from anywhere: so nobody is locked out,
-    and nobody guesses. Three codes of a million are right at any moment, so ten tries a day, every day for a year,
-    find one with a chance of 1.1%; of the 10**12 pairs three are right, which takes any number of tries.'''
-    meta = boards.meta(slug)
-    if meta is None:
-        return None, True
-    return rate_limiter.attempt(slug, TOTP_BOARD_MAX_FAILURES, DAY,
-                                lambda alone: right_code(meta['secret'], typed, alone))
-
-
 @app.before_request
 def only_our_script_writes():
     '''A POST acts with the visitor's logins and address, so in a browser it must come from this site's own script. One
@@ -1223,7 +1207,7 @@ def board_authed(slug):
         # post, or a link, would have whoever sees it send wrong codes from their own address.
         code = request.headers.get('X-TOTP')
         if code:
-            authed = try_code(slug, code)[0] is True
+            authed = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
     cache[slug] = authed
     return authed
 
@@ -2868,13 +2852,14 @@ def board_login(slug):
     cslug = canonical_slug(slug)
     if cslug is None or not boards.exists(cslug):
         return jsonify({"success": False, "message": "No such board."}), 404
-    right, alone = try_code(cslug, request.form.get('code') or request.headers.get('X-TOTP'))
+    right, alone = boards.try_code(cslug, request.form.get('code') or request.headers.get('X-TOTP'),
+                                   TOTP_BOARD_MAX_FAILURES)
     if right is None:
         return jsonify({"success": False, "message": "A code is six digits."}), 401
-    if not right and not alone:         # the page keeps this code and sends the next one after it
+    if not right and not alone:         # the page keeps this code and sends the next two after it
         return jsonify({"success": False, "next_code": True,
-                        "message": "Too many wrong codes were sent to this board today, so it asks for two in a row: "
-                                   "enter the next one as soon as your app shows it."}), 429
+                        "message": "Too many wrong codes were sent to this board today, so it asks for three in a row: "
+                                   "enter each new one as soon as your app shows it."}), 429
     if not right:
         return jsonify({"success": False, "message": "Invalid code."}), 401
     token = boards.issue_token(cslug)
