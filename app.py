@@ -25,6 +25,7 @@ import importlib.util
 import itertools
 import traceback
 import mimetypes
+import zlib
 import tempfile
 import threading
 import unicodedata
@@ -1789,7 +1790,11 @@ def send_post_file(state, row, mime=None):
     essence = media_essence(mime)
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
-    response = send_file(file_path, mimetype=mime, download_name=download_name)
+    # The type is part of the ETag: once another viewer shows a post, the same bytes go out at the same address under
+    # another type, and a browser that has them under the old one must get them anew, not a 304.
+    stat = os.stat(file_path)
+    etag = f'{stat.st_mtime}-{stat.st_size}-{zlib.adler32((file_path + mime).encode())}'
+    response = send_file(file_path, mimetype=mime, download_name=download_name, etag=etag)
     if ';' in mime:
         # As given: Werkzeug's mimetype adds `; charset=utf-8` to any text type, so a charset given here went out with a
         # second one after it (`text/plain; charset=utf-16; charset=utf-8`).

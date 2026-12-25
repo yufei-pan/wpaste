@@ -288,9 +288,10 @@ plain text, so no upload can run as a script on wpaste's pages.
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
-a restart. Five ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
+a restart. Six ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
-book in a reader page of its own; `text` shows a text file as plain text; and `options` turns a text post's options
+book in a reader page of its own; `picture` shows a picture on its own, which the browser lets you see at its full size (an
+image post, or a file named `.svg`, whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
 blocks into buttons that post a reply.
 
 The EPUB reader gives Open to a file post that is an EPUB book: a zip whose first entry is the `mimetype` file,
@@ -357,7 +358,7 @@ its first page; and, above, a book having the browser contact a site it names, a
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or
 JSON file dropped on the page, or a text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it
-is, in its encoding, so an HTML or SVG file shows its source and runs nothing. Only the first 8 KiB decide, so a file
+is, in its encoding, so an HTML file shows its source and runs nothing. Only the first 8 KiB decide, so a file
 that is text there and binary after gets Open too, and shows its bytes as text. A text in another encoding (Latin-1,
 Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitation).
 
@@ -656,7 +657,7 @@ def preview(post, ctx):
 - In a text post, the parts that hold a right-to-left character (Arabic, Hebrew and the like, or a direction mark) wrap after any character, mid-word, once those parts come to more than a bound (a plain post is one part, so a plain post over 1,600 characters that holds a single such character, such as the kaomoji `(๑•̀ㅂ•́)و✧` in a chat, wraps so from end to end), because WebKit's line breaking of text that runs in both directions takes time that grows about with the cube of its length, or faster ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked), and *Copy* still gives the text as it was posted (`docs/limitations.md` has the measurements and says where the exact rule is); it leaves three cases, each a known limitation in `docs/limitations.md`: raw HTML that a logged-in poster writes on a private or read board (markup that sets a direction, or long text beside such a letter in an inline element) can still hold WebKit for seconds; a text file of such letters opened with *Open* holds the tab of whoever opened it; and 64 KiB of Latin letters alternating with Devanagari, Bengali, Thai or Arabic-Indic digits takes WebKit about a second at desktop width (up to about 2 s)
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
-- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)
