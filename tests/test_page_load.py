@@ -630,10 +630,8 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
     start = scripts.index('function buildTextElement(content, mode, rawHTML, id, ms) {')
-    assert scripts[start + 1:start + 6] == [
-        "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
-        "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
-        'return pre;']
+    assert scripts[start + 1:start + 9] == BUILD_TEXT_ELEMENT[1:9]
+    assert 'return pre;' in BUILD_TEXT_ELEMENT[1:9]
 
 
 def test_an_svg_file_is_drawn_only_on_a_board_whose_posts_are_its_owners(client):
@@ -1512,7 +1510,7 @@ def test_a_dialog_opens_with_its_first_field_focused_before_any_button(client):
 
 
 # --- text that runs in both directions ------------------------------------------------------------------------------
-# The statements of scripts.js that make the rule: RTL_CAPABLE, the two bounds and mixedChars (above the detection's
+# The statements of scripts.js that make the rule: RTL_CAPABLE and the two bounds (above the detection's
 # patterns, which test_text_detection.py times), and buildTextElement as it is. Which characters, which bounds and what
 # is counted: the comment above RTL_CAPABLE in scripts.js.
 TEXT_DIRECTION = [
@@ -1520,18 +1518,16 @@ TEXT_DIRECTION = [
      '\\u06FA-\\u088F\\u0892-\\u08E1\\u08E3-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE'
      '\\u200F\\u202B\\u202E\\u2067\\uD802\\uD803\\uD83A\\uD83B]/;'),
     'const MIXED_MAX_PLAIN = 1600;',
-    'const MIXED_MAX_RENDERED = 500;',
-    'function mixedChars(parts) {',
-    'let sum = 0;',
-    'for (const part of parts) if (RTL_CAPABLE.test(part)) sum += part.length;',
-    'return sum;',
-    '}']
+    'const MIXED_MAX_RENDERED = 500;']
 BUILD_TEXT_ELEMENT = [
     'function buildTextElement(content, mode, rawHTML, id, ms) {',
     "if (mode === 'plain') {",
     "const pre = document.createElement('pre');",
     'pre.textContent = content;',
-    "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
+    'if (RTL_CAPABLE.test(content)) {',
+    "pre.dir = 'auto';",
+    "if (content.length > MIXED_MAX_PLAIN) pre.classList.add('break-anywhere');",
+    '}',
     'return pre;',
     '}',
     "const div = document.createElement('div');",
@@ -1542,14 +1538,17 @@ BUILD_TEXT_ELEMENT = [
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
-    "const units = mode !== 'html' && !strayText ? Array.from(div.children) : [div];",
-    'if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {',
-    "for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');",
+    ("const units = (mode !== 'html' && !strayText ? Array.from(div.children) : [div])"
+     '.filter((unit) => RTL_CAPABLE.test(unit.textContent));'),
+    'const long = units.reduce((sum, unit) => sum + unit.textContent.length, 0) > MIXED_MAX_RENDERED;',
+    'for (const unit of units) {',
+    "if (mode !== 'html') unit.dir ||= 'auto';",
+    "if (long) unit.classList.add('break-anywhere');",
     '}',
     'return div;',
     '}']
 RTL_CLASS = re.compile(r'^const RTL_CAPABLE = /(\[[^\]/]*\])/;$', re.M)
-BREAK_NAMES = r'\b(RTL_CAPABLE|MIXED_MAX_PLAIN|MIXED_MAX_RENDERED|mixedChars)\b|break-anywhere'
+BREAK_NAMES = r'\b(RTL_CAPABLE|MIXED_MAX_PLAIN|MIXED_MAX_RENDERED)\b|break-anywhere'
 
 
 # A comment, a comment never closed, a quoted string or an unquoted url(...), whichever starts first: an apostrophe in a
@@ -1588,9 +1587,8 @@ def css_blocks(css):
 
 
 def test_a_post_that_may_hold_much_text_running_both_ways_breaks_anywhere(client):
-    """The statements that make the rule are those of scripts.js, in order and unchanged: the class literal, the two
-    bounds and mixedChars, then buildTextElement whole. And no other line of scripts.js names the class, a bound,
-    mixedChars or `break-anywhere`, so the class is set in buildTextElement and nowhere else. What each statement does
+    """The statements that make the rule are those of scripts.js, in order and unchanged: the class literal and the
+    two bounds, then buildTextElement whole. And no other line of scripts.js names the class, a bound or `break-anywhere`, so the class is set in buildTextElement and nowhere else. What each statement does
     is in the comment above RTL_CAPABLE; the page in WebKit and Chromium is checked by hand."""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     for pinned in (TEXT_DIRECTION, BUILD_TEXT_ELEMENT):
@@ -1629,7 +1627,7 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     names |= theme_names | {'markdownit', 'DOMPurify', 'qrcode'}
     start = scripts.index(TEXT_DIRECTION[0])
     plain_path = scripts[start:start + 2] + scripts[scripts.index(BUILD_TEXT_ELEMENT[0]):scripts.index('return pre;') + 1]
-    assert len(plain_path) == 8
+    assert len(plain_path) == 11
     assert [line for line in plain_path if re.search(r'\b(%s)\b' % '|'.join(names), line)] == []
     rest = scripts[scripts.index('return pre;'):scripts.index('return div;')]
     assert [line for line in rest if re.search(r'\b(%s)\b' % '|'.join(names), line)] == [

@@ -488,7 +488,7 @@ for (const id of PICKERS) {
 // (style.css: `line-break: anywhere`, which wraps after any character, mid-word) when those parts come to more than a
 // bound. The text itself is untouched: Copy gives it as it was posted. This comment is the one place that states the
 // rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
-// statements below it (the class literal, the bounds, mixedChars, buildTextElement) and checks RTL_CAPABLE against
+// statements below it (the class literal, the bounds, buildTextElement) and checks RTL_CAPABLE against
 // Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
 // operator sees.
 //
@@ -544,12 +544,6 @@ const RTL_CAPABLE = /[\u0590-\u05FF\u0606-\u065F\u066A\u066D-\u06DC\u06DE-\u06EF
 // which takes the class, 0.26 s without it and 0.05 s with it.
 const MIXED_MAX_PLAIN = 1600;
 const MIXED_MAX_RENDERED = 500;
-// The code units of those `parts` that hold an RTL_CAPABLE character.
-function mixedChars(parts) {
-	let sum = 0;
-	for (const part of parts) if (RTL_CAPABLE.test(part)) sum += part.length;
-	return sum;
-}
 
 function isHTML(str) {
 	const s = str.trim();
@@ -637,7 +631,10 @@ function buildTextElement(content, mode, rawHTML, id, ms) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
-		if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');
+		if (RTL_CAPABLE.test(content)) {
+			pre.dir = 'auto';       // each line its own
+			if (content.length > MIXED_MAX_PLAIN) pre.classList.add('break-anywhere');
+		}
 		return pre;
 	}
 	const div = document.createElement('div');
@@ -648,9 +645,11 @@ function buildTextElement(content, mode, rawHTML, id, ms) {
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
-	const units = mode !== 'html' && !strayText ? Array.from(div.children) : [div];
-	if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {
-		for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');
+	const units = (mode !== 'html' && !strayText ? Array.from(div.children) : [div]).filter((unit) => RTL_CAPABLE.test(unit.textContent));
+	const long = units.reduce((sum, unit) => sum + unit.textContent.length, 0) > MIXED_MAX_RENDERED;
+	for (const unit of units) {
+		if (mode !== 'html') unit.dir ||= 'auto';       // an HTML post says its direction itself, and so may raw HTML
+		if (long) unit.classList.add('break-anywhere');
 	}
 	return div;
 }

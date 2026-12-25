@@ -81,7 +81,7 @@
 
     {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
     <form id="messageForm" class="compose" method="dialog" enctype="multipart/form-data"{% if not can_post %} style="display: none"{% endif %}>
-      <textarea id="message" name="message" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
+      <textarea id="message" name="message" dir="auto" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">
         <label class="file-upload" for="image">
