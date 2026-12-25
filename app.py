@@ -1099,7 +1099,7 @@ def board_fields(slug, perm, authed):
 #   form-action 'none'      the browser sends no form, to the board or anywhere else. The page's own forms are read by
 #                           scripts.js, which stops the browser's send and sends by fetch.
 #   base-uri 'none'         no <base> turns the page's relative addresses to another site.
-#   frame-ancestors 'self'  no other site shows the board in a frame, under something of its own that takes the clicks.
+#   frame-ancestors 'self'  no other site shows the board in a frame, unseen over a page of its own, to take the clicks.
 # The template's two forms are `method="dialog"`, which outside a <dialog> sends nothing and starts no navigation: a
 # Send or Enter before scripts.js has run keeps what was typed (a refused send still stopped Chromium's script load).
 # No script-src yet: the page has an inline handler (Delete all) and, with PREFER_SECURE_COOKIES, an inline script.
@@ -1809,11 +1809,10 @@ def send_post_file(state, row, mime=None):
             mime = 'text/plain'     # Werkzeug adds the charset
         else:
             kind = filetype.guess(file_path)
-            # By name: mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it
-            # holds, and gunicorn refuses a header holding a character past U+00FF (a 500 on every download of that
-            # post). A real type is ASCII, so anything else goes out as octet-stream.
-            guessed = mimetypes.guess_type(download_name)[0]
-            mime = kind.mime if kind else (guessed if guessed and guessed.isascii() else 'application/octet-stream')
+            # By name, from the extension alone: mimetypes reads a name that starts `data:` as an address and gives
+            # the type written in it; behind `./` a name is only ever a path.
+            guessed = mimetypes.guess_type('./' + download_name)[0]
+            mime = kind.mime if kind else (guessed or 'application/octet-stream')
             # Strangers may post here: the rule the page's openBoard() mirrors.
             perm = PUBLIC_PERM if state.slug is None else (boards.meta(state.slug) or {}).get('perm')
             if media_essence(mime) == 'image/svg+xml' and can(perm, 'post', False):

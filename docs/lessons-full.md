@@ -334,17 +334,18 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Changed: when a post's bytes match no type `filetype` knows, `send_post_file` takes the type `mimetypes` guesses from
   the name only when it is ASCII; otherwise it sends `application/octet-stream`. A post named like `data:文/x,a` now
   downloads; it was a 500. Since 2026-12-08 the door also checks every plugin answer's status and headers against
-  gunicorn's rules ("A plugin answer is checked against what the server can send", below).
+  gunicorn's rules ("A plugin answer is checked against what the server can send", below). Since 2026-12-25 the guess is
+  made from the extension alone (the name is read behind `./`, so it is only ever a path), and the ASCII test is gone.
 - Why we had to change: review round 0 of build 1 found (and reproduced under gunicorn 27.0.1) that `mimetypes` reads a
   name starting `data:` as a data: URL and returns the type written in it, whatever it holds, and gunicorn refuses a
   header value holding a character past U+00FF (gunicorn 27.0.1 takes space, tab, printable ASCII and U+0080 to U+00FF
   only, so a C0 control but tab and DEL are refused too), so every download of such a post failed. It was there before
-  the plugin work. The check is ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
+  the plugin work. The check was ASCII, stricter than gunicorn's Latin-1: a real media type is ASCII.
 - Original design was wrong because: it took the library's guess as a header value without checking it against what
   a header may hold, as `safe_name` already does for the download name.
 - Lesson: anything outside text can steer (a guess from a name) is checked before it is sent against what the header
-  it goes into may hold (here ASCII, a real media type's alphabet, inside gunicorn's), with a plain fallback; a
-  library's guess is outside text too.
+  it goes into may hold, or made so that the text can't write it (here the type comes from the extension alone, the
+  name read behind `./`), with a plain fallback; a library's guess is outside text too.
 
 ## 2026-12-07 A replaced plugin load is freed once no request holds it
 - Changed: `load()` ties `weakref.finalize(registry, _drop_load, prefix, plugins)` to every registry it loads plugins
@@ -765,7 +766,8 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Lesson: what visitors write is drawn inside an app's own page only once all that acts with the page's authority is out
   of it, not script alone: forms, what opens above the page or lies over its controls, and the names by which the page
   finds its elements and labels press them; each item's names get a prefix of its own, which nothing of the page's has,
-  and what refers to them follows, so nothing honest is lost; and the page carries a policy that refuses what the
+  and what refers to them follows, so links, labels and
+  drawings inside an item go on working (what is lost: an animation that starts on another element's name); and the page carries a policy that refuses what the
   cleaner may miss, each layer tested without the other.
 
 ## 2026-12-25 An uploaded page opened by its address shows only what it holds

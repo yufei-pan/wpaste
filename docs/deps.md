@@ -33,10 +33,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
   or Markdown before the board shows it, the industry norm for that (its npm package's one dependency is types only,
   `@types/trusted-types`). Run with the options of `sanitize` in `static/js/render.js`, each one's reason beside it.
-  The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and `SANITIZE_NAMED_PROPS` leaves a name that
-  already starts with its prefix (`user-content-`) as written and puts nothing on what refers to a name, so our
-  `uponSanitizeAttribute` hook prefixes both with the post's own id (`REFERENCES`), or two posts made from one template
-  reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. At an update the
+  The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and its own name prefix (`SANITIZE_NAMED_PROPS`, not used)
+  puts nothing on what refers to a name, so our `uponSanitizeAttribute` hook prefixes both with the post's own id
+  (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. At an update the
   suite fails when the attributes it allows gain one of those that would let a post reach the page's controls. By hand,
   at an update or a change of `sanitize`, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's
   styles, on a throwaway server, in Chromium, WebKit and Firefox:
@@ -49,6 +48,9 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   - An uploaded HTML file opened by its address shows what it holds and loads no style sheet, font or picture from
     another site; a video and a sound opened by theirs play.
   - Send tapped before scripts.js has run keeps the text in its box.
+  - A link in a post to the page's own address, path and all, ending in `#` and the id of one of its buttons (a bare
+    `#id` gets the post's prefix and reaches none) leaves the focus on no button, and a click on that button still
+    presses it (`dropAddressFocus` in `scripts.js`; no test covers it).
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
   board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm
   that aren't a React component (in the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million,

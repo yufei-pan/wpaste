@@ -906,7 +906,8 @@ function buildMessage(message, time) {
 		// On an open board only the download: drawing one takes the browser
 		// as long as its maker likes, in every visitor's tab, with no click
 		// (as raw HTML there, above). The server sends it there as a plain
-		// download too (send_post_file), so no post's picture draws it.
+		// download too (send_post_file), so no post's picture draws an SVG
+		// of this board.
 		if (!open && /\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
 			svg.loading = 'lazy';
@@ -1415,6 +1416,18 @@ document.getElementById('modal').addEventListener('click', function(e) {
 document.addEventListener('keydown', function(e) {
 	if (e.key === 'Escape' && !document.getElementById('modal').hidden) closeModal();
 });
+
+// An address ending in `#name` can move the focus to what has that id, so the keyboard would act on what the address
+// picked, not the reader. None of the page's own buttons takes the focus that way (a click still presses it); a place
+// inside a post does, and so does a field to type in: a key there types, or sends what the reader typed, and blurred, a
+// click could not type in it either (the page's such fields are the ones with no `type`). Looked at once at the start
+// too, as the browser may have moved the focus before this ran.
+function dropAddressFocus() {
+	const el = document.activeElement;
+	if (el && el.matches(':target:not(textarea, input:not([type]))') && !el.closest('.content-container')) el.blur();
+}
+document.addEventListener('focusin', dropAddressFocus);
+dropAddressFocus();
 
 function renderQR(container, text) {
 	try {

@@ -255,18 +255,31 @@ def test_a_javascript_post_is_served_as_plain_text(client, name):
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
     assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
-@pytest.mark.parametrize('name', ['data:\u6587/x,a', 'data:\u00e9/x,a'])
-def test_a_type_guessed_from_a_name_that_is_not_ascii_is_sent_as_octet_stream(client, name):
-    '''Python's mimetypes reads a name like `data:<type>,...` as a data: URL and gives its type, whatever it holds;
-    gunicorn refuses a header holding a character past U+00FF, so every download of such a post was a 500 (U+00E9 it
-    would send; a real type is ASCII, so the rule is ASCII). The test client sends any header, so the type itself is
-    what is checked.'''
-    assert wpaste.mimetypes.guess_type(name)[0] == name[5:-2]       # what the guess gives, so the case is real
-    upload(client, 'file', b'plain bytes', name)
-    r = client.get(messages(client)[0]['content'])
+# The type each is sent under where strangers may post: a `data:` name is only a name, and one that ends in an
+# SVG's extension is an SVG by that, so the board's own rule makes it a download.
+DATA_NAMES = ['data:image/svg+xml x,a', 'DATA:IMAGE/SVG+XML X,A', 'data:image/svg+xml x,a.svg',
+              'DATA:IMAGE/SVG+XML X,A.SVG', 'data:text/javascript x,a', 'DATA:TEXT/JAVASCRIPT X,A',
+              'data:\u6587/x,a', 'data:\u00e9/x,a']
+
+@pytest.mark.parametrize('name', DATA_NAMES)
+@pytest.mark.parametrize('perm', [None, 'append'])          # None: the public board
+def test_a_name_never_states_its_own_type(client, perm, name):
+    '''The type by name comes from the extension alone. mimetypes reads a name that starts `data:` as an address and
+    gives the type written in it, which is one no check here knows and a browser still takes.'''
+    prefix = f'/b/{new_board(client, perm)[0]}' if perm else ''
+    upload(client, 'file', b'plain bytes', name, prefix=prefix)
+    r = client.get(messages(client, prefix=prefix)[0]['content'])
     assert r.status_code == 200 and r.data == b'plain bytes'
     assert r.headers['Content-Type'] == 'application/octet-stream'
     assert r.headers['Content-Type'].isascii() and r.headers['Content-Disposition'].isascii()
+
+@pytest.mark.parametrize('name, sent', [('x.svg', 'image/svg+xml'), ('a#1.svg', 'image/svg+xml'),
+                                        ('a.mp4', 'video/mp4'), ('report: final.html', 'text/html')])
+def test_an_ordinary_name_keeps_its_type(client, name, sent):
+    slug, _ = new_board(client, 'private')
+    upload(client, 'file', b'plain bytes', name, prefix=f'/b/{slug}')
+    r = client.get(messages(client, prefix=f'/b/{slug}')[0]['content'])
+    assert r.headers['Content-Type'].split(';')[0] == sent
 
 def uploaded_row(client, data, name):
     upload(client, 'file', data, name)

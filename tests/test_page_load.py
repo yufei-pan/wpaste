@@ -639,9 +639,9 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
 def test_an_svg_file_is_drawn_only_on_a_board_whose_posts_are_its_owners(client):
     '''How long an SVG takes to draw is up to who made it, and any size is stored: on a board anyone may post to, a file
     named .svg is a download like any other, with no picture, by the card's one `open` (CARD_MODE); the server sends it
-    there as one too, so no post's picture draws it either (test_app). On a private or read
-    board it shows above its link, as it did. The two lines that give a post's address to a picture are the image post's
-    (raster only: the server's sniffer confirms it) and this one.'''
+    there as one too, so no post's picture draws an SVG of this board (test_app). On a private or read board it shows
+    above its link, as it did. The two lines that give a post's address to a picture are the image post's (raster only:
+    the server's sniffer confirms it) and this one.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index("} else if (message.type === 'file') {")
     assert scripts[start:start + 13] == [
@@ -944,8 +944,7 @@ RENDER_CODE = [
     'function sanitize(html, id) {',
     'namePrefix = `user-content-${id}-`;',
     'postNames = null;',
-    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'], "
-    'SANITIZE_NAMED_PROPS: true });',
+    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });",
     '}',
     'const REFERENCES = [',
     '[/^(id|name)$/, /^/],',
@@ -1159,8 +1158,7 @@ def test_sanitize_keeps_what_acts_as_the_page_out_of_a_post_and_every_rendering_
     post's own, so a post's element is never found in place of the page's own or of another post's."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert [line for line in render if 'DOMPurify' in line] == [
-        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'],"
-        ' SANITIZE_NAMED_PROPS: true });',
+        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });",
         "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {"]
     start = render.index('function renderHTML(content, mode, rawHTML, id, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
@@ -1190,12 +1188,10 @@ def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name(
 
 
 def test_nothing_of_the_page_has_the_prefix_a_posts_names_get(client):
-    """The page looks its own elements up by id in the whole document, posts included. DOMPurify gives each id and name
+    """The page looks its own elements up by id in the whole document, posts included. render.js gives each id and name
     in a post its prefix, so none can be the page's as long as no element of the page's own has it: those of
     index.html, and those scripts.js makes. The control: every id scripts.js looks up is among the ones found."""
-    with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
-        source = f.read()
-    assert source.count('`user-content-`') == 1 and '.SANITIZE_NAMED_PROPS||!1' in source
+    assert 'namePrefix = `user-content-${id}-`;' in render_lines()
     slug, _ = new_board(client)
     scripts = client.get('/static/js/scripts.js').get_data(as_text=True)
     pages = [client.get('/').get_data(as_text=True), client.get(f'/b/{slug}').get_data(as_text=True),
@@ -1272,13 +1268,19 @@ def test_a_posts_references_follow_its_names(name, value, expected):
         assert '#' in value or re.search(re.fullmatch(r'const HOLDS_NAMES = /(.+)/;', holds)[1], name)
 
 
-def test_only_a_link_to_the_top_or_to_a_card_may_mean_a_place_outside_its_post():
+def test_only_a_link_to_the_top_or_to_a_card_may_mean_a_place_outside_its_post(monkeypatch):
     """`#top`, in any case, is the top of the page to a browser, and `#message-<id>` is a card: such a link stays as it is
     unless the post has an element of that name (the hook, pinned whole in RENDER_CODE). The id is a card's own, as
     generate_random_id makes it, so a report's own `#message-format` follows its names like any other link."""
     line, = [line for line in render_lines() if line.startswith('const OUTSIDE = ')]
     pattern = re.fullmatch(r'const OUTSIDE = /(.+)/i;', line)[1]
     made = wpaste.generate_random_id({})
+    asked = []                  # every letter an id can hold, not the ones one draw happened to pick
+    with monkeypatch.context() as patch:
+        patch.setattr(wpaste.random, 'choice', lambda letters: asked.append(letters) or letters[0])
+        wpaste.generate_random_id({})
+    assert len(asked) == len(made) == 8 and len(set(asked)) == 1
+    assert all(re.search(pattern, f'#message-{letter * len(made)}', re.I) for letter in asked[0])
     assert [v for v in ['#top', '#Top', f'#message-{made}', '#topic', '#message-format', '#message', '#', 'top',
                         '/b/notes#top', f'#{PREFIX}top'] if re.search(pattern, v, re.I)] == [
         '#top', '#Top', f'#message-{made}']
@@ -1312,7 +1314,7 @@ def test_the_page_sends_its_own_forms_by_script(client):
     forms = re.findall(r'<form\b[^>]*>', page) + re.findall(r'<form\b[^>]*>', script)
     assert [re.search(r'\bid="(\w+)"', form).group(1) for form in forms] == [
         'boardForm', 'messageForm', 'codeForm', 'codeForm', 'settingsForm']
-    assert [re.findall(r'\b(action|method|target)="([^"]*)"', form) for form in forms] == [
+    assert [re.findall(r'\b(action|method|target)\s*=\s*["\']?([^"\'\s>]*)', form, re.I) for form in forms] == [
         [('method', 'dialog')], [('method', 'dialog')], [], [], []]
     assert '<dialog' not in page + script
     scripts = code_lines(script)

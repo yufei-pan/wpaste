@@ -11,14 +11,13 @@
 // - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its box;
 // - the page's names, and other posts': every id and name in a post gets the prefix `user-content-<its message's id>-`
 //   (the hook below), so the page never finds a post's element where it looks for its own (getElementById gives the
-//   document's first), and two posts made from one template keep to themselves. SANITIZE_NAMED_PROPS is DOMPurify's
-//   own `user-content-` for a name that reached it with none.
+//   document's first), and two posts made from one template keep to themselves.
 let namePrefix;		// of the post being cleaned
 let postNames;		// its elements' names, read at its first link that may mean a place outside it
 function sanitize(html, id) {
 	namePrefix = `user-content-${id}-`;
 	postNames = null;
-	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'], SANITIZE_NAMED_PROPS: true });
+	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });
 }
 
 // A post's names, and its references to them, get the prefix, so that the references go on working (a table of contents,
