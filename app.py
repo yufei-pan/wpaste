@@ -1206,8 +1206,8 @@ def board_authed(slug):
         return cache[slug]
     authed = session_authed(slug)
     if not authed:
-        # A code is read from the header or the form only, and here from the header alone: a POST is refused before its
-        # body is read.
+        # A code is read from the header or the form only, and here from the header alone: who may post is judged without
+        # the body.
         code = request.headers.get('X-TOTP')
         if code:
             authed = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
@@ -2923,6 +2923,7 @@ RETENTION_MAX_CHARS = 32
 
 @app.route('/b/<slug>/settings', methods=['POST'])
 def board_settings(slug):
+    form = request.form     # first: it can take any time to come, and the board be another one by then
     state, perm, authed = resolve(slug, 'admin')
     cslug = state.slug
     # Both fields are checked before either is written: a refused change writes nothing and moves no clock. (A valid
@@ -2930,12 +2931,12 @@ def board_settings(slug):
     # the kept lists, which carry the board's perm under that clock, then showed the old perm's controls and buttons
     # to every request until the board's next change.)
     newperm = retention = None
-    if 'perm' in request.form:
-        newperm = request.form['perm'].strip()
+    if 'perm' in form:
+        newperm = form['perm'].strip()
         if newperm not in PERMS:
             return jsonify({"success": False, "message": "Invalid permission."}), 400
-    if 'retention' in request.form:
-        retention = request.form['retention'].strip()
+    if 'retention' in form:
+        retention = form['retention'].strip()
         if retention != '':
             try:
                 if len(retention) > RETENTION_MAX_CHARS:

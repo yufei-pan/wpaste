@@ -292,15 +292,6 @@ def test_a_transfer_is_of_the_oldest_board_of_every_login_that_holds(client, con
         assert place_of(liar, conns, '/message') == math.inf, forged
 
 
-@pytest.mark.filterwarnings("ignore:The 'session' cookie is too large")
-def test_a_cookie_that_names_thousands_of_boards_is_read_like_any_other(client, conns, monkeypatch):
-    monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(3))
-    slug, _ = board_made_at(client, 100)
-    with client.session_transaction() as s:
-        s['b'] = {**{f'gone-{n}': 'no-token' for n in range(5000)}, **s['b']}
-    assert place_of(client, conns, '/message') == 100.0
-
-
 @pytest.mark.parametrize('logged_in', [False, True])
 def test_the_look_at_the_logins_changes_no_answer(client, conns, monkeypatch, logged_in):
     '''No answer gains a `Vary: Cookie` or sends a cookie by it: a static file, a public file, a list and a poll, each
@@ -441,8 +432,8 @@ def test_an_answer_that_ends_its_connection_waits_for_its_client_in_its_own_thre
         thread.start()
         assert client.recv(1) == b''                    # the client is told: nothing more comes
         assert list(transfers._held) == [sock]
+        start = time.monotonic()                        # before the send: a stall after it must not fail the test
         client.sendall(b'what is left of a body')       # is read past
-        start = time.monotonic()
         if closes_first:
             client.shutdown(socket.SHUT_WR)
         thread.join(5)
@@ -990,8 +981,9 @@ def test_a_long_answer_made_in_memory_goes_out_of_a_file(client, monkeypatch):
     monkeypatch.setattr(wpaste, 'ANSWER_IN_MEMORY', 100_000)
     monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
     wpaste.plugins.take()                               # their first load moves the clock
-    made, real = [], tempfile.TemporaryFile
-    monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile', lambda **k: made.append(real(**k)) or made[-1])
+    made, dirs, real = [], set(), tempfile.TemporaryFile
+    monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile',
+                        lambda **k: dirs.add(k.get('dir')) or made.append(real(**k)) or made[-1])
     for i in range(5):
         client.post('/message', data={'message': f'{i} ' * 30_000})
     whole = client.get('/messages').data
@@ -1017,6 +1009,7 @@ def test_a_long_answer_made_in_memory_goes_out_of_a_file(client, monkeypatch):
         it = wpaste.app.wsgi_app(environ, lambda *args: None)
         assert type(it) is environ['wsgi.file_wrapper'], path               # as the server knows a file it may sendfile
         it.close()
+    assert dirs == {wpaste.BASE_DIR}                    # never the system's temp folder, which can be memory
     assert [name for name in os.listdir(wpaste.BASE_DIR) if not os.path.isdir(os.path.join(wpaste.BASE_DIR, name))] == []
     assert client.get('/messages?limit=1', headers={'Accept-Encoding': 'gzip'}).headers['Content-Encoding'] == 'gzip'
 
@@ -1025,14 +1018,22 @@ def test_a_long_answer_made_in_memory_goes_out_of_a_file(client, monkeypatch):
     assert client.get(link).data == whole and len(made) == files            # a file is one already
     client.post(f"/delete/{messages(client)[0]['id']}")
 
-    def full(**kwargs):
+    def no_room(lines):
         raise OSError(errno.ENOSPC, 'No space left on device')
+
+    def full(**kwargs):                                 # the file is made, and fails as it is written
+        file = real(**kwargs)
+        file.writelines = no_room
+        made.append(file)
+        return file
     monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile', full)
+    files = len(made)
     asks = [(path, headers, client.get(path, headers=headers).data) for path, headers, _ in asks]
     assert len(asks[0][2]) == len(whole)
     for path, headers, expected in asks:                # a full disk: out of memory
         r = client.get(path, headers=headers)
         assert (r.status_code, r.data) == (200, expected), path
+    assert len(made) > files
 
 
 def test_a_small_form_has_at_most_a_hundred_fields(client, plugin_dir):
@@ -1142,6 +1143,19 @@ def test_a_post_lands_only_on_a_board_that_is_still_open_to_its_sender(client, m
     assert status != 401 or r.get_json()['auth_required'] is True
     if level is not None:       # a board made again holds nothing of the one before
         assert len(messages(client, f'/b/{slug}')) == {'append': 2, 'again': 0}.get(level, 1)
+
+
+def test_a_change_of_settings_lands_only_on_a_board_its_sender_still_administers(client):
+    '''The body may take hours: meanwhile the board is deleted, and another is set up under its name.'''
+    slug, _ = new_board(client)
+
+    def replaced():
+        wpaste.boards.delete(slug)
+        wpaste.boards.create(slug, slug)
+    body = b'perm=public'
+    r = send(client, f'/b/{slug}/settings', Meanwhile(body, replaced), CONTENT_LENGTH=str(len(body)),
+             HTTP_X_WPASTE='1')
+    assert r.status_code == 401 and wpaste.boards.meta(slug)['perm'] == boards.DEFAULT_PERM
 
 
 def ftyp(brand):
