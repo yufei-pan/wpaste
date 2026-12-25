@@ -215,7 +215,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     was still going.'''
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
-    assert [line for line in scripts if 'upload(formData' in line] == [
+    assert [line for line in scripts if 'upload(' in line] == [
         'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'upload(formData);']
     assert block(scripts, 'function showUpload(state, said, percent) {', 47) == [

@@ -89,17 +89,19 @@ def test_an_svg_opened_as_its_source_before_shows_as_a_picture_now(shipped, clie
 
 
 def test_what_is_no_picture_is_left_to_the_other_viewers(shipped, client):
-    """A picture sent as a file shows as a file card, and a text or a video is no picture whatever its name."""
-    upload(client, 'file', PNG, 'as-a-file.png')
-    upload(client, 'text', SVG, 'as-text.svg')
-    upload(client, 'video', b'\0\0\0\x18ftypisom' + bytes(12), 'clip.svg')       # an MP4's first box
-    assert [(m['type'], m['buttons']) for m in messages(client)] == [('video', []), ('text', []), ('file', [])]
-    upload(client, 'file', b'%PDF-1.4\n', 'really-a-pdf.svg')
-    m = messages(client)[0]
-    assert m['buttons'] == OPEN and client.get(f'/p/preview/{m["id"]}').mimetype == 'application/pdf'
-    upload(client, 'file', b'notes\n', 'svg')
-    m = messages(client)[0]
-    assert m['buttons'] == OPEN and client.get(f'/p/preview/{m["id"]}').mimetype == 'text/plain'
+    """A picture sent as a file shows as a file card, and a text or a video is no picture whatever its name. On a private
+    board, where the picture viewer takes a file named .svg at all."""
+    prefix = f'/b/{new_board(client)[0]}'
+    upload(client, 'file', PNG, 'as-a-file.png', prefix)
+    upload(client, 'text', SVG, 'as-text.svg', prefix)
+    upload(client, 'video', b'\0\0\0\x18ftypisom' + bytes(12), 'clip.svg', prefix)       # an MP4's first box
+    assert [(m['type'], m['buttons']) for m in messages(client, prefix)] == [('video', []), ('text', []), ('file', [])]
+    upload(client, 'file', b'%PDF-1.4\n', 'really-a-pdf.svg', prefix)
+    m = messages(client, prefix)[0]
+    assert m['buttons'] == OPEN and client.get(f'{prefix}/p/preview/{m["id"]}').mimetype == 'application/pdf'
+    upload(client, 'file', b'notes\n', 'svg', prefix)
+    m = messages(client, prefix)[0]
+    assert m['buttons'] == OPEN and client.get(f'{prefix}/p/preview/{m["id"]}').mimetype == 'text/plain'
 
 
 def test_the_app_loads_it_from_its_own_folder(client):

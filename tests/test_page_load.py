@@ -1403,7 +1403,7 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
         "if (!canPost()) { showToast('This board is read-only.'); return; }", 'postTransfer(e.dataTransfer);', '});']
     copy = scripts.index("document.addEventListener('copy', function(e) {")
     assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
-    assert [line for line in scripts if 'postTransfer(' in line or 'upload(formData' in line] == [
+    assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
         'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
         'postTransfer(e.dataTransfer);']
