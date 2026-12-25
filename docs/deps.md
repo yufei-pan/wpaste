@@ -320,8 +320,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and Firefox:
     a paragraph turned red), so each one's content is put back as text (`el.textContent = el.innerHTML`); and a
     declarative shadow root (`<template shadowrootmode>`) stays an inert `<template>` (nothing in it shows or loads; the
-    frame's own parser attached it and showed it, and an XHTML chapter never had it). An HTML chapter is not
-    what EPUB asks for (its content documents are XHTML; none of the real books checked, 2026-12-09, has one); the "Referrers in HTML" chapter of the hostile book (`hostile_book`
+    frame's own parser attached it and showed it, and an XHTML chapter never had it). That is no limit of the reader's:
+    a chapter of a valid book is XHTML or SVG (EPUB 3.3, "XHTML requirements": "MUST be an [html] document that conforms
+    to the XML syntax"), where no browser makes a shadow root of a `<template>`, so no reading system shows one, and
+    none of 283 public books has one (2026-12-25); the "Referrers in HTML" chapter of the hostile book (`hostile_book`
     in `tests/epub_books.py`) holds a noscript with a style sheet and a declarative shadow root to rerun these;
   - in a fixed-layout book a page of no colour of its own shows on white, as it did in its own document: Playwright's
     WebKit 27.2 left a filled frame transparent (Safari unchecked), so the page's black text showed on the dark page, in
@@ -512,12 +514,14 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 - **No keys, no taps:** the renderers page only by a swipe (the reflowable one; the fixed-layout one has none) and
   by `prev()`/`next()`. Keys, taps and the fixed-layout swipe are the reader's, on the page and in each chapter's
   document (`load`).
-- **zip.js runs without workers** (`configure({ useWebWorkers: false })` in `view.js`) and inflates with the
-  browser's `DecompressionStream('deflate-raw')`: Chrome 103, Safari 16.4 (iOS 16.4) and Firefox 113 or later (MDN's
-  compatibility data). The bundle has no codec of its own: its fallback, a WebAssembly codec, is a separate file
+- **zip.js runs without workers** (`configure({ useWebWorkers: false })` in `view.js`) and inflates with the browser's
+  `DecompressionStream('deflate-raw')`: Chrome 103, Safari 16.4 (iOS 16.4) and Firefox 113 or later (MDN's compatibility
+  data). The bundle has no codec of its own: its fallback, a WebAssembly codec, is a separate file
   (`core/streams/zlib-wasm/zlib-streams.wasm`) that foliate-js doesn't ship, and the page's policy has no
-  `'wasm-unsafe-eval'`. So in an older browser the book shows the reader's error line, and an entry compressed with
-  Deflate64 does only when it is one of the files that describe the book (any other counts as damaged, above).
+  `'wasm-unsafe-eval'`. `epub.js` asks for more: `Object.groupBy` and `Map.groupBy` (178 to 258), which Chrome has from
+  117, Safari from 17.4 (iOS 17.4) and Firefox from 119 (MDN too). So in an older browser the book shows the reader's
+  error line, and an entry compressed with Deflate64 does only when it is one of the files that describe the book (any
+  other counts as damaged, above).
 - **Not a stable API** (its README: "This library itself is, however, *not* stable. Expect it to break and the API to
   change at any time."): it is pinned to a commit, and an update reads the diff of every shipped file.
 

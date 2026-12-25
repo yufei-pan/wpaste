@@ -326,10 +326,10 @@ does. The bar has the file's name, a link back to the board, previous and next, 
 the first page shows), and Download. It keeps your place in that browser only, in its local storage under
 `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes to the server, and in a
 browser set to block site data a book opens at its start. Safari deletes what a site's scripts stored (a place, a theme
-choice) after 7 days with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking prevention,
-webkit.org/tracking-prevention); a web app added to the Home Screen is exempt for its own site. The reader follows the
-board's theme as it changes; the pages of a fixed-layout book keep their own colours, the light ones where a page has
-light and dark (its bar follows).
+choice) after 30 days of use with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking
+prevention, as its source had it on 2026-12-24); a web app added to the Home Screen is exempt for its own site. The
+reader follows the board's theme as it changes; the pages of a fixed-layout book keep their own colours, the light ones
+where a page has light and dark (its bar follows).
 
 The book is drawn by foliate-js (vendored with four lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
@@ -346,10 +346,9 @@ Known limits of the reader (each in `docs/limitations.md`): a book's obfuscated 
 localhost (its text takes the browser's); a link to a file the book's spine doesn't list (a picture, a PDF), or to
 `tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab)
 goes to its own address: a Not Found page for a link to another page of the book, the reader again for one to a place in
-its page; a frame in a page of the book doesn't show, and a declarative shadow root in an HTML chapter shows nothing; a
-picture a book offers in several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on
-a dense screen; an SVG picture of the book opened in a tab of its own can contact the sites it names; and, above,
-Safari's deletion of saved places.
+its page; a frame in a page of the book doesn't show; a picture a book offers in several files (`srcset`, `<picture>`)
+shows the one its `src` names, which can be less sharp on a dense screen; an SVG picture of the book opened in a tab of
+its own can contact the sites it names; and, above, Safari's deletion of saved places.
 
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or

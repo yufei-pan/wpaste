@@ -151,12 +151,16 @@ don't raise these again without new evidence.
 ### Safari may delete the EPUB reader's saved places
 - Kind: known limitation.
 - What the operator sees: Safari deletes what a site's scripts stored, the reader's saved places and the board's
-  theme choice, after 7 days with no click, tap or key press on the site (scrolling doesn't count); a book then
-  opens at its start. A web app added to the Home Screen is exempt for its own site.
+  theme choice, after 30 days of use with no click, tap or key press on the site or another of its registrable domain
+  (scrolling doesn't count; only days on which Safari is used count); a book then opens at its start. A web app added to
+  the Home Screen is exempt for its own site.
 - Why: the place is kept in the browser only, by the owner's pick ("Yes, per browser (Recommended)", 2026-12-07);
-  this is WebKit's tracking prevention (webkit.org/tracking-prevention). Keeping it on the server would reverse that
-  pick.
-- Revisit when: the owner loses a place to it.
+  this is WebKit's tracking prevention. Keeping it on the server would reverse that pick. The 30 days are WebKit's
+  source's (`shouldRemoveAllButCookiesFor` in `ResourceLoadStatisticsStore.cpp`, branches safari-7625 and safari-7626,
+  read 2026-12-24; not timed in Safari); webkit.org/tracking-prevention still says 7, which the source keeps for a site
+  reached from a tracker by a link that carries tracking data.
+- Revisit when: the owner loses a place to it, or a Safari has WebKit's change e5f3353 (2026-12-10), which ends this
+  deletion for every other site while Safari takes tracking data out of links (then the entry can go).
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
@@ -166,7 +170,8 @@ don't raise these again without new evidence.
   links to its pages (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses
   work when tapped or clicked (a link the browser opens itself: the next entry).
 - Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
-  the book's policy too; such links are rare in books.
+  the book's policy too; such links are rare in books, and EPUB 3.3 ("The spine element") requires every content
+  document that a book links to in its spine, so such a link is the book's own error.
 - Revisit when: a real book needs it.
 - Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
 
@@ -193,16 +198,6 @@ don't raise these again without new evidence.
   Of 283 public books only 8 frame anything, all of them tests of the W3C's (2026-12-24).
 - Revisit when: a real book shows one.
 - Approved: 2026-12-24, the user: "Take them out (Recommended)".
-
-### A declarative shadow root in an EPUB book's HTML chapter shows nothing
-- Kind: known limitation.
-- What the operator sees: what an HTML chapter puts in a `<template shadowrootmode="open">` doesn't show; before
-  2026-12-09 it did.
-- Why: the reader parses each chapter where nothing in it can act (`DOMParser`) and takes out what a book may not
-  choose before the chapter goes into its frame; that parser leaves a declarative shadow root an inert template.
-  Showing it needs another parser and a second strip inside it. None of the real books checked (2026-12-09) has one.
-- Revisit when: a real book shows one.
-- Approved: 2026-12-09, chief's decision (C632), option "Known limitations (Recommended)".
 
 ### A picture an EPUB book offers in several files shows the one its `src` names
 - Kind: known limitation.
