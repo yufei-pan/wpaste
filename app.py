@@ -1363,31 +1363,17 @@ def wants_plaintext(req):
 def render_plaintext(slug):
     '''Terminal-friendly board dump for curl/wget on the front page, printed from the board's kept list (BoardLists).'''
     base = request.host_url.rstrip('/')
-    if slug is None:
-        title = 'wpaste — public board'
-    else:
+    if slug is not None:
         if not boards.exists(slug):
             return (f"Board '{slug}' does not exist.\n"
                     f"Create it: POST to {base}/b/{slug}/setup with the form fields secret (32 characters of A-Z and 2-7)\n"
                     f"and code (that secret's current 6-digit TOTP code).\n")
         m = boards.meta(slug)
-        perm = m['perm']
-        if not can(perm, 'read', board_authed(slug)):
+        if not can(m['perm'], 'read', board_authed(slug)):
             return (f"Board '{terminal_name(m['display'])}' is private.\n"
                     f"Read it: curl -H 'X-TOTP: <code>' {base}/b/{slug}\n")
-        title = f"wpaste — board '{terminal_name(m['display'])}' ({perm})"
     state, _, authed = resolve(slug, 'read')
-    entry = list_for_visitor(slug, state, authed)
-    prefix = f'/b/{slug}' if slug else ''
-
-    lines = [title, '=' * len(title)]
-    if entry.answer['messages']:
-        lines.append(base.join(entry.plain()))
-    elif entry.fresh_until:                 # 0: it has posts, and none of them could be read
-        lines.append('(empty)')
-    auth_hint = '' if slug is None else "  -H 'X-TOTP: <code>'"
-    lines += ['', f'post: curl -d "message=hello"{auth_hint} {base}{prefix}/message']
-    return '\n'.join(lines) + '\n'
+    return base.encode().join(list_for_visitor(slug, state, authed).plain())
 
 
 def board_fields(slug, perm, authed):
@@ -1554,14 +1540,20 @@ class BoardList:
         return gzip_body(self.body)
 
     def plain(self):
-        '''The posts as the curl view prints them, made as the gzip is: a list of pieces, cut where the server's address
-        stands, which is each request's own (address.join(pieces)).'''
+        '''The curl view of this list, made as the gzip is: cut where the server's address stands, which is each
+        request's own (address.join(pieces)). Bytes, so that a request copies the view once.'''
         with self.lock:
             return self._plain
 
     @cached_property
     def _plain(self):
-        pieces, lines = [], []
+        slug, perm = self.answer['board'], self.answer['perm']
+        title = 'wpaste — public board'
+        if slug:
+            title = f"wpaste — board '{terminal_name(self.answer['display'])}' ({perm})"
+        pieces, lines = [], [title, '=' * len(title)]
+        if not self.answer['messages'] and self.fresh_until:        # 0: it has posts, and none of them could be read
+            lines.append('(empty)')
         for post in self.answer['messages']:
             ts = datetime.fromtimestamp(post['timestamp']).strftime('%Y-%m-%d %H:%M:%S')
             if post['type'] == 'text':
@@ -1572,7 +1564,10 @@ class BoardList:
                 pieces.append('\n'.join([*lines, f"[{ts}] {post['id']} {post['type']}  "]))     # the address is next
                 lines = [f"{post['content']}  ({terminal_name(post['filename'])})"]
             lines.append('-' * 60)
-        return [*pieces, '\n'.join(lines)]
+        auth_hint = "  -H 'X-TOTP: <code>'" if slug else ''
+        pieces.append('\n'.join([*lines, '', f'post: curl -d "message=hello"{auth_hint} ']))     # and here
+        pieces.append(f'/b/{slug}/message\n' if slug else '/message\n')
+        return [piece.encode() for piece in pieces]
 
 
 # Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
