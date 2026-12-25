@@ -378,10 +378,10 @@ function showUpload(state, said, percent) {
 // The one way the page sends anything: the form, a paste, a drop. Resolves, however it ends, to whether it was sent.
 // "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
 // screen or show another upload that is still going. No answer (status 0) doesn't say whether the post was stored: the
-// page can't tell a connection lost after it was from one lost before (Firefox reports a small post as sent only as its
-// answer starts), so it says one thing that holds either way, and looks. Only a Stop while the post is still going (not
-// `gone`, as far as the browser has said) is "Stopped". No time limit: a slow link may take any time, and the form has
-// its Stop (abort).
+// page can't tell a connection lost after it was from one lost before (of a small post Firefox says nothing until about
+// 50 ms after it has gone, so one lost sooner leaves no sign that it went: Firefox 162, 2026-12-25), so it says one
+// thing that holds either way, and looks. Only a Stop while the post is still going (not `gone`, as far as the browser
+// has said) is "Stopped". No time limit: a slow link may take any time, and the form has its Stop (abort).
 function upload(formData, xhr = new XMLHttpRequest()) {
 	return new Promise((resolve) => {
 		let gone = false, stopped = false;

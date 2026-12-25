@@ -209,8 +209,9 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     bar with its progress, then
     how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
     another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that
-    doesn't come says nothing sure about the post (Firefox reports a small post as sent only as its answer starts): the
-    page says that it may have arrived, and looks (checkForUpdates), unless it was stopped while it was still going.'''
+    doesn't come says nothing sure about the post (in Firefox a connection that breaks at once leaves no sign that a
+    small post went): the page says that it may have arrived, and looks (checkForUpdates), unless it was stopped while it
+    was still going.'''
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(formData' in line] == [
