@@ -398,9 +398,10 @@ def test_a_ts_file_is_a_video_only_when_its_bytes_are(client, field):
 def test_a_picture_is_copied_in_the_tap_itself(client):
     '''Safari lets a page write to the clipboard only in the tap (webkit.org/blog/10855), and the write used to come after
     the picture's fetch. copyMessage runs up to its first `await` in the tap, so the write is asked for at once and the picture
-    follows as a promise. A refusal names the button that copies the link: a copy made then would be refused too. A card
-    that shows no picture, and a page without the clipboard (plain HTTP), copy the link; so does the Ctrl+C that copies
-    the newest post. pngOf draws the card's own picture, one not fetched yet too.'''
+    follows as a promise. A refusal names the button that copies the link: a copy made then would be refused too. A text
+    post copies its text; a picture the browser can't draw, an SVG file's card, any other file and a page without the
+    clipboard (plain HTTP) copy the link. The Ctrl+C that copies the newest post does as its Copy button would. pngOf
+    draws the card's own picture, one not fetched yet too.'''
     scripts = page_code(client)
     assert [line for line in scripts if 'clipboard.write' in line or 'ClipboardItem(' in line] == [
         "await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);"]

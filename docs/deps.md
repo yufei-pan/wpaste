@@ -312,9 +312,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
       2026-12-09; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a
       ping to another site tells it the reader's address). The one seen was cookieless. The board refuses a ping
       (`only_our_script_writes`: it carries an `Origin` and can't carry `X-Wpaste`), so the public board, whose delete
-      routes are open to anyone, does nothing for one either. The strip takes every ping out of a chapter; a file of the
-      book opened on its own keeps its own, which only the book's own policy can stop, and not where a browser sends a
-      ping in spite of it;
+      routes are open to anyone, does nothing for one either. The strip takes every ping out of a chapter;
     - every `<meta http-equiv>`: it speaks to the browser in the server's name, and no chapter needs one (its text is
       decoded by then, and `view.js` gives a root without a `lang` the book's; in 70 public books, 2026-12-24, the only
       ones were 42 of `default-style`, in two books, with a content type for the name of a style). Two are known to do

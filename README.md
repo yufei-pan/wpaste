@@ -267,7 +267,7 @@ link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick t
 draw, its tables get at most 8,000 cells added to short rows, and all its link
 definitions write at most 100,000 characters: a row or link that would pass that
 shows as text, a row with the rest of its table. A Markdown post that a browser can't
-read in half a second shows its source, and so does one with more than 500 line breaks,
+read in half a second shows its source, and so does one with more than 500 line ends,
 links, pictures, code spans and pieces of emphasis in one paragraph; Show Rendered draws
 it, however long that takes. Raw HTML, in a Markdown post
 and in an HTML post alike, is outside these limits. On a board anyone may post to (the
@@ -730,7 +730,7 @@ def preview(post, ctx):
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
 - Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
-- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended (when no answer comes, the post may still have arrived, and the page says to look before sending again), *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again, which clears it in Chromium and WebKit; Firefox keeps it)
+- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too, when the paste brings no other text. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended (when no answer comes, the post may still have arrived, and the page says to look before sending again), *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again, which clears it in Chromium and WebKit; Firefox keeps it)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
