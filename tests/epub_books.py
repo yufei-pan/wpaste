@@ -940,7 +940,9 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
     by xlink:href and links, by an SVG link, to the last chapter; each has a script and an onload handler that would
     leave a mark (top.wpHostile, HOSTILE in the console), and neither may run, in the reader or opened on its own. In
     the reader every page shows and turns both ways: a reflowable book's SVG page in an XHTML page the reader puts it
-    in, a fixed-layout one's as it is."""
+    in, a fixed-layout one's as it is. The last chapter's style sheet names a picture (deco.svg) for a background, in
+    which an id that reads as a length once it is in an address ("vw1") must stay as it is: the box under the heading
+    is green."""
     mark = "(top.wpHostile = top.wpHostile || []).push('{0}'); console.log('HOSTILE {0}')"
 
     def page(name, colour, before='', more=''):
@@ -958,13 +960,20 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
     pages = [('svg1.svg', first), ('chapter2.xhtml', None), ('svg3.svg', page('svg3', '#3457d5')),
              ('svg4.svg', page('svg4', '#7a3fb0')), ('svg5.svg', page('svg5', '#c06a25')), ('chapter6.xhtml', None)]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/picture.svg': PICTURE,
-             'OEBPS/svg.css': '#fill { fill: rgb(0, 128, 0); }\n'}
+             'OEBPS/svg.css': '#fill { fill: rgb(0, 128, 0); }\n',
+             'OEBPS/deco.css': '#deco { width: 120px; height: 60px; background: url(deco.svg); }\n',
+             'OEBPS/deco.svg': f'<svg xmlns="{SVG_NS}" xmlns:xlink="{XLINK}" width="120" height="60"><defs>'
+                               '<rect id="vw1" width="120" height="60" fill="rgb(0, 128, 0)"/></defs>'
+                               '<use xlink:href="#vw1"/></svg>\n'}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('pic', 'picture.svg', 'image/svg+xml', None),
-                ('css', 'svg.css', 'text/css', None)]
+                ('css', 'svg.css', 'text/css', None), ('deco', 'deco.svg', 'image/svg+xml', None),
+                ('deco-css', 'deco.css', 'text/css', None)]
     for n, (name, text) in enumerate(pages, 1):
         if text is None:
-            text = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{"An XHTML chapter between SVG pages. " * 20}</p>',
-                         viewport)
+            last = n == len(pages)
+            text = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n' + ('<p id="deco"></p>\n' if last else '')
+                         + f'<p>{"An XHTML chapter between SVG pages. " * 20}</p>',
+                         viewport + ('<link rel="stylesheet" href="deco.css"/>' if last else ''))
         files[f'OEBPS/{name}'] = text
         manifest.append((f'p{n}', name, 'image/svg+xml' if name.endswith('.svg') else XHTML_TYPE,
                          'scripted' if name.endswith('.svg') else None))

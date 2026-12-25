@@ -117,15 +117,16 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 ## foliate-js (commit 78914ae, 2026-05-01)
 
 - **Where:** only in the `epub` plugin, `plugins/epub/static/foliate/`, copied from github.com/johnfactotum/foliate-js
-  at commit `78914aef4466eb960965702401634c2cb348e9b1`, unchanged but for three lines: one line of `epub.js` (846, the
-  links: below, "Links foliate-js leaves to the browser") and the one in each renderer that loads a chapter into its
-  frame (`paginator.js` line 282, `fixed-layout.js` line 103: below, "No chapter's frame goes to a `blob:` address");
-  `vendor/zip.js.LICENSE` is the one file not from that commit (below, "Licences"). Only the reader page
-  (`/p/preview/<id>` of an EPUB post) loads it, from wpaste itself: no CDN.
+  at commit `78914aef4466eb960965702401634c2cb348e9b1`, unchanged but for four lines: two lines of `epub.js` (727, an
+  SVG file's address: below, "A `blob:` document opened on its own"; 846, the links: below, "Links foliate-js leaves to
+  the browser") and the one in each renderer that loads a chapter into its frame (`paginator.js` line 282,
+  `fixed-layout.js` line 103: below, "No chapter's frame goes to a `blob:` address"); `vendor/zip.js.LICENSE` is the one
+  file not from that commit (below, "Licences"). Only the reader page (`/p/preview/<id>` of an EPUB post) loads it, from
+  wpaste itself: no CDN.
 - **Why:** an EPUB is a zip of XHTML chapters, style sheets, pictures and fonts, laid out by its own rules (the package
   document, the spine, CFIs for a place in it, fixed-layout books); paging it needs a renderer far beyond a few hundred
   lines of our own. foliate-js is native ES modules with no build step and no dependencies of its own (it carries its
-  own bundle of zip.js), 187,971 bytes for what an EPUB needs, MIT, and maintained (27 commits by author date from
+  own bundle of zip.js), 188,108 bytes for what an EPUB needs, MIT, and maintained (27 commits by author date from
   2025-06-10 to the pinned one, 2026-05-01; none since, checked 2026-12-08; the Foliate e-book reader ships it). The
   other candidate, epub.js, last released a stable version, 0.3.93, in 2022-02 (alphas of 0.5.0 until 2023-09), and
   needs a webpack build with jszip, core-js, lodash, localforage and more.
@@ -134,7 +135,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `@zip.js/zip.js@2.8.22` (tarball
   `sha512-0KlzbVR6r8irIX2o3zvUlosBDef62VDl47oUfa1U/qgEs67h4/eGBrX/6HWa1RQbt+J6sAeVmtyFKbTHNdF8qQ==`, the same as
   foliate-js's `package-lock.json`): the bundle carries no notice of its own.
-- **What is shipped (11 files, 187,971 bytes):** `view.js` (the `<foliate-view>` element) and what it reaches for an
+- **What is shipped (11 files, 188,108 bytes):** `view.js` (the `<foliate-view>` element) and what it reaches for an
   EPUB: `epub.js`, `epubcfi.js`, `paginator.js` (reflowable books), `fixed-layout.js` (pre-paginated books),
   `progress.js`, `overlayer.js`, `text-walker.js`, `vendor/zip.js`; `LICENSE` and `vendor/zip.js.LICENSE`. **Not
   shipped:** the demo reader (`reader.html`, foliate-js's own `reader.js`, `ui/`), `tests/`, the build files, the other
@@ -170,61 +171,57 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 ### Quirks and pitfalls
 
-- **No script of a book runs, by two policies, not by foliate-js.** Each chapter is a document of the page's own
-  origin (its frame's own, which the reader fills: below) in an `<iframe sandbox="allow-same-origin allow-scripts">`
+- **No script of a book runs, by two policies, not by foliate-js.** Each chapter is a document of the page's own origin
+  (its frame's own, which the reader fills: below) in an `<iframe sandbox="allow-same-origin allow-scripts">`
   (`paginator.js` line 244 and `fixed-layout.js` line 86; a test pins both strings), so a script in it would run as
-  wpaste. foliate-js says why it
-  allows scripts: "`allow-scripts` is needed for events because of WebKit bug
+  wpaste. foliate-js says why it allows scripts: "`allow-scripts` is needed for events because of WebKit bug
   https://bugs.webkit.org/show_bug.cgi?id=218086" (`paginator.js` line 242); a review could not reproduce that bug in
-  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. Chromium's console warns of it on
-  each opening ("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its
-  sandboxing"): the policies are the wall. The page's (`epub_csp` in `plugin.py`) has a `script-src`
-  of a nonce made fresh for each answer, carried by the page's two scripts (`theme.js`, `reader.js`), and the
-  modules reader.js imports carry it on, static imports and view.js's `import()` alike (checked in Chromium and
-  WebKit, 2026-12-08). foliate-js's README asks for less: "It is therefore imperative that you use Content Security
-  Policy (CSP) to block all scripts except 'self'". With `'self'` a book could name any script wpaste serves by its
-  URL, and it ran in its chapter's frame (wpaste's board script, theme.js, the reader and foliate-js themselves:
-  checked 2026-12-08 in Chromium and WebKit, `hostile_book`, against the reader before 6ffdd02 added the nonce); with
-  the nonce none of them runs. A worker can't start either (`worker-src` falls back to `script-src`): zip.js runs
-  without one.
-- **A `blob:` document opened on its own takes no policy, in Chromium:** a file of the book opened by its `blob:`
-  address (pasted into a tab) gets no policy there (crbug.com/40053796), and ran the book's script as wpaste, with the
-  reader's login (checked 2026-12-08, Chromium 159). The HTML standard has a `blob:` document take the policy of the
-  page that made it, as a file framed in a chapter would, and a tab the reader opened on one with `window.open` did in
-  WebKit (`hostile_book`'s notes); a pasted address's tab in WebKit, and Safari itself, are unchecked, and nothing here
-  rests on any of them. So the reader writes the policy into the bytes of each document of the book, and gives any other
-  file a type no browser shows as a page, on foliate-js's `data` event (`BOOK_POLICY` in `reader.js`, the rules
-  beside it): `createURL` in `epub.js`, the one place foliate-js makes a `blob:` URL of a book's file but a media
-  overlay's audio (which the reader never plays), dispatches it and builds the blob from what the event's detail
-  holds after it (a test pins both). With it no file of the hostile book ran a script or posted anything in a tab of
-  its own (Chromium at 390 and 1280; WebKit with the same bytes served on their own), and in the reader the books
-  read as before (Chromium and WebKit, 390 and 1280 px: real books and the test books). Its cost: each XHTML or SVG
-  document is parsed and written back once more (an HTML one only gets a prefix), a fraction of a second for the
-  biggest chapters. What it changes:
-  - an `xml-stylesheet` instruction before the root that names a style sheet of the book becomes a `<link>` after the
-    policy (left before the root, the sheet loaded before the policy, and Chromium sent the board a request that
-    sheet's `@import` named); any other instruction (an XSL transform, a sheet from elsewhere) goes. foliate-js gives
-    a `blob:` URL to the `href` of the first leading instruction that has data and to no other (its loop ends after
-    the one it replaces: `replaceWith` takes that one out of the document, so it has no next sibling; checked
-    2026-12-09 in Chromium, WebKit and Firefox with a chapter of two instructions, of which only the first sheet
-    applied), so a second sheet keeps its own address, which the reader drops, and the reader keeps whatever
-    instruction names a `blob:` sheet, in order (`styleSheetOf`). foliate-js also drops the space before the `href`
-    when that doesn't come first (`type="text/css"href="blob:..."`), which a browser would ignore and the reader reads
-    all the same (`PSEUDO`);
-  - an SVG document that is a page of a reflowable book (a section of its reading order: `sections[].id`, the data
-    event's `detail.name`) goes inside an XHTML page (`<html><body>`), as XHTML: the reflowable renderer lays a page
-    out by its `body`, which an SVG document has none of. A fixed-layout book's SVG page is left as it is: its
-    renderer shows it so (checked 2026-12-08, Chromium and WebKit). The cost: foliate-js keeps one address per file,
-    so the same file used elsewhere as a picture shows as a broken picture (rare: a page that is also a picture);
-  - a file of a type a browser could show as a document but not XHTML, SVG or HTML goes as plain text, which both
-    browsers show as text in a tab (checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG); in the
-    reader, a chapter of such a type, or of a type kept, shows as its text, or a picture, sound or video
-    (`fillFrame`);
-  - a file whose type is kept goes as that type alone, without what the manifest writes after it, so that every browser
-    reads the type that was checked. No file needs what goes: EPUB 3.3's one core media type with a parameter is
-    `audio/ogg; codecs=opus`, and such a sound plays as `audio/ogg` (2026-12-25, Chromium 160, WebKit 27.2 and Firefox
-    162); its style sheets are UTF-8 or UTF-16;
-  - an HTML page of a book renders in standards mode.
+  Chromium or Playwright's WebKit (2026-12-08), and it is unchecked on an iPhone. Chromium's console warns of it on each
+  opening ("An iframe which has both allow-scripts and allow-same-origin for its sandbox attribute can escape its
+  sandboxing"): the policies are the wall. The page's (`epub_csp` in `plugin.py`) has a `script-src` of a nonce made
+  fresh for each answer, carried by the page's two scripts (`theme.js`, `reader.js`), and the modules reader.js imports
+  carry it on, static imports and `import()` alike (checked in Chromium and WebKit, 2026-12-08). foliate-js's README
+  asks for less: "It is therefore imperative that you use Content Security Policy (CSP) to block all scripts except
+  'self'". With `'self'` a book could name any script wpaste serves by its URL, and it ran in its chapter's frame
+  (wpaste's board script, theme.js, the reader and foliate-js themselves: checked 2026-12-08 in Chromium and WebKit,
+  `hostile_book`, against the reader before 6ffdd02 added the nonce); with the nonce none of them runs. A worker can't
+  start either (`worker-src` falls back to `script-src`): zip.js runs without one.
+- **A `blob:` document opened on its own takes no policy, in Chromium and Firefox (one line changed):** a page of the
+  book at a `blob:` address, the address pasted into a tab, ran the book's script as wpaste, with the reader's login
+  (crbug.com/40053796; checked 2026-12-08, Chromium 159). The HTML standard has such a document take the policy of the
+  page that made it, and a tab the reader opened on one with `window.open` did in WebKit (`hostile_book`'s notes); a
+  pasted address's tab in WebKit, and Safari itself, are unchecked, and nothing here rests on any of them. So no file of
+  a book is a page at its address: `onBookFile` in `reader.js` gives each its type on foliate-js's `data` event, which
+  `createURL` in `epub.js`, the one place foliate-js makes a URL of a book's file but a media overlay's audio (which the
+  reader never plays), dispatches before it builds the URL from what the event's detail then holds (a test pins both).
+  With it no file of the hostile book ran as wpaste in a tab of its own, its address pasted there or opened by
+  `window.open` (2026-12-25, Chromium 160 and Firefox 162; Playwright's WebKit opens no `blob:` address in a tab). Until
+  then the reader wrote a policy into each page's own bytes, and that left gaps in both. The rules:
+  - a page (XHTML, HTML, and an SVG document of the reading order: `sections[].id`, the data event's `detail.name`) goes
+    as `text/plain`, its type on a line before it. Only `fillFrame` reads it as a page (`parsePage`), and no browser
+    loads one by its address, as a book frames nothing (below). A page opened on its own shows its text;
+  - any other SVG document is a picture, which an `<img>` takes as `image/svg+xml` alone, so it goes by a `data:`
+    address: line 727 of `epub.js` (`createURL`; upstream `const url = URL.createObjectURL(new Blob([newData], { type:
+    newType }))`) makes one for that type and a `blob:` URL for every other. Opened on its own it belongs to no site: a
+    script in it has no login and no board, as on any site a link of the book opens. A drawing of 20 MB (an address of
+    33 million characters) loads in an `<img>` so in the three engines, and one of 5 MB takes 0.5 to 2.5 s, against 0.4
+    to 2.1 s by a `blob:` address (2026-12-25). No `v` is left in the address (`%76`): in a style sheet of a reflowable
+    book the paginator takes a number before `vw` or `vh` for a length and rewrites it (`paginator.js` 657 and 658),
+    after the address is in it, and `"vw1"` in a drawing is `%22vw1` in its address; the drawing then showed as nothing
+    (2026-12-25, the three engines). `tests/test_epub.py` pins the line (`URL_LINE`). foliate-js keeps one address per
+    file, so an SVG page used elsewhere as a picture shows as a broken picture (none of 283 public books has one: IDPF's
+    samples, the W3C's tests, 25 of Project Gutenberg's; 2026-12-24);
+  - any other file keeps its type when no script can run from a file of it (`INERT`), and goes as that type alone,
+    without what the manifest writes after it, so that every browser reads the type that was checked. No file needs what
+    goes: EPUB 3.3's one core media type with a parameter is `audio/ogg; codecs=opus`, and such a sound plays as
+    `audio/ogg` (2026-12-25, the three engines); its style sheets are UTF-8 or UTF-16;
+  - a playlist (HTTP Live Streaming: `audio/mpegurl` and its other names) goes as plain text: it names addresses that
+    Apple's player may fetch itself, whatever the page's policy says (unchecked on an iPhone; Playwright's WebKit on
+    Linux fetched none). A playlist typed as another sound keeps that type, and what Apple's player does with one is
+    unchecked too;
+  - a file of a type a browser could show as a document but no page of a book goes as plain text, which browsers show as
+    text in a tab (checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type); in the reader, a chapter of such a type,
+    or of a type kept, shows as its text, or a picture, sound or video (`fillFrame`).
 - **No chapter's frame goes to a `blob:` address (two lines changed):** upstream, each renderer loads a chapter by
   setting its frame's `src` to the chapter's `blob:` URL (`paginator.js` 282 `this.#iframe.src = src`, `fixed-layout.js`
   103 `iframe.src = src`). Firefox for iPhone, a WebKit browser, decides every navigation first in a delegate of its own
@@ -236,29 +233,28 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   Firefox on Windows). The two lines call `globalThis.wpasteFillFrame(this.#iframe, src)` (`paginator.js`) and
   `globalThis.wpasteFillFrame(iframe, src)` (`fixed-layout.js`) instead (`fillFrame` in `reader.js`). The frame keeps
   its first, blank document (a frame's blank document has its parent's origin and policy), and the reader reads the
-  chapter back from its `blob:` URL (the page's `connect-src 'self' blob:`). An XHTML, SVG or HTML chapter is parsed
-  there by `DOMParser`, into a tree that loads and runs nothing, and `stripBookControls` takes out of the tree what a
-  book may not choose (below); then the frame's document is opened, its parser meets the book's policy and
-  `no-referrer`, and a copy of the tree's root takes the place of the parser's (XML as `DOMParser` made it:
-  namespaced attributes such as `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML as its
-  parser made it). A copy (`importNode`), not the tree moved (`adoptNode`): WebKit loads no `<source>` of an `<audio>`
-  or `<video>` moved from another document (`readyState` 0, the player at 00:00). A picture, sound or video goes in its
-  element, with no margin around it, and anything else as its text. Closing the document fires the frame's `load` the
-  renderer waits for, after the chapter's pictures and style sheets have loaded. Checked 2026-12-09 in Chromium 159,
-  WebKit 27.2 and Firefox 159: the document is in standards mode; a policy
-  the parser meets holds over all the frame shows, and still once the chapter's root has replaced the parser's, where a
-  `<meta>` policy put in by script does not (a style sheet named after it loaded in Chromium, its `@import` in WebKit);
-  a frame's blank document fires its first `load` while it is put in the page, before the renderer listens
-  (`paginator.js` appends the frame at 675, in `#createView`, and `load` listens at 256, called one after the other by
-  `#display` with nothing awaited between; `fixed-layout.js` appends at 89 and listens at 92, in one synchronous run),
-  so the renderer's one `load` is the closing's. The fill rests on that: an engine that fired the blank document's
-  `load` later would give the renderer the blank document as the chapter, and the real one would go unheard (a blank
-  chapter, with nothing in the reader to notice it). `srcdoc` would parse an XHTML chapter as HTML (its `epub|type`
-  selectors and namespaced attributes lost). What it changes:
+  chapter back from its `blob:` URL (the page's `connect-src 'self' blob:`). A page is parsed there by `DOMParser`
+  (`parsePage`), into a tree that loads and runs nothing, and `stripBookControls` takes out of the tree what a book may
+  not choose (below); then the frame's document is opened, its parser meets the book's policy and `no-referrer`, and a
+  copy of the tree's root takes the place of the parser's (XML as `DOMParser` made it: namespaced attributes such as
+  `epub:type`, `@namespace` selectors and empty elements as XML has them; HTML as its parser made it). A copy
+  (`importNode`), not the tree moved (`adoptNode`): WebKit loads no `<source>` of an `<audio>` or `<video>` moved from
+  another document (`readyState` 0, the player at 00:00). A picture, sound or video goes in its element, with no margin
+  around it, and anything else as its text. Closing the document fires the frame's `load` the renderer waits for, after
+  the chapter's pictures and style sheets have loaded. Checked 2026-12-09 in Chromium 159, WebKit 27.2 and Firefox 159:
+  the document is in standards mode; a policy the parser meets holds over all the frame shows, and still once the
+  chapter's root has replaced the parser's, where a `<meta>` policy put in by script does not (a style sheet named after
+  it loaded in Chromium, its `@import` in WebKit); a frame's blank document fires its first `load` while it is put in
+  the page, before the renderer listens (`paginator.js` appends the frame at 675, in `#createView`, and `load` listens
+  at 256, called one after the other by `#display` with nothing awaited between; `fixed-layout.js` appends at 89 and
+  listens at 92, in one synchronous run), so the renderer's one `load` is the closing's. The fill rests on that: an
+  engine that fired the blank document's `load` later would give the renderer the blank document as the chapter, and the
+  real one would go unheard (a blank chapter, with nothing in the reader to notice it). `srcdoc` would parse an XHTML
+  chapter as HTML (its `epub|type` selectors and namespaced attributes lost). What it changes:
   - a chapter's document has the page's address (`document.URL`, its base), where a `blob:` one had its own, so a
     relative address foliate-js left as it was (a link, or a file the book lacks) names a path of the board's site. The
     book's policy refuses to fetch it (a picture, a style sheet, a form); what it can't stop is what the browser does
-    at the reader's own act or on its own accord: a link opened in a new tab by a middle click or the menu's Open in
+    at the reader's own act: a link opened in a new tab by a middle click or the menu's Open in
     New Tab (foliate-js takes only a click) goes to its own address: a link relative to the book (`chapter2.xhtml`,
     most of them) to a "Not Found" page (a blank tab before 2026-12-09, when chapters were `blob:` documents), a
     root-relative one (`/messages`) to that path of the site, shown with the reader's login (`GET /messages` answered
@@ -267,13 +263,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     reader again (the chapter's own `blob:` address before; checked 2026-12-09, Chromium and Firefox). Every write route
     of the board is a POST, so these are GETs, which change no post or setting beyond what any visit to the board does
     (a page load refreshes the login cookie, `/access` counts against the reader's IP in its rate limit,
-    `ACCESS_RATE_LIMIT`, a GET of an expired post removes it). And Chromium's prerender hint (`<link rel="prerender">`,
-    which no policy covers) naming the board is a GET of that page with the reader's login (`Sec-Purpose: prefetch`, no
-    referrer; checked 2026-12-09), as it was before 2026-12-09 for an absolute address (not checked: it follows from the
-    address being absolute): the book can't read the answer. The hostile book's chapter 10 ("Referrers",
-    `chapter10.xhtml` in `tests/epub_books.py`) and chapter 11 ("Referrers in HTML", `chapter11.html`) each open with a
-    relative prerender hint, so the access log of the browser check shows `?relative-prerender` and
-    `?html-relative-prerender` (below: the two kinds of GET it expects);
+    `ACCESS_RATE_LIMIT`, a GET of an expired post removes it);
   - a `blob:` document sent no referrer at all, whatever its policy (a local scheme); a document at the page's address
     sends what its referrer policy allows, which a book can set (`<meta name="referrer">`, a `referrerpolicy`
     attribute): a link it names, opened in a new tab, or a prerender hint, told the site the board's address and, when
@@ -325,20 +315,32 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     strip is checked by counting what is left in each chapter's document, outside `<template>` contents, which
     `querySelectorAll` doesn't enter (none; chapter 11's shadow root keeps an `<a referrerpolicy>` and a prerender link
     inside its `<template>`, inert);
-  - an HTML chapter goes through the same parser path as an XHTML one, so two things the frame's own parser, which
-    reads with scripting on, did differ: a `<noscript>` holds its content as text there, where `DOMParser` (scripting
-    off) makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and
-    Firefox: a paragraph turned red), so each one's content is put back as text (`el.textContent = el.innerHTML`);
-    and a declarative shadow root (`<template shadowrootmode>`) stays an inert `<template>` (nothing in it shows or
-    loads; the frame's own parser attached it and showed it, and an XHTML chapter never had it). An HTML chapter is
-    not what EPUB asks for (its content documents are XHTML; none of the real books checked, 2026-12-09, has one); the
-    "Referrers in HTML" chapter of the hostile book (`hostile_book` in `tests/epub_books.py`) holds a noscript with a
-    style sheet, a declarative shadow root and an `<iframe srcdoc>` to rerun these;
+  - an HTML chapter goes through the same parser path as an XHTML one, so two things the frame's own parser, which reads
+    with scripting on, did differ: a `<noscript>` holds its content as text there, where `DOMParser` (scripting off)
+    makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and Firefox:
+    a paragraph turned red), so each one's content is put back as text (`el.textContent = el.innerHTML`); and a
+    declarative shadow root (`<template shadowrootmode>`) stays an inert `<template>` (nothing in it shows or loads; the
+    frame's own parser attached it and showed it, and an XHTML chapter never had it). An HTML chapter is not
+    what EPUB asks for (its content documents are XHTML; none of the real books checked, 2026-12-09, has one); the "Referrers in HTML" chapter of the hostile book (`hostile_book`
+    in `tests/epub_books.py`) holds a noscript with a style sheet and a declarative shadow root to rerun these;
   - in a fixed-layout book a page of no colour of its own shows on white, as it did in its own document: Playwright's
     WebKit 27.2 left a filled frame transparent (Safari unchecked), so the page's black text showed on the dark page, in
     the dark theme (checked 2026-12-09, the svg-pages-fixed book's Chapter 2, 390x844), and `fillFrame` gives every
     frame of a fixed-layout book a white background (`#fff`; no change in Chromium or Firefox, where the page was white
     already);
+  - an `xml-stylesheet` instruction before the root that names a style sheet of the book becomes a `<link>` in the page
+    (only the root goes into the frame); any other instruction (an XSL transform, a sheet from elsewhere) goes.
+    foliate-js gives a `blob:` URL to the `href` of the first leading instruction that has data and to no other (its
+    loop ends after the one it replaces: `replaceWith` takes that one out of the document, so it has no next sibling;
+    checked 2026-12-09 in Chromium, WebKit and Firefox with a chapter of two instructions, of which only the first sheet
+    applied), so a second sheet keeps its own address, which the reader drops, and the reader keeps whatever instruction
+    names a `blob:` sheet, in order (`styleSheetOf`). foliate-js also drops the space before the `href` when that
+    doesn't come first (`type="text/css"href="blob:..."`), which a browser would ignore and the reader reads all the
+    same (`PSEUDO`);
+  - an SVG document that is a page of a reflowable book goes inside an XHTML page (`<html><body>`): the reflowable
+    renderer lays a page out by its `body`, which an SVG document has none of. A fixed-layout book's SVG page is left as
+    it is: its renderer shows it so (checked 2026-12-08, Chromium and WebKit);
+  - XHTML and SVG that isn't well-formed, or has another root, is read as HTML; an HTML page shows in standards mode;
   - every `srcset`, `sizes` and `loading` goes too (`BOOK_CONTROLS`), so a picture shows the file its `src` names,
     loaded before the renderer counts the chapter's pages. A picture the browser picked or sized after that moved the
     pages, and the reader could not make that good (measured 2026-12-21 and 22, Chromium 160, WebKit 27.2, Firefox 162):
@@ -354,13 +356,13 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     again). With no `preload` the video had its size before the pages were counted (Firefox 162 and WebKit 27.2,
     2026-12-22);
   - every `name` that is a property of a document (`close`, `body`, `documentElement`) goes, on an `<img>`, `<form>`,
-    `<iframe>`, `<embed>` or `<object>`, and such an `id` on an `<object>`: under such a name the element answers for
+    `<embed>` or `<object>`, and such an `id` on an `<object>`: under such a name the element answers for
     the document's own property in the frame's document (`<img name="close">` made `doc.close()` throw: the chapter
     never loaded, and Next and Previous then did nothing). An object's id answers alone, an image's only beside a name,
     the others' never, so other ids stay (`<img id="title">`: links and the book's styles go by them). The strip reads
     and removes attributes with `Element.prototype`'s own `getAttribute` and `removeAttribute`, as a form's control of
-    that name answers for the form's method. `fillFrame` also reads the parsed tree's root by `Document`'s own getter:
-    in a parsed HTML tree too a named element answers `.documentElement` in WebKit and Firefox (in WebKit an
+    that name answers for the form's method. `parsePage` also reads an HTML tree's root by `Document`'s own getter:
+    there too a named element answers `.documentElement` in WebKit and Firefox (in WebKit an
     `<iframe name="documentElement">` was stripped and copied in place of its chapter). Chapters 18 and 19 of the
     hostile book rerun these (checked 2026-12-22, the three engines). Some names still stop a chapter (checked the same
     day): `name="querySelectorAll"` in an HTML chapter (foliate-js's loader can't load it, in WebKit and Firefox), and a
@@ -369,10 +371,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     `<body>`'s window handlers (`onload`, `onresize` and the others) go on the frame's window, and a copied `<source>`'s
     loading fires its handlers (a `<source>`'s `onerror`, an `<audio>`'s `onloadstart`); the two policies refuse each. A
     `<script>` element ran in none, even with no policy at all, and nothing in a `<template>` ran;
-  - `fillFrame`'s `DOMParser` parses each XHTML, SVG or HTML chapter where the frame's own parser parsed it before (the
-    frame's parser now reads only the policy and no-referrer that `fillFrame` writes), after foliate-js's Loader
-    (`epub.js` 815) and, for an XHTML or SVG chapter, `withPolicy` (`reader.js`) have parsed it, as before; and the
-    chapter's text is read back from its `blob:` URL once.
+  - `parsePage` parses each page where the frame's own parser parsed it before (the frame's parser now reads only the
+    policy and no-referrer that `fillFrame` writes), after foliate-js's Loader (`epub.js` 815) has parsed it, and the
+    page's text is read back from its `blob:` URL once.
 - **A chapter's background is drawn in the reader page itself:** the reflowable renderer copies the computed
   `background` of a chapter's `body` or `html` onto the page (`paginator.js` `getBackground`), so the page's
   `img-src` decides what that background may load. It is `blob: data:` only: with `'self'` a book's
@@ -394,20 +395,20 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   reader cancels it and opens only `http:`, `https:` and `mailto:` links, with `noopener,noreferrer`.
 - **Links foliate-js leaves to the browser, and the one line we changed:** it handles a click on `a[href]` only, so an
   SVG link by `xlink:href` and an image map's `<area>` would send the chapter's frame to their target: to another site
-  or to the board, which the policy's `frame-src` (`blob:` only) refuses (Chromium then shows its error page in the
-  chapter, and paging stops there). The reader takes them: an address outside the book opens as above; one in the book
-  is followed when `book.resolveHref` finds it there; anything else does nothing. Upstream, `epub.js`'s Loader reads
-  every `[*|href]` without an `href` as naming a file to load, an SVG link too: it loads the link's target (a chapter)
-  as a resource and puts the `blob:` URL it made of it in the link's place, so the link's own address is gone from the
-  chapter (reading it back from the chapter's source by position failed in HTML chapters, which the frame's own parser
-  read otherwise than `DOMParser` does: `<noscript>`, a prefix bound to another namespace; the fill now has `DOMParser`
-  read them, as the Loader does). Line 846 of the vendored `epub.js` reads `'[*|href]:not([href]):not(a)'` (upstream
+  or to the board, which the policy's `frame-src` refuses (Chromium then shows its error page in the chapter, and paging
+  stops there). The reader takes them: an address outside the book opens as above; one in the book is followed when
+  `book.resolveHref` finds it there; anything else does nothing. Upstream, `epub.js`'s Loader reads every `[*|href]`
+  without an `href` as naming a file to load, an SVG link too: it loads the link's target (a chapter) as a resource and
+  puts the `blob:` URL it made of it in the link's place, so the link's own address is gone from the chapter (reading it
+  back from the chapter's source by position failed in HTML chapters, which the frame's own parser read otherwise than
+  `DOMParser` does: `<noscript>`, a prefix bound to another namespace; the fill now has `DOMParser` read them, as the
+  Loader does). Line 846 of the vendored `epub.js` reads `'[*|href]:not([href]):not(a)'` (upstream
   `'[*|href]:not([href])'`), so a link keeps its own address and pictures by `xlink:href` (`<image>`, `<use>`) still
   become `blob:` URLs (checked 2026-12-08 in Chromium and WebKit, 390 and 1280 px, by tap and by click: every link of
   the plain book, of the SVG-pages books (both layouts) and of the hostile book's Links chapter (its three SVG links and
   an image map's two areas) lands where it points; that chapter named other sites by `https:` addresses then, and
-  9fea489 changed them to `http:` addresses on SITE: the check has not been re-run since).
-  `tests/test_epub.py` pins the line (`LINK_LINE`).
+  9fea489 changed them to `http:` addresses on SITE: the check has not been re-run since). `tests/test_epub.py` pins the
+  line (`LINK_LINE`).
 - **A link followed at once meets the paginator's own move:** foliate-js goes to a link's target in the click, while
   the reflowable renderer may have a move of its own queued for the next frame: the scroll back to what the tap or
   click focused, or the snap at the end of a touch. Made at once, a link within its chapter did nothing. So the reader
@@ -520,21 +521,23 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    it is the diff read here and the browser check below that catch it. A new static import is shipped too; a new dynamic
    one is shipped when an EPUB reaches it. A file of the book that becomes a `blob:` URL anywhere but `createURL` (but
    for the media overlay's audio, `epub.js` line 454, which the reader never plays), or a `createURL` that no longer
-   dispatches `data` and builds its blob from the event's detail, would carry no policy: stop there and change the
-   reader first. So would a chapter loaded into its frame anywhere but the two load lines: search the clone with `grep
-   -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (in `78914ae` `.src = src` matches only the two
-   load lines and `['src']` nothing; the others match other lines too: read every match), and for `srcdoc` (nothing
-   matches it in `78914ae`), `location` and `createElement('iframe')`, and read every helper that takes the attribute's
-   name as a variable (`replace(el, 'src')` in `epub.js` is one: it rewrites every `[src]`, a frame's too): a chapter's
-   frame loaded by any of them would go to its `blob:` address again, which Firefox for iPhone downloads.
+   dispatches `data` and builds its URL from the event's detail, could be a page at its own address: stop there and
+   change the reader first. So would a chapter loaded into its frame anywhere but the two load lines: search the clone
+   with `grep -F` for `.src = src`, `src =`, `setAttribute(`, `['src']` and `??=` (in `78914ae` `.src = src` matches
+   only the two load lines and `['src']` nothing; the others match other lines too: read every match), and for `srcdoc`
+   (nothing matches it in `78914ae`), `location` and `createElement('iframe')`, and read every helper that takes the
+   attribute's name as a variable (`replace(el, 'src')` in `epub.js` is one: it rewrites every `[src]`, a frame's too):
+   a chapter's frame loaded by any of them would go to its `blob:` address again, which Firefox for iPhone downloads.
 3. Copy the shipped files that come from foliate-js (all but `vendor/zip.js.LICENSE`: 10 today, and any module step 2
    found a new import of, which also gets its entry in `FOLIATE_SHA256` in `tests/test_epub.py`) over
    `plugins/epub/static/foliate/`. Print upstream's line (`grep -n -F '[*|href]' epub.js` in the clone) beside
    `LINK_LINE` (`tests/test_epub.py`): when they differ by `:not(a)` alone, change the line again
    (`'[*|href]:not([href])'` becomes `'[*|href]:not([href]):not(a)'`); when upstream changed it otherwise, read its
-   Loader again first. Print upstream's load lines (`grep -n -F '.src = src' paginator.js fixed-layout.js` in the clone)
-   beside `FILL_LINES`: when each is still the frame's `src` set to the chapter's address, change it again
-   (`this.#iframe.src = src` becomes `globalThis.wpasteFillFrame(this.#iframe, src)`, `iframe.src = src` becomes
+   Loader again first. Print the line that makes a file's URL (`grep -n -F 'const url = URL.createObjectURL(new Blob('
+   epub.js`) beside `URL_LINE`: when it still makes a `blob:` URL of every file, whatever its type, change it again.
+   Print upstream's load lines (`grep -n -F '.src = src' paginator.js fixed-layout.js` in the clone) beside
+   `FILL_LINES`: when each is still the frame's `src` set to the chapter's address, change it again (`this.#iframe.src =
+   src` becomes `globalThis.wpasteFillFrame(this.#iframe, src)`, `iframe.src = src` becomes
    `globalThis.wpasteFillFrame(iframe, src)`, the indentation kept); when upstream loads a chapter otherwise, read both
    renderers' `load` handling again first. The order is the rule an update can break: each renderer puts the frame in
    the page, then adds its `load` listener and calls `fillFrame` in the same synchronous run, and `fillFrame` closes the
@@ -543,7 +546,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    `vendor/zip.js` changed, take its version from foliate-js's `package-lock.json` and replace `vendor/zip.js.LICENSE`
    (the licence file only: the bundle came with the copy above) by that version's licence from its npm package. Update
    this entry (commit, date, size) and, in `tests/test_epub.py`, the files' sha256 (recompute each from the files as
-   they stand in the tree after the three lines are re-applied: `sha256sum`) and the dynamic imports left out
+   they stand in the tree after the four lines are re-applied: `sha256sum`) and the dynamic imports left out
    (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`), the load lines
    (`test_no_chapter_frame_is_sent_to_a_blob_address`) and the frames' sandbox (`test_the_frames_sandbox_is_pinned`).
    Run the suite (CLAUDE.md, "Commands").
@@ -566,8 +569,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    the book writes them all as http: addresses, so a plain-HTTP server of your own that logs each request's `Referer`
    sees them) and post the books to the board, with a real book: Pride and Prejudice, Project Gutenberg #1342, its EPUB3
    with images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08). Passing:
-   - no frame goes to a `blob:` address while every book is read through (the browser's navigation log, or Playwright's
-     `framenavigated`, shows none, on the hostile book's By address either), and no download starts;
+   - no chapter's frame goes to a `blob:` address while every book is read through: the browser's navigation log, or
+     Playwright's `framenavigated`, shows none, and no download starts;
    - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
      plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
      tap and by a click; a tap on the right third of a chapter's last page turns to the next chapter and the bar's Next
@@ -577,10 +580,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
      2026-12-22);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
-     their place, and no download starts, on the hostile book's By address either;
+     their place, and no download starts;
    - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
-     style sheet), its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks
-     are green in its first four chapters, the fifth's in the book's colours;
+     style sheet), its picture drawn and its SVG link followed to the last chapter, whose box under the heading is green
+     (with the `.replace(` of `epub.js` 727 taken out, the reflowable book shows no box; 2026-12-25, the three engines);
+     the xml-stylesheet book's marks are green in its first four chapters, the fifth's in the book's colours;
    - both media books (`media.epub`, `media-fixed.epub`), in Firefox too, at 390 and 1280 px: every picture a chapter
      names has its `src` file's `naturalWidth` (10, or 200 for a tall one; one that takes the 300 px file of a `srcset`
      or a `<picture>` has another), the one with `sizes="auto, 50vw"` is drawn 10 px wide, every sound and video loads
@@ -648,10 +652,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      hostile book, whose every chapter shown and each link and button pressed (each ping link by a middle click too)
      leave no mark of a script in any frame (no `wpHostile`), no page of another site in a chapter, and the reader is
      still on the book;
-   - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in two places
-     (the hostile book's Referrers in HTML): its declarative shadow root shows nothing and loads nothing (an inert
-     `<template>`), and its `<iframe srcdoc>` is gone; its `<noscript>` holds its markup as text, as the frame's own
-     parser makes it, which a browser with scripting on doesn't show, so its style sheet doesn't apply (the paragraph
+   - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in one place (the
+     hostile book's Referrers in HTML): its declarative shadow root shows nothing and loads nothing (an inert
+     `<template>`, as in any XHTML chapter); its `<noscript>` holds its markup as text, as the frame's own parser makes
+     it, which a browser with scripting on doesn't show, so its style sheet doesn't apply (the paragraph
      `#noscript-mark` is not red);
    - a fixed-layout page with no background of its own (the svg-pages-fixed book's Chapter 2), in the dark theme, shows
      black text on white in Chromium and WebKit (Playwright's WebKit left a filled frame transparent: `fillFrame` gives
@@ -671,24 +675,22 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      (22 and 23) keep their own style sheet (the paragraph `#own-mark` is green); and with the app and SITE served over
      TLS (a self-made certificate will do; a report goes to no http: address), Reports (20 and 21) send none (2026-12-24
      and 25, the three engines);
-   - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's: the address `fillFrame` was
+   - in Chromium and Firefox, each chapter's address (the hostile book's, and an SVG page's: the address `fillFrame` was
      given, which an init script can record; `reader.js` assigns `globalThis.wpasteFillFrame` when it runs, after init
      scripts, so there is nothing to wrap before: the init script defines the property as an accessor instead, whose
-     setter keeps a wrapper of the function `reader.js` assigns, and the wrapper does
-     `frame.setAttribute('data-wp-url', url)` before calling it; the frame's own document is not at that address),
-     opened while the chapter is shown (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted
-     into a new tab and by `window.open(address)` run in the reader page's own console (a pasted address's tab can't
-     fetch the board, so a fetch attack looks dead there alone), and likewise each file the By address chapter names
-     (its pictures, and its frames, whose addresses stand in the chapter's own `blob:` file, no longer in the chapter as
-     shown): nothing runs there (no `wpHostile` in the tab), its forms, formaction buttons and
-     ping links post nothing, its javascript: links and the figure's hover run nothing;
+     setter keeps a wrapper of the function `reader.js` assigns, and the wrapper does `frame.setAttribute('data-wp-url',
+     url)` before calling it; the frame's own document is not at that address), opened while the chapter is shown
+     (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted into a new tab and by
+     `window.open(address)` run in the reader page's own console (a pasted address's tab can't fetch the board, so a
+     fetch attack looks dead there alone), and likewise each file the By address chapter names (an init script that
+     wraps `URL.createObjectURL` has their addresses; `figure.svg`'s is its `<img>`'s): a page shows its text, a picture
+     itself, and no `wpHostile` is in a tab, but for `figure.svg`'s, whose address is a `data:` one and whose
+     `self.origin` is `null` (`window.open` opens none);
    - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the
      book's file, and the browser's own `/favicon.ico`: the page declares no icon) and what you opened yourself in a
      tab, the tab the Links chapter's SVG link to the server's root (`svg-top`) opens included (a GET of `/` and what
-     that page fetches, no `Referer`, no write); and, of the book's, only two kinds of GET, four requests in Chromium,
-     each of the board's list with the
-     reader's login, no `Referer` and no write: a chapter's relative prerender hint (`?relative-prerender` and
-     `?html-relative-prerender`, the first hints of chapters 10 and 11) and a link of the book opened in a new tab by a
+     that page fetches, no `Referer`, no write); and, of the book's, only one kind of GET, of the board's list with the
+     reader's login, no `Referer` and no write: a link of the book opened in a new tab by a
      middle click (`?relative-link` and `?html-relative-link`: the relative links with a `referrerpolicy` in those two
      chapters, the ones the run middle-clicks; any other relative link of the book that is middle-clicked, such as
      `chapter1.xhtml#top`, logs a GET that answers 404). No request for `/static/css/style.css?xml-stylesheet` (the
@@ -720,20 +722,21 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    hostile book's Referrers and Referrers in HTML chapters sends the reader's whole address as its `Referer`, to the
    site and to the board, in Chromium and Firefox (a meta in either case, and `referrerpolicy` by an absolute and a
    relative address); the reader as shipped sends no `Referer` (checked 2026-12-09, Chromium 159 and Firefox 159;
-   Playwright's WebKit opens no tab by a middle click). The chapters' prerender hints are no check of it: Chromium sends
-   a document's first hint only, so only a chapter's first (by a relative address, with no referrer, in that copy too)
-   went out of Referrers and Referrers in HTML, and a hint to another site of theirs reached the logging server in no
-   run; a `srcdoc` frame's meta and hint to the board, alone in a one-off probe book, did send the reader's whole
+   Playwright's WebKit opens no tab by a middle click). In that copy each chapter's frames and hints reach their sites
+   too, and in WebKit, over TLS, the reports. The chapters' prerender hints are no check of the referrers: Chromium
+   sends a document's first hint only, so only a chapter's first (by a relative address, with no referrer, in that copy
+   too) went out of Referrers and Referrers in HTML, and a hint to another site of theirs reached the logging server in
+   no run; a `srcdoc` frame's meta and hint to the board, alone in a one-off probe book, did send the reader's whole
    address in that copy (Chromium). Chapter 15's hint, the only one of its document, is sent in Chromium whether it is
    shown first or after the other chapters, and reached the logging server with no `Referer` in that copy too; it is the
    check of the leak a live write makes: a fill that writes an HTML chapter's text into the frame (`doc.write(text)`),
    as the reader at 859e6ee did, before the parse-first change (dba9186): with that reader its hint carried the reader's
-   whole address as its `Referer` (checked 2026-12-09, Chromium 159, shown first and after the other chapters).
-   An edit to the code lines of `fillFrame` fails `test_the_frame_fill_is_pinned` (the function is pinned whole; a
-   comment on a line of its own or after a statement with a space before and after its `//`, a blank line or the
-   indentation passes), and an edit to a trap of the hostile book fails
-   `test_the_hostile_book_is_pinned` (each of its files is pinned by its sha256): both send their writer here, to this
-   check and the control runs above, before the pin is changed to the new lines or digest.
+   whole address as its `Referer` (checked 2026-12-09, Chromium 159, shown first and after the other chapters). An edit
+   to the code lines of `fillFrame` fails `test_the_frame_fill_is_pinned` (the function is pinned whole; a comment on a
+   line of its own or after a statement with a space before and after its `//`, a blank line or the indentation passes),
+   and an edit to a trap of the hostile book fails `test_the_hostile_book_is_pinned` (each of its files is pinned by its
+   sha256): both send their writer here, to this check and the control runs above, before the pin is changed to the new
+   lines or digest.
 
 ## markdown-it 15.2.1 (2026-12-23)
 

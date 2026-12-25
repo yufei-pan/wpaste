@@ -131,14 +131,17 @@ don't raise these again without new evidence.
 - Revisit when: an operator serving the board over plain HTTP reports it.
 - Approved: 2026-12-08, chief's decision (C597), option "Known limitation (Recommended)".
 
-### A file of an EPUB book, opened in a tab of its own, can contact a site it names
+### An EPUB book's SVG picture, opened in a tab of its own, can contact a site it names
 - Kind: known limitation.
-- What the operator sees: a file of a book whose address someone copies and pastes into a tab can have the browser look
-  up the name of a site it names, open a connection to it or go there (a hint, a frame the policy refuses, a ping where a
-  browser applies no policy to one, a refresh), and that site learns the reader's IP address. In the reader a book asks
-  nothing of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari itself
-  unchecked).
-- Why: no policy covers these, and the reader takes them out only of the chapters it fills.
+- What the operator sees: an SVG picture of a book whose address someone copies and pastes into a tab is a page of no
+  site there, with no login and no way to the board; like any page a link of the book opens, it can run its own script
+  and ask the sites it names for anything, and so tell them the reader's IP address. In the reader a book asks nothing
+  of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari itself
+  unchecked). On a board served over plain HTTP, Chromium and Firefox look up the name of a link's site ahead of a
+  click, as on any page (by their source, not measured).
+- Why: an `<img>` takes an SVG picture only as an SVG document, and a policy written into one doesn't hold in every
+  browser once it is opened by its address. Until 2026-12-25 a chapter's frames and hint links could reach a site; the
+  reader now takes them out.
 - Revisit when: books from strangers are read on a board.
 - Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09, the user: "Correct the entry
   (Recommended)". Cut down 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out
@@ -202,16 +205,6 @@ don't raise these again without new evidence.
   path for a rare way to open a link.
 - Revisit when: the owner wants a chapter in a tab of its own.
 - Approved: 2026-12-09, chief's decision (C636), option "Known limitation (Recommended)".
-
-### An SVG picture's own :first-child style may change in the EPUB reader
-- Kind: known limitation.
-- What the operator sees: in an SVG picture of a book, or an SVG page of a fixed-layout book, whose own style picks
-  elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in the wrong colour.
-- Why: each file of a book carries its policy ahead of anything that could run: in an SVG file the reader puts a
-  `<head>` holding the policy in as the first child of its root, so the picture's own first child is no longer the
-  first. No other place keeps the policy ahead of the picture.
-- Revisit when: a real book shows it.
-- Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
 ### A frame in an EPUB book's page doesn't show
 - Kind: known limitation.
