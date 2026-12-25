@@ -1142,6 +1142,19 @@ def test_a_post_lands_only_on_a_board_that_is_still_open_to_its_sender(client, m
         assert len(messages(client, f'/b/{slug}')) == {'append': 2, 'again': 0}.get(level, 1)
 
 
+def test_a_change_of_settings_lands_only_on_a_board_its_sender_still_administers(client):
+    '''The body may take hours: meanwhile the board is deleted, and another is set up under its name.'''
+    slug, _ = new_board(client)
+
+    def replaced():
+        wpaste.boards.delete(slug)
+        wpaste.boards.create(slug, slug)
+    body = b'perm=public'
+    r = send(client, f'/b/{slug}/settings', Meanwhile(body, replaced), CONTENT_LENGTH=str(len(body)),
+             HTTP_X_WPASTE='1')
+    assert r.status_code == 401 and wpaste.boards.meta(slug)['perm'] == boards.DEFAULT_PERM
+
+
 def ftyp(brand):
     return b'\0\0\0\x14ftyp' + brand + b'\0\0\2\0' + brand
 
