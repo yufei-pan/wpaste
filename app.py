@@ -320,8 +320,8 @@ TEXT_SHAPING = frozenset({'\u200c', '\u200d', '\u00ad'})
 @functools.lru_cache(maxsize=None)         # one for each `keep` this file uses: three
 def terminal_unsafe(keep):
     '''The characters terminal_text replaces, as one compiled class of ranges: made on first use, by asking for every
-    code point's category once (0.1 s). The curl view runs it over every text of its board on every request, and a
-    class reads a million characters in 13 ms, where asking for each one's category took 140 (2026-12-24).'''
+    code point's category once (0.1 s). The curl view runs it over every text of its board (once for each kept list):
+    a class reads a million characters in 13 ms, where asking for each one's category took 140 (2026-12-24).'''
     ranges, last = [], None
     for code in range(sys.maxunicode + 1):
         c = chr(code)
@@ -1361,10 +1361,9 @@ def wants_plaintext(req):
     return any(tok in ua for tok in ('curl', 'wget', 'libcurl', 'httpie'))
 
 def render_plaintext(slug):
-    '''Terminal-friendly board dump for curl/wget on the front page.'''
+    '''Terminal-friendly board dump for curl/wget on the front page, printed from the board's kept list (BoardLists).'''
     base = request.host_url.rstrip('/')
     if slug is None:
-        state, perm = default_board, PUBLIC_PERM
         title = 'wpaste — public board'
     else:
         if not boards.exists(slug):
@@ -1376,28 +1375,16 @@ def render_plaintext(slug):
         if not can(perm, 'read', board_authed(slug)):
             return (f"Board '{terminal_name(m['display'])}' is private.\n"
                     f"Read it: curl -H 'X-TOTP: <code>' {base}/b/{slug}\n")
-        state = boards.state(slug)
         title = f"wpaste — board '{terminal_name(m['display'])}' ({perm})"
+    state, _, authed = resolve(slug, 'read')
+    entry = list_for_visitor(slug, state, authed)
     prefix = f'/b/{slug}' if slug else ''
-    rows = live_rows(state)
 
     lines = [title, '=' * len(title)]
-    if not rows:
+    if entry.answer['messages']:
+        lines.append(base.join(entry.plain()))
+    elif entry.fresh_until:                 # 0: it has posts, and none of them could be read
         lines.append('(empty)')
-    for unix_time, mid, (_, _, fpath, mtype, fname) in rows:
-        ts = datetime.fromtimestamp(unix_time).strftime('%Y-%m-%d %H:%M:%S')
-        if mtype == 'text':
-            try:
-                body = read_text(fpath)
-            except OSError:               # purged since live_rows() looked
-                continue
-            lines.append(f'[{ts}] {mid} text')
-            # read_text has read CR and CRLF as newlines; newline and tab stay, and the rest is held to the same rule as
-            # a name. /text/<id> still sends the stored bytes.
-            lines.append(terminal_text(body, keep='\n\t').rstrip('\n'))
-        else:
-            lines.append(f'[{ts}] {mid} {mtype}  {base}{prefix}/{mtype}/{mid}  ({terminal_name(fname)})')
-        lines.append('-' * 60)
     auth_hint = '' if slug is None else "  -H 'X-TOTP: <code>'"
     lines += ['', f'post: curl -d "message=hello"{auth_hint} {base}{prefix}/message']
     return '\n'.join(lines) + '\n'
@@ -1521,7 +1508,8 @@ def version_static_urls(endpoint, values):
 # request that finds its list missing or out of date builds it) and kept, with its compressed copies, in state.lists,
 # one for each kind of viewer the board has (logged in or not): beside the board, the answer depends only on the
 # viewer's login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post',
-# authed)), and those are the board's, which the clock covers (a settings change moves it).
+# authed)), and those are the board's, which the clock covers (a settings change moves it). The curl view is printed
+# from the same list (render_plaintext).
 #
 # One rule holds a list together: the clock is read first. A build reads the board's clock, then everything the list
 # depends on: the permission, the plugins, the posts (build_list). Every change writes first and moves the clock after
@@ -1536,11 +1524,11 @@ def version_static_urls(endpoint, values):
 # takes any that was begun after it came, whatever has changed since: it holds all that a list of the request's own
 # would. The request waits for the build in flight and for at most one more, however many wait and however often the
 # board changes; and never for another viewer's list. What a request may see can change while it waits, so it asks
-# resolve again once it has its list, and its answer is what that allows (get_messages).
+# resolve again once it has its list, and its answer is what that allows (list_for_visitor).
 #
 # A list is built with an app context and no request, wherever it is built, so a plugin's buttons can't depend on who
-# asked (README, the plugin contract), and it is built with the plugins in place: a request has taken them just before
-# (get_messages), the background rebuild never reloads them.
+# asked (README, the plugin contract), and it is built with the plugins in place: a request that shows buttons has taken
+# them just before (get_messages); the curl view, which shows none, and the background rebuild never reload them.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class BoardList:
@@ -1552,17 +1540,38 @@ class BoardList:
     body: bytes                   # the answer as JSON (list_json)
     ends: tuple                   # ends[n]: where in body its first n posts end (list_body)
     br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
-    gz_lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+    lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)     # for what is made when first asked for
 
     def gz(self):
         '''body gzipped: made when a request first asks for it, once however many ask at once. Browsers take the brotli
         over HTTPS, and the gzip was a sixth to a fifth of a build's CPU time (measured 2026-12-25).'''
-        with self.gz_lock:
+        with self.lock:
             return self._gz
 
     @cached_property
     def _gz(self):
         return gzip_body(self.body)
+
+    def plain(self):
+        '''The posts as the curl view prints them, made as the gzip is: a list of pieces, cut where the server's address
+        stands, which is each request's own (address.join(pieces)).'''
+        with self.lock:
+            return self._plain
+
+    @cached_property
+    def _plain(self):
+        pieces, lines = [], []
+        for post in self.answer['messages']:
+            ts = datetime.fromtimestamp(post['timestamp']).strftime('%Y-%m-%d %H:%M:%S')
+            if post['type'] == 'text':
+                # read_text has read CR and CRLF as newlines; newline and tab stay, and the rest is held to the same
+                # rule as a name. /text/<id> still sends the stored bytes.
+                lines += [f"[{ts}] {post['id']} text", terminal_text(post['content'], keep='\n\t').rstrip('\n')]
+            else:
+                pieces.append('\n'.join([*lines, f"[{ts}] {post['id']} {post['type']}  "]))     # the address is next
+                lines = [f"{post['content']}  ({terminal_name(post['filename'])})"]
+            lines.append('-' * 60)
+        return [*pieces, '\n'.join(lines)]
 
 
 # Quality 9: on a copy of the largest live board's list (UTF-8 JSON, 716 KB) it gave 215,774 bytes in 23 ms, against
@@ -1746,6 +1755,23 @@ class BoardLists:
 
 
 board_lists = BoardLists()
+
+
+def list_for_visitor(slug, state, authed):
+    '''The kept list (BoardLists.get) for a request whose resolve gave `state` and `authed`, with who asks looked at
+    again once the list is there. While the request waited for it, its login may have ended, or the board been closed or
+    deleted: resolve says again who asks, after the list's clock was read, so the list never goes to one who may not see
+    it now, and an answer that says logged in never carries the clock of a logout. Ends: a session that has ended
+    doesn't come back, so `authed` changes once; no list, with the board open to this visitor again, takes an owner who
+    closed it and opened it within the round, for every round.'''
+    while True:
+        entry = board_lists.get(state, authed)
+        now, _, still = resolve(slug, 'read', anew=True)
+        if now is not state:            # deleted, and set up again: another board
+            abort(404)
+        if entry is not None and still == authed:
+            return entry
+        authed = still
 
 
 def list_response(entry):
@@ -2222,7 +2248,7 @@ def get_messages(slug):
     asks for. compress_answer gzips it; brotli is the whole list's alone.'''
     if request.headers.get('Sec-Fetch-Dest') not in (None, 'empty', 'document'):
         abort(403)              # no list as a picture or a frame (browsers say which over https and on localhost only)
-    state, perm, authed = resolve(slug, 'read')
+    state, _, authed = resolve(slug, 'read')
     limit = request.args.get('limit')
     if limit is not None:
         try:
@@ -2234,19 +2260,7 @@ def get_messages(slug):
     # plugins. On a hit this is all the plugin work a list costs (/last-update pays the same on every poll). After
     # resolve: a refused request does no plugin work.
     plugins.take()
-    # While this request waited for its list its login may have ended, or the board been closed or deleted: resolve says
-    # again who asks, after the list's clock was read, so the list never goes to one who may not see it now, and an
-    # answer that says logged in never carries the clock of a logout. Ends: a session that has ended doesn't come back,
-    # so `authed` changes once; no list, with the board open to this visitor again, takes an owner who closed it and
-    # opened it within the round, for every round.
-    while True:
-        entry = board_lists.get(state, authed)
-        now, perm, still = resolve(slug, 'read', anew=True)
-        if now is not state:            # deleted, and set up again: another board
-            abort(404)
-        if entry is not None and still == authed:
-            break
-        authed = still
+    entry = list_for_visitor(slug, state, authed)
     if limit is None:
         return list_response(entry)
     return short_list_response(entry, limit)

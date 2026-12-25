@@ -1,6 +1,6 @@
 '''The board's list, kept until it changes (BoardLists): a list is built at most once per change of its board for each
 kind of viewer that may read it (logged in or not), kept while the board's clock reads the same and none of its posts
-has expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list.
+has expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list. The curl view is printed from the same list.
 The clock is read first, before the permission and everything else a list is built from; one build serves every request
 that came before it began, and each is answered by what it may see once it has its list.'''
 import contextvars
@@ -11,6 +11,7 @@ import os
 import shlex
 import threading
 import time
+from datetime import datetime
 
 import brotli
 import pyotp
@@ -22,6 +23,7 @@ from conftest import messages, new_board, upload
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GZ = {'Accept-Encoding': 'gzip'}
+CURL = {'User-Agent': 'curl/8.5'}
 
 ACTION_BUTTON = '''
     def buttons(post, ctx):
@@ -743,6 +745,45 @@ def test_a_list_that_lacks_a_post_is_for_those_who_waited_and_nobody_later(clien
     assert len(listed(state).answer['messages']) == 1 and len(builds) == 3
 
 
+# --- the curl view ---------------------------------------------------------------------------------------------------
+def test_the_curl_view_is_printed_from_the_kept_list(client, builds, monkeypatch):
+    '''Its text is made once for each list, as the gzip is: a second view of the same list builds nothing and makes no
+    text again, and each request gets the server's address as it asked for it, in the links and in the hint.'''
+    client.post('/message', data={'message': 'first line\n\tsecond \x1b[31m\n\n'})
+    upload(client, 'file', b'x', 'a\x07.bin')
+    wpaste.plugins.take()
+    file, text = messages(client)
+
+    def view(address):
+        ts = {m['id']: datetime.fromtimestamp(m['timestamp']).strftime('%Y-%m-%d %H:%M:%S') for m in (file, text)}
+        rule = '-' * 60
+        return ('wpaste — public board\n=====================\n'
+                f"[{ts[file['id']]}] {file['id']} file  {address}/file/{file['id']}  (a_.bin)\n{rule}\n"
+                f"[{ts[text['id']]}] {text['id']} text\nfirst line\n\tsecond _[31m\n{rule}\n"
+                f'\npost: curl -d "message=hello" {address}/message\n')
+    assert client.get('/', headers=CURL, base_url='http://one.example:8080').get_data(as_text=True) == view(
+        'http://one.example:8080')
+    built = len(builds)
+
+    def read_again(*args, **kwargs):
+        raise AssertionError('the view was made again')
+    monkeypatch.setattr(wpaste, 'read_text', read_again)
+    monkeypatch.setattr(wpaste, 'terminal_text', read_again)
+    r = client.get('/', headers=CURL, base_url='https://two.example')
+    assert r.get_data(as_text=True) == view('https://two.example') and len(builds) == built
+
+
+def test_the_curl_view_says_empty_only_of_a_board_with_no_posts(client, monkeypatch):
+    assert '\n(empty)\n\npost: ' in client.get('/', headers=CURL).get_data(as_text=True)
+    client.post('/message', data={'message': 'there all the time'})
+
+    def fails(path):
+        raise OSError(errno.EIO, 'Input/output error')
+    monkeypatch.setattr(wpaste, 'read_text', fails)
+    r = client.get('/', headers=CURL)
+    assert r.status_code == 200 and '=\n\npost: ' in r.get_data(as_text=True)
+
+
 # --- what lands while a request waits for its list --------------------------------------------------------------------
 def lands_at(monkeypatch, point, change):
     '''Makes `change` once, at one point of the next list request: 'before the wait' (resolve has read who asks),
@@ -785,14 +826,15 @@ def test_a_logout_while_a_request_waits_is_in_its_answer(plugin_dir, client, mon
 
 
 @pytest.mark.parametrize('point', POINTS)
-@pytest.mark.parametrize('limit', ['', '?limit=1'])
-def test_a_board_closed_while_a_request_waits_shows_a_visitor_nothing(client, monkeypatch, point, limit):
+@pytest.mark.parametrize('path, headers', [('/messages', {}), ('/messages?limit=1', {}), ('', CURL)],
+                         ids=['list', 'short', 'curl'])
+def test_a_board_closed_while_a_request_waits_shows_a_visitor_nothing(client, monkeypatch, point, path, headers):
     slug, _ = new_board(client, 'read')
-    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    client.post(f'/b/{slug}/message', data={'message': 'the post'})
     wpaste.plugins.take()
     landed = lands_at(monkeypatch, point, lambda: client.post(f'/b/{slug}/settings', data={'perm': 'private'}))
-    r = client.application.test_client().get(f'/b/{slug}/messages{limit}')
-    assert landed and r.status_code == 401 and r.get_json()['auth_required'] is True
+    r = client.application.test_client().get(f'/b/{slug}{path}', headers=headers)
+    assert landed and r.status_code == 401 and r.get_json()['auth_required'] is True and b'the post' not in r.data
     wpaste.board_lists.run_pending()
     state = wpaste.boards.state(slug)
     assert state.lists[False] is None and wpaste.list_is_current(state.lists[True], state)

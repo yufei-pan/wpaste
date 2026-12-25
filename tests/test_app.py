@@ -447,9 +447,10 @@ def purged_right_after_its_first_read(client, monkeypatch):
 
 @pytest.mark.parametrize('reader', ['live_rows', 'live_row'])
 def test_a_row_purged_after_its_first_read_is_no_error_for_a_list_or_a_post(client, monkeypatch, reader):
-    '''live_rows (a list's build, the curl view, the sweep) and live_row (the routes of one post) read a row once, with
-    `get`: a check of the row followed by a read of it let a purge by another thread between the two raise KeyError.
-    The purge lands right after the first read of the row (the membership check, in the version that checked first).'''
+    '''live_rows (a list's build, which the curl view is printed from too, and the sweep) and live_row (the routes of
+    one post) read a row once, with `get`: a check of the row followed by a read of it let a purge by another thread
+    between the two raise KeyError. The purge lands right after the first read of the row (the membership check, in the
+    version that checked first).'''
     state, mid, path, index, landed = purged_right_after_its_first_read(client, monkeypatch)
     if reader == 'live_rows':
         assert wpaste.live_rows(state) == []                    # the row was read, its file is gone: purged again
