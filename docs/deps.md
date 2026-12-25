@@ -220,6 +220,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     browsers show as text in a tab (checked 2026-12-08: XML, DTBook, PDF, JSON, OEB 1, no type, a broken SVG); in the
     reader, a chapter of such a type, or of a type kept, shows as its text, or a picture, sound or video
     (`fillFrame`);
+  - a file whose type is kept goes as that type alone, without what the manifest writes after it, so that every browser
+    reads the type that was checked. No file needs what goes: EPUB 3.3's one core media type with a parameter is
+    `audio/ogg; codecs=opus`, and such a sound plays as `audio/ogg` (2026-12-25, Chromium 160, WebKit 27.2 and Firefox
+    162); its style sheets are UTF-8 or UTF-16;
   - an HTML page of a book renders in standards mode.
 - **No chapter's frame goes to a `blob:` address (two lines changed):** upstream, each renderer loads a chapter by
   setting its frame's `src` to the chapter's `blob:` URL (`paginator.js` 282 `this.#iframe.src = src`, `fixed-layout.js`
@@ -667,7 +671,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      opened while the chapter is shown (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted
      into a new tab and by `window.open(address)` run in the reader page's own console (a pasted address's tab can't
      fetch the board, so a fetch attack looks dead there alone), and likewise each file the By address chapter names
-     (its picture, and its frames, whose addresses stand in the chapter's own `blob:` file, no longer in the chapter as
+     (its pictures, and its frames, whose addresses stand in the chapter's own `blob:` file, no longer in the chapter as
      shown): nothing runs there (no `wpHostile` in the tab), its forms, formaction buttons and
      ping links post nothing, its javascript: links and the figure's hover run nothing;
    - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the

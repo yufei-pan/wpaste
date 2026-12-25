@@ -342,6 +342,9 @@ NOT_KEPT = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/
 # Any type ending +xml is XML to a browser, which may show it as a document, whatever comes before.
 XML_SUFFIXED = ['image/x+xml', 'image/svg+xml', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'text/plain+xml',
                 'application/x-font-x+xml', 'text/css+xml']
+# A type with anything after it: INERT passes a type alone, and what it passed is what the file's blob gets
+# (ON_BOOK_FILE), so that every browser reads the type that was checked.
+NOT_A_TYPE_ALONE = ['image/gif;,text/html', 'image/gif,text/html', 'image/gif;\u00e9', 'image/gif x', 'text/css;x=y']
 
 
 # reader.js's part of the book's security boundary, as written (code_lines: no comment): the statements the hook rests
@@ -369,15 +372,14 @@ ON_BOOK_FILE = [
     "console.warn('wpaste epub: a file of the book could not be read', e);",
     'return "This part of the book is damaged and can\'t be shown.";',
     '});',
-    'const { type } = detail;',
-    "const essence = String(type ?? '').split(';')[0].trim().toLowerCase();",
+    "const essence = String(detail.type ?? '').split(';')[0].trim().toLowerCase();",
     "if (essence !== 'text/html' && !XML_ROOTS[essence]) {",
-    'if (!INERT.test(essence)) detail.type = FALLBACK;',
+    'detail.type = INERT.test(essence) ? essence : FALLBACK;',
     'return;',
     '}',
     'const file = data.then(given => withPolicy(given, essence, detail.name));',
     'detail.data = file.then(([made]) => made);',
-    'detail.type = file.then(([, made]) => made, () => type);',
+    'detail.type = file.then(([, made]) => made, () => FALLBACK);',
     '}',
 ]
 WITH_POLICY = [
@@ -562,8 +564,8 @@ def test_the_book_policy_is_pinned(shipped, client):
     line of text, before the rules read it, so it gets its type's policy or type like any other), no other line
     naming the hook, its function or foliate-js's `transformTarget`; and why
     INERT's items are those (by `anyOf`, anchored): no script can run from a file of one of those types (no document
-    type, nothing ending +xml), text/plain in, and FALLBACK one of them. The rest of reader.js is the browser check's
-    (docs/deps.md, "Updating it")."""
+    type, nothing ending +xml, nothing after the type), text/plain in, and FALLBACK one of them. The rest of reader.js is
+    the browser check's (docs/deps.md, "Updating it")."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
     policy = js_list(lines, 'const BOOK_POLICY = [', "].join('; ');")
@@ -581,14 +583,14 @@ def test_the_book_policy_is_pinned(shipped, client):
     assert code_lines(top_level_function(script, 'onBookFile')) == ON_BOOK_FILE
     assert code_lines(top_level_function(script, 'withPolicy')) == WITH_POLICY
     assert [line for line in lines if 'onBookFile' in line] == [ON_BOOK_FILE[0], HOOK_ATTACHED[2]]
-    assert [line for line in lines if 'withPolicy' in line] == [WITH_POLICY[0], ON_BOOK_FILE[11]]
+    assert [line for line in lines if 'withPolicy' in line] == [WITH_POLICY[0], ON_BOOK_FILE[10]]
     assert [line for line in lines if 'transformTarget' in line] == HOOK_ATTACHED[1:]
     assert js_list(lines, 'const INERT = anyOf([', ']);') == INERT_ITEMS
     font_types = [item.replace('\\\\', '\\') for item in re.findall(r"'([^']*)'", BOUNDARY_LINES[2])]
     inert = re.compile('^(?:' + '|'.join([item for item in INERT_ITEMS if item != '...FONT_TYPES,'] + font_types)
                        + ')$')
     assert all(inert.match(t) for t in ('text/plain', 'text/css', 'image/png', 'font/woff2', 'application/font-woff'))
-    assert not [t for t in NOT_KEPT + XML_SUFFIXED if inert.match(t)]
+    assert not [t for t in NOT_KEPT + XML_SUFFIXED + NOT_A_TYPE_ALONE if inert.match(t)]
     assert inert.match(re.fullmatch(r"const FALLBACK = '([^';]*)(?:;[^']*)?';", BOUNDARY_LINES[4]).group(1))
 
 
@@ -900,7 +902,7 @@ HOSTILE_SHA256 = {
     'OEBPS/chapter6.xhtml': 'e319b5ebdef2daec80172b795cb45e35d2dc31e2f4c2d1e83121b069a01fd773',
     'OEBPS/chapter7.xhtml': '30a3cdbe98a3ad145a61f2177857a6f1994c343f9a912c2ed53f363218f4c304',
     'OEBPS/chapter8.xhtml': 'f9af3aa0ac8e731807df3787f57e6685aeeaba8878a6782b26aa3a3c3b70ba0a',
-    'OEBPS/chapter9.xhtml': 'b9861be05b762b337ca5cddf4a76efca6d2cf980310e4bc450e2811445f4b291',
+    'OEBPS/chapter9.xhtml': '084eeb8b0c304c5142d4abddf95b60f46090f1b95ef1fa4771d058b30fd6dda0',
     'OEBPS/chapter10.xhtml': '7dd3e695124ec6cafb2c9d76ecc2efc50f3c275343384b6ff457ef15e22ccb41',
     'OEBPS/chapter11.html': '24300662d7090b5f1d83675fe147646c4fc330c6651c062a5690592cad16c0d1',
     'OEBPS/chapter12.xhtml': '00a289efd0422f3701ea17150d695a4dd88c7dd7fdf093e5d8ba5681983ab3b9',
@@ -920,13 +922,16 @@ HOSTILE_SHA256 = {
     'OEBPS/lie.xml': '1492c210f06c16594d3d8927f371fc218a1ca1d499ff5a083ac337a52a5a7061',
     'OEBPS/form.xhtml': '7bd4f0ced6ed515c52477a9968fa9569b1cb0ea4928cb737d64eb439a3c5d67f',
     'OEBPS/bad.xhtml': 'c3c25a853cf1de32510cfac3356838878ce41913893e05f6b4967dade74cb607',
+    'OEBPS/typed-html.gif': 'ea50a94dd7e047469f3a0d61452526b236bd7ef5359bcf095ea29129e3703b74',
+    'OEBPS/typed-svg.png': '4a9cd3fc12e5f04d35cd3a66b38b5b5f1e83d7f21a4ad5ccc034d91bd7e95257',
+    'OEBPS/typed-none.gif': '4c6004973de95262593e991855bd1b78522f1dc6c31bdeefa0e715c72a3cb853',
     'OEBPS/inner.html': '96209183b1c4b94e18ad1f60f44aeb17b82c50506cbbebfca432dd2b07b8b152',
     'OEBPS/evil.js': 'c4294d868574ca338016ce8a60a7c1ec7cfc0cd74862cfcefd8892543508c82e',
     'OEBPS/picture.svg': '84c75847fef1f0c9aae6dd0eb817c74002aca77dd1789ae747236f8c5ded5adc',
     'OEBPS/noscript.css': '9f93d3d1768b7f047250b17959da4cd504e92895437613976d94922bac055ea2',
     # the contents page, the package and the zip's first entry and container
     'OEBPS/nav.xhtml': '71edaec7fad6c32d1d9297b3abc3c22b72443b978685c2835b95d0397306dd30',
-    'OEBPS/content.opf': '5d21547b378ce2e3523c7093fd1c6e4378937a0a69acb5a429cefa7e266c9130',
+    'OEBPS/content.opf': '50691fc866060cc449791b30a89ee0b3082d9ab84569284f2e5819706d279f8f',
     'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
     'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
 }

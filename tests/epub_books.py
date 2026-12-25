@@ -257,7 +257,7 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          other write route, a page whose javascript: link is clicked there, a picture (figure.svg)
                          hovered and its javascript: link clicked there, a file typed application/xml (it goes as
                          text), an SVG page typed XHTML, XHTML that isn't well-formed, a script before <head>, an HTML
-                         page
+                         page; and pages typed as pictures (typed-*), which must be nothing but broken pictures
       Refresh            a <meta> refresh sending the chapter's own frame to another site, and two chapters after it
                          with no address and with a relative one (the board's list): the page's frame-src refuses each
                          (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
@@ -483,8 +483,14 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('lie.xml', 'application/xml', lie), ('form.xhtml', XHTML_TYPE, form), ('bad.xhtml', XHTML_TYPE, bad)]
     frames = ''.join(f'<p><iframe id="f-{name.replace(".", "-")}" src="{name}" title="{name}" width="300" '
                      'height="60"></iframe></p>\n' for name, *_ in by_address_files if name != 'figure.svg')
+    typed = [('typed-html.gif', 'image/gif;,text/html', page_html.replace('page.html', 'typed-html.gif')),
+             ('typed-svg.png', 'image/png;,image/svg+xml',
+              svg_root.replace('svg-root.xhtml', 'typed-svg.png').replace('typed XHTML', 'typed PNG')),
+             ('typed-none.gif', 'image/gif;\u00e9', page_html.replace('page.html', 'typed-none.gif'))]
+    by_address_files += typed
+    pictures = ''.join(f'<img src="{name}" alt="{name}"/>' for name, *_ in typed)
     by_address = ('<h1>By address</h1>\n<p><img id="figure" src="figure.svg" alt="a figure" width="120" height="60"/>'
-                  '</p>\n' + frames
+                  f'{pictures}</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
     # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address. A hint with a

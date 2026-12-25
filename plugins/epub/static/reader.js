@@ -47,7 +47,9 @@ const encryptedLine = document.getElementById('encrypted');
 // - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
 //   and the <meta> policy before its text, and goes as HTML (in standards mode);
 // - any other file keeps its type only when no script can run from a file of
-//   that type (INERT), else it goes as plain text (FALLBACK), which a browser
+//   that type (INERT), and only the type itself, without what the book writes
+//   after it, so that every browser reads the type that was checked (no file
+//   needs a parameter: docs/deps.md). Else it goes as plain text (FALLBACK), which a browser
 //   shows as text in a tab of its own; in the reader a chapter of another
 //   type shows as its text, or a picture, sound or video (fillFrame).
 // In the reader fillFrame writes it into each chapter's frame too, before the
@@ -166,15 +168,14 @@ function onBookFile({ detail }) {
 		console.warn('wpaste epub: a file of the book could not be read', e);
 		return "This part of the book is damaged and can't be shown.";
 	});
-	const { type } = detail;
-	const essence = String(type ?? '').split(';')[0].trim().toLowerCase();
+	const essence = String(detail.type ?? '').split(';')[0].trim().toLowerCase();
 	if (essence !== 'text/html' && !XML_ROOTS[essence]) {
-		if (!INERT.test(essence)) detail.type = FALLBACK;
+		detail.type = INERT.test(essence) ? essence : FALLBACK;
 		return;
 	}
 	const file = data.then(given => withPolicy(given, essence, detail.name));
 	detail.data = file.then(([made]) => made);
-	detail.type = file.then(([, made]) => made, () => type);  // a failure here fails on the data
+	detail.type = file.then(([, made]) => made, () => FALLBACK);  // a failure here fails on the data
 }
 
 // --- A chapter in its frame. foliate-js sends each chapter's frame to the
