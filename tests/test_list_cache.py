@@ -964,6 +964,38 @@ def test_buttons_never_see_a_request(plugin_dir, client, capsys):
     assert capsys.readouterr().out.count('plugin reads: buttons failed') == 1
 
 
+@pytest.mark.parametrize('place, inside', [
+    ('board/day/f.txt', True), ('board/day/../day/f.txt', True), ('board/day/in.txt', True),
+    ('elsewhere/f.txt', False), ('board/day/out.txt', False), ('board/out/f.txt', False), ('board-2/f.txt', False),
+    ('board/day/<up>/elsewhere/f.txt', False)])
+@pytest.mark.parametrize('absolute', [False, True])
+@pytest.mark.parametrize('linked', [False, True])
+def test_a_row_reaches_no_file_outside_its_boards_folder(plugin_dir, client, monkeypatch, tmp_path, place, inside,
+                                                         absolute, linked):
+    '''Neither its bytes nor, to a plugin, its Post: by a link in the folder, by dots, or in a folder whose name starts
+    the same. The board's own folder may be a link, to another disk.'''
+    plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'Open', 'kind': 'page'}]\n"
+                          "def page(post, ctx):\n    return 'page'\n")
+    board = tmp_path / 'board'
+    if linked:
+        (tmp_path / 'disks' / 'one').mkdir(parents=True)
+        board.symlink_to(tmp_path / 'disks' / 'one')
+    for folder in (board / 'day', tmp_path / 'board-2', tmp_path / 'elsewhere'):
+        folder.mkdir(parents=True)
+        (folder / 'f.txt').write_text('a file')
+    (board / 'day' / 'in.txt').symlink_to(board / 'day' / 'f.txt')
+    (board / 'day' / 'out.txt').symlink_to(tmp_path / 'elsewhere' / 'f.txt')
+    (board / 'out').symlink_to(tmp_path / 'elsewhere')
+    root = str(tmp_path) if absolute else os.path.relpath(tmp_path)
+    path = os.path.join(root, place.replace('<up>', os.path.relpath(tmp_path, os.path.realpath(board / 'day'))))
+    assert os.path.exists(path)
+    monkeypatch.setattr(wpaste.default_board, 'base_dir', os.path.join(root, 'board'))
+    wpaste.mainIndex['row'] = [str(time.time()), path, 'file', 'f.txt']
+    wpaste.default_board.bump()
+    assert [client.get(url).status_code for url in ('/file/row', '/p/t/row')] == ([200, 200] if inside else [404, 404])
+    assert [len(m['buttons']) for m in messages(client)] == [int(inside)]
+
+
 # --- how it is sent --------------------------------------------------------------------------------------------------
 def test_a_request_gets_the_kept_lists_gzip_or_its_plain_body(client):
     for i in range(6):
