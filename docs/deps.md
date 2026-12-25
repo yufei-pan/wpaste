@@ -296,10 +296,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     - every `ping`: `default-src 'none'` stops a ping only where a browser applies the policy to pings, and Playwright's
       WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on
       2026-12-09; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a
-      ping to another site tells it the reader's address). The one seen was cookieless, so a private board refused it,
-      but the public board's delete routes are open to anyone and a ping to one would be obeyed there: the strip is what
-      keeps a chapter's pings off them. It takes a CHAPTER's pings only: a file of the book opened on its own keeps its
-      own, which only the book's own policy can stop, and not where a browser sends a ping in spite of it;
+      ping to another site tells it the reader's address). The one seen was cookieless. The board refuses a ping
+      (`only_our_script_writes`: it carries an `Origin` and can't carry `X-Wpaste`), so the public board, whose delete
+      routes are open to anyone, does nothing for one either. The strip takes a CHAPTER's pings only: a file of the book
+      opened on its own keeps its own, which only the book's own policy can stop, and not where a browser sends a ping in
+      spite of it;
     - every `<meta http-equiv>` (until 2026-12-24 only a refresh): it speaks to the browser in the server's name, which
       only the reader's policy may, and no chapter needs one, its text being decoded by then. A refresh sends the
       chapter's frame to the reader's page (no address), to the board (a relative one) or to another site, and the

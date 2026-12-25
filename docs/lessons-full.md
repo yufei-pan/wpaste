@@ -809,9 +809,9 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Changed: `gunicorn.conf.py` runs 128 threads (32 before): 96 for uploads and downloads, 24 for held polls, 8 for the
   rest; a `--threads` given to gunicorn is split the same way from 32 on, and under that no poll is held (before, from 9
   on) and nothing is counted. When all 96 are taken, one transfer is ended for the next: first one with no login, then
-  one whose oldest board is the one made last (a login counts for every transfer of its browser or script, whichever
-  board it goes to), and of equals the one that has moved nothing for the longest. What is still to
-  come once a request is answered (the rest of a refused body, the client's end of a connection that closes) is a
+  one whose oldest board is the one made last (a login counts for every transfer of its browser, or of a script that
+  keeps the cookie, whichever board it goes to), and of equals the one that has moved nothing for the longest. What is
+  still to come once a request is answered (the rest of a refused body, the client's end of a connection that closes) is a
   transfer too, read past in the request's own thread; a client that rests two seconds is hung up on. An answer over
   1 MiB made in memory (a list, the curl view) goes out of a temp file with no name. A form of any route but `/message`
   has at most 100 fields (a `413` past them).
@@ -819,11 +819,11 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   likes, and the proxies in front pass its pace on.
 - Original design was wrong because: it relied on a proxy that takes a request whole before it passes it on, which nginx
   does and others don't.
-- Lesson: a thread that waits on a client is taken from a bounded share, so the rest always answers, and every wait on a
-  client counts: for its body, for its reading of the answer, for what it still sends once it is answered, and for its
-  end of the connection, each in the request's own thread; when the share runs out, who gives way is decided by what a
-  stranger can't have (a login, to a board as old as the owner's, wherever the transfer goes), never by what costs them
-  nothing; whoever comes is let in; and what is made in memory to be sent slowly waits on the disk.
+- Lesson: a thread that waits on a client is taken from a bounded share, so a client that stops can't hold up the rest,
+  and every wait on a client counts: for its body, for its reading of the answer, for what it still sends once it is
+  answered, and for its end of the connection, each in the request's own thread; when the share runs out, who gives way
+  is decided by what a stranger can't have (a login, to a board as old as the owner's, wherever the transfer goes), never
+  by what costs them nothing; whoever comes is let in; and what is made in memory to be sent slowly waits on the disk.
 
 ## 2026-12-24 A post's row goes when its file is gone, not before and not without it
 - Changed: `/delete/<id>` and `/delete_all` answer `500` when a file can't be removed, and that post stays; a post is

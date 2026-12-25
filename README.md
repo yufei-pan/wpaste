@@ -98,9 +98,10 @@ WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15):
 of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts
 whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the text.
 
-**Upgrading?** Install the requirements again (Werkzeug 3.1.9 and TSVZ 5.21 or later are
-new ones) and take `--threads` out of a unit
-that has one (below). The server now stops at a config value it can't use, so look at its log after the restart. A page
+**Upgrading?** Install the requirements again (Werkzeug 3.1.9 and TSVZ 5.21 or later are new ones) and take `--threads`
+out of a unit that has one (below). Where TSVZ 3.39 is left in place, the first row of a file that was empty when TSVZ
+opened it, such as a new board's index, is lost. The server now stops at a config value it can't use, so look at its log
+after the restart. A page
 of the board that is still open from before must be reloaded once: until then its posts are refused. A script that logs
 in and keeps the cookie must now send the header `X-Wpaste` with its POSTs (below). `TOTP_MAX_FAILURES`
 and `TOTP_LOCKOUT_TIME` are gone (ignored, with a log line), and `TOTP_BOARD_MAX_FAILURES` counts a day, not five
@@ -151,7 +152,7 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 
 **When strangers can reach it.** Uploads and downloads go at their client's pace, and a proxy that passes them on
 as they come (frp, Caddy) can't shield the server from a client that stops: so they have 96 threads of their own, and
-every other request has others. When all 96 are taken, the next one gets its place all the same, and
+such a client can't hold up the other requests. When all 96 are taken, the next one gets its place all the same, and
 one transfer is ended for it: first one of a visitor who is logged in to no board, then one of the visitor whose oldest
 board was made last, and of equals the one that has moved nothing for the longest. A login counts wherever the transfer
 goes: a browser that is logged in to a board of yours counts by it on every board, the public one and your newer boards
@@ -602,8 +603,8 @@ abort`):
   in a page, but can't stop code of yours from writing (a plugin is trusted code). Anything that writes is an
   action.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
-  `value`, read as `flask.request.form.get('value')` (a button without a value sends none; a page of your own may post
-  a form of up to 100 fields and 128 KiB). It needs post permission:
+  `value`, read as `flask.request.form.get('value')` (a button without a value sends none; a page of your own may send
+  a form's body, by script, of up to 100 fields and 128 KiB). It needs post permission:
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
   action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
   redirected), so every open page of the board fetches the list again and draws the buttons your action may have
