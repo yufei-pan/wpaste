@@ -130,6 +130,17 @@ don't raise these again without new evidence.
 - Approved: 2026-12-15, chief's decision (C868), option "Known limitation (Recommended)"; undo words: "keep part of the
   held-poll slots for logged-in viewers".
 
+### A flood of requests slows every board for as long as it lasts
+- Kind: known limitation.
+- What the operator sees: while somebody floods a large board with requests, a new post shows seconds late on every open
+  page of every board, and a page's dot says "offline" now and then. The site is quick again 4 to 11 s after they stop.
+  Measured 2026-12-25 on boards of 19,000 files and of 35 MB of texts, on a busy host: another page's poll took 1 to 4 s,
+  6.6 at worst.
+- Why: one small server can always be slowed by somebody who means to. A bound on the requests that wait would hand out
+  lists that lack the newest post, to the one who has just sent it too.
+- Revisit when: it is seen.
+- Approved: 2026-12-25, chief's decision (C1408), option "Known limitation (Recommended)".
+
 ### Over plain HTTP, a seventh visible tab of the site waits up to 25 s to load
 - Kind: known limitation.
 - What the operator sees: a browser opens at most six HTTP/1.1 connections to one site, and every visible tab of a board
@@ -358,6 +369,20 @@ don't raise these again without new evidence.
   so it reads every text post the same way.
 - Revisit when: a real post meets it.
 - Approved: 2026-12-13, chief's decision C690 (undo words: "read list items as the page does in the options plugin").
+
+### On a private or read board, some raw HTML in a Markdown post shows its source
+- Kind: known limitation.
+- What the operator sees: the source in place of the picture for an SVG, a video or a player with no attribute, with a
+  backtick or another of its kind in it, or with a blank line in it and text before it or after it on its line. Form
+  fields, buttons, `<dialog>` and `<template>` show as the text they are. A line that starts with the tag of a block is
+  HTML whatever follows, so "`<details>` blocks fold now." at a line's start, without the backticks, folds what comes
+  after it, and a word with more after its name (`<a trip>`) is taken for a tag and gone. An `.svg` file shows as a
+  picture as before. Of 17,139 Markdown files with tags none has such an SVG, one has buttons, and about 20 have such a
+  word (2026-12-25).
+- Why: to draw them, the tags of a whole post would have to be matched with each other, and then a tag named in a
+  report hides what follows it.
+- Revisit when: the owner meets one of them in a post of their own.
+- Approved: 2026-12-25, chief's decision (C1412), option "Known limitation (Recommended)".
 
 ### On a private or read board, raw HTML whose formatting tags the browser rebuilds in every block can hold the tab
 - Kind: known limitation.
