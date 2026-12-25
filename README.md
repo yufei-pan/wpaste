@@ -86,7 +86,8 @@ never. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the board's
-list, plugin pages and actions and the files of `static/` and of each plugin's `static/`. They carry `Vary:
+list, plugin pages and actions and the files of `static/` and of each plugin's `static/`; the curl view and a `?limit`
+list only up to 1 MiB, past that each goes plain. They carry `Vary:
 Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak one; a compressed one offers no ranges
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also

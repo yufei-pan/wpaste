@@ -1793,22 +1793,13 @@ def list_response(entry):
     return response
 
 
-# A short list over this is sent as it is, not gzipped: gzip takes 25 ms a megabyte and more, on every such request,
-# and anyone may ask for a public board's list with any limit. The page's (its newest 12 posts) is far under it.
-SHORT_LIST_GZIP_MAX = 1024 * 1024
-
-
 def short_list_response(entry, limit):
     '''The newest `limit` posts of a kept list as the answer, with `truncated`: cut out of its finished body, so no post
-    is written as JSON again. compress_answer gzips it up to SHORT_LIST_GZIP_MAX, and leaves a longer one alone.'''
+    is written as JSON again. compress_answer gzips it, up to LIST_GZIP_MAX.'''
     count = len(entry.ends) - 1
     end = entry.ends[min(limit, count)]
     tail = entry.body[entry.ends[-1]:-2] + (b',"truncated":true}\n' if limit < count else b',"truncated":false}\n')
-    response = app.response_class(entry.body[:end] + tail, mimetype='application/json')
-    if end + len(tail) > SHORT_LIST_GZIP_MAX:
-        response.direct_passthrough = True
-        response.vary.add('Accept-Encoding')
-    return response
+    return app.response_class(entry.body[:end] + tail, mimetype='application/json')
 
 
 # ---------------------------------------------------------------------------
@@ -2730,6 +2721,11 @@ COMPRESS_MIN = 256
 COMPRESSED_ROUTES = frozenset({'index', 'get_messages', 'plugin_post'})
 # Routes that send the files of a static folder: wpaste's own and a plugin's.
 COMPRESSED_STATIC = frozenset({'static', 'plugin_static'})
+# An answer that carries a board's posts and is made for each request, a short list or the curl view, goes as it is over
+# this: gzip takes 25 ms a megabyte and more, on every such request. The page's first list (its newest 12 posts) is far
+# under it, and so is the page. A plugin's page and a static file have no bound.
+LIST_GZIP_MAX = 1024 * 1024
+LIST_ROUTES = frozenset({'get_messages', 'index'})
 # Text types besides text/*: the list, a script, an SVG picture.
 COMPRESSIBLE_TYPES = frozenset({'application/json', 'application/javascript', 'image/svg+xml'})
 
@@ -2751,7 +2747,8 @@ def compress_answer(response):
       gzip, made at most once per change), so it only gets its Vary here.
     - Never: a post's bytes (/image, /video, /file, /text: a stream with ranges, often already compressed), the
       board's auth answers (/access, /setup, /login), /last-update (a few bytes, every 5 s), and every other route.
-    Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed. Every answer that may be
+    Only a 200 of a text type (compressible_type) from COMPRESS_MIN bytes is compressed, and a short list or the curl
+    view only up to LIST_GZIP_MAX. Every answer that may be
     (a listed route, a text type, not a stream) carries Vary: Accept-Encoding whatever its status and whether this
     request took gzip (a 304 sends what its 200 would, RFC 9110 15.4.5), and its strong ETag made weak: a weak tag may
     name representations that differ only in encoding (RFC 9110 8.8.1). Werkzeug compares If-None-Match weakly, so a
@@ -2778,7 +2775,7 @@ def compress_answer(response):
         return response
     response.direct_passthrough = False     # a static file is a stream: read it whole (it is a file of our own)
     data = response.get_data()
-    if len(data) < COMPRESS_MIN:
+    if len(data) < COMPRESS_MIN or (endpoint in LIST_ROUTES and len(data) > LIST_GZIP_MAX):
         return response
     response.set_data(gzip_body(data))      # sets Content-Length
     response.headers['Content-Encoding'] = 'gzip'
