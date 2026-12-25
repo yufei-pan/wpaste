@@ -208,9 +208,9 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
     bar with its progress, then
     how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
-    another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. Once the whole
-    post has gone, an answer that doesn't come says nothing about the post: the page says that it may have arrived, and
-    looks (checkForUpdates).'''
+    another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that
+    doesn't come says nothing sure about the post (Firefox reports a small post as sent only as its answer starts): the
+    page says that it may have arrived, and looks (checkForUpdates), unless it was stopped while it was still going.'''
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(formData' in line] == [
@@ -242,8 +242,8 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         '}, 1500);',
         '} else {',
         'const failed = {',
-        "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
-        ": stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',",
+        "0: stopped && !gone ? 'Stopped'",
+        ": 'No answer. It may have arrived: check the list before you resend. Pick a changed file again.',",
         "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
         '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed';",
@@ -251,7 +251,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         'showToast(failed);',
         'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
         '}',
-        'if (xhr.status === 200 || gone) checkForUpdates();',
+        'if (xhr.status === 200 || !xhr.status) checkForUpdates();',
         'resolve(xhr.status === 200);',
         '};',
         "xhr.open('POST', api('/message'));",
