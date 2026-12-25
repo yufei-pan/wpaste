@@ -1149,3 +1149,49 @@ def test_what_the_browser_and_the_journal_keep_of_a_private_board(client, capsys
     client.post(f'/b/{slug}/logout')
     wpaste.sweep()
     assert slug not in capsys.readouterr().out
+
+
+# --- the curl view and the short list ---------------------------------------------------------------------------------
+@pytest.mark.parametrize('keep', ['', '\t', '\n\t'])
+def test_the_compiled_class_is_the_rule_for_every_code_point(keep):
+    every = [chr(c) for c in range(sys.maxunicode + 1)]
+    expected = ''.join(c if c in keep or c in wpaste.TEXT_SHAPING or
+                       unicodedata.category(c) not in wpaste.TERMINAL_UNSAFE else '_' for c in every)
+    assert wpaste.terminal_text(''.join(every), keep=keep) == expected
+    # As ranges (24 of them): a class that names its 2,280 characters one by one takes 200 times as long.
+    assert len(wpaste.terminal_unsafe(keep).pattern) < 500
+
+
+def test_a_short_list_is_cut_from_the_kept_body(client):
+    for i in range(6):
+        client.post('/message', data={'message': f'post {i} "messages":[ \u6f22 \\ "'})
+    whole = client.get('/messages')
+    data = whole.get_json()
+    entry = wpaste.default_board.lists[False]
+    assert whole.data == wpaste.list_json(data) == entry.body
+    for limit in (1, 2, 5, 6, 7):
+        assert client.get(f'/messages?limit={limit}').data == wpaste.list_json(
+            {**data, 'messages': data['messages'][:limit], 'truncated': limit < 6})
+
+
+def test_a_long_short_list_goes_out_of_the_kept_body_a_piece_at_a_time(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
+    for i in range(5):
+        client.post('/message', data={'message': f'{i}' * 60_000})
+    whole = client.get('/messages').get_json()
+    r = client.get('/messages?limit=4', headers={'Accept-Encoding': 'gzip'}, buffered=False)
+    pieces = list(r.response)
+    assert max(map(len, pieces)) <= wpaste.BODY_PIECE and 'Content-Encoding' not in r.headers
+    assert r.headers['Vary'] == 'Accept-Encoding' and int(r.headers['Content-Length']) == sum(map(len, pieces))
+    assert b''.join(pieces) == wpaste.list_json({**whole, 'messages': whole['messages'][:4], 'truncated': True})
+    assert client.get('/messages?limit=1', headers={'Accept-Encoding': 'gzip'}).headers['Content-Encoding'] == 'gzip'
+
+
+@pytest.mark.parametrize('dest, loads', [(None, True), ('document', True), ('empty', True), ('image', False),
+                                         ('iframe', False), ('script', False)])
+def test_a_list_is_no_picture(client, dest, loads):
+    '''One post can hold thousands of pictures whose address is a list of the board, each with another limit.'''
+    headers = {'Sec-Fetch-Dest': dest} if dest else {}
+    for path in ('/messages', '/messages?limit=1'):
+        assert client.get(path, headers=headers).status_code == (200 if loads else 403), path
+    assert client.get('/last-update', headers=headers).status_code == 200

@@ -257,13 +257,29 @@ TERMINAL_UNSAFE = frozenset({'Cc', 'Cf', 'Cs', 'Zl', 'Zp'})
 TEXT_SHAPING = frozenset({'\u200c', '\u200d', '\u00ad'})
 
 
+@functools.lru_cache(maxsize=None)         # one for each `keep` this file uses: three
+def terminal_unsafe(keep):
+    '''The characters terminal_text replaces, as one compiled class of ranges: made on first use, by asking for every
+    code point's category once (0.1 s). The curl view runs it over every text of its board on every request, and a
+    class reads a million characters in 13 ms, where asking for each one's category took 140 (2026-12-24).'''
+    ranges, last = [], None
+    for code in range(sys.maxunicode + 1):
+        c = chr(code)
+        if unicodedata.category(c) in TERMINAL_UNSAFE and c not in TEXT_SHAPING and c not in keep:
+            if last == code - 1:
+                ranges[-1][1] = c
+            else:
+                ranges.append([c, c])
+            last = code
+    return re.compile('[' + ''.join(f'{re.escape(a)}-{re.escape(b)}' for a, b in ranges) + ']')
+
+
 def terminal_text(text, keep=''):
     '''Text for a terminal: each character of TERMINAL_UNSAFE made `_`, except
     those in `keep` and TEXT_SHAPING. The one rule for everything this server
     prints to a terminal (the curl view's names and text bodies, `admin list`);
     every call site uses it, so none can differ.'''
-    return ''.join(c if c in keep or c in TEXT_SHAPING or unicodedata.category(c) not in TERMINAL_UNSAFE else '_'
-                   for c in text)
+    return terminal_unsafe(keep).sub('_', text)
 
 
 def terminal_name(name):
@@ -1465,6 +1481,7 @@ class BoardList:
     fresh_until: float            # time.time() past which a post in it may have expired (math.inf: none can)
     answer: dict                  # the whole answer, as it goes out as JSON
     body: bytes                   # the answer as JSON (list_json)
+    ends: tuple                   # ends[n]: where in body its first n posts end (list_body)
     gz: bytes | None              # body gzipped (gzip_body), or None under COMPRESS_MIN
     br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
 
@@ -1492,6 +1509,17 @@ def list_json(answer):
     that list: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return LONE_SURROGATE.sub(lambda m: f'\\u{ord(m.group()):04x}', text).encode('utf-8')
+
+
+def list_body(answer):
+    '''list_json(answer), made a post at a time, and where in it the first 0, 1, 2... posts end: a short list is cut
+    out of it (short_list_response).'''
+    # This key stands nowhere else in the text: inside a string, JSON writes a quote as \\".
+    head, key, tail = list_json({**answer, 'messages': []}).partition(b'"messages":[')
+    posts, ends = [list_json(post)[:-1] for post in answer['messages']], [len(head) + len(key)]
+    for i, post in enumerate(posts):
+        ends.append(ends[-1] + bool(i) + len(post))         # a comma before each but the first
+    return head + key + b','.join(posts) + tail, tuple(ends)
 
 
 def gzip_body(data):
@@ -1547,14 +1575,14 @@ def _build_list(state, clock, perm, authed):
                          "buttons": message_buttons(registry, state, row, post, can_post)})
         oldest = unix_time              # newest first: the last listed is the oldest
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
-    body = list_json(answer)
+    body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
     # and live_rows purges (and bumps) as it always has. A list that lacks a post whose file is there but could not be
     # read goes to its caller alone.
     retention = board_retention(state.slug)
     fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     small = len(body) < COMPRESS_MIN
-    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body,
+    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
                      gz=None if small else gzip_body(body),
                      br=None if small else brotli.compress(body, quality=BROTLI_QUALITY))
 
@@ -1669,6 +1697,28 @@ def list_response(entry):
         return app.response_class(entry.body, mimetype='application/json')
     response = app.response_class(data, mimetype='application/json')
     response.headers['Content-Encoding'] = coding
+    return response
+
+
+# A short list over this is sent as it is, not gzipped: gzip takes 25 ms a megabyte and more, on every such request,
+# and anyone may ask for a public board's list with any limit. The page's (its newest 12 posts) is far under it.
+SHORT_LIST_GZIP_MAX = 1024 * 1024
+
+
+def short_list_response(entry, limit):
+    '''The newest `limit` posts of a kept list as the answer, with `truncated`: cut out of its finished body, so no post
+    is written as JSON again. compress_answer gzips it up to SHORT_LIST_GZIP_MAX; past that it goes out of the kept body
+    a piece at a time, and takes no memory of its own.'''
+    count = len(entry.ends) - 1
+    end = entry.ends[min(limit, count)]
+    tail = entry.body[entry.ends[-1]:-2] + (b',"truncated":true}\n' if limit < count else b',"truncated":false}\n')
+    if end + len(tail) <= SHORT_LIST_GZIP_MAX:
+        return app.response_class(entry.body[:end] + tail, mimetype='application/json')
+    pieces = (entry.body[at:min(at + BODY_PIECE, end)] for at in range(0, end, BODY_PIECE))
+    response = app.response_class(itertools.chain(pieces, (tail,)), mimetype='application/json',
+                                  direct_passthrough=True)
+    response.content_length = end + len(tail)
+    response.vary.add('Accept-Encoding')
     return response
 
 
@@ -2059,9 +2109,11 @@ def board_clock(slug):
 def get_messages(slug):
     '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
     its last_update as the clock of the list it draws, so its first list needs no /last-update first. With ?limit=N,
-    the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), made per
-    request from the kept answer (12 posts: 0.04 ms to make, 0.16 ms to gzip, measured 2026-12-12), never kept: a copy
-    per N would grow with every N anyone asks for. compress_answer gzips it; brotli is the whole list's alone.'''
+    the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), cut from the
+    kept list's body for each request (short_list_response), never kept: a copy per N would grow with every N anyone
+    asks for. compress_answer gzips it; brotli is the whole list's alone.'''
+    if request.headers.get('Sec-Fetch-Dest') not in (None, 'empty', 'document'):
+        abort(403)              # a picture or a frame whose address is a list: one post can hold thousands
     # The clock first, before the permission and the login are read (resolve): a settings change or a logout that
     # lands after resolve read them has not moved the clock yet when it is read here, so this answer carries the
     # clock from before it and the page fetches again.
@@ -2085,9 +2137,7 @@ def get_messages(slug):
     entry = board_lists.get(state, clock, perm, authed)
     if limit is None:
         return list_response(entry)
-    posts = entry.answer['messages']
-    return app.response_class(list_json({**entry.answer, 'messages': posts[:limit], 'truncated': limit < len(posts)}),
-                              mimetype='application/json')
+    return short_list_response(entry, limit)
 
 
 def live_row(state, message_id):
