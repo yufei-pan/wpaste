@@ -1233,16 +1233,38 @@ function copiedLabel(message) {
 	return message.type === 'text' ? 'Text copied to clipboard!' : 'Link copied to clipboard!';
 }
 
-function canWriteImages() {
-	return typeof ClipboardItem !== 'undefined' && !!navigator.clipboard;
+// Whether Copy on this card copies a picture: it shows one, and the page may use the clipboard (HTTPS). Else it is the
+// link, as for any other file.
+function copiesPicture(view) {
+	return view.el instanceof HTMLImageElement && typeof ClipboardItem !== 'undefined' && !!navigator.clipboard;
 }
 
-function copyMessage(message, view) {
-	if (message.type === 'image' && canWriteImages()) {
-		copyImage(view.el);
+// The clipboard is asked for in the tap itself and the picture follows as a promise: Safari refuses a page that asks once
+// the tap is over, after a fetch, say (webkit.org/blog/10855; Playwright's WebKit lets it, real Safari was not checked).
+// For the same reason a refusal is not followed by a copy of the link: it says which button copies that.
+async function copyMessage(message, view) {
+	if (!copiesPicture(view)) {
+		showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');
 		return;
 	}
-	showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');
+	try {
+		await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);
+		showToast('Image copied to clipboard!');
+	} catch (e) {
+		console.error('A picture could not be copied:', e);
+		showToast('The picture could not be copied. Copy Links copies its link.');
+	}
+}
+
+// The picture a card shows, drawn again as a PNG, the one kind of picture that every browser's clipboard takes.
+async function pngOf(img) {
+	img.loading = 'eager';       // one that has not been near the screen has not been fetched yet
+	await img.decode();
+	const canvas = document.createElement('canvas');
+	canvas.width = img.naturalWidth;
+	canvas.height = img.naturalHeight;
+	canvas.getContext('2d').drawImage(img, 0, 0);
+	return new Promise((resolve, reject) => canvas.toBlob((png) => png ? resolve(png) : reject(new Error('no PNG')), 'image/png'));
 }
 
 function absoluteUrl(pathOrUrl) {
@@ -1281,40 +1303,6 @@ function copyLinkToClipboard(url, contentContainer, view) {
 	}
 }
 
-function copyImage(img) {
-	fetch(img.src)
-		.then(res => res.blob())
-		.then(blob => {
-			if (blob.type === "image/png") {
-				const item = new ClipboardItem({ "image/png": blob });
-				navigator.clipboard.write([item]).then(() => {
-					showToast('Image copied to clipboard!');
-				}, (err) => {
-					showToast('Failed to copy image: ' + err);
-				});
-			} else {
-				const canvas = document.createElement('canvas');
-				const ctx = canvas.getContext('2d');
-				const image = new Image();
-				image.onload = () => {
-					canvas.width = image.width;
-					canvas.height = image.height;
-					ctx.drawImage(image, 0, 0);
-					canvas.toBlob((pngBlob) => {
-						const item = new ClipboardItem({ "image/png": pngBlob });
-						navigator.clipboard.write([item]).then(() => {
-							showToast('Converted Image copied to clipboard!');
-						}, (err) => {
-							showToast('Failed to copy image: ' + err);
-						});
-					}, 'image/png');
-				};
-				image.src = URL.createObjectURL(blob);
-			}
-		})
-		.catch((err) => showToast('Failed to copy image: ' + err));
-}
-
 // True when focus is in any editable field (the compose box, the board name
 // box, a TOTP/code input, etc.) — those should keep native copy/paste.
 function inEditableField() {
@@ -1343,8 +1331,8 @@ document.addEventListener('copy', function(e) {
 		return;
 	}
 	e.preventDefault();
-	if (entry.message.type === 'image' && canWriteImages()) {
-		copyImage(entry.view.el);
+	if (copiesPicture(entry.view)) {
+		copyMessage(entry.message, entry.view);
 		return;
 	}
 	for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {

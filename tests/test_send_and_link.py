@@ -320,7 +320,9 @@ def test_the_names_of_the_picked_files_go_with_the_files(client):
         "picker.addEventListener('change', showNames);",
         "window.addEventListener('pageshow', showNames);",
         "document.getElementById('messageForm').addEventListener('reset', () => { names.textContent = ''; });",
-        '}']
+        'showNames();',
+        '}',
+    ]
     assert '<button type="reset" class="btn">Clear</button>' in client.get('/').get_data(as_text=True)
 
 
@@ -363,3 +365,46 @@ def test_a_markdown_file_sent_as_the_page_sends_it_is_a_text_post_up_to_64_kib(c
     '''The `text` field is what makes a `.md` file show rendered (test_text_posts has the field's rules).'''
     client.post('/message', data={'text': [(io.BytesIO(b'# hi\n'), 'a.md'), (io.BytesIO(b'x' * 65537), 'b.markdown')]})
     assert sorted((m['filename'], m['type']) for m in messages(client)) == [('a.md', 'text'), ('b.markdown', 'file')]
+
+
+# --- Copy on a picture ---------------------------------------------------------------------------------------------------
+def test_a_picture_is_copied_in_the_tap_itself(client):
+    '''Safari lets a page write to the clipboard only in the tap (webkit.org/blog/10855), and the write used to come after
+    the picture's fetch. copyMessage runs up to its first `await` in the tap, so the write is asked for at once and the picture
+    follows as a promise. A refusal names the button that copies the link: a copy made then would be refused too. A card
+    that shows no picture, and a page without the clipboard (plain HTTP), copy the link; so does the Ctrl+C that copies
+    the newest post. pngOf draws the card's own picture, one not fetched yet too.'''
+    scripts = page_code(client)
+    assert [line for line in scripts if 'clipboard.write' in line or 'ClipboardItem(' in line] == [
+        "await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);"]
+    assert block(scripts, 'function copiesPicture(view) {', 26) == [
+        'function copiesPicture(view) {',
+        "return view.el instanceof HTMLImageElement && typeof ClipboardItem !== 'undefined' && !!navigator.clipboard;",
+        '}',
+        'async function copyMessage(message, view) {',
+        'if (!copiesPicture(view)) {',
+        "showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');",
+        'return;',
+        '}',
+        'try {',
+        "await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);",
+        "showToast('Image copied to clipboard!');",
+        '} catch (e) {',
+        "console.error('A picture could not be copied:', e);",
+        "showToast('The picture could not be copied. Copy Links copies its link.');",
+        '}',
+        '}',
+        'async function pngOf(img) {',
+        "img.loading = 'eager';",
+        'await img.decode();',
+        "const canvas = document.createElement('canvas');",
+        'canvas.width = img.naturalWidth;',
+        'canvas.height = img.naturalHeight;',
+        "canvas.getContext('2d').drawImage(img, 0, 0);",
+        "return new Promise((resolve, reject) => canvas.toBlob((png) => png ? resolve(png) : reject(new Error('no PNG')), 'image/png'));",
+        '}',
+        'function absoluteUrl(pathOrUrl) {',
+    ]
+    at = scripts.index('copyMessage(entry.message, entry.view);')
+    assert scripts[at - 2:at + 3] == [
+        'e.preventDefault();', 'if (copiesPicture(entry.view)) {', 'copyMessage(entry.message, entry.view);', 'return;', '}']
