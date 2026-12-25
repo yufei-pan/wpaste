@@ -426,19 +426,6 @@ don't raise these again without new evidence.
 - Approved: 2026-12-15, chief's decision (C789), option "Known limitation (Recommended)"; undo words: "count raw HTML's
   inline nodes and direction-setting markup too".
 
-### In WebKit, Tab goes no further than a button the address names
-- Kind: deferred.
-- What the operator sees: at an address that ends in `#` and the id of one of the page's own buttons (only a link made
-  for that has such an address), Tab goes back to the top of the page when it reaches that button, so Tab reaches
-  nothing after it, except from a click further down the page, until the page is opened without that ending
-  (Playwright's WebKit 27.2, 2026-12-25; Safari itself unchecked, whose Tab goes to buttons only when set to). Chromium
-  and Firefox pass over the button and go on.
-- Why: the page takes the focus off a button that the address picked, so that a key can't press what the reader didn't
-  choose (`dropAddressFocus` in `scripts.js`), and WebKit starts from the top then. Letting the reader's own Tab reach
-  the button means telling it from the address's move, and a Tab that leaves the page for the browser's own bar never
-  tells the page that the key was let go.
-- Revisit when: the next change to the page's script, which is planned.
-
 ### WebKit's line breaking of mixed-direction text
 - Kind: deferred.
 - What the operator sees: WebKit lays out text that runs in both directions in time that grows about with the cube of

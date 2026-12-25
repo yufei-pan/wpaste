@@ -1507,9 +1507,20 @@ document.addEventListener('keydown', function(e) {
 // click could not type in it either (the page's such fields are the ones with no `type`). Nor is a post's card one of
 // them: a link names it, showLinked focuses it, and no key presses it. Looked at once at the start too, as the browser
 // may have moved the focus before this ran.
+// The reader's own Tab does reach such a button (blurred, WebKit's next Tab started from the page's top): `tabbing`
+// says that the focus's next move is a Tab's. A Tab moves it as its keydown is dealt with, and that move takes the flag
+// down; one that moves nothing here (it leaves the page for the browser's own bar, which sends the page no keyup) is
+// forgotten a task later.
+let tabbing = false;
+document.addEventListener('keydown', function(e) {
+	if (e.key !== 'Tab') return;
+	tabbing = true;
+	setTimeout(() => { tabbing = false; });
+});
 function dropAddressFocus() {
-	const el = document.activeElement;
-	if (el && el.matches(':target:not(textarea, input:not([type]), .message)') && !el.closest('.content-container')) el.blur();
+	const el = document.activeElement, byTab = tabbing;
+	tabbing = false;
+	if (!byTab && el && el.matches(':target:not(textarea, input:not([type]), .message)') && !el.closest('.content-container')) el.blur();
 }
 document.addEventListener('focusin', dropAddressFocus);
 dropAddressFocus();
