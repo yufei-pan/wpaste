@@ -40,7 +40,9 @@
         </span>
       </div>
 
-      <form id="boardForm" class="board-switch" autocomplete="off">
+      {# onsubmit, here and on the compose box: scripts.js sends both forms. On a slow link it comes seconds after them,
+         and the browser's own send would take the typed text into the address, or stop the script on its way. #}
+      <form id="boardForm" class="board-switch" autocomplete="off" onsubmit="return false">
         <input id="boardInput" class="board-input" placeholder="open a private board…"
                aria-label="Private board name" autocomplete="off" spellcheck="false">
         <button type="submit" class="board-go" title="Open board" aria-label="Open board">→</button>
@@ -80,7 +82,7 @@
     </details>
 
     {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
-    <form id="messageForm" class="compose" enctype="multipart/form-data"{% if not can_post %} style="display: none"{% endif %}>
+    <form id="messageForm" class="compose" enctype="multipart/form-data" onsubmit="return false"{% if not can_post %} style="display: none"{% endif %}>
       <textarea id="message" name="message" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">
