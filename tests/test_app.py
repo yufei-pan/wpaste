@@ -150,10 +150,10 @@ def test_oldest_session_is_evicted(client):
     assert client.get(f'/b/{slug}/messages').status_code == 401
     assert c.get(f'/b/{slug}/messages').status_code == 200
 
-def test_wrong_codes_lock_out_even_the_right_code(client):
+def test_after_ten_wrong_codes_one_right_code_is_not_enough(client):
     slug, secret = new_board(client)
     other = wpaste.app.test_client()
-    for _ in range(wpaste.TOTP_MAX_FAILURES):
+    for _ in range(wpaste.TOTP_BOARD_MAX_FAILURES):
         assert other.post(f'/b/{slug}/login', data={'code': '000000'}).status_code == 401
     assert other.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 429
 
@@ -447,9 +447,10 @@ def purged_right_after_its_first_read(client, monkeypatch):
 
 @pytest.mark.parametrize('reader', ['live_rows', 'live_row'])
 def test_a_row_purged_after_its_first_read_is_no_error_for_a_list_or_a_post(client, monkeypatch, reader):
-    '''live_rows (a list's build, the curl view, the sweep) and live_row (the routes of one post) read a row once, with
-    `get`: a check of the row followed by a read of it let a purge by another thread between the two raise KeyError.
-    The purge lands right after the first read of the row (the membership check, in the version that checked first).'''
+    '''live_rows (a list's build, which the curl view is printed from too, and the sweep) and live_row (the routes of
+    one post) read a row once, with `get`: a check of the row followed by a read of it let a purge by another thread
+    between the two raise KeyError. The purge lands right after the first read of the row (the membership check, in the
+    version that checked first).'''
     state, mid, path, index, landed = purged_right_after_its_first_read(client, monkeypatch)
     if reader == 'live_rows':
         assert wpaste.live_rows(state) == []                    # the row was read, its file is gone: purged again
@@ -601,17 +602,30 @@ def test_resolve_secret_key_keeps_one_key_and_replaces_a_loose_one(tmp_path, mon
     assert stat.S_IMODE(os.stat('.wpaste_secret').st_mode) == 0o600 and open('.wpaste_secret').read() == fresh
 
 
-def test_resolve_secret_key_still_gives_a_key_when_it_cannot_write_one(tmp_path, monkeypatch, capsys):
-    """A key that can't be written (a read-only working folder) still signs this run's logins, with a warning: they
-    end at the next restart."""
+def test_a_cookie_key_that_cannot_be_read_stops_the_start(tmp_path, monkeypatch):
+    """A new key in its place would end every login. One that can only be read is used as it is."""
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / '.wpaste_secret'
+    path.write_text('kept-key')
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip('this account reads any file (root)')
+    with pytest.raises(RuntimeError, match=re.escape(f"{path} can't be read")):
+        wpaste.resolve_secret_key({})
+    path.chmod(0o400)
+    assert wpaste.resolve_secret_key({}) == 'kept-key' and path.read_text() == 'kept-key'
+
+
+def test_a_cookie_key_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch):
+    """A read-only working folder: every login would end at the next restart."""
     monkeypatch.chdir(tmp_path)
 
     def refused(path, key):
         raise PermissionError(13, 'Permission denied', path)
     monkeypatch.setattr(wpaste, '_persist_secret', refused)
-    key = wpaste.resolve_secret_key({})
-    assert key and not os.path.exists('.wpaste_secret')
-    assert 'could not persist SECRET_KEY to .wpaste_secret' in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match=re.escape(str(tmp_path / '.wpaste_secret'))):
+        wpaste.resolve_secret_key({})
+    assert wpaste.resolve_secret_key({'SECRET_KEY': 'from the config'}) == 'from the config'
 
 
 # --- page ----------------------------------------------------------------------
@@ -723,7 +737,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     ACTION_TIMEOUT waiting for the answer's headers, whose body is never read) and at least ACTION_HOLD_MS (500:
     Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
     takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
-    clock), unless a 401 has stopped polling (a login reloads the page). While any hold is open a poll fetches no list
+    clock), unless a 401 has stopped polling (a login reloads the page). No answer (none came, a proxy's 502 to 504, the
+    deadline) says that it may have arrived; "Action failed" is a refusal. While any hold is open a poll fetches no list
     (the refresh at its end does), and a list already on its way at the tap waits where it is handed over to be drawn
     (fetchMessages), after its answer has come and before anything of it is drawn, and each later chunk of a long list
     waits too (drawRest, before it draws), so no redraw puts another button under a second tap (a new reply card
@@ -734,7 +749,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
     start = scripts.index('const ACTION_HOLD_MS = 500;')
-    assert scripts[start:start + 28] == [
+    assert scripts[start:start + 29] == [
         'const ACTION_HOLD_MS = 500;',
         'const ACTION_TIMEOUT = 30000;',
         'const actionHolds = new Set();',
@@ -748,13 +763,14 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         "if (button.value != null) body.append('value', button.value);",
         'const ctrl = new AbortController();',
         'const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);',
-        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
         '.finally(() => clearTimeout(deadline))',
         '.then(response => {',
         'if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        "else if (unanswered(response.status)) throw new Error('HTTP ' + response.status);",
         "else showToast(response.ok ? 'Sent' : 'Action failed');",
         '})',
-        ".catch(error => { console.error('Error:', error); showToast('Action failed'); })",
+        ".catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })",
         '.then(() => minimum);',
         'actionHolds.add(hold);',
         'hold.finally(() => {',
@@ -956,18 +972,18 @@ def test_page_of_a_board_that_does_not_exist_carries_no_state(client):
     assert not wpaste.boards.exists('never-made')
 
 def test_page_is_drawn_logged_in_by_its_session_alone(client):
-    '''The page's polls carry only its cookie: a code in the page's URL logs nothing in, and a wrong one is not
-    counted against the board (a bookmarked URL with an old code would otherwise lock its owner out).'''
+    '''The page's polls carry only its cookie: a code in the page's URL logs nothing in, and is not counted against
+    the board.'''
     slug, secret = new_board(client, 'read')
     anon = wpaste.app.test_client()
     assert page_body(anon, f'/b/{slug}', query_string={'totp': pyotp.TOTP(secret).now()})[1]['authed'] is False
-    for _ in range(wpaste.TOTP_MAX_FAILURES + 1):
+    for _ in range(wpaste.TOTP_BOARD_MAX_FAILURES + 1):
         assert page_body(anon, f'/b/{slug}', query_string={'totp': '000000'})[1]['authed'] is False
     assert anon.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
     assert page_body(anon, f'/b/{slug}')[1]['authed'] is True
 
 def test_page_state_keeps_a_display_name_with_quotes_and_markup(client):
-    slug = 'b-' + uuid.uuid4().hex[:12]
+    slug = 'it-s-mine-b-amp-b'
     secret = pyotp.random_base32()
     display = '''it's "mine" <b>&amp;</b>'''
     assert client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
@@ -1079,7 +1095,7 @@ def test_curl_view_prints_no_control_characters(client):
     body = client.get('/', headers=curl).get_data(as_text=True)
     assert '(evil_[2Jname.bin)' in body
     assert '(flip_gnp.bin)' in body       # U+202E is not a control character: it flips what follows it
-    slug = 'b-' + uuid.uuid4().hex[:12]
+    slug = 'bad-name'
     secret = pyotp.random_base32()
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
                                                 'display': 'bad\x07name\x9b'})
@@ -1194,12 +1210,11 @@ def test_setup_takes_only_a_well_formed_secret(client):
 
 
 def test_setup_stores_a_display_name_of_at_most_64_characters(client):
-    '''Setup is open to anyone and a form field may be 64 MiB: the display name is cut to 64 characters (the way a slug is
-    cut), and the reply, /access and the registry all hold that value. The page sends the slug as the name, so nothing it
-    sends is cut.'''
+    '''Setup is open to anyone: the display name is cut to 64 characters (the way a slug is cut), and the reply, /access
+    and the registry all hold that value. The page sends the slug as the name, so nothing it sends is cut.'''
     secret = pyotp.random_base32()
-    huge = 'x' * (20 * 1024**2)
-    slug = 'cap-' + uuid.uuid4().hex[:12]
+    huge = 'x' * 100_000
+    slug = 'x' * 64
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': huge})
     assert r.status_code == 200, r.get_json()
     assert r.get_json()['display'] == 'x' * 64
@@ -1208,10 +1223,10 @@ def test_setup_stores_a_display_name_of_at_most_64_characters(client):
     assert len(wpaste.boards.registry[slug][6]) == 64
 
     # cut where a slug is cut, then stripped: a space or a dash at the cut does not stay
-    cases = {'a' * 63 + ' ' + 'b' * 10: 'a' * 63, '  padded name  ': 'padded name', 'é' * 100: 'é' * 64,
-             '   ': None, '': None}            # nothing left: the slug stands in
+    cases = {'a' * 63 + ' ' + 'b' * 10: 'a' * 63, '  Padded name  ': 'Padded name',
+             '   ': None, '': None, 'Another board': None}      # nothing left, or another board's name: the slug stands in
     for display, want in cases.items():
-        slug = 'cap-' + uuid.uuid4().hex[:12]
+        slug = wpaste.canonical_slug(want) or 'cap-' + uuid.uuid4().hex[:12]
         r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': display})
         assert r.status_code == 200, (display, r.get_json())
         assert r.get_json()['display'] == (want or slug), display
@@ -1221,7 +1236,7 @@ def test_setup_stores_a_display_name_of_at_most_64_characters(client):
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': slug})
     assert r.get_json()['display'] == slug
     # /access offers what setup would store
-    assert client.get('/b/another-new/access', query_string={'display': 'y' * 5000}).get_json()['display'] == 'y' * 64
+    assert client.get(f"/b/{'y' * 64}/access", query_string={'display': 'y' * 5000}).get_json()['display'] == 'y' * 64
 
 
 # --- admin CLI -----------------------------------------------------------------
@@ -1233,7 +1248,7 @@ def test_admin_list_prints_no_control_characters(tmp_path):
     appdir.mkdir()
     for name in ('app.py', 'boards.py'):
         shutil.copy(os.path.join(ROOT, name), appdir)
-    script = ("import app; app.boards.create('evil-board', 'bad\\x1b[2Jname\\x07\\x9b\\u202e\\u200b', secret=%r); "
+    script = ("import app; app.boards.create('bad-2jname', 'bad\\x1b[2Jname\\x07\\x9b\\u202e\\u200b', secret=%r); "
               "app.boards.registry.close(); app.mainIndex.close()" % pyotp.random_base32())
     subprocess.run([sys.executable, '-c', script], cwd=appdir, check=True, capture_output=True)
     out = subprocess.run([sys.executable, str(appdir / 'app.py'), 'admin', 'list'],

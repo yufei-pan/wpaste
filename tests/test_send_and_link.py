@@ -4,6 +4,8 @@ of these statements and rules are pinned here, whole (not the drop's handler).''
 import io
 import re
 
+import pytest
+
 import app as wpaste
 from conftest import LINKED_LINE, code_lines, messages, new_board
 from test_page_load import css_blocks
@@ -74,20 +76,30 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
     list the card comes in, so an id that is gone does nothing. showLinked marks the card, gives it the focus when nothing
     has it, and goes to it at each change of the list's height (a picture above that loads, a card above drawn at its real
     height), after that frame's layout, until the address names another place (Chromium follows a `#` only as it lays the
-    frame out, just before the observer runs, which would pull the page back) or the scroll is not where it left it: the
-    visitor's own (not the pull up to the page's end that a list that got shorter makes), which also takes the post out of the address, or every reload of the tab would jump back to it (the
-    post alone: a `#` followed in the same frame stays). The browser's own keeping of the scroll is off meanwhile: opened
+    frame out, just before the observer runs, which would pull the page back) or the visitor sends something (upload) or
+    scrolls, the scroll then not where this left it (not the pull up to the page's end that a list that got shorter
+    makes). A send or a scroll also takes the post out of the address, or every reload of the tab would jump back to it
+    (letLinkedGo; the post alone: a `#` followed in the same frame stays, and so does the one a hashchange names, so that
+    A, another place and A again goes to A). The browser's own keeping of the scroll is off meanwhile: opened
     at a card among the first drawn, Chromium followed the help box to the page's end as the list grew, which looked like
     the visitor's scroll.'''
     scripts = page_code(client)
     assert 'messageElement.id = `message-${message.id}`;' in scripts
     assert [line for line in scripts if 'showLinked(' in line or 'location.hash' in line] == [
-        LINKED_LINE, 'function showLinked(card) {', "const named = () => location.hash === '#' + card.id;",
+        LINKED_LINE,
+        "if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);",
+        'function showLinked(card) {', "const named = () => location.hash === '#' + card.id;",
         "const entry = renderedMessages.get(location.hash.replace('#message-', ''));", 'if (entry) showLinked(entry.el);']
     at = scripts.index(LINKED_LINE)
     assert scripts[at - 2:at] == ['} else {', 'messagesDiv.insertBefore(entry.el, state.next);']
-    assert block(scripts, 'let leaveLinked = () => {};', 39) == [
+    assert [line for line in scripts if 'letLinkedGo()' in line] == [
+        'letLinkedGo();', 'function letLinkedGo() {', 'if (named()) letLinkedGo(); else leaveLinked();']
+    assert block(scripts, 'let leaveLinked = () => {};', 42) == [
         'let leaveLinked = () => {};',
+        'function letLinkedGo() {',
+        'leaveLinked();',
+        "if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);",
+        '}',
         'function showLinked(card) {',
         'leaveLinked();',
         'const page = document.documentElement;',
@@ -106,8 +118,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         '});',
         'const moved = () => {',
         'if (at === null || Math.abs(scrollY - at) <= 1) return;',
-        'leaveLinked();',
-        "if (named()) history.replaceState(history.state, '', location.pathname + location.search);",
+        'if (named()) letLinkedGo(); else leaveLinked();',
         '};',
         'leaveLinked = () => {',
         'hold.disconnect();',
@@ -162,7 +173,7 @@ ONE_COLUMN = {
     '.topbar, .board-context': 'margin-bottom: 0.75rem;',
     '.layout': 'display: flex; flex-direction: column;',
     '.sidebar': 'display: contents;',
-    '.help': 'order: 1; margin-bottom: 0;',
+    '.help': 'order: 1; margin-bottom: 0; overflow-anchor: none;',
     '.compose': 'padding: 0.75rem; margin-bottom: 1rem;',
     '.uploads, .form-buttons, .progress': 'margin-top: 0.6rem;',
     '.file-upload': 'padding: 0.5em 0.7em;',
@@ -178,7 +189,8 @@ ONE_COLUMN = {
 def test_below_900_px_the_posts_start_as_high_as_the_compose_box_lets_them(client):
     '''The pickers side by side, the text box one line until it has the focus or text, the help after the list. An empty
     text box folds half a second after it lost the focus, not at once: a tap on a picker takes the focus from it first,
-    and would miss the picker that had moved.'''
+    and would miss the picker that had moved. The help is first in the page's source, so a browser would keep it in place
+    as the list grows, and move the compose box off the screen: it is no scroll anchor.'''
     rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
     narrow = css_rules(rules['@media (max-width: 899px)'])
     assert {selector: narrow.get(selector) for selector in ONE_COLUMN} == ONE_COLUMN
@@ -204,32 +216,51 @@ def test_no_field_is_smaller_than_16_px(client):
 # --- sending from the page ---------------------------------------------------------------------------------------------
 def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ended(client):
     '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
-    bar with its progress, then
-    how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
-    another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. Once the whole
-    post has gone, an answer that doesn't come says nothing about the post: the page says that it may have arrived, and
-    looks (checkForUpdates).'''
+    bar with its progress, then how it ended. The last byte of each file is read before anything goes, and has to be
+    there (readLastByte; an empty file is read whole): with a file that can't be read (a folder, one of 0 bytes too; in
+    Chromium and WebKit a file changed since it was picked) or one that has become shorter (Firefox) nothing is sent, and
+    the page says so.
+    A Stop while the files are read ends the wait, and no request is made; after that it aborts the request.
+    onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless another upload
+    has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that doesn't come, a
+    proxy's 502 to 504 too, says nothing sure about the post (in Firefox a connection that breaks at once leaves no sign
+    that a small post went): the page says that it may have arrived (NO_ANSWER), or "Stopped" when it was stopped while it
+    was still going, and looks at the list afresh either way (lookAfresh, pinned below).'''
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
-    assert [line for line in scripts if 'upload(formData' in line] == [
-        'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
-        'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 44) == [
+    assert [line for line in scripts if 'upload(' in line] == [
+        'async function upload(formData, stop = new AbortController()) {',
+        'const sent = await upload(formData, sending.stop);', 'upload(formData);']
+    assert block(scripts, 'function showUpload(state, said, percent) {', 57) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
         "document.getElementById('progressBar').style.width = percent + '%';",
         '}',
-        'function upload(formData, xhr = new XMLHttpRequest()) {',
-        'return new Promise((resolve) => {',
-        'let gone = false, stopped = false;',
+        'async function readLastByte(file) {',
+        'const end = await (file.size ? file.slice(-1) : file).arrayBuffer();',
+        "if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');",
+        '}',
+        'async function upload(formData, stop = new AbortController()) {',
+        'letLinkedGo();',
         "showUpload('uploading', '0%', 0);",
+        "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
+        'try {',
+        "const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || readLastByte(part)));",
+        'await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);',
+        '} catch (e) {',
+        'fail(stop.signal.aborted ? \'Stopped\' : "Nothing was sent: a file can\'t be read. Pick it again (a folder can\'t be sent).");',
+        'return false;',
+        '}',
+        'return new Promise((resolve) => {',
+        'const xhr = new XMLHttpRequest();',
+        'let gone = false;',
         'xhr.upload.onprogress = xhr.upload.onload = (e) => {',
         'gone = e.loaded === e.total;',
         'const percent = Math.round(100 * e.loaded / e.total);',
         "showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);",
         '};',
-        'xhr.onabort = () => { stopped = true; };',
+        'stop.signal.onabort = () => xhr.abort();',
         'xhr.onloadend = () => {',
         'if (xhr.status === 200) {',
         "showUpload('upload-complete', 'Sent', 100);",
@@ -238,27 +269,26 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         "document.getElementById('progress').classList.remove('active');",
         '}',
         '}, 1500);',
+        'checkForUpdates();',
         '} else {',
-        'const failed = {',
-        "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
-        ": stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',",
-        '400: \'Nothing to send. If you picked a file, pick it again.\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
-        "}[xhr.status] || 'Upload failed';",
-        "showUpload('upload-failed', failed, 0);",
-        'showToast(failed);',
+        "fail(stop.signal.aborted && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {",
+        "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
+        '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
+        "}[xhr.status] || 'Upload failed');",
         'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        'if (unanswered(xhr.status)) lookAfresh();',
         '}',
-        'if (xhr.status === 200 || gone) checkForUpdates();',
         'resolve(xhr.status === 200);',
         '};',
         "xhr.open('POST', api('/message'));",
+        "xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);",
         'xhr.send(formData);',
         '});',
         '}',
         "function uploadField(file, picker = 'file') {",
         "if (MARKDOWN_NAME.test(file.name)) return 'text';",
-        'if (/\\.ts$/i.test(file.name)) return picker;',
         "return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;",
+        '}',
     ]
     rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
     assert rules['.upload-failed #progressContainer'] == 'display: none;'
@@ -268,7 +298,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
 def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both_until_they_are_sent(client):
     '''The form's fields go into the upload by hand: the text once (the form's own data held it already, and it was added
     again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
-    Stop, which aborts it; a tap on it within a double tap's time does nothing, so a double tap posts once and stops
+    Stop, which ends it wherever it is (upload's `stop`); a tap on it within a double tap's time does nothing, so a double tap posts once and stops
     nothing. The form is freed that long after the upload ended, however it ended, so a tap meant for Stop that comes
     just too late, or a second one, sends nothing. Only a 200 empties the form, and leaves text typed since.'''
     scripts = page_code(client)
@@ -278,7 +308,7 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
         'e.preventDefault();',
         'if (sending) {',
-        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();',
+        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.stop.abort();',
         'return;',
         '}',
         "const text = document.getElementById('message');",
@@ -291,10 +321,10 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         "const send = this.querySelector('[type=submit]');",
         "const others = this.querySelectorAll('.uploads, [type=reset]');",
         'for (const part of others) part.inert = true;',
-        'sending = { xhr: new XMLHttpRequest(), at: performance.now() };',
-        "const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
-        'const sent = await upload(formData, sending.xhr);',
-        'clearTimeout(stop);',
+        'sending = { stop: new AbortController(), at: performance.now() };',
+        "const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
+        'const sent = await upload(formData, sending.stop);',
+        'clearTimeout(showStop);',
         'if (sent) {',
         'const typed = text.value;',
         'this.reset();',
@@ -374,13 +404,27 @@ def test_a_markdown_file_sent_as_the_page_sends_it_is_a_text_post_up_to_64_kib(c
     assert sorted((m['filename'], m['type']) for m in messages(client)) == [('a.md', 'text'), ('b.markdown', 'file')]
 
 
+# An MPEG transport stream: a sync byte `G` every 188 bytes.
+STREAM = (b'G' + bytes(187)) * 4
+
+
+@pytest.mark.parametrize('field', ['video', 'file', 'image'])
+def test_a_ts_file_is_a_video_only_when_its_bytes_are(client, field):
+    '''Browsers call a `.ts` a video (video/mp2t), and it is most often TypeScript. The page sends it as what it is called,
+    or, known by no type, under the picker it came from; the server keeps as a video only what starts as one.'''
+    client.post('/message', data={field: [(io.BytesIO(b'export const a = 1;\n' * 40), 'a.ts'), (io.BytesIO(STREAM), 'b.ts')]})
+    assert sorted((m['filename'], m['type']) for m in messages(client)) == [
+        ('a.ts', 'file'), ('b.ts', 'video' if field == 'video' else 'file')]
+
+
 # --- Copy on a picture ---------------------------------------------------------------------------------------------------
 def test_a_picture_is_copied_in_the_tap_itself(client):
     '''Safari lets a page write to the clipboard only in the tap (webkit.org/blog/10855), and the write used to come after
     the picture's fetch. copyMessage runs up to its first `await` in the tap, so the write is asked for at once and the picture
-    follows as a promise. A refusal names the button that copies the link: a copy made then would be refused too. A card
-    that shows no picture, and a page without the clipboard (plain HTTP), copy the link; so does the Ctrl+C that copies
-    the newest post. pngOf draws the card's own picture, one not fetched yet too.'''
+    follows as a promise. A refusal names the button that copies the link: a copy made then would be refused too. A text
+    post copies its text; a picture the browser can't draw, an SVG file's card, any other file and a page without the
+    clipboard (plain HTTP) copy the link. The Ctrl+C that copies the newest post does as its Copy button would. pngOf
+    draws the card's own picture, one not fetched yet too.'''
     scripts = page_code(client)
     assert [line for line in scripts if 'clipboard.write' in line or 'ClipboardItem(' in line] == [
         "await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);"]
@@ -439,19 +483,54 @@ def test_a_picture_the_browser_cannot_draw_is_its_files_link(client):
 
 
 # --- a request that gets no answer --------------------------------------------------------------------------------------
+def test_a_post_that_gets_no_answer_may_have_arrived_and_the_page_looks_at_once(client):
+    '''No answer (a connection that broke, or a proxy's 502 to 504) leaves open whether the server did what was asked. An
+    upload and a plugin's button say so in the same words, and every kind of POST has the page look at once: the held poll,
+    which may sit on the connection that broke, ends, and the dot, no longer "live", has the next poll go plainly. Not
+    once a 401 has stopped polling.'''
+    scripts = page_code(client)
+    said = "const NO_ANSWER = 'No answer. It may have arrived: check the list before you try again.';"
+    assert block(scripts, said, 8) == [
+        said,
+        'function unanswered(status) { return !status || (status >= 502 && status <= 504); }',
+        'function lookAfresh() {',
+        'if (!pollTimer) return;',
+        "setConnState('connecting');",
+        'endWait();',
+        'checkForUpdates();',
+        '}',
+    ]
+    # An upload, a plugin's button (test_app pins the rest of it), and `post`.
+    assert [line for line in scripts if 'lookAfresh()' in line] == [
+        'function lookAfresh() {', 'if (unanswered(xhr.status)) lookAfresh();',
+        ".catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })", 'lookAfresh();']
+
+
+def test_delete_board_tried_again_after_a_lost_answer_goes_on_as_after_a_success(client):
+    '''The first try may have deleted the board and lost its answer: the next one finds no such board, a 404, and the page
+    leaves for the public board.'''
+    slug, _ = new_board(client)
+    assert client.post(f'/b/{slug}/delete_board').status_code == 200
+    assert client.post(f'/b/{slug}/delete_board').status_code == 404
+    assert "if (r.ok || r.status === 404) { window.location = '/'; return; }" in page_code(client)
+
+
 def test_a_button_whose_request_gets_no_answer_says_so(client):
     '''Log in, Create, Save, Delete, Delete all, Delete board and Log out said nothing when the request itself failed. They
-    all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, and ends its
-    caller. The only other requests of the page say how they ended themselves.'''
+    all go through `post`, which says it, a proxy's 502 to 504 too (that is no answer either), in the open dialog when that
+    has a line for it, else as a toast, looks at the list afresh, and ends its caller. The only other requests of the page say how they ended themselves.'''
     scripts = page_code(client)
-    assert block(scripts, 'async function post(url, body) {', 11) == [
+    assert block(scripts, 'async function post(url, body) {', 14) == [
         'async function post(url, body) {',
         'try {',
-        "return await fetch(url, { method: 'POST', body: body });",
+        "const response = await fetch(url, { method: 'POST', headers: OURS, body: body });",
+        "if (unanswered(response.status)) throw new Error('HTTP ' + response.status);",
+        'return response;',
         '} catch (e) {',
         "const said = 'No answer from the server. Try again.';",
         "const line = document.getElementById('modalErr');",
         'if (line) line.textContent = said; else showToast(said);',
+        'lookAfresh();',
         'throw e;',
         '}',
         '}',
@@ -469,7 +548,7 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
     ]
     assert [line for line in scripts if re.search(r'\bfetch\(', line)] == [
         "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
-        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
-        "return await fetch(url, { method: 'POST', body: body });",
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
+        "const response = await fetch(url, { method: 'POST', headers: OURS, body: body });",
         "r = await fetch('/b/' + slug + '/access');",
     ]

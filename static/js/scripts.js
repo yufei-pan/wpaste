@@ -40,6 +40,9 @@ function api(suffix) {
 	return BOARD ? ('/b/' + BOARD + suffix) : suffix;
 }
 
+// Goes with every POST: the server takes none from a browser without it (app.py, only_our_script_writes).
+const OURS = { 'X-Wpaste': '1' };
+
 // Mirror of canonical_slug() in boards.py — keep the two in sync.
 function canonicalizeSlug(raw) {
 	if (!raw) return '';
@@ -221,6 +224,18 @@ function markFetchError(e) {
 	setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');
 }
 
+// No answer came to a POST: the connection broke, or a proxy says so in the server's place (502 to 504, which wpaste
+// itself never answers). Whether it was done is open, so the page says that and looks at once, with a plain poll: a held
+// one may sit on the connection that broke, and the dot would say "live" over an old list until its deadline.
+const NO_ANSWER = 'No answer. It may have arrived: check the list before you try again.';
+function unanswered(status) { return !status || (status >= 502 && status <= 504); }
+function lookAfresh() {
+	if (!pollTimer) return;
+	setConnState('connecting');
+	endWait();
+	checkForUpdates();
+}
+
 async function checkForUpdates() {
 	// Callers (post, delete, settings, timers) can overlap; coalesce them into
 	// one in-flight poll plus at most one follow-up.
@@ -278,7 +293,7 @@ async function pollOnce() {
 	try {
 		response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);
 	} catch (e) {
-		if (ctrl.signal.reason === 'ended') return;    // endWait: the page ended it (hidden, shown, online)
+		if (ctrl.signal.reason === 'ended') return;    // endWait: the page ended it itself
 		if (held()) { waitFailed = true; pollAgain = true; return; }
 		markFetchError(e);
 		return;
@@ -372,22 +387,46 @@ function showUpload(state, said, percent) {
 	document.getElementById('progressBar').style.width = percent + '%';
 }
 
+// Reads a file's last byte, and throws when it can't have it (upload): for a folder, one the system gives 0 bytes too
+// (read whole, as an empty file is), and for a file that has become shorter since it was picked, which Firefox reads short
+// with no error.
+async function readLastByte(file) {
+	const end = await (file.size ? file.slice(-1) : file).arrayBuffer();
+	if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');
+}
+
 // The one way the page sends anything: the form, a paste, a drop. Resolves, however it ends, to whether it was sent.
 // "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
-// screen or show another upload that is still going. An answer that doesn't come once the whole post has gone (`gone`)
-// says nothing about the post: it may be stored, so the page says that, and looks. No time limit: a slow link may take
-// any time, and the form has its Stop (abort).
-function upload(formData, xhr = new XMLHttpRequest()) {
+// screen or show another upload that is still going. A file that can't be read (a folder; a file changed since it was
+// picked) would go as an empty one, end as no answer, or never end, so each file is read (readLastByte) before anything
+// goes. `stop` is the form's Stop: while the files are read it ends the wait and nothing is sent, and after that it aborts
+// the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was from
+// one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner leaves no
+// sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as the
+// browser has said) is "Stopped". No time limit: a slow link may take any time.
+async function upload(formData, stop = new AbortController()) {
+	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
+	// taller, and take the compose box and its "Sent" off the screen.
+	letLinkedGo();
+	showUpload('uploading', '0%', 0);
+	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
+	try {
+		const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || readLastByte(part)));
+		await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);
+	} catch (e) {
+		fail(stop.signal.aborted ? 'Stopped' : "Nothing was sent: a file can't be read. Pick it again (a folder can't be sent).");
+		return false;
+	}
 	return new Promise((resolve) => {
-		let gone = false, stopped = false;
-		showUpload('uploading', '0%', 0);
+		const xhr = new XMLHttpRequest();
+		let gone = false;
 		// Both: a small post makes no `progress` in some browsers, and Firefox's `load` comes only as the answer starts.
 		xhr.upload.onprogress = xhr.upload.onload = (e) => {
 			gone = e.loaded === e.total;
 			const percent = Math.round(100 * e.loaded / e.total);
 			showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);
 		};
-		xhr.onabort = () => { stopped = true; };
+		stop.signal.onabort = () => xhr.abort();
 		xhr.onloadend = () => {
 			if (xhr.status === 200) {
 				showUpload('upload-complete', 'Sent', 100);
@@ -396,47 +435,44 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 						document.getElementById('progress').classList.remove('active');
 					}
 				}, 1500);
+				checkForUpdates();
 			} else {
-				// 0: no answer came, or a file could not be read (a folder dropped; a picked file edited since, in Chromium).
-				// 400: nothing was stored (an empty send; Firefox sends nothing of such a file).
-				const failed = {
-					0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'
-						: stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',
-					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
-				}[xhr.status] || 'Upload failed';
-				showUpload('upload-failed', failed, 0);
-				showToast(failed);
+				// 400: nothing was stored (an empty send; Firefox sends nothing of a picked file that has grown since).
+				fail(stop.signal.aborted && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {
+					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
+					413: 'Too large, or too many files at once', 507: "The server's disk is full",
+				}[xhr.status] || 'Upload failed');
 				if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+				if (unanswered(xhr.status)) lookAfresh();
 			}
-			if (xhr.status === 200 || gone) checkForUpdates();
 			resolve(xhr.status === 200);
 		};
 		xhr.open('POST', api('/message'));
+		xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);
 		xhr.send(formData);
 	});
 }
 
 // The upload field for a file, by what the file is, however it came: a Markdown file goes as text, so it shows rendered
 // (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
-// browser knows no type of goes by the picker it came from; so does a `.ts`, which browsers call a video and which is
-// most often TypeScript.
+// browser knows no type of goes by the picker it came from. A `.ts`, which browsers call a video and which is most
+// often TypeScript, goes as it is called: the server keeps as a video only what starts as one.
 function uploadField(file, picker = 'file') {
 	if (MARKDOWN_NAME.test(file.name)) return 'text';
-	if (/\.ts$/i.test(file.name)) return picker;
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
 
 // What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again, which
 // empties the form in Chromium and WebKit; Firefox keeps it). Meanwhile the pickers and Clear take no tap, the text box
-// takes the next message, which is then left in it, and the Send button is Stop, once a double tap is over
-// (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
+// takes the next message, which is then left in it, and the Send button is Stop (upload's `stop`), once a double tap is
+// over (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
 // long after the upload ended, however it ended: a tap meant for Stop that comes just too late sends nothing, and
 // neither does a second tap on Stop. `inert`, not `disabled`, which Firefox keeps across a reload.
-let sending = null;         // the form's upload while it goes: { xhr, at }
+let sending = null;         // the form's upload while it goes: { stop, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
 	if (sending) {
-		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();
+		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.stop.abort();
 		return;
 	}
 	const text = document.getElementById('message');
@@ -449,10 +485,10 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	const send = this.querySelector('[type=submit]');
 	const others = this.querySelectorAll('.uploads, [type=reset]');
 	for (const part of others) part.inert = true;
-	sending = { xhr: new XMLHttpRequest(), at: performance.now() };
-	const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	const sent = await upload(formData, sending.xhr);
-	clearTimeout(stop);
+	sending = { stop: new AbortController(), at: performance.now() };
+	const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
+	const sent = await upload(formData, sending.stop);
+	clearTimeout(showStop);
 	if (sent) {
 		const typed = text.value;
 		this.reset();
@@ -876,12 +912,17 @@ function drawCards(state, cards, ms) {
 // browser's own jump came at the load, before there was a card. The cards and pictures above it take their real heights
 // only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
 // goes to the card again each time the list's height changes, until the address names another place or the visitor
-// scrolls: the scroll is then not where this left it (to a pixel, as a browser may round it), and the address lets go
-// of the post, or every reload of the tab would jump back to it. Until the next go-to the page stays at least as tall
-// as that scroll needs (its min-height), so a list that gets shorter moves nothing, and every move is the visitor's.
-// The browsers that do keep the scroll are told not to for as long: what they keep in view may be the help, which the
-// growing list pushes down.
+// sends something (upload) or scrolls: the scroll is then not where this left it (to a pixel, as a browser may round
+// it). Until the next go-to the page stays at least as tall as that scroll needs (its min-height), so a list that gets
+// shorter moves nothing, and every move is the visitor's. The browsers that do keep the scroll are told not to for as
+// long: what they keep in view need not be that card.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
+// The visitor is done with a linked post, by a send or a scroll of their own: its hold ends, and the address lets go of
+// it, or every reload of the tab would jump back to it. An address that names another place ends the hold without this.
+function letLinkedGo() {
+	leaveLinked();
+	if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);
+}
 function showLinked(card) {
 	leaveLinked();
 	const page = document.documentElement;
@@ -900,8 +941,7 @@ function showLinked(card) {
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;
-		leaveLinked();
-		if (named()) history.replaceState(history.state, '', location.pathname + location.search);
+		if (named()) letLinkedGo(); else leaveLinked();    // else another `#` was followed in this very frame: it stays
 	};
 	leaveLinked = () => {
 		hold.disconnect();
@@ -1180,9 +1220,9 @@ function drawPluginButtons(container, message) {
 // paste answers in a few ms, and the README asks writers to answer well within
 // 30 s. A tap still unanswered by then is a hung action or a POST lost with the
 // device's connection, which fetch sets no deadline for: the button would stay
-// disabled and the board undrawn. So it counts as failed: its hold ends and
-// the board redraws again (one that succeeds later still showed "Action
-// failed").
+// disabled and the board undrawn. So it counts as no answer (NO_ANSWER, which
+// holds for one that succeeds later too): its hold ends and the board redraws
+// again.
 const ACTION_HOLD_MS = 500;
 const ACTION_TIMEOUT = 30000;
 const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends
@@ -1199,13 +1239,14 @@ function runPluginAction(el, button, id) {
 	if (button.value != null) body.append('value', button.value);
 	const ctrl = new AbortController();
 	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
-	const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })
+	const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
 		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+			else if (unanswered(response.status)) throw new Error('HTTP ' + response.status);
 			else showToast(response.ok ? 'Sent' : 'Action failed');       // what it posted may be off screen
 		})
-		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
+		.catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })
 		.then(() => minimum);
 	actionHolds.add(hold);
 	hold.finally(() => {
@@ -1462,15 +1503,19 @@ document.body.addEventListener('drop', function(e) {
 	postTransfer(e.dataTransfer);
 });
 
-// A POST of the page's buttons and dialogs. When no answer comes (no network, the server down) it says so, in the open
-// dialog when that has a line for it, and throws: its caller ends there.
+// A POST of the page's buttons and dialogs. When no answer comes (no network, the server down, a proxy's 502 to 504) it
+// says so, in the open dialog when that has a line for it, looks whether it was done all the same (lookAfresh), and
+// throws: its caller ends there.
 async function post(url, body) {
 	try {
-		return await fetch(url, { method: 'POST', body: body });
+		const response = await fetch(url, { method: 'POST', headers: OURS, body: body });
+		if (unanswered(response.status)) throw new Error('HTTP ' + response.status);
+		return response;
 	} catch (e) {
 		const said = 'No answer from the server. Try again.';
 		const line = document.getElementById('modalErr');
 		if (line) line.textContent = said; else showToast(said);
+		lookAfresh();
 		throw e;
 	}
 }
@@ -1478,6 +1523,7 @@ async function post(url, body) {
 async function deleteMessage(messageIndex) {
 	const r = await post(api(`/delete/${messageIndex}`));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete failed');   // says why the post stays
 	checkForUpdates();
 }
 
@@ -1485,6 +1531,7 @@ async function deleteAllMessages() {
 	if (!confirm('Delete all messages on this board?')) return;
 	const r = await post(api('/delete_all'));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete all failed');
 	checkForUpdates();
 }
 
@@ -1567,7 +1614,7 @@ document.getElementById('boardForm').addEventListener('submit', async function(e
 	} catch (err) { showToast('Network error'); return; }
 	if (r.status === 429) { showToast('Too many attempts — slow down'); return; }
 	const j = await r.json().catch(() => ({}));
-	if (!j.ok) { showToast(j.message || 'Invalid board name'); return; }
+	if (!j.ok) { showToast(j.message || 'The server answered with an error. Try again.'); return; }
 	if (j.action === 'open') {
 		window.location = '/b/' + slug;
 	} else if (j.action === 'setup') {
@@ -1633,11 +1680,12 @@ function openLoginModal(slug, display) {
 		</form>
 		<div class="modal-err" id="modalErr"></div>`;
 	openModal(node);
+	let before = '';	// the codes typed before this one, the last two, once the board has asked for three in a row
 	document.getElementById('codeForm').onsubmit = async function(e) {
 		e.preventDefault();
-		const code = document.getElementById('codeInput').value.trim();
+		const input = document.getElementById('codeInput'), typed = input.value.replace(/\s/g, '');
 		const fd = new FormData();
-		fd.append('code', code);
+		fd.append('code', typed.length > 6 ? typed : before + typed);
 		const r = await post('/b/' + slug + '/login', fd);
 		if (r.ok) {
 			announceLogin(slug);
@@ -1646,6 +1694,10 @@ function openLoginModal(slug, display) {
 			return;
 		}
 		const j = await r.json().catch(() => ({}));
+		if (j.next_code) {
+			if (!before.endsWith(typed)) before = (before + typed).slice(-12);	// one sent twice counts once
+			input.value = ''; input.focus();
+		}
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};
 }
@@ -1696,7 +1748,11 @@ function openSettingsModal() {
 	document.getElementById('deleteBoardBtn').onclick = async function() {
 		if (!confirm('Delete this board and everything in it? This cannot be undone.')) return;
 		const r = await post(api('/delete_board'));
-		if (r.ok) { window.location = '/'; }
+		// 404: the board is gone already, as a second try finds it when the answer to the first one was lost.
+		if (r.ok || r.status === 404) { window.location = '/'; return; }
+		if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+		const j = await r.json().catch(() => ({}));
+		document.getElementById('modalErr').textContent = j.message || 'Could not delete the board.';
 	};
 }
 
