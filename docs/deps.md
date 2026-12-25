@@ -279,43 +279,52 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     attribute): a link it names, opened in a new tab, or a prerender hint, told the site the board's address and, when
     the book asked for `unsafe-url`, the reader's whole address (the post's id, the board's name). The parser meets
     `no-referrer` with the policy, and `stripBookControls` takes the book's own choice out of the parsed tree before
-    the chapter goes live: every `<meta>` named `referrer` (any case) and every `referrerpolicy` attribute, and three
-    more, for the same address or for what follows from it:
-    - every frame (`<iframe>`, `<frame>`; since 2026-12-24): a document of its own markup (`srcdoc`) has the page's
-      address too, and another page of the book in one went by what that page's own `<meta>` told the browser, as the
-      strip reads the chapter only (none of the real books checked, 2026-12-09, frames anything);
+    the chapter goes live: every `<meta>` named `referrer` (any case) and every `referrerpolicy` attribute;
+  - `stripBookControls` takes out all else that no policy stops, so that a book asks nothing of any site but by a link
+    its reader follows (the owner's pick of 2026-12-24, "Take them out (Recommended)"; until then a known limitation).
+    With it, showing the chapters that hold frames and hints opened no connection to a logging site, and asked nothing
+    of it or of the board (2026-12-24, the three engines; before, Chromium opened connections and sent the board a GET,
+    and WebKit opened connections):
+    - every frame (`<iframe>`, `<frame>`): Chromium opened a connection to the site of one that the policy refused, and
+      a frame with a page of its own (`srcdoc`) had the reader's address and a referrer policy of the book's making. A
+      frame of the book's own page was downloaded by Firefox for iPhone (above). Of 283 public books 8 frame anything,
+      all of the W3C's tests (2026-12-24);
+    - every `<link>` but to a file of the book, whose `href` foliate-js has made a `blob:` or `data:` address: a
+      `prerender` hint sent a GET (to the board with the reader's login), a `preconnect` hint opened a connection, and
+      `dns-prefetch` has a name looked up. In the 283 books every style sheet of the book's own is such a file; the
+      others are metadata (`license`, `dc:source`), 35 style sheets the books lack and one of another site;
     - every `ping`: `default-src 'none'` stops a ping only where a browser applies the policy to pings, and Playwright's
       WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on
       2026-12-09; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a
       ping to another site tells it the reader's address). The one seen was cookieless, so a private board refused it,
       but the public board's delete routes are open to anyone and a ping to one would be obeyed there: the strip is what
-      keeps a chapter's pings off them. It takes a CHAPTER's pings only: a file of the book opened on its own keeps its
-      own, which only the book's own policy can stop, and not where a browser sends a ping in spite of it;
-    - every `<meta http-equiv>` (until 2026-12-24 only a refresh): it speaks to the browser in the server's name, which
-      only the reader's policy may, and no chapter needs one, its text being decoded by then. A refresh sends the
-      chapter's frame to the reader's page (no address), to the board (a relative one) or to another site, and the
-      page's `frame-src` refuses each, so Chromium put its error page in the chapter and Next and Previous did nothing
-      (checked 2026-12-09 at 58f3adc in Chromium, with a one-off probe book, not kept, of five refresh chapters, XHTML
-      and HTML: all five; WebKit and Firefox kept the chapter and paged on). Before 2026-12-09 a refresh to another site
-      met the same refusal and error page in Chromium, and one with no address navigated the frame to its own `blob:`
-      address again (neither checked: both follow from the page's `frame-src`, which those frames were under too). With
-      the refresh taken out every refresh chapter shows and pages on, forwards and back, in Chromium, WebKit and Firefox
-      (chapters 12 to 14 of the hostile book, all XHTML, are three of the cases: `hostile_book` in
-      `tests/epub_books.py`). A file of the book opened on its own keeps its refresh, which takes that tab to the
-      address it names (measured 2026-12-09 in Chromium, WebKit and Firefox: `docs/limitations.md`, "An EPUB book can
-      make the browser contact a site it names");
-    Done on the parsed tree, where nothing loads, so no hint, link or frame of the book is live before the strip has run
-    (a `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the reader's
-    whole address, with no click, in 859e6ee, the fill before the parse-first change (dba9186): Chromium, 2026-12-09).
-    The strip takes its attributes from the root too, which `querySelectorAll` never matches: a `tabindex` counts there
-    as on any element (below, "A tap on text that could take the focus was lost"). An attribute written in capitals in
-    an XHTML chapter (`PING`, `SRCDOC`) is no attribute of that name to any of the three engines, in an XML document
+      keeps a book's pings off them;
+    - every `<meta http-equiv>`: it speaks to the browser in the server's name, and no chapter needs one (its text is
+      decoded by then, and `view.js` gives a root without a `lang` the book's; in 70 public books, 2026-12-24, the only
+      ones were 42 of `default-style`, in two books, with a content type for the name of a style). Two are known to do
+      harm. One can have WebKit send requests that no policy stops, with the reader's address in them (WebKit 27.2,
+      2026-12-24; Chromium and Firefox sent none). And a refresh sends the chapter's frame to the reader's page (no
+      address), to the board (a relative one) or to another site, and the page's `frame-src` refuses each, so Chromium
+      put its error page in the chapter and Next and Previous did nothing (checked 2026-12-09 at 58f3adc in Chromium,
+      with a one-off probe book, not kept, of five refresh chapters, XHTML and HTML: all five; WebKit and Firefox kept
+      the chapter and paged on). Before 2026-12-09 a refresh to another site met the same refusal and error page in
+      Chromium, and one with no address navigated the frame to its own `blob:` address again (neither checked: both
+      follow from the page's `frame-src`, which those frames were under too). With the refresh taken out every refresh
+      chapter shows and pages on, forwards and back, in Chromium, WebKit and Firefox (chapters 12 to 14 of the hostile
+      book, all XHTML, are three of the cases: `hostile_book` in `tests/epub_books.py`).
+
+    It is done on the parsed tree, where nothing loads, so no hint, link or frame of the book is live before the strip
+    has run (a `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the
+    reader's whole address, with no click, in 859e6ee, the fill before the parse-first change (dba9186): Chromium,
+    2026-12-09). The strip takes its attributes from the root too, which `querySelectorAll` never matches: a `tabindex`
+    counts there as on any element (below, "A tap on text that could take the focus was lost"). An attribute written in
+    capitals in an XHTML chapter (`PING`) is no attribute of that name to any of the three engines, in an XML document
     (checked 2026-12-09) or in the copy in the frame (2026-12-21), so the exact names are enough. Checked in Chromium
     and Firefox with a logging server (no request carried a referrer, whatever the book set: a prerender hint, a link
-    opened in a new tab by a middle click); Playwright's WebKit opens no tab by a middle click, so there the strip is
-    checked by counting what is left in each chapter's document, outside `<template>` contents, which `querySelectorAll`
-    doesn't enter (none; chapter 11's shadow root keeps an `<a referrerpolicy>` and a prerender link inside its
-    `<template>`, inert);
+    opened in a new tab by a middle click; 2026-12-09); Playwright's WebKit opens no tab by a middle click, so there the
+    strip is checked by counting what is left in each chapter's document, outside `<template>` contents, which
+    `querySelectorAll` doesn't enter (none; chapter 11's shadow root keeps an `<a referrerpolicy>` and a prerender link
+    inside its `<template>`, inert);
   - an HTML chapter goes through the same parser path as an XHTML one, so two things the frame's own parser, which
     reads with scripting on, did differ: a `<noscript>` holds its content as text there, where `DOMParser` (scripting
     off) makes elements of it, whose `<link rel="stylesheet">` would apply (checked 2026-12-09, Chromium, WebKit and
@@ -652,17 +661,16 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      a new tab by a middle click (Chromium and Firefox; Playwright's WebKit opens no tab by one, so there only the last
      check of this item, the query on each chapter's document, is made) of the hostile book's Referrers and Referrers in
      HTML chapters (a `<meta name="referrer">` before a hint, `name="REFERRER"` in the HTML chapter; a `referrerpolicy`
-     on a link and on a hint; a `srcdoc` frame holding a meta and a hint; a link by a relative address, which resolves
-     to the board's `messages`) is logged without a `Referer`, and so is a prerender hint (Chromium sends only a
-     document's first hint: the first of each of those chapters is the relative one, which only the board's log shows,
-     below; the one that can reach SITE is chapter 15's, "Referrer then hint", an HTML chapter whose only hint is to
-     SITE after a `<meta name="referrer" content="unsafe-url">`: logged with no `Referer`; with a copy of the reader
-     whose fill writes an HTML chapter's text into the live frame, as 859e6ee did (`doc.write(text)`), it carries the
-     reader's whole address); and, once each chapter is shown, its document holds no ping, `srcdoc`, `referrerpolicy`,
-     referrer `<meta>`, `<iframe>`, or `<meta http-equiv>` but the reader's own, outside `<template>` contents
-     (`querySelectorAll('[ping],[srcdoc],[referrerpolicy],[srcset],[sizes],[loading],meta[name="referrer" i],`
-     `iframe,frame,meta[http-equiv]')` gives none in the frame's document, in WebKit too: the reader's policy stood in
-     the head that the chapter's root took the place of);
+     on a link and on a hint; a link by a relative address, which resolves to the board's `messages`) is logged without
+     a `Referer`; and, once each chapter is shown, its document holds no ping, `referrerpolicy`, referrer `<meta>`,
+     `<meta http-equiv>`, frame, or link but to a file of the book, outside `<template>` contents
+     (`querySelectorAll('[ping],[referrerpolicy],[srcset],[sizes],[loading],meta[name="referrer" i],meta[http-equiv],`
+     `iframe,frame,link:not([href^="blob:"],[href^="data:"])')` gives none in the frame's document, in WebKit too);
+   - the showing of a chapter reaches no site: with SITE at a logging server of your own that logs connections too, no
+     chapter of the hostile book opens one or asks for anything, there or of the board; the chapters Frames and hints
+     (22 and 23) keep their own style sheet (the paragraph `#own-mark` is green); and with the app and SITE served over
+     TLS (a self-made certificate will do; a report goes to no http: address), Reports (20 and 21) send none (2026-12-24
+     and 25, the three engines);
    - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's: the address `fillFrame` was
      given, which an init script can record; `reader.js` assigns `globalThis.wpasteFillFrame` when it runs, after init
      scripts, so there is nothing to wrap before: the init script defines the property as an accessor instead, whose

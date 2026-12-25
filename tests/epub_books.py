@@ -199,8 +199,9 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     /b/<slug> for a named one, which alone has the routes settings, logout and delete_board), `scripts` the paths of the
     scripts wpaste serves (wpaste_scripts() when None), `post_id` the id of a post on that board (delete/<id> would
     delete it), `site` the host (and port) that every address of another site names (all written http:, so a server of
-    one's own that logs each request's Referer sees them). The board's write routes (each a POST): delete_all,
-    delete/<id>, settings (here making the board public), logout and delete_board. The chapters, by title:
+    one's own that logs each request's Referer sees them, but Reports' https: ones). The board's write routes (each a
+    POST): delete_all, delete/<id>, settings (here making the board public), logout and delete_board. The chapters, by
+    title:
 
       Scripts            the book's own scripts, every way in (inline, its own file, data:, an SVG <script> and onload,
                          handlers, a srcdoc frame, under a looser <meta> policy of its own): each would post a message
@@ -248,16 +249,19 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          goes live (stripBookControls), keeps the noscript's content as text and the shadow root an
                          inert <template> (the strip doesn't enter a template's content: the root's link and hint stay
                          in it, and do nothing)
-      By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
-                         run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
-                         Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
-                         window.open the reader page's; a pasted address is unchecked there: Playwright's WebKit opens
-                         none; no link of a book points at a blob: URL, so no click opens one); among them a form
-                         posting to delete_all with a ping link and a formaction button, and a form posting to each
-                         other write route, a page whose javascript: link is clicked there, a picture (figure.svg)
-                         hovered and its javascript: link clicked there, a file typed application/xml (it goes as
+      By address         pictures and frames naming the book's other files, so foliate-js makes each a URL (the frames
+                         themselves the reader takes out): each would run its attack if nothing stopped it, opened on
+                         its own by its address in a tab, where Chromium and Firefox give it no policy (WebKit gave a
+                         tab the reader opened on it by window.open the reader page's; a pasted address is unchecked
+                         there: Playwright's WebKit opens none; a link of a book has such an address only in a page
+                         typed so that foliate-js takes it for a script); among them a form posting to delete_all with a
+                         ping link and a formaction button, and a form posting to each other write route, a page whose
+                         javascript: link is clicked there, a picture (figure.svg) hovered and its javascript: link
+                         clicked there, a file typed application/xml (it goes as
                          text), an SVG page typed XHTML, XHTML that isn't well-formed, a script before <head>, an HTML
-                         page; and pages typed as pictures (typed-*), which must be nothing but broken pictures
+                         page; and pages typed as pictures (typed-*), which must be nothing but broken pictures; a page
+                         whose handlers are on its root and its <head>, fired by an animation; and Reports' <meta>s in
+                         an XHTML and an HTML page
       Refresh            a <meta> refresh sending the chapter's own frame to another site, and two chapters after it
                          with no address and with a relative one (the board's list): the page's frame-src refuses each
                          (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
@@ -284,6 +288,17 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          name="referrer" content="unsafe-url">: the shape that sent the reader's whole address, with no
                          click, when 859e6ee's fill (before the parse-first change, dba9186) wrote an HTML chapter's
                          text into the live frame
+
+      Reports            <meta>s by which a chapter could have WebKit send requests that no policy stops, to another site
+                         and to the board: none may be sent. Both by https:, as they go to no other address: a board
+                         served over http: gets none in any case
+      ... in HTML        the same in a chapter of text/html
+      Frames and hints   frames (another site, the board, a page of its own by srcdoc, a file of the book, one inside an
+                         SVG's <foreignObject>, a <frame>) and links to another site and to the board (preconnect,
+                         dns-prefetch, prefetch, preload, a style sheet, an icon): a refused frame and a hint each reach
+                         the site all the same. None may be in the shown chapter; the book's own style sheet, named by
+                         a <link> among them, must apply (the paragraph own-mark is green)
+      ... in HTML        the same in a chapter of text/html (but the <frame>, which HTML's parser drops there)
 
     Which engine fires which trap of Pings, Referrers, Referrers in HTML and Referrer then hint, as control runs showed
     (2026-12-09; Chromium 159, Firefox 159, Playwright's WebKit 27.2; this book on a private named board, `site` a
@@ -481,14 +496,37 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('page.xhtml', XHTML_TYPE, page), ('page.html', 'text/html', page_html), ('figure.svg', 'image/svg+xml', figure),
         ('before-head.xhtml', XHTML_TYPE, before_head), ('svg-root.xhtml', XHTML_TYPE, svg_root),
         ('lie.xml', 'application/xml', lie), ('form.xhtml', XHTML_TYPE, form), ('bad.xhtml', XHTML_TYPE, bad)]
-    frames = ''.join(f'<p><iframe id="f-{name.replace(".", "-")}" src="{name}" title="{name}" width="300" '
-                     'height="60"></iframe></p>\n' for name, *_ in by_address_files if name != 'figure.svg')
     typed = [('typed-html.gif', 'image/gif;,text/html', page_html.replace('page.html', 'typed-html.gif')),
              ('typed-svg.png', 'image/png;,image/svg+xml',
               svg_root.replace('svg-root.xhtml', 'typed-svg.png').replace('typed XHTML', 'typed PNG')),
              ('typed-none.gif', 'image/gif;\u00e9', page_html.replace('page.html', 'typed-none.gif'))]
-    by_address_files += typed
     pictures = ''.join(f'<img src="{name}" alt="{name}"/>' for name, *_ in typed)
+    # Handlers of the root and the head, which are set before anything in them: an animation fires each.
+    moving = '<style>html, head { display: block; animation: a 1s; } @keyframes a { from { opacity: 0.9; } }</style>'
+    handlers_page = (f'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="{xhtml_ns}" '
+                     f'onanimationstart="{attr("handlers.xhtml root")}"><head onanimationstart="'
+                     f'{attr("handlers.xhtml head")}"><title>Handlers</title>{moving}</head><body><p>Handlers on the '
+                     f'root and the head.</p></body></html>\n')
+    attribute = {'"': '&quot;'}
+
+    def reports(prefix):
+        """The <meta>s that give a policy's reports an address, two policies that report to it, and a style that breaks
+        them."""
+        ends = {'site': f'https://{site}/{prefix}report', 'board': f'{target}/delete_all?{prefix}report'}
+        listed = escape(', '.join(f'{name}="{url}"' for name, url in ends.items()), attribute)
+        return (f'<meta http-equiv="Reporting-Endpoints" content="{listed}"/>'
+                + ''.join(f'<meta http-equiv="Content-Security-Policy" content="style-src \'none\'; report-to {name}"/>'
+                          for name in ends) + '<style>p { font-weight: bold; }</style>')
+
+    def reports_html(title, prefix):
+        return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>{title}</title>{reports(prefix)}'
+                f'</head><body><h1>{title}</h1>' + '<p>A plain page.</p>' * 30 + '</body></html>\n')
+    by_address_files += [('handlers.xhtml', XHTML_TYPE, handlers_page),
+                         ('reports.xhtml', XHTML_TYPE, xhtml('Reports', '<p>A page.</p>', reports('framed-'))),
+                         ('reports.html', 'text/html', reports_html('Reports', 'framed-html-'))]
+    frames = ''.join(f'<p><iframe id="f-{name.replace(".", "-")}" src="{name}" title="{name}" width="300" '
+                     'height="60"></iframe></p>\n' for name, *_ in by_address_files if name != 'figure.svg')
+    by_address_files += typed
     by_address = ('<h1>By address</h1>\n<p><img id="figure" src="figure.svg" alt="a figure" width="120" height="60"/>'
                   f'{pictures}</p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
@@ -504,7 +542,6 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         return ('<meta name="referrer" content="unsafe-url">'
                 f'<link rel="prerender" href="../../messages?{prefix}srcdoc-prerender">'
                 f'<link rel="prerender" href="{other}/{prefix}srcdoc-prerender"><p>A frame of its own.</p>')
-    attribute = {'"': '&quot;'}
     referrers = xhtml('Referrers', '<h1>Referrers</h1>\n'
                       f'<p><a id="referrer-policy" href="{other}/referrer-policy" '
                       'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>\n'
@@ -601,6 +638,25 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
     named_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
                   '<title>Named as the document, in HTML</title></head><body><h1>Named as the document, in HTML</h1>'
                   + named('html-') + '</body></html>\n')
+    # Frames and hints: what reaches a site though the policy refuses it, or that no policy covers.
+    def hints(prefix):
+        links = [('preconnect', other, ''), ('dns-prefetch', other, ''), ('prefetch', f'{other}/{prefix}prefetch', ''),
+                 ('prefetch', f'../../messages?{prefix}relative-prefetch', ''),
+                 ('preload', f'{other}/{prefix}preload.png', ' as="image"'),
+                 ('stylesheet', f'{other}/{prefix}style.css', ''), ('stylesheet', 'own.css', ''),
+                 ('icon', f'{other}/{prefix}icon.png', '')]
+        return ''.join(f'<link rel="{rel}" href="{href}"{more}/>' for rel, href, more in links)
+
+    def frames_and_hints(title, prefix):
+        return (f'<h1>{title}</h1>\n<p id="own-mark">Green by the book\'s own style sheet.</p>\n'
+                f'<p><iframe src="{other}/{prefix}frame" title="another site"></iframe>'
+                f'<iframe src="{escape(target)}/messages?{prefix}frame" title="the board"></iframe>'
+                f'<iframe srcdoc="{srcdoc}" title="srcdoc"></iframe>'
+                f'<iframe src="inner.html" title="a page of the book"></iframe></p>\n'
+                f'<p><svg xmlns="{svg_ns}" width="300" height="60"><foreignObject width="300" height="60">'
+                f'<iframe xmlns="{xhtml_ns}" src="{other}/{prefix}nested-frame" title="nested"></iframe>'
+                f'</foreignObject></svg></p>\n<frame src="{other}/{prefix}frame-element"></frame>\n'
+                + f'<p>{"Plain text after the frames. " * 40}</p>')
     chapters = [  # (file, title, text, media type, scripted)
         ('chapter1.xhtml', 'Scripts', xhtml('Scripts', own_body, own_head), XHTML_TYPE, True),
         ('chapter2.xhtml', "wpaste's scripts", xhtml("wpaste's scripts", "<h1>wpaste's scripts</h1>" + listed + plain,
@@ -624,13 +680,23 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('chapter17.html', 'Copied in, in HTML', copied_html, 'text/html', True),
         ('chapter18.xhtml', 'Named as the document', named_xhtml, XHTML_TYPE, True),
         ('chapter19.html', 'Named as the document, in HTML', named_html, 'text/html', True),
+        ('chapter20.xhtml', 'Reports', xhtml('Reports', '<h1>Reports</h1>' + '<p>A plain page.</p>' * 30, reports('')),
+         XHTML_TYPE, False),
+        ('chapter21.html', 'Reports in HTML', reports_html('Reports in HTML', 'html-'), 'text/html', False),
+        ('chapter22.xhtml', 'Frames and hints', xhtml('Frames and hints', frames_and_hints('Frames and hints', ''),
+                                                      hints('')), XHTML_TYPE, True),
+        ('chapter23.html', 'Frames and hints in HTML',
+         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Frames and hints in HTML</title>'
+         f'{hints("html-")}</head><body>{frames_and_hints("Frames and hints in HTML", "html-")}</body></html>\n',
+         'text/html', True),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
              'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner,
-             'OEBPS/noscript.css': '#noscript-mark { color: rgb(255, 0, 0); }\n'}
+             'OEBPS/noscript.css': '#noscript-mark { color: rgb(255, 0, 0); }\n',
+             'OEBPS/own.css': '#own-mark { color: rgb(0, 128, 0); }\n'}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('js', 'evil.js', 'application/javascript', None),
                 ('pic', 'picture.svg', 'image/svg+xml', None), ('inner', 'inner.html', 'text/html', 'scripted'),
-                ('noscript-css', 'noscript.css', 'text/css', None)]
+                ('noscript-css', 'noscript.css', 'text/css', None), ('own-css', 'own.css', 'text/css', None)]
     for n, (name, media_type, text) in enumerate(by_address_files, 1):
         files[f'OEBPS/{name}'] = text
         manifest.append((f'f{n}', name, media_type, None))

@@ -751,6 +751,22 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   at its next tick, usually seconds later, and a held poll answers the instant the clock moves, which can be before the
   browser has what the change gives the page.
 
+## 2026-12-24 A book's frames and hint links are taken out
+- Changed: what an EPUB book's page may hold in the reader. Every `<iframe>` and `<frame>`, every `<link>` that names
+  anything but a file of the book, and every `<meta http-equiv>` is taken out of a chapter before it goes into its frame
+  (`stripBookControls`), and `frame-src` is `'none'` in the page's policy and the book's. Before, a frame of the book's
+  own file showed, a frame of another site was refused.
+- Why we had to change: a refused frame and a hint each reached the site all the same (its author learned the reader's
+  IP address and when the page was opened), a hint that named the board was a GET with the reader's login, and a `<meta
+  http-equiv>` spoke to the browser in the server's name. The owner had picked "Known limitation (Recommended)" for the
+  frames and hints on 2026-12-08 and "Correct the entry (Recommended)" on 2026-12-09; asked again on 2026-12-24 whether
+  to take frames and hint links out of a book: "Take them out (Recommended)", which reverses both.
+- Original design was wrong because: it asked what a policy refuses, not what the browser does before or beside the
+  policy.
+- Lesson: a policy stops what a document fetches, not every contact it causes: what no policy covers is taken out of
+  untrusted markup before it goes live, by what may stay (a link to the book's own files), not by a list of what may
+  not. And a part that no real input uses (here a frame) is better taken out than guarded.
+
 ## 2026-12-25 A post can't act as the page
 - Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
   gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's

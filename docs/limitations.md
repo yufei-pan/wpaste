@@ -131,28 +131,18 @@ don't raise these again without new evidence.
 - Revisit when: an operator serving the board over plain HTTP reports it.
 - Approved: 2026-12-08, chief's decision (C597), option "Known limitation (Recommended)".
 
-### An EPUB book can make the browser contact a site it names
+### A file of an EPUB book, opened in a tab of its own, can contact a site it names
 - Kind: known limitation.
-- What the operator sees: a book's page can have the browser look up a site's name or open a connection to it: in Safari
-  a `preconnect` hint opens a bare connection (Playwright's WebKit reported it preconnected; Safari itself unchecked);
-  in Chromium a `prerender` hint sends a GET. That site learns the reader's IP address and when the page was opened,
-  never the page's own address (no referrer goes: measured in Chromium and Firefox). When the site a book names is the
-  board itself, Chromium's hint is a GET with the reader's login, which changes no post or setting and whose answer the
-  book can't read. The reader takes a chapter's pings, frames and `<meta http-equiv>` out; a file of the book opened in
-  a tab of its own keeps its own: a link's ping there may go out without the reader's login (Playwright's WebKit once
-  sent one from a chapter, on 2026-12-08, before chapters lost theirs; a middle click there was not tried; a file in its
-  own tab was tried in WebKit only as its bytes served from another origin, where a middle-clicked ping link sent none
-  on 2026-12-08, since Playwright's WebKit can't open a `blob:` address in a tab; Safari is unchecked), a frame there
-  that the policy refuses may still open a bare connection (seen in Chromium, in a chapter, before chapters lost
-  theirs), and a meta refresh there takes that tab to the address it names (measured 2026-12-09 in Chromium, WebKit and
-  Firefox).
-- Why: no CSP directive covers these hints or the connection before a refusal, Playwright's WebKit once sent a ping in
-  spite of the policy, and a refresh in a tab of its own is that tab's own navigation; the reader takes things out only
-  of the chapters it fills.
+- What the operator sees: a file of a book whose address someone copies and pastes into a tab can have the browser look
+  up the name of a site it names, open a connection to it or go there (a hint, a frame the policy refuses, a ping where a
+  browser applies no policy to one, a refresh), and that site learns the reader's IP address. In the reader a book asks
+  nothing of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari itself
+  unchecked).
+- Why: no policy covers these, and the reader takes them out only of the chapters it fills.
 - Revisit when: books from strangers are read on a board.
-- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09 (the reader's IP address goes,
-  never its page's address; the board's own hint carries the login; a framed page or a file opened on its own keeps its
-  ping and its refresh), the user: "Correct the entry (Recommended)".
+- Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09, the user: "Correct the entry
+  (Recommended)". Cut down 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out
+  (Recommended)", which reverses both.
 
 ### A broken EPUB book with a chapter file missing repeats a chapter
 - Kind: known limitation.
@@ -225,14 +215,13 @@ don't raise these again without new evidence.
 
 ### A frame in an EPUB book's page doesn't show
 - Kind: known limitation.
-- What the operator sees: a page of a book that holds a frame (`<iframe>`, `<frame>`) shows nothing in its place; the
-  rest of the page and the book read as usual.
-- Why: a frame of the book's own markup had the page's address, one that showed another page of the book let that page
-  speak to the browser for itself, and one of another site told that site the reader's IP address though it was refused
-  (measured in Chromium). The reader takes every frame out of a chapter. None of the real books checked (2026-12-09) has
-  one.
+- What the operator sees: where a book's page holds a frame (`<iframe>`, `<frame>`), another file of the book, a page
+  written into it (`srcdoc`) or another site, nothing shows in its place.
+- Why: a frame reaches the site it names even when the policy refuses it, Firefox for iPhone downloads a framed file of
+  the book, and a frame written into a page has the reader's own address. The reader takes every frame out of a chapter.
+  Of 283 public books only 8 frame anything, all of them tests of the W3C's (2026-12-24).
 - Revisit when: a real book shows one.
-- Approved: 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out (Recommended)".
+- Approved: 2026-12-24, the user: "Take them out (Recommended)".
 
 ### A declarative shadow root in an EPUB book's HTML chapter shows nothing
 - Kind: known limitation.

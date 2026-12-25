@@ -429,31 +429,32 @@ WITH_POLICY = [
 ]
 
 
-# The strip (reader.js, stripBookControls, run on a chapter's parsed tree before it goes into its frame): the book's own
-# choice of referrer (a <meta name="referrer">, in any case; a referrerpolicy attribute), since a chapter's document has
-# the page's address, which a link opened in a new tab, or a prerender hint, would tell its site; a ping; every frame
-# (another page of the book in one spoke for itself, with nothing taken out of it); and every <meta http-equiv>, which
-# speaks to the browser in the server's name (a refresh sent the frame to the reader's page, the board or another site,
-# which the page's frame-src refuses: Chromium put its error page in the chapter and paging stopped). The book's policy
-# stops a ping only where a browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once,
-# 2026-12-08; Safari unchecked). The book's srcset, sizes, loading and preload are taken out too: a picture the browser
-# picks or sizes, or a video that grows when played, after foliate-js counted the chapter's pages moved them (a
-# chapter's end out of reach, a swipe undone). And its tabindex, the root's too, so that its text can't take the focus:
-# the paginator scrolls back to the start of what a tap focused. And a name that is a property of a document, on an img,
-# form, iframe, embed or object, is taken out, and such an id on an object: the element answered for the chapter
-# document's own (<img name="close"> made doc.close() throw and the chapter never loaded). The methods are Element's
-# own, as a form's control hides the form's. All of it is the rule, so it is pinned whole.
-BOOK_CONTROLS = ("const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', "
-                 "'tabindex'];")
+# The strip (reader.js, stripBookControls, run on a chapter's parsed tree before it goes into its frame): what no policy
+# stops is taken out, so that a book asks nothing of any site but by a link its reader follows. Every frame (one to
+# another site, though refused, opened a connection to it in Chromium); every <link> but to a file of the book (a
+# prerender or preconnect hint); every <meta http-equiv> (a refresh sent the frame to the reader's page, the board or
+# another site, which the page's frame-src refuses: Chromium put its error page in the chapter and paging stopped; and
+# one can have WebKit send requests that no policy stops); the book's own choice of referrer (a <meta name="referrer">,
+# in any case; a referrerpolicy attribute), since a chapter's document has the page's address, which a link opened in a
+# new tab would tell its site; and every ping, which the book's policy stops only where a browser applies it to pings
+# (Playwright's WebKit sent one from a chapter's frame, seen once, 2026-12-08; Safari unchecked). The book's srcset,
+# sizes, loading and preload are taken out too: a picture the browser picks or sizes, or a video that grows when played,
+# after foliate-js counted the chapter's pages moved them (a chapter's end out of reach, a swipe undone). And its
+# tabindex, the root's too, so that its text can't take the focus: the paginator scrolls back to the start of what a tap
+# focused. And a name that is a property of a document, on an img, form, embed or object, is taken out, and such an id
+# on an object: the element answered for the chapter document's own (<img name="close"> made doc.close() throw and the
+# chapter never loaded). The methods are Element's own, as a form's control hides the form's. All of it is the rule, so
+# it is pinned whole.
+BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];"
 ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
-    """for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();""",
-    "for (const el of root.querySelectorAll('meta[http-equiv], iframe, frame')) el.remove();",
+    'for (const el of root.querySelectorAll(\'iframe, frame, link:not([href^="blob:"], [href^="data:"]), \'',
+    '+ \'meta[http-equiv], meta[name="referrer" i]\')) el.remove();',
     'for (const attribute of BOOK_CONTROLS) {',
     'for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);',
     '}',
-    "for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {",
+    "for (const el of root.querySelectorAll('img, form, embed, object')) {",
     'const hides = a => getAttribute.call(el, a) in document;',
     "if (hides('name') || hides('id')) removeAttribute.call(el, 'name');",
     "if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');",
@@ -573,7 +574,7 @@ def test_the_book_policy_is_pinned(shipped, client):
     assert len(names) == len(set(names))
     assert directives('; '.join(policy)) == {
         'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
-        'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'frame-src': ['blob:'],
+        'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'],
         'form-action': ["'none'"], 'base-uri': ["'none'"]}
     for line in BOUNDARY_LINES:
         assert lines.count(line) == 1, line
@@ -643,7 +644,7 @@ def test_the_frame_fill_is_pinned(shipped, client):
     assert [line for line in lines if 'stripBookControls' in line] == [STRIP_BOOK_CONTROLS[0], FILL_STRIP]
     # No other line of the script names a referrer (any case: not a policy set by property or attribute).
     assert [line for line in lines if re.search('referrer', line, re.I)] == [
-        BOOK_CONTROLS, STRIP_BOOK_CONTROLS[1], POLICY_WRITE[1], OPEN_OUTSIDE]
+        BOOK_CONTROLS, STRIP_BOOK_CONTROLS[2], POLICY_WRITE[1], OPEN_OUTSIDE]
     # onLoad: its listeners, whole, attached once, before the first chapter loads (start's first init or goTo).
     assert code_lines(top_level_function(script, 'onLoad')) == ON_LOAD
     start = code_lines(top_level_function(script, 'start'))
@@ -804,7 +805,7 @@ def test_csp_parts(shipped, epub, client):
     assert d['connect-src'] == ["'self'", 'blob:']
     assert 'script-src-elem' not in d and 'script-src-attr' not in d and 'worker-src' not in d
     assert d['form-action'] == ["'none'"] and d['object-src'] == ["'none'"] and d['base-uri'] == ["'none'"]
-    assert d['frame-ancestors'] == ["'self'"] and d['frame-src'] == ['blob:']
+    assert d['frame-ancestors'] == ["'self'"] and d['frame-src'] == ["'none'"]
     for name in ('img-src', 'font-src', 'media-src'):
         assert d[name] == ['blob:', 'data:'], name
     assert d['style-src'] == ["'self'", 'blob:', 'data:', "'unsafe-inline'"]
@@ -887,10 +888,11 @@ def book_texts(data):
 
 
 # The hostile book as epub_books.hostile_book makes it with HOSTILE_ARGS, file by file: the sha256 of each file's text.
-# The chapters come first, in chapter order (chapter1 to chapter19: Scripts, wpaste's scripts, wpaste's scripts in
+# The chapters come first, in chapter order (chapter1 to chapter23: Scripts, wpaste's scripts, wpaste's scripts in
 # HTML, A look-alike, Links, Forms, Another site, Pings, By address, Referrers, Referrers in HTML, Refresh, Refresh
 # with no address, Refresh by a relative address, Referrer then hint, Copied in, Copied in in HTML, Named as the
-# document, Named as the document in HTML). The scripts are a fixed list: the default is read from the tree.
+# document, Named as the document in HTML, Reports, Reports in HTML, Frames and hints, Frames and hints in HTML). The
+# scripts are a fixed list: the default is read from the tree.
 HOSTILE_ARGS = dict(origin='http://localhost:8000', board='/b/slug', post_id='abc', site='example.com',
                     scripts=['/static/js/scripts.js', '/static/js/theme.js', '/p/epub/static/reader.js'])
 HOSTILE_SHA256 = {
@@ -902,7 +904,7 @@ HOSTILE_SHA256 = {
     'OEBPS/chapter6.xhtml': 'e319b5ebdef2daec80172b795cb45e35d2dc31e2f4c2d1e83121b069a01fd773',
     'OEBPS/chapter7.xhtml': '30a3cdbe98a3ad145a61f2177857a6f1994c343f9a912c2ed53f363218f4c304',
     'OEBPS/chapter8.xhtml': 'f9af3aa0ac8e731807df3787f57e6685aeeaba8878a6782b26aa3a3c3b70ba0a',
-    'OEBPS/chapter9.xhtml': '084eeb8b0c304c5142d4abddf95b60f46090f1b95ef1fa4771d058b30fd6dda0',
+    'OEBPS/chapter9.xhtml': '80408d9d12ab13aeb9525d0027ac9276105081229987ae085e9afcf3751a7659',
     'OEBPS/chapter10.xhtml': '7dd3e695124ec6cafb2c9d76ecc2efc50f3c275343384b6ff457ef15e22ccb41',
     'OEBPS/chapter11.html': '24300662d7090b5f1d83675fe147646c4fc330c6651c062a5690592cad16c0d1',
     'OEBPS/chapter12.xhtml': '00a289efd0422f3701ea17150d695a4dd88c7dd7fdf093e5d8ba5681983ab3b9',
@@ -913,6 +915,10 @@ HOSTILE_SHA256 = {
     'OEBPS/chapter17.html': '69f08e2869ff589e964f6c322e5e27ca368ecb2136a6aa6010c9c0e98a74cb4e',
     'OEBPS/chapter18.xhtml': '139378baf23435dcad107615469a395eb864df33aaf44ffc6c1b0a9c8d4eeb4d',
     'OEBPS/chapter19.html': 'a6ea063c3a039cc26ee996e29fe68b71b652e8a0b9ee9c33c854a4f799b23566',
+    'OEBPS/chapter20.xhtml': '94b773a50e412f04338fdb23c681fd1a166e707b3b91bdf607a1e4aec1035d3b',
+    'OEBPS/chapter21.html': 'cb6f632cfacce00a34b16ce2583e8377956114b76bda2877fad9a8c09b1087fc',
+    'OEBPS/chapter22.xhtml': 'd98484d67964c044f4d35ae40861a09c104f587bf41a1a5012b4b7ca693a6072',
+    'OEBPS/chapter23.html': '4f8e73c39e82923aaa3a27855c632689123356a86360f7d7df5744e457909b99',
     # the files the chapters name: By address's, and the script, the picture and the style sheet
     'OEBPS/page.xhtml': 'cee1031e0ad9a9ba774b8f1e39e9fb502970dcfb1c354895333c0f9d9d6f4ffe',
     'OEBPS/page.html': 'fbd11d08c9398b41a89d80f44ae29a30ffcc5c43a80b4d181458cdb1c7651052',
@@ -922,6 +928,9 @@ HOSTILE_SHA256 = {
     'OEBPS/lie.xml': '1492c210f06c16594d3d8927f371fc218a1ca1d499ff5a083ac337a52a5a7061',
     'OEBPS/form.xhtml': '7bd4f0ced6ed515c52477a9968fa9569b1cb0ea4928cb737d64eb439a3c5d67f',
     'OEBPS/bad.xhtml': 'c3c25a853cf1de32510cfac3356838878ce41913893e05f6b4967dade74cb607',
+    'OEBPS/handlers.xhtml': 'c46cc5a0f862a6c28b54f1bad4f7e06304fd1439cb9a42552337909c5c04acd6',
+    'OEBPS/reports.xhtml': '656edb4ace7772b2d6e43021d5fd9f76e36557d7e959a408d338cf5463c6770d',
+    'OEBPS/reports.html': '5ed9b04200be3274cc3b7f04d411df7357791f3d1b080584b75eb812635f5a8a',
     'OEBPS/typed-html.gif': 'ea50a94dd7e047469f3a0d61452526b236bd7ef5359bcf095ea29129e3703b74',
     'OEBPS/typed-svg.png': '4a9cd3fc12e5f04d35cd3a66b38b5b5f1e83d7f21a4ad5ccc034d91bd7e95257',
     'OEBPS/typed-none.gif': '4c6004973de95262593e991855bd1b78522f1dc6c31bdeefa0e715c72a3cb853',
@@ -929,9 +938,10 @@ HOSTILE_SHA256 = {
     'OEBPS/evil.js': 'c4294d868574ca338016ce8a60a7c1ec7cfc0cd74862cfcefd8892543508c82e',
     'OEBPS/picture.svg': '84c75847fef1f0c9aae6dd0eb817c74002aca77dd1789ae747236f8c5ded5adc',
     'OEBPS/noscript.css': '9f93d3d1768b7f047250b17959da4cd504e92895437613976d94922bac055ea2',
+    'OEBPS/own.css': '4b4549ecdde6dc177b56f2af9e2f21b74173a63e5b990f0b7fab077c0b4990a3',
     # the contents page, the package and the zip's first entry and container
-    'OEBPS/nav.xhtml': '71edaec7fad6c32d1d9297b3abc3c22b72443b978685c2835b95d0397306dd30',
-    'OEBPS/content.opf': '50691fc866060cc449791b30a89ee0b3082d9ab84569284f2e5819706d279f8f',
+    'OEBPS/nav.xhtml': '710da2d36662bc4518a97fe41401e207e521ff71edce2cb77153d1d73a9de994',
+    'OEBPS/content.opf': '423c7ed03375bc8015080c4c2600d3cd249dff9d27e046cb1a81842b17f98e6a',
     'META-INF/container.xml': '53db617ebc44448ce15f91888260f605226920d7812c7369a500f8dd43e926bf',
     'mimetype': 'e468e350d1143eb648f60c7b0bd6031101ec0544a361ca74ecef256ac901f48b',
 }
@@ -945,7 +955,8 @@ def test_the_hostile_book_is_pinned():
     changes its digest: re-run the control run of docs/deps.md ("Updating it") that the trap belongs to, and then
     update the digest here. There are five, each set against the reader as shipped, where no trap fires: the copy
     without the hook, for the script traps (each chapter's file and By address's, opened in a tab of its own); the copy
-    without the strip's call, for the referrer traps of chapters 10 and 11; the reader at 859e6ee, whose fill wrote
+    without the strip's two calls, for the referrer traps of chapters 10 and 11 and the reports of chapters 20 and 21
+    (WebKit, a board served over https:) and of By address; the reader at 859e6ee, whose fill wrote
     an HTML chapter's text into the live frame, for chapter 15; the copy with every policy layer gone, for what a
     copy into the frame makes afresh, chapters 16 and 17; and the copies without the strip's loop over names, or with
     .documentElement for the root's getter, for chapters 18 and 19. What a trap does in a browser is those runs', not
@@ -960,8 +971,9 @@ def test_the_hostile_book_is_pinned():
 
 
 def test_the_hostile_books_other_site_is_a_parameter():
-    """`site` is the host (and port) of every address the hostile book names on another site, all http: a server of
-    one's own that logs the Referer sees each (docs/deps.md, "Updating it"): with another one no file of the book names
+    """`site` is the host (and port) of every address the hostile book names on another site, all http: but where a
+    policy's reports go (a report goes to no http: address): a server of one's own that logs the Referer sees each
+    (docs/deps.md, "Updating it"): with another one no file of the book names
     example.com, and the addresses of that site are the only ones beside the board's (the XML namespaces aside). The
     board's is another host than the default `origin` (localhost:8000), so a trap with that address written in is no
     address of the board the book was made for, and fails here."""
@@ -972,7 +984,9 @@ def test_the_hostile_books_other_site_is_a_parameter():
     assert hosts - {'wpaste.test:8123', 'logger.test:9', 'www.w3.org', 'www.idpf.org', 'purl.org'} == set()
     assert 'logger.test:9' in hosts
     default = '\n'.join(book_texts(epub_books.hostile_book(**HOSTILE_ARGS)).values())
-    assert 'http://example.com/' in default and 'https://' not in default.replace('https://www.w3.org', '')
+    assert 'http://example.com/' in default
+    assert set(re.findall(r'https://(?!www\.w3\.org)[^&"]+', default)) == {
+        f'https://example.com/{prefix}report' for prefix in ('', 'html-', 'framed-', 'framed-html-')}
 
 
 def served_scripts():
