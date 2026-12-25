@@ -1663,7 +1663,7 @@ def _build_list(state, authed):
     body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
     # and live_rows purges (and bumps) as it always has. 0 for a list that lacks a post whose file is there but could
-    # not be read: it is never current, and goes to its caller alone (BoardLists.get).
+    # not be read: it is never current, so only those who waited for this build get it (BoardLists.get).
     retention = board_retention(state.slug)
     fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     return BoardList(begun=begun, clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
@@ -1697,11 +1697,10 @@ class BoardLists:
         with state.build_locks[authed]:     # one build of this list at a time: wait for the one in flight, look again
             entry = state.lists[authed]
             if entry is None or not (entry.begun > came or list_is_current(entry, state)):
-                entry = build_list(state, authed)
-                # Kept though a change may have landed during its build: for those who came before it was begun. The
-                # change has queued the board, and its round builds this list anew.
-                if entry is None or entry.fresh_until:
-                    state.lists[authed] = entry
+                # Kept whatever landed during its build, and though it may lack a post (fresh_until 0): for those who
+                # came before it was begun. Who comes later is served it only while it is current, and a change that
+                # landed has queued the board, whose round builds this list anew.
+                entry = state.lists[authed] = build_list(state, authed)
             return entry
 
     def changed(self, state):

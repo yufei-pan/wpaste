@@ -720,23 +720,27 @@ def test_a_request_takes_no_list_that_was_begun_before_it_came(client, monkeypat
     assert state.lists[False] is answers['entry']
 
 
-def test_a_list_that_lacks_a_post_goes_to_nobody_who_waited(client, monkeypatch):
-    '''The disk fails as one request's build reads a post: the next one, which waited for that build, makes its own.'''
+def test_a_list_that_lacks_a_post_is_for_those_who_waited_and_nobody_later(client, builds, monkeypatch):
+    '''A post's file can't be read (a restore as root, a bad sector): the requests that wait for one build share its
+    list, as any other, and it is current for nobody, so a later one builds anew, and has the post once it can be
+    read.'''
     client.post('/message', data={'message': 'there all the time'})
     state, lock, answers, real = wpaste.default_board, CountsWaiting(), [], wpaste.read_text
     monkeypatch.setitem(state.build_locks, False, lock)
 
-    def fails_once(path):
-        monkeypatch.setattr(wpaste, 'read_text', real)
+    def fails(path):
         raise OSError(errno.EIO, 'Input/output error')
-    monkeypatch.setattr(wpaste, 'read_text', fails_once)
-    waiting = [threading.Thread(target=lambda: answers.append(len(listed(state).answer['messages']))) for _ in range(2)]
+    monkeypatch.setattr(wpaste, 'read_text', fails)
+    waiting = [threading.Thread(target=lambda: answers.append(len(listed(state).answer['messages']))) for _ in range(3)]
     with lock:
         for thread in waiting:
             thread.start()
             assert lock.waiting.acquire(timeout=10)
     join_started(*waiting)
-    assert sorted(answers) == [0, 1] and len(state.lists[False].answer['messages']) == 1
+    assert answers == [0, 0, 0] and len(builds) == 1
+    assert listed(state).answer['messages'] == [] and len(builds) == 2
+    monkeypatch.setattr(wpaste, 'read_text', real)
+    assert len(listed(state).answer['messages']) == 1 and len(builds) == 3
 
 
 # --- what lands while a request waits for its list --------------------------------------------------------------------
