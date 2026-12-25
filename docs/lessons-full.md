@@ -752,7 +752,8 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   browser has what the change gives the page.
 
 ## 2026-12-24 A request body is bounded by its route, and read to the disk
-- Changed: every route but `/message` takes a body of at most 128 KiB, however it is framed; a larger one is a `413`. A
+- Changed: every route but `/message` takes a body of at most 128 KiB, however it is framed; a larger one is a `413` (a
+  route that reads no body, a delete say, answers as it would). A
   `/message` is read into one temp file, its pasted text too (still at most 64 MiB, and so is a whole urlencoded body),
   with at most 2,000 parts (1,000 before). A body that ends before its Content-Length or its last chunk is a `400` and
   stores nothing; before, a text sent urlencoded was stored as far as it had come. A paste from a browser, which
@@ -792,14 +793,15 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 ## 2026-12-24 In a browser only the page's own script writes
 - Changed: a POST that carries a `Cookie` or an `Origin` header, as every browser's does, is a `403` on every route
   unless it carries `X-Wpaste` too, which the page's script now sends. A script that logs in and keeps the cookie must
-  send it. A page from before the update must be reloaded. A board's list asked for as a picture or a frame is a `403`.
-  `?totp=` in an address is no longer read (it was never documented); the code goes in `X-TOTP`.
+  send it. A page from before the update must be reloaded. A board's list asked for as a picture or a frame is a `403`
+  where the browser says so (over HTTPS and on localhost). `?totp=` in an address is no longer read (`CLAUDE.md` had
+  it, the README never did); the code goes in `X-TOTP`.
 - Why we had to change: a page of a stranger's, or a post, could have a visitor's browser act with the visitor's logins
   and address: end their session, or send wrong codes to a board.
 - Original design was wrong because: a cookie's SameSite was taken to cover it, but a login needs no cookie to do harm,
   and a post is the same site. (What browsers say a request is for is no substitute: they say it over HTTPS
   only, and not of every request.)
-- Lesson: whatever writes needs a header that only a script of the same site can add, one check before every route,
+- Lesson: whatever writes needs a header that only a script of the same origin can add, one check before every route,
   rather than a list of the ways a browser can be made to send something, which grows; and a credential is never read
   from an address, which anybody can have somebody else open.
 
@@ -832,13 +834,14 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   that could not be removed stayed for good with nothing to show it.
 - Original design was wrong because: `os.path.exists` answers False when it could not look.
 - Lesson: an absence counts only when the question was answered; a record and the thing it stands for go in the order in
-  which a failure in between leaves the thing visible; and a name one visitor picks is shown to others only as far as
-  it can't pass for another's.
+  which a failure in between leaves the thing visible; and a name one visitor picks is shown to others only when it
+  leads to that visitor's own board.
 
 ## 2026-12-24 The server starts on a config and files it can use, or not at all
-- Changed: a config file that is there but can't be loaded, a value its key can't take, `BASE_DIR` and `BOARDS_DIR` in
-  one another, and a `mainIndex.tsv`, `boards.nsv` or `.wpaste_secret` that can't be written stop the start with an
-  error that names the file and the key. Before, the first and the last were a line in the log.
+- Changed: a config file that is there but can't be loaded, a value its key can't take, `BASE_DIR` as `BOARDS_DIR`
+  or inside it, a `mainIndex.tsv`, `boards.nsv` or `.wpaste_secret` that can't be written, and a `.wpaste_secret` that
+  can't be read stop the start with an error that names the file and the key. Before, the first and the last were a line
+  in the log.
 - Why we had to change: a stray comma in the config ran the server on the defaults, whose retention of 4 hours deletes
   what the config meant to keep; and a registry that couldn't be written lived in memory until the restart that forgot
   every board.

@@ -6,17 +6,15 @@ don't raise these again without new evidence.
 ### Successful setups and logins are not throttled
 - Kind: known limitation.
 - What the operator sees: anyone may make boards, as many and as fast as the server answers; each stays until its owner
-  or the operator deletes it. A board that was made and never opened costs its row in the registry: 400 of them took no
-  thread, no memory and no CPU that could be measured. One that somebody opens is loaded, and costs a thread and a file
-  that is watched until the next restart; one that holds posts under a retention is loaded again within seconds of each
-  start. 400 loaded boards took 400 threads and two thirds to four fifths of a CPU core (about an eighth once they had
-  been idle for ten minutes), and the slowest of 20 page loads 50 to 470 ms against 5 to 10 (2026-12-25, in a container
-  on a busy host). So a flood of boards that are in use slows every page of every board down, the more the more there
-  are; thousands of them reach what the service may start (systemd's `TasksMax`) or hold in memory, and the server then
-  answers slowly or not at all. A restart doesn't help while they are there. Boards and logins made by the thousand
-  also grow the registry file, which a tool that reads it whole may then refuse, until TSVZ compacts it (after
-  `INDEX_REWRITE_INTERVAL`, 20 h by default, with no change to it). What the operator does: stop the service,
-  `admin list`, `admin remove-board` for each board that isn't theirs, start.
+  or the operator deletes it. A board that was made and never used costs its row in the registry: 400 of them took no
+  thread, no memory and no CPU that could be measured. Boards in use cost more: 400 of them loaded took 400 threads and
+  two thirds to four fifths of a CPU core (about an eighth once they had been idle for ten minutes), and the slowest of
+  20 page loads 50 to 470 ms against 5 to 10 (2026-12-25, in a container on a busy host). So many boards in use slow
+  every page of every board down, the more the more there are; with thousands the server reaches what the service may
+  start (systemd's `TasksMax`) or hold in memory, and then answers slowly or not at all. A restart doesn't help while
+  they are there. Boards and logins made by the thousand also grow the registry file, which a tool that reads it whole
+  may then refuse, until TSVZ compacts it (after `INDEX_REWRITE_INTERVAL`, 20 h by default, with no change to it). What
+  the operator does: stop the service, `admin list`, `admin remove-board` for each board that isn't theirs, start.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
   good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner
@@ -294,11 +292,10 @@ don't raise these again without new evidence.
   system whose file names are Latin-1, say a file named `caf\xe9.md`) gets `400 {"success": false, "error": "nothing to
   post"}`, and nothing of that POST is stored: its other files and its message neither. Browsers send file names in
   UTF-8 (the HTML standard's form encoding; RFC 7578 calls UTF-8 typical), so the page never meets it.
-- Why: wpaste reads uploads with Werkzeug (3.1.9, and its main branch on 2026-12-13), which decodes each part's
-  headers as strict UTF-8 and, on that error, hands the app an empty form (`FormDataParser.parse` catches the
-  `ValueError`), so the app never sees the parts to store them. A workaround would subclass Werkzeug's private
-  multipart decoder (`_parse_headers`), which can change in any release; such clients are rare, and the failure is
-  loud, not silent.
+- Why: wpaste reads a `/message` with Werkzeug's multipart decoder (3.1.9, and its main branch on 2026-12-13), which
+  decodes each part's headers as strict UTF-8; on that error `PostForm` keeps nothing of the form, as Werkzeug's own
+  form reader does, and never sees the parts after it. A workaround would subclass the decoder's private
+  `_parse_headers`, which can change in any release; such clients are rare, and the failure is loud, not silent.
 - Revisit when: a real client meets it, or Werkzeug changes how it reads a part's headers.
 - Approved: 2026-12-13, chief's decision (C720), option "Known limitation (Recommended)"; undo words: "read a part's
   headers as Latin-1 when they are not UTF-8".

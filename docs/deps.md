@@ -17,7 +17,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `requirements.txt` asks for Werkzeug 3.1.9, the first that reads a part's header lines in linear time. The pitfall:
   given a piece that ends between the two dashes that close a form, the decoder (3.1.9) hands the last part one CR too
   many, so an upload whose size put that place at the end of a 64 KiB piece was stored one byte too long, every time;
-  `PostForm` waits for the rest of the line there (a test cuts a form at every byte). Not reported upstream yet.
+  `PostForm` waits for the rest of the line there (a test cuts a form at every byte), a wait that goes once
+  Werkzeug mends it. Not reported upstream yet.
 - **gunicorn** (`requirements.txt`): the WSGI server of the example unit, the industry norm; wpaste runs one worker
   (`gunicorn.conf.py`: its state is per process). We also use its `post_worker_init` hook: it reads the worker's thread
   count (`worker.cfg.threads`) for the app's held polls, and chains the worker's SIGTERM, SIGINT and SIGQUIT handlers
@@ -29,11 +30,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `gunicorn.conf.py`, then `GUNICORN_CMD_ARGS`, then its command line, each winning over the one before, so a
   `--threads` on the command line or in that variable wins over the file (and under 32 turns held polls and the count of
   transfers off).
-- **TSVZ** (`requirements.txt`, 3.39 or later): our own tool (same author): the TSV-backed indexes and the board
-  registry. The pitfall: before 3.39 a single-key delete came back after a reload, and the tombstones those versions
+- **TSVZ** (`requirements.txt`, 5.21 or later): our own tool (same author): the TSV-backed indexes and the board
+  registry. The pitfalls: 3.39 loses the first row of a file that was empty when it opened it, as `open_for_rows`
+  makes a missing one; before 3.39 a single-key delete came back after a reload, and the tombstones those versions
   wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion").
 - **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238. It is handed
-  a timezone-aware time by wpaste's own doing: `verify_code` makes one when given no time, and its callers give none (a
+  a timezone-aware time by wpaste's own doing: `right_code` makes one when given no time, and its callers give none (a
   naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12.0, which the suite runs, refuses a secret
   under 112 bits once decoded; 2.12.4 (2026-12-03, the latest) refuses under 80 and warns under 128; wpaste's are 160
   (32 characters of base32), which both take. `requirements.txt` pins no version.

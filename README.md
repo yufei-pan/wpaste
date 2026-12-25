@@ -58,7 +58,7 @@ defaults. An unknown key is ignored and logged, one that begins with `_` is a co
 **The server's data** is `mainIndex.tsv`, `boards.nsv` (every board's secret), `.wpaste_secret` (what signs the logins),
 `plugins.disabled`, `wpaste.config.json`, `messages/` and `boards/`, all in the folder it runs in unless the config says
 otherwise. The account it runs as must own them and be able to make files in that folder (the server doesn't start when
-it can't write the first three), and a backup needs all of them.
+it can't write `mainIndex.tsv` or `boards.nsv`, or can't read or make `.wpaste_secret`), and a backup needs all of them.
 
 Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `RETENTION_TIME`, `MAX_CONTENT_LENGTH`, `HOST`, `PORT`, `DEBUG`, plus the private-board keys `BOARDS_DIR`, `REGISTRY_FILE`,
@@ -66,15 +66,18 @@ Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `TOTP_BOARD_MAX_FAILURES`, `ACCESS_RATE_LIMIT`,
 `ACCESS_RATE_WINDOW`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
-(neither can be negative). `BASE_DIR` and `BOARDS_DIR` must be two folders, neither inside the other; when you move one,
+(neither can be negative). `BASE_DIR` and `BOARDS_DIR` must be two folders, and `BASE_DIR` must not lie inside
+`BOARDS_DIR` (deleting a board removes its folder); when you move one,
 leave a link to it at the old path, as the posts stored before keep that path. `HOST`, `PORT` and `DEBUG` count only for
 `python app.py`: gunicorn has its own. The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
-be up to 64 MiB (so can a whole `curl -d` body), one POST can hold 2,000 files, and every other
-request's body (a login, a setting, a plugin's action) up to 128 KiB and 100 fields; a larger one is a `413`. An upload is
+be up to 64 MiB (so can a whole `curl -d` body), one POST can hold 2,000 parts (files and fields together), and every
+other request's body (a login, a setting, a plugin's action) up to 128 KiB and 100 fields; a larger one is a `413` (a
+route that reads no body, a delete say, answers as it would). An upload is
 written to a temp file in `BASE_DIR` or `BOARDS_DIR` first, then copied to its post, so that disk needs twice its size
-for a moment; one that breaks off on the way is refused (`400`), and one that finds the disk full is a `507` and leaves
-nothing behind. A text over 64 KiB (a paste, or a text file sent as text) is kept
+for a moment; one that breaks off on the way is refused (`400`), and one that finds the disk full is a `507` that leaves
+no half-written post (of several in one POST, those stored before it stay). A text
+over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Download and, when the text viewer reads its start
 (UTF-8, or UTF-16 with a byte-order mark; see Plugins), Open (which shows it as plain
 text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. **Messages
@@ -95,9 +98,11 @@ WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15):
 of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts
 whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the text.
 
-**Upgrading?** Install the requirements again (Werkzeug 3.1.9 or later is a new one) and take `--threads` out of a unit
+**Upgrading?** Install the requirements again (Werkzeug 3.1.9 and TSVZ 5.21 or later are
+new ones) and take `--threads` out of a unit
 that has one (below). The server now stops at a config value it can't use, so look at its log after the restart. A page
-of the board that is still open from before must be reloaded once: until then its posts are refused. `TOTP_MAX_FAILURES`
+of the board that is still open from before must be reloaded once: until then its posts are refused. A script that logs
+in and keeps the cookie must now send the header `X-Wpaste` with its POSTs (below). `TOTP_MAX_FAILURES`
 and `TOTP_LOCKOUT_TIME` are gone (ignored, with a log line), and `TOTP_BOARD_MAX_FAILURES` counts a day, not five
 minutes: a config copied from an earlier example says 20, twice the default (Private boards). A code in the address
 (`?totp=`) is no longer read: send it in the `X-TOTP` header.
@@ -116,7 +121,8 @@ shows what it decided when its list was last built: at the board's last change, 
 (Plugins, Writing one). A unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
 under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such a
 unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 128 and leaves the server no thread to
-hold a poll, so open boards keep polling every 5 s, and slow uploads can hold every thread. To change that: pull this
+hold a poll, so open boards keep polling every 5 s, and uploads and downloads get no threads of their own. To
+change that: pull this
 version first (a `gunicorn.conf.py` from
 before commit 43d5c95, which first set more, says 4 threads, so `--threads 8` taken out under old code leaves 4, not
 8); then take `--threads 8` out of `ExecStart` in the unit file itself (`/etc/systemd/system/wpaste.service`), because
@@ -395,8 +401,9 @@ nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and e
 picture) carries a policy of its own in its bytes, which lets it run no script and send no fetch or form to the board or
 anywhere else (hints aside, below), wherever it is opened: in the reader, or on its own by its `blob:` address (pasted
 into a tab). A ping is stopped by that policy only where a browser applies it to pings: Playwright's WebKit sent one
-from a chapter without the login (seen once, 2026-12-08; Safari unchecked), and on the public board, whose delete
-addresses are open to anyone, a ping to one would be obeyed. So the reader takes every ping out of a chapter, and with
+from a chapter without the login (seen once, 2026-12-08; Safari unchecked). The board refuses a ping: it carries an
+`Origin` header and can't carry `X-Wpaste` (WebKit 27.2, 2026-12-25), so the public board too, whose delete addresses
+are open to anyone, does nothing for one. The reader still takes every ping out of a chapter, and with
 it what would let the chapter choose its own referrer (a `<meta name="referrer">`, a `referrerpolicy`), every
 `<meta http-equiv>` and every frame; a file of the book opened on its own keeps its own. Any other file of the book
 keeps its type when no script can run from a file of that type (a picture, sound, video, font, style sheet or plain
@@ -681,7 +688,7 @@ past the call (in a module variable, a thread or a callback): a kept `ctx` holds
 memory, as anything of yours left in an object outside your module (that logger's handler) holds your module.
 
 Your functions run on the server's request threads and must not block: a hook that hangs holds a thread, and once every
-thread is held by hooks that never return (32 by `gunicorn.conf.py`, which the example unit uses; the board polls the
+thread is held by hooks that never return (128 by `gunicorn.conf.py`, which the example unit uses; the board polls the
 server holds are not such hooks: each ends on a change or within 25 s) the site stops until a restart (see
 `docs/limitations.md`). `buttons` and `can_preview` run on `wpaste-lists` too, the one background thread that rebuilds
 every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
