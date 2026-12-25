@@ -88,6 +88,9 @@ function tagAt(text, at) {
 	TAG.lastIndex = at;
 	return TAG.exec(text);
 }
+// Where the closing tag of an SVG or a video ends its line (asked at the end of TAG's match), and where it begins it
+// (asked of the match; a quote's marks stand among the blanks before it).
+const ENDS_LINE = /[ \t]*$/my, BEGINS_LINE = /\n[ \t>]*<\/[^<]*$/;
 // Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
 // `**结论：**可以上线` closes nothing and all four stars show. A run of two or more `*` or `~` beside one of these characters
 // closes after anything but a blank, and opens before anything but a blank or a closing mark (CLOSING), before which
@@ -160,11 +163,33 @@ function makeMarkdownRenderer(html, breaks) {
 			// pattern at each, 64 KiB of lines under 99 quotes took twice as long to read.
 			if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;
 			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
-			if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;
+			// Of a match TAG has just made: an SVG or a video with nothing but blanks after its closing tag on that line.
+			const endsLine = (tag) => {
+				ENDS_LINE.lastIndex = TAG.lastIndex;
+				return tag?.[1] && ENDS_LINE.test(state.src);
+			};
+			// Whether that match, which starts on line `at`, runs past what holds the line: a quote (which ends at `end`), or
+			// a list item, at a line indented less than it.
+			const outruns = (at) => {
+				while (++at < end && state.bMarks[at] < TAG.lastIndex) {
+					if (!state.isEmpty(at) && state.sCount[at] < state.blkIndent) return true;
+				}
+				return TAG.lastIndex > state.eMarks[at - 1];
+			};
+			const tag = tagOn(line);
+			if (!tag) return false;
+			// Such a one at a line's start is a block of raw HTML whatever its first line looks like: an opening tag over
+			// several lines, or more after it on that line.
+			if (!silent && endsLine(tag) && !outruns(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];
+			else if (!blockOfTags(state, line, end, silent)) return false;
 			if (silent) return true;
-			// A blank line ends such a block, but not inside an SVG or a video that starts on a line of its own in it.
+			// A blank line ends a block, but not inside an SVG or a video that starts a line of it and whose closing tag
+			// begins or ends a line: one left open, with its closing tag only named in the prose below, takes nothing along.
 			for (let at = line; at < state.line; at++) {
-				if (tagOn(at)?.[1]) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
+				const inner = tagOn(at);
+				if (endsLine(inner) || (inner?.[1] && BEGINS_LINE.test(inner[0]))) {
+					while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
+				}
 			}
 			state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)
 				.replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);

@@ -989,6 +989,7 @@ RENDER_CODE = [
     'TAG.lastIndex = at;',
     'return TAG.exec(text);',
     '}',
+    'const ENDS_LINE = /[ \\t]*$/my, BEGINS_LINE = /\\n[ \\t>]*<\\/[^<]*$/;',
     ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
      '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
     'const CLOSING = /[\\p{Pe}\\p{Pf},;:!?、，。；：！？…]/u;',
@@ -1049,11 +1050,26 @@ RENDER_CODE = [
     "md.block.ruler.at('html_block', (state, line, end, silent) => {",
     "if (state.src[state.bMarks[line] + state.tShift[line]] !== '<') return false;",
     'const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);',
-    'if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;',
+    'const endsLine = (tag) => {',
+    'ENDS_LINE.lastIndex = TAG.lastIndex;',
+    'return tag?.[1] && ENDS_LINE.test(state.src);',
+    '};',
+    'const outruns = (at) => {',
+    'while (++at < end && state.bMarks[at] < TAG.lastIndex) {',
+    'if (!state.isEmpty(at) && state.sCount[at] < state.blkIndent) return true;',
+    '}',
+    'return TAG.lastIndex > state.eMarks[at - 1];',
+    '};',
+    'const tag = tagOn(line);',
+    'if (!tag) return false;',
+    "if (!silent && endsLine(tag) && !outruns(line)) state.push('html_block', '', 0).map = [line, state.line = line + 1];",
+    'else if (!blockOfTags(state, line, end, silent)) return false;',
     'if (silent) return true;',
     'for (let at = line; at < state.line; at++) {',
-    ('if (tagOn(at)?.[1]) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) '
-     'state.line++;'),
+    'const inner = tagOn(at);',
+    'if (endsLine(inner) || (inner?.[1] && BEGINS_LINE.test(inner[0]))) {',
+    'while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;',
+    '}',
     '}',
     'state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)',
     ".replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);",
@@ -1186,6 +1202,34 @@ def test_an_svg_or_a_video_is_a_tag_only_whole_so_none_is_left_open_over_what_fo
     long as the text: each `<svg ` read to the end of a post of nothing else would take its square)."""
     text, tags = WHOLE[name]
     assert page_tags(client, text) == tags
+
+
+# A post whose first tag is a whole SVG, and whether nothing but blanks follows its closing tag on that line (then it is a
+# block of its own when it starts a line, and runs over blank lines) and whether the closing tag begins its line (then it
+# runs over them inside another block); with neither, a blank line ends the block inside it.
+CLOSES = {
+    'on a line of its own': ('<svg a="1">\n\n</svg>\n\n**b**', True, True),
+    'its opening tag over lines, its closing one after the last shape': ('<svg\n a="1"><g>\n\n</g></svg>  \nx', True, False),
+    'before the closing tag of a block around it': ('<svg a="1">\n\n</svg></div>', False, True),
+    'before a caption, after a quote\'s mark': ('<svg a="1">\n>\n> </svg> caption', False, True),
+    'named in the prose below, mid-line': ('<svg a="1">\n\nadd </svg> at the end', False, False),
+    'text after it on its one line': ('<svg a="1"></svg> **Status**', False, False),
+}
+
+
+@pytest.mark.parametrize('name', CLOSES)
+def test_a_blank_line_is_in_an_svg_or_a_video_only_when_its_closing_tag_begins_or_ends_a_line(client, name):
+    """`<svg ...>` left open, and `add </svg>` in the prose below, would take all between with it. The page's own patterns
+    (pinned above), asked as its block rule asks them: `ENDS_LINE` at the end of TAG's match, `BEGINS_LINE` of the match.
+    What the page then draws is checked by hand (docs/deps.md, markdown-it)."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    ends, begins = re.search(r'^const ENDS_LINE = /(.*)/my, BEGINS_LINE = /(.*)/;$', render, re.M).groups()
+    pattern = re.search(r'^const TAG = /(.*)/iy;$', render, re.M).group(1)
+    text, ends_line, begins_line = CLOSES[name]
+    found = re.compile(pattern, re.I).match(text)
+    assert found and found.group(1) == 'svg'
+    assert bool(re.compile(ends, re.M).match(text, found.end())) is ends_line
+    assert bool(re.search(begins, found.group(0))) is begins_line
 
 
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):
