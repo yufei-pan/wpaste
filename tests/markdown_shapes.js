@@ -12,7 +12,7 @@
 // that folder, and run the copy with the Playwright MCP's browser_run_code_unsafe (`filename`). A call over 300 s is
 // aborted by the tool while its browser keeps running, and the Playwright container's memory is limited: to run one
 // engine at a time, shorten ENGINES (and RENDERERS) in the copy (each renderer has a page of its own: Firefox's page
-// crashed with both in one). It answers, per engine and renderer, the five slowest shapes and every shape that broke a
+// crashed with two in one). It answers, per engine and renderer, the five slowest shapes and every shape that broke a
 // rule below or was not run (every line names its renderer); `over` empty under every renderer in all three engines is
 // a pass (a shape is not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else;
 // when REF itself is not run no ratio is judged, and `over` says so). The shapes run with no limit on the parse
@@ -54,7 +54,7 @@ async (page) => {
       ? { headless: true, channel: 'chromium', args: ['--no-sandbox'] } : { headless: true });
     try {
       out[engine] = {};
-      for (const renderer of RENDERERS) {      // each in a page of its own: Firefox's crashed with both in one
+      for (const renderer of RENDERERS) {      // each in a page of its own: Firefox's crashed with two in one
         const p = await (await browser.newContext({ viewport: VIEWPORT })).newPage();
         await p.setContent(PAGE);
         await p.addStyleTag({ path: `${DIR}/style.css` });

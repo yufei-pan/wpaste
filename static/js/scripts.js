@@ -402,7 +402,7 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 				const failed = {
 					0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'
 						: stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',
-					400: 'Nothing arrived. If you picked a file, pick it again.', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
+					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
 				}[xhr.status] || 'Upload failed';
 				showUpload('upload-failed', failed, 0);
 				showToast(failed);
@@ -426,19 +426,17 @@ function uploadField(file, picker = 'file') {
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
 
-// What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again and so
-// empties the form). Meanwhile the pickers and Clear take no tap, the text box takes the next message, which is then left
-// in it, and the Send button is Stop, once a double tap is over (ACTION_HOLD_MS): before that a tap on it does nothing,
-// so a double tap on Send posts once. The form is freed no sooner than that after the last tap that did something (Send,
-// or Stop), so a double tap on Stop sends nothing again. `inert`, not `disabled`, which Firefox keeps across a reload.
+// What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again, which
+// empties the form in Chromium and WebKit; Firefox keeps it). Meanwhile the pickers and Clear take no tap, the text box
+// takes the next message, which is then left in it, and the Send button is Stop, once a double tap is over
+// (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
+// long after the upload ended, however it ended: a tap meant for Stop that comes just too late sends nothing, and
+// neither does a second tap on Stop. `inert`, not `disabled`, which Firefox keeps across a reload.
 let sending = null;         // the form's upload while it goes: { xhr, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
 	if (sending) {
-		if (performance.now() - sending.at > ACTION_HOLD_MS) {
-			sending.at = performance.now();
-			sending.xhr.abort();
-		}
+		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();
 		return;
 	}
 	const text = document.getElementById('message');
@@ -453,13 +451,14 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	for (const part of others) part.inert = true;
 	sending = { xhr: new XMLHttpRequest(), at: performance.now() };
 	const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	if (await upload(formData, sending.xhr)) {
+	const sent = await upload(formData, sending.xhr);
+	clearTimeout(stop);
+	if (sent) {
 		const typed = text.value;
 		this.reset();
 		if (typed !== message) text.value = typed;
 	}
-	await new Promise((resolve) => setTimeout(resolve, sending.at + ACTION_HOLD_MS - performance.now()));
-	clearTimeout(stop);
+	await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));
 	sending = null;
 	send.textContent = 'Send message';
 	for (const part of others) part.inert = false;
@@ -864,9 +863,10 @@ function drawCards(state, cards, ms) {
 // only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
 // goes to the card again each time the list's height changes, until the address names another place or the visitor
 // scrolls: the scroll is then not where this left it (to a pixel, as a browser may round it), and the address lets go
-// of the post, or every reload of the tab would jump back to it. One move is not the visitor's: a list that got shorter
-// pulls the scroll up to the page's new end, and the next go-to puts that right. The browsers that do keep the scroll
-// are told not to for as long: what they keep in view may be the help, which the growing list pushes down.
+// of the post, or every reload of the tab would jump back to it. Until the next go-to the page stays at least as tall
+// as that scroll needs (its min-height), so a list that gets shorter moves nothing, and every move is the visitor's.
+// The browsers that do keep the scroll are told not to for as long: what they keep in view may be the help, which the
+// growing list pushes down.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
 function showLinked(card) {
 	leaveLinked();
@@ -879,19 +879,20 @@ function showLinked(card) {
 			card.tabIndex = -1;
 			card.focus({ preventScroll: true });
 		}
+		page.style.minHeight = '';
 		card.scrollIntoView();
 		at = scrollY;
+		page.style.minHeight = at + innerHeight + 'px';
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;
-		if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;	// pulled up to the page's end
 		leaveLinked();
 		if (named()) history.replaceState(history.state, '', location.pathname + location.search);
 	};
 	leaveLinked = () => {
 		hold.disconnect();
 		window.removeEventListener('scroll', moved);
-		page.style.overflowAnchor = '';
+		page.style.overflowAnchor = page.style.minHeight = '';
 	};
 	// Off and on again after the next frame, as pulseLive does: a card linked before is ringed again.
 	card.classList.remove('linked');

@@ -86,7 +86,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         "const entry = renderedMessages.get(location.hash.replace('#message-', ''));", 'if (entry) showLinked(entry.el);']
     at = scripts.index(LINKED_LINE)
     assert scripts[at - 2:at] == ['} else {', 'messagesDiv.insertBefore(entry.el, state.next);']
-    assert block(scripts, 'let leaveLinked = () => {};', 38) == [
+    assert block(scripts, 'let leaveLinked = () => {};', 39) == [
         'let leaveLinked = () => {};',
         'function showLinked(card) {',
         'leaveLinked();',
@@ -99,19 +99,20 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         'card.tabIndex = -1;',
         'card.focus({ preventScroll: true });',
         '}',
+        "page.style.minHeight = '';",
         'card.scrollIntoView();',
         'at = scrollY;',
+        "page.style.minHeight = at + innerHeight + 'px';",
         '});',
         'const moved = () => {',
         'if (at === null || Math.abs(scrollY - at) <= 1) return;',
-        'if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;',
         'leaveLinked();',
         "if (named()) history.replaceState(history.state, '', location.pathname + location.search);",
         '};',
         'leaveLinked = () => {',
         'hold.disconnect();',
         "window.removeEventListener('scroll', moved);",
-        "page.style.overflowAnchor = '';",
+        "page.style.overflowAnchor = page.style.minHeight = '';",
         '};',
         "card.classList.remove('linked');",
         "afterNextFrame().then(() => card.classList.add('linked'));",
@@ -211,7 +212,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(formData' in line] == [
-        'function upload(formData, xhr = new XMLHttpRequest()) {', 'if (await upload(formData, sending.xhr)) {',
+        'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'upload(formData);']
     assert block(scripts, 'function showUpload(state, said, percent) {', 44) == [
         'function showUpload(state, said, percent) {',
@@ -241,7 +242,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         'const failed = {',
         "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
         ": stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',",
-        '400: \'Nothing arrived. If you picked a file, pick it again.\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
+        '400: \'Nothing to send. If you picked a file, pick it again.\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed';",
         "showUpload('upload-failed', failed, 0);",
         'showToast(failed);',
@@ -268,18 +269,16 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
     '''The form's fields go into the upload by hand: the text once (the form's own data held it already, and it was added
     again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
     Stop, which aborts it; a tap on it within a double tap's time does nothing, so a double tap posts once and stops
-    nothing, and after a Stop the form is freed that long after the tap, so a double tap on Stop sends nothing again. Only a 200 empties the form, and leaves text typed since.'''
+    nothing. The form is freed that long after the upload ended, however it ended, so a tap meant for Stop that comes
+    just too late, or a second one, sends nothing. Only a 200 empties the form, and leaves text typed since.'''
     scripts = page_code(client)
     assert "const PICKERS = ['image', 'video', 'file'];" in scripts
-    assert block(scripts, 'let sending = null;', 34) == [
+    assert block(scripts, 'let sending = null;', 32) == [
         'let sending = null;',
         "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
         'e.preventDefault();',
         'if (sending) {',
-        'if (performance.now() - sending.at > ACTION_HOLD_MS) {',
-        'sending.at = performance.now();',
-        'sending.xhr.abort();',
-        '}',
+        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();',
         'return;',
         '}',
         "const text = document.getElementById('message');",
@@ -294,13 +293,14 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         'for (const part of others) part.inert = true;',
         'sending = { xhr: new XMLHttpRequest(), at: performance.now() };',
         "const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
-        'if (await upload(formData, sending.xhr)) {',
+        'const sent = await upload(formData, sending.xhr);',
+        'clearTimeout(stop);',
+        'if (sent) {',
         'const typed = text.value;',
         'this.reset();',
         'if (typed !== message) text.value = typed;',
         '}',
-        'await new Promise((resolve) => setTimeout(resolve, sending.at + ACTION_HOLD_MS - performance.now()));',
-        'clearTimeout(stop);',
+        'await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));',
         'sending = null;',
         "send.textContent = 'Send message';",
         'for (const part of others) part.inert = false;',

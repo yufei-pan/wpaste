@@ -711,8 +711,8 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
         "el.classList.remove('pulse');", "afterNextFrame().then(() => el.classList.add('pulse'));", '}']
     reads = [line for line in scripts if any(name in line for name in LAYOUT_READS)]
     assert reads == ['card.focus({ preventScroll: true });', 'card.scrollIntoView();', 'at = scrollY;',
+                     "page.style.minHeight = at + innerHeight + 'px';",
                      'if (at === null || Math.abs(scrollY - at) <= 1) return;',
-                     'if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;',
                      'if (previous && previous.focus) previous.focus({ preventScroll: true });',
                      'if (focusable) focusable.focus();']
 
