@@ -1231,6 +1231,12 @@ function inEditableField() {
 	return isEditable(document.activeElement);
 }
 
+// The setup, login or Settings dialog is over the page: while it is shown, a paste, a drop or a Ctrl+C with nothing
+// selected posts to and copies from nothing behind it (a paste into its own field is the field's).
+function modalOpen() {
+	return !document.getElementById('modal').hidden;
+}
+
 function isEditable(el) {
 	return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }
@@ -1243,7 +1249,7 @@ document.addEventListener('copy', function(e) {
 		e.preventDefault();
 		return;
 	}
-	if (inEditableField() || window.getSelection().toString().trim()) {
+	if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {
 		return;
 	}
 	// Nothing selected: copy the newest message, as its Copy button would.
@@ -1316,7 +1322,7 @@ function postTransfer(transfer) {
 }
 
 document.body.addEventListener('paste', function(e) {
-	if (inEditableField()) {
+	if (inEditableField() || modalOpen()) {
 		return;   // let the focused field (compose, board name, TOTP code…) paste normally
 	}
 	if (!canPost()) return;
@@ -1350,6 +1356,7 @@ document.body.addEventListener('drop', function(e) {
 	}
 	e.preventDefault();
 	e.stopPropagation();
+	if (modalOpen()) return;   // after preventDefault: else the browser opens a dropped file in the page's place
 	if (!canPost()) { showToast('This board is read-only.'); return; }
 	postTransfer(e.dataTransfer);
 });
@@ -1391,7 +1398,9 @@ function openModal(node) {
 	body.innerHTML = '';
 	body.appendChild(node);
 	modal.hidden = false;
-	const focusable = body.querySelector('input, button, textarea, select');
+	// A field before any button: what is typed or pasted then has a place to go (the setup dialog's first control is the
+	// secret's Copy button, not the code's field).
+	const focusable = body.querySelector('input') || body.querySelector('button, textarea, select');
 	if (focusable) focusable.focus();
 }
 

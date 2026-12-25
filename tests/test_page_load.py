@@ -1366,6 +1366,48 @@ def test_the_copy_event_sets_every_format_and_takes_the_copy_for_itself_and_copy
         'for (const [type, data] of Object.entries(pendingCopy)) {']
 
 
+def listener(scripts, event, on='document.body'):
+    start = scripts.index(f"{on}.addEventListener('{event}', function(e) {{")
+    return scripts[start:scripts.index('});', start) + 1]
+
+
+def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_it(client):
+    """The setup dialog shows a new board's secret and takes a code: with one of its buttons focused, a paste of either
+    was posted to the board behind it. While `#modal` is shown the page's paste, drop and copy-the-newest do nothing; a
+    drop is still taken from the browser, which would open a dropped file in the page's place. Pinned as statements; the
+    browser check is by hand."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function modalOpen() {')
+    assert scripts[start:start + 3] == [
+        'function modalOpen() {', "return !document.getElementById('modal').hidden;", '}']
+    assert listener(scripts, 'paste') == [
+        "document.body.addEventListener('paste', function(e) {", 'if (inEditableField() || modalOpen()) {', 'return;',
+        '}', 'if (!canPost()) return;', 'e.preventDefault();', 'postTransfer(e.clipboardData);', '});']
+    assert listener(scripts, 'drop') == [
+        "document.body.addEventListener('drop', function(e) {", "e.target.classList.remove('drag-over');",
+        'if (isEditable(e.target) && !e.dataTransfer.files.length) {', 'return;', '}', 'e.preventDefault();',
+        'e.stopPropagation();', 'if (modalOpen()) return;',
+        "if (!canPost()) { showToast('This board is read-only.'); return; }", 'postTransfer(e.dataTransfer);', '});']
+    copy = scripts.index("document.addEventListener('copy', function(e) {")
+    assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
+    assert [line for line in scripts if 'postTransfer(' in line or 'postFormData(' in line] == [
+        'function postFormData(formData) {', 'function postTransfer(transfer) {', 'postFormData(formData);',
+        'postTransfer(e.clipboardData);', 'postTransfer(e.dataTransfer);']
+
+
+def test_a_dialog_opens_with_its_first_field_focused_before_any_button(client):
+    """The setup dialog's first control is the secret's Copy button: with it focused, a code typed or pasted had nowhere
+    to go."""
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index('function openModal(node) {')
+    assert scripts[start:start + 10] == [
+        'function openModal(node) {', "const modal = document.getElementById('modal');",
+        "const body = document.getElementById('modalBody');", "body.innerHTML = '';", 'body.appendChild(node);',
+        'modal.hidden = false;',
+        "const focusable = body.querySelector('input') || body.querySelector('button, textarea, select');",
+        'if (focusable) focusable.focus();', '}', 'function closeModal() {']
+
+
 # --- text that runs in both directions ------------------------------------------------------------------------------
 # The statements of scripts.js that make the rule: RTL_CAPABLE, the two bounds and mixedChars (above the detection's
 # patterns, which test_text_detection.py times), and buildTextElement as it is. Which characters, which bounds and what
