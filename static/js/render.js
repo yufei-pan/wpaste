@@ -13,13 +13,15 @@ function sanitize(html) {
 // make markdown-it's parse run for seconds, so the parse has a time limit (`inTime`, below). Its options: `html` keeps
 // raw HTML for DOMPurify to clean, as marked did, or shows it as text (`rawHTML` below); `linkify` links bare
 // `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
-// (marked linked it); `breaks` makes a line break a <br>, as before. A `//host` address stays text, as on the board
+// (marked linked it); `breaks` makes a line break a <br> in a paste, and not in a Markdown file (the mode
+// 'markdown-file'), whose lines are often wrapped by hand: there it is a space, as in every Markdown viewer, and two
+// spaces or a backslash at a line's end still break. A `//host` address stays text, as on the board
 // today: the links linkify-it's `//` schema makes in real files are none anyone wants (registry configuration keys,
 // pieces of paths such as `//a.py`).
 // A renderer is made at the first Markdown post that needs it, not when this script runs, so one that failed to load
 // (an old browser, a blocked file) costs only the Markdown cards their rendering (buildMessage shows each as plain
-// text), and the rest of the page works. Two of them, by their `html` option: markdown-it's own advice (the doc comment
-// of its `set`) for two configurations is two instances, not options changed on the fly.
+// text), and the rest of the page works. One for each pair of `html` and `breaks`: markdown-it's own advice (the doc
+// comment of its `set`) for two configurations is two instances, not options changed on the fly.
 const markdownRenderers = new Map();
 // The most cells markdown-it may add to a post's table rows that are shorter than their header; over it the table ends
 // and its other rows show as text. At markdown-it's own limit, 100,000, 5 KB of such a table after nested lists took
@@ -33,8 +35,8 @@ const PADDED_CELLS_MAX = 8000;
 const PARAGRAPH_PARTS_MAX = 500;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
-function makeMarkdownRenderer(html) {
-	const md = markdownit({ html: html, linkify: true, breaks: true });
+function makeMarkdownRenderer(html, breaks) {
+	const md = markdownit({ html: html, linkify: true, breaks: breaks });
 	md.linkify.add('//', null);
 	const inTime = (state) => {
 		if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');
@@ -65,9 +67,9 @@ function makeMarkdownRenderer(html) {
 // `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes, and a
 // paragraph may hold any number of parts.
 function renderHTML(content, mode, rawHTML, ms = Infinity) {
-	if (mode !== 'markdown') return sanitize(content);
-	const html = rawHTML === true;
-	if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));
+	if (mode === 'html') return sanitize(content);
+	const html = rawHTML === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;
+	if (!markdownRenderers.has(key)) markdownRenderers.set(key, makeMarkdownRenderer(html, breaks));
 	const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };
-	return sanitize(markdownRenderers.get(html).render(content, env));
+	return sanitize(markdownRenderers.get(key).render(content, env));
 }

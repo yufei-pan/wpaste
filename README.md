@@ -195,7 +195,8 @@ only `.md` and `.markdown` files so, picked, pasted or dropped, and every other 
 a file card) keeps its name,
 and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` and
 `.htm` as HTML, anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
-a line break kept as a line break (markdown-it); a task list's `[ ]` and `[x]`
+a line break in a paste kept as a line break, and in a `.md` or `.markdown` file a space, as in
+other Markdown viewers, unless the line ends in two spaces or a backslash (markdown-it); a task list's `[ ]` and `[x]`
 show as written. A bare address is a link when it starts with `https://`,
 `http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
 link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick to

@@ -741,16 +741,20 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   What the check judges is the cost of each shape at the 64 KiB bound, which is what a visitor waits for. The shapes are
   what was tried, not a proof: what holds whatever a stranger posts is only the limits on the parse's time and on a
   paragraph's elements (the bounds, below), and what runs after the parse has no limit on its time.
-- **What we use:** `markdownit({ html: html, linkify: true, breaks: true })` and its `render`, whose HTML
+- **What we use:** `markdownit({ html: html, linkify: true, breaks: breaks })` and its `render`, whose HTML
   goes through DOMPurify (`renderHTML` in `static/js/render.js`, a file of its own that `tests/markdown_shapes.js` loads
-  too). Two instances, one for each value of `html` (render.js says why; `html: false` turns markdown-it's `html_block`
+  too). An instance for each pair of `html` and `breaks` that is used (render.js says why; `html: false` turns markdown-it's `html_block`
   and `html_inline` rules off, so the text is escaped and the browser parses none of it; the shapes check runs every
   shape under each). `linkify` links bare `https://`, `http://` and `ftp://` addresses and e-mail addresses (as
   `mailto:`), where marked's GFM autolinks linked a bare `www.` address too; a host with non-ASCII characters is linked
   too, punycoded in the `href` (an `ftp://` one is percent-encoded instead).
   `md.linkify.add('//', null)` removes linkify-it's `//` schema, so a `//host` address stays text, as on the board
   today: the links it makes in real files are none anyone wants (registry configuration keys, pieces of paths such as
-  `//a.py`). `breaks` makes a line break a `<br>`. No plugins (`use`); the other options, linkify-it's too, stay at
+  `//a.py`). `breaks` makes a line break a `<br>`: on for a paste, off for a `.md` or `.markdown` file, where it is a
+  newline in the HTML, which a browser draws as a space. Between two Chinese characters too, in Chromium 160 and
+  Playwright's WebKit 27.2 (Firefox 162 draws nothing there; 2026-12-25): markdown-it has no option against that (its
+  plugin markdown-it-cjk-breaks is a package of its own), so a Chinese file wrapped by hand shows a space at each join.
+  No plugins (`use`); the other options, linkify-it's too, stay at
   their defaults. Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens

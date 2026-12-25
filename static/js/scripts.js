@@ -628,14 +628,14 @@ function buildTextElement(content, mode, rawHTML, ms) {
 		return pre;
 	}
 	const div = document.createElement('div');
-	if (mode === 'markdown') {
+	if (mode !== 'html') {
 		div.classList.add('markdown-body');
 	}
 	div.innerHTML = renderHTML(content, mode, rawHTML, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
-	const units = mode === 'markdown' && !strayText ? Array.from(div.children) : [div];
+	const units = mode !== 'html' && !strayText ? Array.from(div.children) : [div];
 	if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {
 		for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');
 	}
@@ -651,8 +651,9 @@ function isPaste(message) {
 const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text
 
 // A named text file is shown by its name, which the sender chose: a Markdown
-// file renders even when it holds only headings and paragraphs, and code
-// stays plain. Only a paste, where nothing else is known, is guessed from
+// file renders even when it holds only headings and paragraphs (a mode of its
+// own: a line end is a space there, a line break in a paste, render.js), and
+// code stays plain. Only a paste, where nothing else is known, is guessed from
 // its content.
 // On an open board (`open`) a paste that starts with `<` is taken for HTML
 // without isHTML's parse, which is itself the browser's slow work on a
@@ -669,7 +670,7 @@ const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a fil
 // heading) shows its source, with a Show Rendered, which reads it as HTML.
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
-		if (MARKDOWN_NAME.test(message.filename)) return 'markdown';
+		if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';
 		if (/\.html?$/i.test(message.filename)) return 'html';
 		return 'plain';
 	}

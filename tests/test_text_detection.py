@@ -316,8 +316,8 @@ SAMPLES = {
 
 # A named text file is shown by its name (detectTextMode), in any case, whatever its content.
 FILE_NAMES = {
-    'notes.md': 'markdown', 'NOTES.MD': 'markdown', 'v1.2.md': 'markdown', 'notes.markdown': 'markdown',
-    'Notes.Markdown': 'markdown', 'page.html': 'html', 'PAGE.HTML': 'html', 'page.htm': 'html', 'a.b.htm': 'html',
+    'notes.md': 'markdown-file', 'NOTES.MD': 'markdown-file', 'v1.2.md': 'markdown-file',
+    'notes.markdown': 'markdown-file', 'Notes.Markdown': 'markdown-file', 'page.html': 'html', 'PAGE.HTML': 'html', 'page.htm': 'html', 'a.b.htm': 'html',
     'notes.txt': 'plain', 'notes.mdx': 'plain', 'notes.md.txt': 'plain', 'notes.markdownx': 'plain',
     'page.xhtml': 'plain', 'page.htmlx': 'plain', 'page.html.bak': 'plain', 'markdown': 'plain', 'md': 'plain',
     'script.py': 'plain', 'README': 'plain'}
@@ -326,22 +326,23 @@ FILE_NAMES = {
 def mode_of_name(name):
     '''detectTextMode's answer for a named text file: the two name patterns in order.'''
     if NAMES[0][0].search(name):
-        return 'markdown'
+        return 'markdown-file'
     if NAMES[1][0].search(name):
         return 'html'
     return 'plain'
 
 
 def test_a_named_text_file_is_shown_by_its_name():
-    '''`.md` and `.markdown` are Markdown, `.html` and `.htm` HTML, any other name plain text: the answers of the two
-    name patterns, pinned here (they are timed above, and a rewrite that dropped `.markdown` or `.htm` would otherwise
-    pass), with the statements that use them as the page writes them.'''
+    '''`.md` and `.markdown` are Markdown files (a mode of their own, for the line ends: render.js), `.html` and `.htm`
+    HTML, any other name plain text: the answers of the two name patterns, pinned here (they are timed above, and a
+    rewrite that dropped `.markdown` or `.htm` would otherwise pass), with the statements that use them as the page
+    writes them.'''
     assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
     assert r'const MARKDOWN_NAME = /\.(md|markdown)$/i;' in SCRIPT
     start = SCRIPT.index('function detectTextMode(content, message, open) {')
     assert SCRIPT[start:start + 7] == [
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
-        "if (MARKDOWN_NAME.test(message.filename)) return 'markdown';",
+        "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
         "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
         "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"]
     for name, mode in FILE_NAMES.items():

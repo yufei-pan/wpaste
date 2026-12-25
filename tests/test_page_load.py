@@ -924,8 +924,8 @@ RENDER_CODE = [
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
-    'function makeMarkdownRenderer(html) {',
-    'const md = markdownit({ html: html, linkify: true, breaks: true });',
+    'function makeMarkdownRenderer(html, breaks) {',
+    'const md = markdownit({ html: html, linkify: true, breaks: breaks });',
     "md.linkify.add('//', null);",
     'const inTime = (state) => {',
     "if (performance.now() > state.env.deadline) throw new Error('its Markdown takes too long to read');",
@@ -945,11 +945,11 @@ RENDER_CODE = [
     'return md;',
     '}',
     'function renderHTML(content, mode, rawHTML, ms = Infinity) {',
-    "if (mode !== 'markdown') return sanitize(content);",
-    'const html = rawHTML === true;',
-    'if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));',
+    "if (mode === 'html') return sanitize(content);",
+    "const html = rawHTML === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;",
+    'if (!markdownRenderers.has(key)) markdownRenderers.set(key, makeMarkdownRenderer(html, breaks));',
     'const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };',
-    'return sanitize(markdownRenderers.get(html).render(content, env));',
+    'return sanitize(markdownRenderers.get(key).render(content, env));',
     '}']
 
 
@@ -958,10 +958,11 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     only calls `renderHTML` (the card, and Copy's text/html). Pinned whole, as statements, since every line is a
     decision: a renderer is made at the first Markdown post that needs it, so one that failed to load costs only the
     Markdown cards their rendering; raw HTML is kept only when `rawHTML` is `true`; bare addresses with a scheme and
-    e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br>; a parse that runs
-    past the limit it was given throws, at the next block or inline token, and so does a post with a limit that has a
-    paragraph of more than PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables
-    get at most PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names marked."""
+    e-mail addresses are linked, but not `www.` ones, bare domains or `//host`; a line break is a <br> in a paste and a
+    space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
+    throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
+    PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
+    PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1111,8 +1112,8 @@ def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_renderin
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
     start = render.index('function renderHTML(content, mode, rawHTML, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
-        "if (mode !== 'markdown') return sanitize(content);",
-        'return sanitize(markdownRenderers.get(html).render(content, env));']
+        "if (mode === 'html') return sanitize(content);",
+        'return sanitize(markdownRenderers.get(key).render(content, env));']
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
@@ -1178,14 +1179,14 @@ BUILD_TEXT_ELEMENT = [
     'return pre;',
     '}',
     "const div = document.createElement('div');",
-    "if (mode === 'markdown') {",
+    "if (mode !== 'html') {",
     "div.classList.add('markdown-body');",
     '}',
     'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
-    "const units = mode === 'markdown' && !strayText ? Array.from(div.children) : [div];",
+    "const units = mode !== 'html' && !strayText ? Array.from(div.children) : [div];",
     'if (mixedChars(units.map((unit) => unit.textContent)) > MIXED_MAX_RENDERED) {',
     "for (const unit of units) if (RTL_CAPABLE.test(unit.textContent)) unit.classList.add('break-anywhere');",
     '}',
@@ -1263,9 +1264,9 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     a render.js that failed to load threw a ReferenceError in the plain card and in its fallback, and the board drew
     nothing.)"""
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
+    render = client.get('/static/js/render.js').get_data(as_text=True)
     theme = code_lines(client.get('/static/js/theme.js').get_data(as_text=True))
-    names = {name for line in render for name in re.findall(r'^(?:const|let|var|function)\s+(\w+)', line)}
+    names = set(re.findall(r'^(?:const|let|var|function)\s+(\w+)', render, re.M))       # top level: not indented
     assert {'sanitize', 'renderHTML', 'PADDED_CELLS_MAX', 'markdownRenderers'} <= names
     theme_names = {name for line in theme for name in re.findall(r'^window\.(\w+)\s*=', line)}
     assert 'wpasteTheme' in theme_names
