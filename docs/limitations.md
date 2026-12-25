@@ -258,21 +258,37 @@ don't raise these again without new evidence.
 - Revisit when: a real book looks blurred.
 - Approved: 2026-12-22, chief's decision (C1016; undo words: "the book reader must keep the several picture sizes").
 
-### A text file in an encoding other than UTF-8 or UTF-16 with a byte-order mark gets no Open
+### A text file that doesn't say its encoding can open in the wrong letters
 - Kind: known limitation.
-- What the operator sees: a file post in Latin-1, Windows-1252, Shift JIS, UTF-16 without a byte-order mark or any
-  other encoding shows its name with Download, but no Open; downloaded, it opens in an editor that reads its encoding.
-  UTF-8 (a log, CSV or JSON from most tools) and UTF-16 that starts with a byte-order mark (what Windows PowerShell 5.1
-  writes when it redirects output to a file) get Open and show as text when their first 8 KiB read in that encoding
-  and hold no NUL character (a character cut at the end of the head passes); a head with an invalid UTF-8 byte, or an
-  unpaired UTF-16 surrogate, inside it keeps Download only, as a binary file does.
-- Why: those two encodings say what they are (UTF-8 by its strict form, UTF-16 by its mark); any byte sequence reads
-  as Latin-1 or Windows-1252, so telling such a text from a binary file would be a guess, and a wrong one would show a
-  binary file as garbage under Open, or a text in the wrong letters.
-- Revisit when: the owner meets a log in another encoding they want to read on the board.
+- What the operator sees: Open on a text file in an encoding other than UTF-8, or UTF-16 with a byte-order mark, shows
+  the letters of the encoding the browser picks; the ASCII in it shows right, but for a letter right after one past
+  ASCII, which a wrong guess can swallow, and Download gives the bytes as they are. Tried with real sentences
+  (2026-12-24): Chromium 160 and Firefox 162 guess from the text, and were right on Chinese
+  (GBK, Big5), Japanese (Shift JIS, EUC-JP), Korean, Russian, Greek, Polish and Windows-1252 texts, wrong on German in
+  the DOS code page 850 and on Vietnamese, Chromium also on Czech in ISO-8859-2 and a short Thai one. WebKit takes the
+  device's own default: Playwright's WebKit 27.2 takes Windows-1252, so it showed only the Windows-1252 ones right.
+  Safari itself is untried; by WebKit's source (2026-12-25), an iPhone's default goes by its first language (simplified
+  Chinese: EUC-CN, read as GBK; traditional Chinese: Big5, or Big5-HKSCS for Hong Kong; Japanese: Shift JIS; Korean:
+  EUC-KR; Russian: Windows-1251; any other: Windows-1252), and a Mac's by its region. So a GBK log opens right on an
+  iPhone set to simplified Chinese. WebKit's own guessing is off by default.
+  The first 8 KiB decide for the whole file: when they are plain ASCII it goes out as UTF-8, and a letter of another
+  encoding further on shows as � in every browser. A short text in another encoding can pass for broken UTF-8 and go out
+  as UTF-8, wrong in every browser (10 of 199,949 runs of 3 to 10 Chinese, Japanese or Korean letters), and a UTF-8
+  text, however long, with a broken byte in those 8 KiB and four or fewer whole characters past ASCII to each goes out
+  with no charset: those characters (the dashes and ticks of an English log, say) show in the letters the browser picks.
+  These get no Open, only Download: a text in another encoding with a control byte that only a binary file holds in its
+  first 8 KiB (a terminal capture's bell or backspace), and so a terminal capture in UTF-8 that is broken and holds few
+  characters past ASCII, UTF-16 that is broken after its mark, and UTF-16 without a mark, which holds NUL bytes, as a
+  binary file does. A binary file whose head holds none of the control bytes that tell one gets Open and shows garbage:
+  29 of some 127,000 on one host, 28 of them under 100 bytes, fuzzers' test inputs left out.
+- Why: nothing in such a file says what it is; a guess of our own needs a detector, a new dependency for what Chromium
+  and Firefox already do.
+- Revisit when: the owner meets a file on the board that they can't read this way.
 - Approved: 2026-12-09, the owner's answer, option "Also open UTF-16 with a mark (Recommended)": "A UTF-16 file that
   starts with a byte-order mark gets Open (browsers show it right; a few lines); other encodings keep Download only, as
-  a known limitation with a README line."
+  a known limitation with a README line." 2026-12-24, the owner's answer, option "Yes, open them (Recommended)", which
+  opens the other encodings; UTF-16 without a mark still keeps Download only. 2026-12-25, chief's decision (C1397), option
+  "Known limitation (Recommended)": all that is written above, which is more than the owner was told on 2026-12-24.
 
 ### A post whose file name is not UTF-8 is refused whole
 - Kind: known limitation.

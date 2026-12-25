@@ -79,8 +79,8 @@ for a moment; one that breaks off on the way is refused (`400`), and one that fi
 no half-written post (of several in one POST, those stored before it stay). A text
 over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Download and, when the text viewer reads its start
-(UTF-8, or UTF-16 with a byte-order mark; see Plugins), Open (which shows it as plain
-text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. **Messages
+(see Plugins), Open (which shows it as plain text), so the board's list no longer
+carries a new huge text; texts stored before keep showing whole. **Messages
 are deleted after 4 hours** (`RETENTION_TIME`), on private boards too, until the config or the board's own Settings say otherwise; there `0` means
 never. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
@@ -434,12 +434,16 @@ colour; a picture a book offers in several files (`srcset`, `<picture>`) shows t
 less sharp on a dense screen; an SVG picture or page of the book opened in a tab of its own can contact the sites it
 names; and, above, Safari's deletion of saved places.
 
-The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
-starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or
-JSON file dropped on the page, or a text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it
-is, in its encoding, so an HTML file shows its source and runs nothing. Only the first 8 KiB decide, so a file
-that is text there and binary after gets Open too, and shows its bytes as text. A text in another encoding (Latin-1,
-Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitation).
+The text viewer gives Open to a file post whose first 8 KiB are text: a log, CSV or JSON file dropped on the page, or a
+text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it is, so an HTML file shows its source
+and runs nothing. UTF-8, and UTF-16 that starts with a byte-order mark (what Windows PowerShell 5.1 writes when it
+redirects output to a file), show in their own letters. A text in another encoding (Windows-1252, GBK, Shift JIS)
+doesn't say which, so the browser picks one, and can show wrong letters: Chromium and Firefox guess it from the text,
+WebKit (Safari) takes the device's own default, which goes by its language or region (Windows-1252 for English), and is
+right only when that is the file's encoding (a known limitation, `docs/limitations.md`). No Open, only the file link,
+for most binary files, UTF-16 without a mark, UTF-16 that is broken after its mark, and a text in another encoding that
+holds a control byte only a binary file holds (a bell or a backspace from a terminal, say). Only the first 8 KiB decide,
+so a file that is text there and binary after gets Open too, and shows its bytes as text.
 
 ### Options reply
 
