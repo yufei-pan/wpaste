@@ -1698,7 +1698,10 @@ function openSettingsModal() {
 	document.getElementById('deleteBoardBtn').onclick = async function() {
 		if (!confirm('Delete this board and everything in it? This cannot be undone.')) return;
 		const r = await post(api('/delete_board'));
-		if (r.ok) { window.location = '/'; }
+		if (r.ok) { window.location = '/'; return; }
+		if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+		const j = await r.json().catch(() => ({}));
+		document.getElementById('modalErr').textContent = j.message || 'Could not delete the board.';
 	};
 }
 
