@@ -1363,6 +1363,8 @@ def wants_plaintext(req):
 def render_plaintext(slug):
     '''Terminal-friendly board dump for curl/wget on the front page, printed from the board's kept list (BoardLists).'''
     base = request.host_url.rstrip('/')
+    if len(base) > 267:     # `https://`, a host name (253 characters at most) and a port. It is the request's own word,
+        abort(400)          # and is printed beside every file of the board
     if slug is not None:
         if not boards.exists(slug):
             return (f"Board '{slug}' does not exist.\n"
@@ -1373,7 +1375,13 @@ def render_plaintext(slug):
             return (f"Board '{terminal_name(m['display'])}' is private.\n"
                     f"Read it: curl -H 'X-TOTP: <code>' {base}/b/{slug}\n")
     state, _, authed = resolve(slug, 'read')
-    return base.encode().join(list_for_visitor(slug, state, authed).plain())
+    pieces, address = list_for_visitor(slug, state, authed).plain(), base.encode()
+    if sum(map(len, pieces)) + len(address) * (len(pieces) - 1) <= ANSWER_IN_MEMORY:
+        return address.join(pieces)
+    # A long view is not joined in memory for each request: count_a_long_answer writes its pieces to the file it goes from.
+    view = [address] * (2 * len(pieces) - 1)
+    view[::2] = pieces
+    return view
 
 
 def board_fields(slug, perm, authed):
@@ -1413,7 +1421,9 @@ def index(slug):
         # navigation goes out after its answer.
         session.modified = True
     if wants_plaintext(request):
-        return Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
+        response = Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
+        response.content_length = response.calculate_content_length()
+        return response
     # The page's first two /messages go out together and a server that has just started has loaded no plugins: the one
     # that lost the reload's try-lock built its list with the empty registry, at the clock the load then moved, and the
     # first whole list showed no plugin buttons until the next poll. A page load loads them first, and the load's
@@ -2769,9 +2779,11 @@ def compress_answer(response):
         response.set_etag(tag, weak=True)
     if response.status_code != 200 or 'Content-Encoding' in response.headers or not accepts_gzip():
         return response
+    if endpoint in LIST_ROUTES and response.content_length > LIST_GZIP_MAX:
+        return response
     response.direct_passthrough = False     # a static file is a stream: read it whole (it is a file of our own)
     data = response.get_data()
-    if len(data) < COMPRESS_MIN or (endpoint in LIST_ROUTES and len(data) > LIST_GZIP_MAX):
+    if len(data) < COMPRESS_MIN:
         return response
     response.set_data(gzip_body(data))      # sets Content-Length
     response.headers['Content-Encoding'] = 'gzip'

@@ -823,6 +823,28 @@ def test_a_named_boards_curl_view_names_its_permission_the_code_and_its_own_addr
     assert view.endswith(f"\npost: curl -d \"message=hello\"  -H 'X-TOTP: <code>' http://h.example/b/{slug}/message\n")
 
 
+def test_a_long_curl_view_is_not_joined_in_memory(client, monkeypatch):
+    '''It is copied for each request otherwise, all of it. In pieces it is the same view, of a length that is known.'''
+    fill(client)
+    upload(client, 'file', b'x', 'a.bin')
+    whole = client.get('/', headers=CURL).data
+    for bound in ('ANSWER_IN_MEMORY', 'SOCKET_TAKES'):
+        monkeypatch.setattr(wpaste, bound, 100)
+    with wpaste.app.test_request_context('/', headers=CURL):
+        assert isinstance(pieces := wpaste.render_plaintext(None), list) and b''.join(pieces) == whole
+    for method in ('GET', 'HEAD'):
+        r = client.open('/', method=method, headers=CURL)
+        assert r.data == (whole if method == 'GET' else b'') and r.headers['Content-Length'] == str(len(whole))
+
+
+def test_the_curl_view_prints_no_address_longer_than_one_can_be(client):
+    client.post('/message', data={'message': 'a post'})
+    for length, status in (253, 200), (254, 400):
+        host = ('a' * 49 + '.') * 5 + 'a' * (length - 250)
+        r = client.get('/', headers=CURL, base_url=f'https://{host}:65535')
+        assert r.status_code == status and (host.encode() in r.data) == (status == 200)
+
+
 def test_the_curl_view_says_empty_only_of_a_board_with_no_posts(client, monkeypatch):
     assert '\n(empty)\n\npost: ' in client.get('/', headers=CURL).get_data(as_text=True)
     client.post('/message', data={'message': 'there all the time'})
