@@ -35,9 +35,8 @@ def epub_csp(nonce):
                                        # board would pass this: the book's own policy (default-src 'none', reader.js),
                                        # which a chapter's frame has too, stops it only where a browser applies it to
                                        # pings: Playwright's WebKit sent one from a chapter's frame (seen once,
-                                       # 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
-                                       # Safari unchecked). So fillFrame takes every ping out of a chapter (not a
-                                       # <template>'s content, which is inert; a page a chapter frames keeps its ping)
+                                       # 2026-12-08; Safari unchecked). So fillFrame takes every ping out of a
+                                       # chapter (not a <template>'s content, which is inert)
         f"script-src 'nonce-{nonce}'", # the page's theme.js and reader.js, and the modules reader.js imports (static
                                        # and dynamic imports carry the nonce of the script they start from), nothing
                                        # else: no inline script, no blob: (a book's own script, which foliate-js makes
@@ -52,9 +51,9 @@ def epub_csp(nonce):
                                        # made the page fetch any board address with the reader's login
         "font-src blob: data:",        # the book's fonts, the same way (the page's own CSS loads no font or picture)
         "media-src blob: data:",       # a book's audio or video, the same way
-        "frame-src blob:",             # a file of the book framed in a chapter (the reader's frame for each chapter
-                                       # loads no address: it is filled); a book can't frame a board page or another
-                                       # site
+        "frame-src blob:",             # no board page and no other site in a frame. The reader's frame for each
+                                       # chapter loads no address (it is filled), and fillFrame takes every frame out
+                                       # of a chapter
         "object-src 'none'",           # no <object> or <embed> in a book
         "form-action 'none'",          # a form in a book can't post (a disguised button posting to delete_all with
                                        # the reader's login); in Chromium the frames' sandbox (no allow-forms)

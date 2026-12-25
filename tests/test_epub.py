@@ -428,27 +428,26 @@ WITH_POLICY = [
 
 
 # The strip (reader.js, stripBookControls, run on a chapter's parsed tree before it goes into its frame): the book's own
-# choice of referrer (a <meta name="referrer">, in any case; a referrerpolicy attribute), a frame's document of its own
-# (srcdoc: it has the page's address too), a ping and a refresh (a <meta http-equiv="refresh"> sent the frame to the
-# reader's page, the board or another site, which the page's frame-src refuses: Chromium put its error page in the
-# chapter and paging stopped) are taken out, the first three since a chapter's document has the page's address, which a
-# link opened in a new tab, or a prerender hint, would tell its site. The book's policy stops a ping only where a
-# browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed
-# page's, left-clicked, sent none on 2026-12-09; Safari unchecked). The book's srcset, sizes, loading and preload are
-# taken out too: a picture the browser picks or sizes, or a video that grows when played, after foliate-js counted the
-# chapter's pages moved them (a chapter's end out of reach, a swipe undone). And its tabindex, the root's too, so that
-# its text can't take the focus: the paginator scrolls back to the start of what a tap focused. And a name that is a
-# property of a document, on an img, form, iframe, embed or object, is taken out, and such an id on an object: the
-# element answered for the chapter document's own (<img name="close"> made doc.close() throw and the chapter never
-# loaded). The methods are Element's own, as a form's control hides the form's. All of it is the rule, so it is pinned
-# whole.
+# choice of referrer (a <meta name="referrer">, in any case; a referrerpolicy attribute), since a chapter's document has
+# the page's address, which a link opened in a new tab, or a prerender hint, would tell its site; a ping; every frame
+# (another page of the book in one spoke for itself, with nothing taken out of it); and every <meta http-equiv>, which
+# speaks to the browser in the server's name (a refresh sent the frame to the reader's page, the board or another site,
+# which the page's frame-src refuses: Chromium put its error page in the chapter and paging stopped). The book's policy
+# stops a ping only where a browser applies it to pings: Playwright's WebKit sent one from a chapter's frame (seen once,
+# 2026-12-08; Safari unchecked). The book's srcset, sizes, loading and preload are taken out too: a picture the browser
+# picks or sizes, or a video that grows when played, after foliate-js counted the chapter's pages moved them (a
+# chapter's end out of reach, a swipe undone). And its tabindex, the root's too, so that its text can't take the focus:
+# the paginator scrolls back to the start of what a tap focused. And a name that is a property of a document, on an img,
+# form, iframe, embed or object, is taken out, and such an id on an object: the element answered for the chapter
+# document's own (<img name="close"> made doc.close() throw and the chapter never loaded). The methods are Element's
+# own, as a form's control hides the form's. All of it is the rule, so it is pinned whole.
 BOOK_CONTROLS = ("const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', "
                  "'tabindex'];")
 ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
 STRIP_BOOK_CONTROLS = [
     'function stripBookControls(root) {',
     """for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();""",
-    """for (const meta of root.querySelectorAll('meta[http-equiv="refresh" i]')) meta.remove();""",
+    "for (const el of root.querySelectorAll('meta[http-equiv], iframe, frame')) el.remove();",
     'for (const attribute of BOOK_CONTROLS) {',
     'for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);',
     '}',
@@ -608,9 +607,9 @@ def test_the_frame_fill_is_pinned(shipped, client):
       browser's XML error;
     - an XHTML, SVG or HTML chapter is parsed by DOMParser into a tree that loads and runs nothing, its root read by
       Document's own getter (a named element can answer .documentElement), the strip (stripBookControls: the book's
-      referrer controls, srcdoc, ping and refresh, its srcset, sizes, loading, preload and tabindex, and names that
-      hide a document's own property) runs on that tree, and a copy of the stripped tree goes into the frame
-      (FILL_COPY, the only way a book's tree reaches it);
+      referrer controls, pings, frames and every <meta http-equiv>, its srcset, sizes, loading, preload and tabindex,
+      and names that hide a document's own property) runs on that tree, and a copy of the stripped tree goes into the
+      frame (FILL_COPY, the only way a book's tree reaches it);
     - the only write into the document is the doctype, BOOK_POLICY and no-referrer, first, so the parser meets them
       before anything of the book (a write of the book's text would run its markup through the live parser, where a
       <meta name="referrer"> met before a prerender hint sent the reader's whole address, with no click);
@@ -623,8 +622,8 @@ def test_the_frame_fill_is_pinned(shipped, client):
     get round them: the code is ours): three DOMParsers (withPolicy's, fillFrame's, encrypted's), one importNode, no
     adoptNode, cloneNode, createDocument or loadDocument (no second path puts a tree in unstripped: foliate-js's own,
     which `section.createDocument()` gives, would be one), one write, one `doc.open()`, fillFrame named
-    only where it is defined and handed out, the strip's call and its function whole, no other line naming a referrer
-    or a refresh, onLoad whole and attached once before the first chapter loads. What the frame then shows (a picture,
+    only where it is defined and handed out, the strip's call and its function whole, no other line naming a referrer,
+    onLoad whole and attached once before the first chapter loads. What the frame then shows (a picture,
     sound or text, the console's words) is the browser check's."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
@@ -640,10 +639,9 @@ def test_the_frame_fill_is_pinned(shipped, client):
     assert lines.count(BOOK_CONTROLS) == 1 and lines.count(ELEMENT_METHODS) == 1
     assert code_lines(top_level_function(script, 'stripBookControls')) == STRIP_BOOK_CONTROLS
     assert [line for line in lines if 'stripBookControls' in line] == [STRIP_BOOK_CONTROLS[0], FILL_STRIP]
-    # No other line of the script names a referrer (any case: not a policy set by property or attribute) or a refresh.
+    # No other line of the script names a referrer (any case: not a policy set by property or attribute).
     assert [line for line in lines if re.search('referrer', line, re.I)] == [
         BOOK_CONTROLS, STRIP_BOOK_CONTROLS[1], POLICY_WRITE[1], OPEN_OUTSIDE]
-    assert [line for line in lines if re.search('refresh', line, re.I)] == [STRIP_BOOK_CONTROLS[2]]
     # onLoad: its listeners, whole, attached once, before the first chapter loads (start's first init or goTo).
     assert code_lines(top_level_function(script, 'onLoad')) == ON_LOAD
     start = code_lines(top_level_function(script, 'start'))
@@ -692,9 +690,8 @@ def test_no_chapter_frame_is_sent_to_a_blob_address():
     and that address to the reader by its one pinned line (FILL_LINES), the only line of foliate-js naming
     wpasteFillFrame. reader.js gives it fillFrame, once, and sets an address on one line only, inside fillFrame (the
     src of the element it makes for a picture, sound or video: pinned with the fill, test_the_frame_fill_is_pinned).
-    Not covered: a frame a chapter itself holds (an <iframe> in a book's page, whose src foliate-js rewrites to a
-    blob: address of the book's file) still goes to one, and Firefox for iPhone downloads that file (docs/deps.md,
-    docs/limitations.md). What the frame then shows is the browser check's."""
+    A frame a chapter itself holds goes to no address either: the strip takes it out (stripBookControls). What the
+    chapter's frame then shows is the browser check's."""
     for name in FOLIATE_SHA256:
         if not name.endswith('.js'):
             continue

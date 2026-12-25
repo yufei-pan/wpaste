@@ -258,30 +258,29 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     `no-referrer` with the policy, and `stripBookControls` takes the book's own choice out of the parsed tree before
     the chapter goes live: every `<meta>` named `referrer` (any case) and every `referrerpolicy` attribute, and three
     more, for the same address or for what follows from it:
-    - every `srcdoc` attribute: a frame document of its own has the page's address too, and a referrer policy of the
-      book's making; the strip drops the attribute instead of cleaning the markup inside it, so a book's
-      `<iframe srcdoc>` shows empty, where it showed its page before 2026-12-09 (none of the real books checked,
-      2026-12-09, has one);
+    - every frame (`<iframe>`, `<frame>`; since 2026-12-24): a document of its own markup (`srcdoc`) has the page's
+      address too, and another page of the book in one went by what that page's own `<meta>` told the browser, as the
+      strip reads the chapter only (none of the real books checked, 2026-12-09, frames anything);
     - every `ping`: `default-src 'none'` stops a ping only where a browser applies the policy to pings, and Playwright's
       WebKit sent one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on
       2026-12-09; Safari unchecked). With the page's address a chapter's relative ping names a route of the board (a
       ping to another site tells it the reader's address). The one seen was cookieless, so a private board refused it,
       but the public board's delete routes are open to anyone and a ping to one would be obeyed there: the strip is what
-      keeps a chapter's pings off them. It takes a CHAPTER's pings only: a page a chapter frames (a file of the book,
-      loaded by its `blob:` address with no strip) and a file of the book opened on its own keep theirs, which only the
-      book's own policy can stop, and not where a browser sends a ping in spite of it;
-    - every `<meta http-equiv="refresh">`: it sends the chapter's frame to the reader's page (no address), to the board
-      (a relative one) or to another site, and the page's `frame-src` refuses each, so Chromium put its error page in
-      the chapter and Next and Previous did nothing (checked 2026-12-09 at 58f3adc in Chromium, with a one-off probe
-      book, not kept, of five refresh chapters, XHTML and HTML: all five; WebKit and Firefox kept the chapter and paged
-      on). Before 2026-12-09 a refresh to another site met the same refusal and error page in Chromium, and one with no
-      address navigated the frame to its own `blob:` address again (neither checked: both follow from the page's
-      `frame-src`, which those frames were under too). With the refresh taken out every refresh chapter shows and pages
-      on, forwards and back, in Chromium, WebKit and Firefox (chapters 12 to 14 of the hostile book, all XHTML, are
-      three of the cases: `hostile_book` in `tests/epub_books.py`). A page a chapter frames, or a file of the book
-      opened on its own, keeps its refresh, and a refresh in a file opened on its own takes that tab to the address it
-      names (measured 2026-12-09 in Chromium, WebKit and Firefox: `docs/limitations.md`, "An EPUB book can make the
-      browser contact a site it names");
+      keeps a chapter's pings off them. It takes a CHAPTER's pings only: a file of the book opened on its own keeps its
+      own, which only the book's own policy can stop, and not where a browser sends a ping in spite of it;
+    - every `<meta http-equiv>` (until 2026-12-24 only a refresh): it speaks to the browser in the server's name, which
+      only the reader's policy may, and no chapter needs one, its text being decoded by then. A refresh sends the
+      chapter's frame to the reader's page (no address), to the board (a relative one) or to another site, and the
+      page's `frame-src` refuses each, so Chromium put its error page in the chapter and Next and Previous did nothing
+      (checked 2026-12-09 at 58f3adc in Chromium, with a one-off probe book, not kept, of five refresh chapters, XHTML
+      and HTML: all five; WebKit and Firefox kept the chapter and paged on). Before 2026-12-09 a refresh to another site
+      met the same refusal and error page in Chromium, and one with no address navigated the frame to its own `blob:`
+      address again (neither checked: both follow from the page's `frame-src`, which those frames were under too). With
+      the refresh taken out every refresh chapter shows and pages on, forwards and back, in Chromium, WebKit and Firefox
+      (chapters 12 to 14 of the hostile book, all XHTML, are three of the cases: `hostile_book` in
+      `tests/epub_books.py`). A file of the book opened on its own keeps its refresh, which takes that tab to the
+      address it names (measured 2026-12-09 in Chromium, WebKit and Firefox: `docs/limitations.md`, "An EPUB book can
+      make the browser contact a site it names");
     Done on the parsed tree, where nothing loads, so no hint, link or frame of the book is live before the strip has run
     (a `<meta name="referrer">` met by a live parser before a `<link rel="prerender">` sent the hint with the reader's
     whole address, with no click, in 859e6ee, the fill before the parse-first change (dba9186): Chromium, 2026-12-09).
@@ -308,9 +307,6 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
     the dark theme (checked 2026-12-09, the svg-pages-fixed book's Chapter 2, 390x844), and `fillFrame` gives every
     frame of a fixed-layout book a white background (`#fff`; no change in Chromium or Firefox, where the page was white
     already);
-  - a file framed in a chapter (an `<iframe>` naming a file of the book) still loads its own `blob:` address, so
-    Firefox for iPhone downloads it instead (none of the real books checked, 2026-12-09, frames anything; the hostile
-    book's By address does: the known limitation in `docs/limitations.md`);
   - every `srcset`, `sizes` and `loading` goes too (`BOOK_CONTROLS`), so a picture shows the file its `src` names,
     loaded before the renderer counts the chapter's pages. A picture the browser picked or sized after that moved the
     pages, and the reader could not make that good (measured 2026-12-21 and 22, Chromium 160, WebKit 27.2, Firefox 162):
@@ -538,9 +534,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
    the book writes them all as http: addresses, so a plain-HTTP server of your own that logs each request's `Referer`
    sees them) and post the books to the board, with a real book: Pride and Prejudice, Project Gutenberg #1342, its EPUB3
    with images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08). Passing:
-   - no chapter's frame goes to a `blob:` address while every book is read through: the browser's navigation log, or
-     Playwright's `framenavigated`, shows none but a file framed in a chapter (the hostile book's By address), and no
-     download starts;
+   - no frame goes to a `blob:` address while every book is read through (the browser's navigation log, or Playwright's
+     `framenavigated`, shows none, on the hostile book's By address either), and no download starts;
    - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
      plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
      tap and by a click; a tap on the right third of a chapter's last page turns to the next chapter and the bar's Next
@@ -550,8 +545,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
      2026-12-22);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
-     their place, and no download starts, except for a file framed in a chapter (the hostile book's By address: the
-     known limitation, `docs/limitations.md`);
+     their place, and no download starts, on the hostile book's By address either;
    - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
      style sheet), its picture drawn and its SVG link followed to the last chapter; the xml-stylesheet book's marks
      are green in its first four chapters, the fifth's in the book's colours;
@@ -624,7 +618,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      still on the book;
    - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in two places
      (the hostile book's Referrers in HTML): its declarative shadow root shows nothing and loads nothing (an inert
-     `<template>`), and its `<iframe srcdoc>` shows empty; its `<noscript>` holds its markup as text, as the frame's own
+     `<template>`), and its `<iframe srcdoc>` is gone; its `<noscript>` holds its markup as text, as the frame's own
      parser makes it, which a browser with scripting on doesn't show, so its style sheet doesn't apply (the paragraph
      `#noscript-mark` is not red);
    - a fixed-layout page with no background of its own (the svg-pages-fixed book's Chapter 2), in the dark theme, shows
@@ -642,9 +636,10 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      SITE after a `<meta name="referrer" content="unsafe-url">`: logged with no `Referer`; with a copy of the reader
      whose fill writes an HTML chapter's text into the live frame, as 859e6ee did (`doc.write(text)`), it carries the
      reader's whole address); and, once each chapter is shown, its document holds no ping, `srcdoc`, `referrerpolicy`,
-     referrer `<meta>` or refresh `<meta>` outside `<template>` contents
+     referrer `<meta>`, `<iframe>`, or `<meta http-equiv>` but the reader's own, outside `<template>` contents
      (`querySelectorAll('[ping],[srcdoc],[referrerpolicy],[srcset],[sizes],[loading],meta[name="referrer" i],`
-     `meta[http-equiv="refresh" i]')` gives none in the frame's document, in WebKit too);
+     `iframe,frame,meta[http-equiv]')` gives none in the frame's document, in WebKit too: the reader's policy stood in
+     the head that the chapter's root took the place of);
    - in Chromium, each chapter's `blob:` address (the hostile book's, and an SVG page's: the address `fillFrame` was
      given, which an init script can record; `reader.js` assigns `globalThis.wpasteFillFrame` when it runs, after init
      scripts, so there is nothing to wrap before: the init script defines the property as an accessor instead, whose
@@ -653,7 +648,8 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
      opened while the chapter is shown (foliate-js revokes it when it leaves it) in a tab of its own both ways, pasted
      into a new tab and by `window.open(address)` run in the reader page's own console (a pasted address's tab can't
      fetch the board, so a fetch attack looks dead there alone), and likewise each file the By address chapter names
-     (its picture and its frames): nothing runs there (no `wpHostile` in the tab), its forms, formaction buttons and
+     (its picture, and its frames, whose addresses stand in the chapter's own `blob:` file, no longer in the chapter as
+     shown): nothing runs there (no `wpHostile` in the tab), its forms, formaction buttons and
      ping links post nothing, its javascript: links and the figure's hover run nothing;
    - through all of it the access log shows no request but the reader's own (its page, scripts and style sheets, the
      book's file, and the browser's own `/favicon.ico`: the page declares no icon) and what you opened yourself in a

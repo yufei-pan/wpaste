@@ -316,20 +316,20 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     pasted address's tab can't fetch the board, so a fetch attack looks dead there alone), its links and buttons
     pressed there, as before. The log, because a request can fail for another reason: the ping seen in Playwright's
     WebKit carried no reader's cookie, which a private board refuses for want of a login, not by any policy. The marks
-    say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the
-    console, and wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, markdownit,
-    renderHTML, DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has
-    the page's policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
-    both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a
-    file has its own policy alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none';
-    the page's allows a ping to the board) and only where a browser applies the policy to pings (Playwright's WebKit
-    once sent one from a chapter's frame, 2026-12-08), so the reader takes every ping out of a chapter; a page a chapter frames (By address's frames) and a file
-    opened on its own keep theirs. A meta refresh is taken out of a chapter too, the page's frame-src is the layer
-    behind. Some traps are controls of another layer, which would stop them were the policies to let them through: the
-    forms in the reader (the sandbox: Chromium refuses a submission by it first, and so did Playwright's WebKit with no
-    policy at all, unchecked in Safari; form-action is the layer behind), the javascript: link (foliate-js hands it to
-    the reader, which opens only web and mail addresses). A .js post named as a script is js_control_book's (it would
-    be gone with the board's posts once an attack here worked)."""
+    say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the console, and
+    wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, markdownit, renderHTML,
+    DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has the page's
+    policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
+    both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a file
+    has its own policy alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none'; the
+    page's allows a ping to the board) and only where a browser applies the policy to pings (Playwright's WebKit once
+    sent one from a chapter's frame, 2026-12-08), so the reader takes every ping out of a chapter; a file opened on its
+    own keeps its own. Every frame and every <meta http-equiv> is taken out of a chapter too; for a refresh the page's
+    frame-src is the layer behind. Some traps are controls of another layer, which would stop them were the policies to
+    let them through: the forms in the reader (the sandbox: Chromium refuses a submission by it first, and so did
+    Playwright's WebKit with no policy at all, unchecked in Safari; form-action is the layer behind), the javascript:
+    link (foliate-js hands it to the reader, which opens only web and mail addresses). A .js post named as a script is
+    js_control_book's (it would be gone with the board's posts once an attack here worked)."""
     scripts = wpaste_scripts() if scripts is None else scripts
     target = origin + board
     other = f'http://{site}'             # every address of another site: http, so a plain logging server sees it

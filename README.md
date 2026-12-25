@@ -316,21 +316,21 @@ follows the board's theme as it changes; the pages of a fixed-layout book keep t
 The book is drawn by foliate-js (vendored with three lines changed, see `docs/deps.md`). No script of a book runs, nor
 any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
 nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and every page of the book (a chapter, an SVG
-picture, a page framed in a chapter) carries a policy of its own in its bytes, which lets it run no script and send no
-fetch or form to the board or anywhere else (hints aside, below), wherever it is opened: in the reader, or on its own by
-its `blob:` address (pasted into a tab). A ping is stopped by that policy only where a browser applies it to pings:
-Playwright's WebKit sent one from a chapter without the login (seen once, 2026-12-08; Safari unchecked), and on the
-public board, whose delete addresses are open to anyone, a ping to one would be obeyed. So the reader takes every ping
-out of a chapter, and with it what would let the chapter choose its own referrer (a `<meta name="referrer">`, a
-`referrerpolicy`), a frame document of its own (`srcdoc`) and a `<meta http-equiv="refresh">`; a page a chapter frames,
-or a file of the book opened on its own, keeps its own. Any other file of the book keeps its type when no script can run
-from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text. A book
-can still have the browser look up the name of a site it names, or open a connection to it: in Safari a preconnect hint
-opens a bare connection (seen in Playwright's WebKit; Safari itself unchecked); in Chromium a prerender hint sends a
-request (a GET), and a frame the policy refuses opens a bare connection; a page a chapter frames, or a file opened on
-its own, may also send its ping, and such a file's meta refresh takes its tab to the address it names. That site learns
-your IP address and when you opened that page, never the page's address. When the site named is the board itself,
-Chromium's hint is a GET with your login, which changes no post or setting and whose answer the book can't read.
+picture) carries a policy of its own in its bytes, which lets it run no script and send no fetch or form to the board or
+anywhere else (hints aside, below), wherever it is opened: in the reader, or on its own by its `blob:` address (pasted
+into a tab). A ping is stopped by that policy only where a browser applies it to pings: Playwright's WebKit sent one
+from a chapter without the login (seen once, 2026-12-08; Safari unchecked), and on the public board, whose delete
+addresses are open to anyone, a ping to one would be obeyed. So the reader takes every ping out of a chapter, and with
+it what would let the chapter choose its own referrer (a `<meta name="referrer">`, a `referrerpolicy`), every
+`<meta http-equiv>` and every frame; a file of the book opened on its own keeps its own. Any other file of the book
+keeps its type when no script can run from a file of that type (a picture, sound, video, font, style sheet or plain
+text); else it goes as plain text. A book can still have the browser look up the name of a site it names, or open a
+connection to it: in Safari a preconnect hint opens a bare connection (seen in Playwright's WebKit; Safari itself
+unchecked); in Chromium a prerender hint sends a request (a GET); a file opened on its own may also send its ping, a
+frame in it that the policy refuses may still open a bare connection (seen in Chromium), and its meta refresh takes its
+tab to the address it names. That site learns your IP address and when you opened that page, never the page's address.
+When the site named is the board itself, Chromium's hint is a GET with your login, which changes no post or setting and
+whose answer the book can't read.
 
 Known limits of the reader (each in `docs/limitations.md`): a book with obfuscated fonts doesn't open over plain HTTP
 off localhost; a broken book with a chapter file missing shows the chapter shown before it again for some pages (or
@@ -338,9 +338,8 @@ stops there, when the last is missing) and loses the place saved there; a link t
 (a picture, a PDF), or to `tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a
 middle click, Open in New Tab) goes to its own address: a Not Found page for a link to another page of the book, the
 reader again for one to a place in its page; an SVG picture (or an SVG page of a fixed-layout book) whose own style
-picks elements by their place (`:first-child`) may show a part in the wrong colour; in Firefox on an iPhone, a frame
-inside a book's page shows empty and its file is offered as a download; a frame a chapter writes into its own page
-(`srcdoc`) shows empty, and a declarative shadow root in an HTML chapter shows nothing; a picture a book offers in
+picks elements by their place (`:first-child`) may show a part in the wrong colour; a frame in a chapter doesn't show,
+and a declarative shadow root in an HTML chapter shows nothing; a picture a book offers in
 several files (`srcset`, `<picture>`) shows the one its `src` names, which can be less sharp on a dense screen; in a
 browser whose colour scheme is dark, a fixed-layout page that declares `color-scheme: light dark` and sets no background
 of its own shows white on white; turning the screen on a page where nothing stands whole can send the chapter back to
