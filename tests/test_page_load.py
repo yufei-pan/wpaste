@@ -1441,8 +1441,6 @@ PAGE_MADE = {
     'actions': (1, "the board strip's links and buttons, literals of renderBoardContext"),
 }
 NOT_MARKUP = {
-    'percentComplete.toFixed(0)': (1, "a number, the upload's percentage, set as textContent"),
-    'percentComplete': (1, "a number, set as style.width"),
     'message.id': (2, "the server's own id (generate_random_id: letters and digits), compared with a string and set as "
                       "an element's id property: neither is parsed as markup"),
     'messageIndex': (1, "the post's id (the server's, letters and digits: deleteMessage(message.id)), in a fetch URL"),

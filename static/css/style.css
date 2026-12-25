@@ -372,6 +372,9 @@ textarea#message::placeholder { color: var(--muted); }
     margin-top: 0.9rem;
 }
 
+/* The pickers and Clear while what they hold is being sent: they take no tap (scripts.js). */
+.compose [inert] { opacity: 0.6; }
+
 /* --- Progress -------------------------------------------------------------- */
 .progress {
     margin-top: 0.9rem;
@@ -404,9 +407,12 @@ textarea#message::placeholder { color: var(--muted); }
     font-size: 0.74rem;
     font-weight: 600;
 }
-.uploading      { color: var(--accent-ink); }
+.uploading       { color: var(--accent-ink); }
 .upload-complete { color: var(--on-fill); }   /* on the full bar, an --accent fill */
-.upload-failed   { color: var(--danger); }
+/* What went wrong takes the bar's place, in as many lines as it needs. */
+.upload-failed   { color: var(--danger-ink); }
+.upload-failed #progressContainer { display: none; }
+.upload-failed #uploadProgress { position: static; transform: none; }
 
 /* --- Messages -------------------------------------------------------------- */
 .messages-heading {

@@ -195,3 +195,171 @@ def test_no_field_is_smaller_than_16_px(client):
     for selector in ('textarea#message', '.board-input', '.code-form input', '.compose', '.board-switch', '.code-form',
                      '.modal-card', 'body'):
         assert 'font-size' not in rules[selector], selector
+
+
+# --- sending from the page ---------------------------------------------------------------------------------------------
+def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ended(client):
+    '''The form, a paste and a drop all call `upload`, the only code that posts a message: one bar with its progress, then
+    how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
+    another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. Once the whole
+    post has gone, an answer that doesn't come says nothing about the post: the page says that it may have arrived, and
+    looks (checkForUpdates).'''
+    scripts = page_code(client)
+    assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
+    assert [line for line in scripts if 'upload(formData' in line] == [
+        'function upload(formData, xhr = new XMLHttpRequest()) {', 'if (await upload(formData, sending.xhr)) {',
+        'upload(formData);']
+    assert block(scripts, 'function showUpload(state, said, percent) {', 44) == [
+        'function showUpload(state, said, percent) {',
+        "document.getElementById('progress').className = 'progress active ' + state;",
+        "document.getElementById('uploadProgress').textContent = said;",
+        "document.getElementById('progressBar').style.width = percent + '%';",
+        '}',
+        'function upload(formData, xhr = new XMLHttpRequest()) {',
+        'return new Promise((resolve) => {',
+        'let gone = false, stopped = false;',
+        "showUpload('uploading', '0%', 0);",
+        'xhr.upload.onprogress = xhr.upload.onload = (e) => {',
+        'gone = e.loaded === e.total;',
+        'const percent = Math.round(100 * e.loaded / e.total);',
+        "showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);",
+        '};',
+        'xhr.onabort = () => { stopped = true; };',
+        'xhr.onloadend = () => {',
+        'if (xhr.status === 200) {',
+        "showUpload('upload-complete', 'Sent', 100);",
+        'setTimeout(() => {',
+        "if (document.getElementById('uploadProgress').textContent === 'Sent') {",
+        "document.getElementById('progress').classList.remove('active');",
+        '}',
+        '}, 1500);',
+        '} else {',
+        'const failed = {',
+        "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
+        ": stopped ? 'Stopped' : 'Upload failed: connection lost?',",
+        '400: \'Nothing to send\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
+        "}[xhr.status] || 'Upload failed';",
+        "showUpload('upload-failed', failed, 0);",
+        'showToast(failed);',
+        'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        '}',
+        'if (xhr.status === 200 || gone) checkForUpdates();',
+        'resolve(xhr.status === 200);',
+        '};',
+        "xhr.open('POST', api('/message'));",
+        'xhr.send(formData);',
+        '});',
+        '}',
+        "function uploadField(file, picker = 'file') {",
+        "if (MARKDOWN_NAME.test(file.name)) return 'text';",
+        'if (/\\.ts$/i.test(file.name)) return picker;',
+        "return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;",
+    ]
+    rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
+    assert rules['.upload-failed #progressContainer'] == 'display: none;'
+    assert rules['.upload-failed #uploadProgress'] == 'position: static; transform: none;'
+
+
+def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both_until_they_are_sent(client):
+    '''The form's fields go into the upload by hand: the text once (the form's own data held it already, and it was added
+    again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
+    Stop, which aborts it; a tap on it within a double tap's time does nothing, so a double tap posts once and stops
+    nothing. Only a 200 empties the form, and leaves text typed since.'''
+    scripts = page_code(client)
+    assert "const PICKERS = ['image', 'video', 'file'];" in scripts
+    assert block(scripts, 'let sending = null;', 31) == [
+        'let sending = null;',
+        "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
+        'e.preventDefault();',
+        'if (sending) {',
+        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();',
+        'return;',
+        '}',
+        "const text = document.getElementById('message');",
+        'const message = text.value;',
+        'const formData = new FormData();',
+        "formData.append('message', message);",
+        'for (const id of PICKERS) {',
+        'for (const file of document.getElementById(id).files) formData.append(uploadField(file, id), file);',
+        '}',
+        "const send = this.querySelector('[type=submit]');",
+        "const others = this.querySelectorAll('.uploads, [type=reset]');",
+        'for (const part of others) part.inert = true;',
+        'sending = { xhr: new XMLHttpRequest(), at: performance.now() };',
+        'const doubleTap = new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));',
+        "doubleTap.then(() => { send.textContent = 'Stop'; });",
+        'if (await upload(formData, sending.xhr)) {',
+        'const typed = text.value;',
+        'this.reset();',
+        'if (typed !== message) text.value = typed;',
+        '}',
+        'await doubleTap;',
+        'sending = null;',
+        "send.textContent = 'Send message';",
+        'for (const part of others) part.inert = false;',
+        '});',
+        'for (const id of PICKERS) {',
+    ]
+    assert not [line for line in scripts if 'new FormData(' in line and 'new FormData()' not in line]
+    page = client.get('/').get_data(as_text=True)
+    form = page[page.index('<form id="messageForm"'):page.index('</form>', page.index('<form id="messageForm"'))]
+    assert form.count('class="uploads"') == form.count('type="reset"') == form.count('type="submit"') == 1
+    assert '<button type="submit" class="btn btn-primary">Send message</button>' in form
+    rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
+    assert rules['.compose [inert]'] == 'opacity: 0.6;'
+
+
+def test_the_names_of_the_picked_files_go_with_the_files(client):
+    '''Clear is the form's own reset button, and a form that was sent is reset: either takes the names away. They are
+    written as the page shows too: Firefox keeps picked files across a reload, and with no name to see they went with the
+    next message.'''
+    scripts = page_code(client)
+    assert block(scripts, "const picker = document.getElementById(id), names = document.getElementById(id + '-name');", 7) == [
+        "const picker = document.getElementById(id), names = document.getElementById(id + '-name');",
+        "const showNames = () => { names.textContent = Array.from(picker.files, (file) => file.name).join('; '); };",
+        "picker.addEventListener('change', showNames);",
+        "window.addEventListener('pageshow', showNames);",
+        "document.getElementById('messageForm').addEventListener('reset', () => { names.textContent = ''; });",
+        '}']
+    assert '<button type="reset" class="btn">Clear</button>' in client.get('/').get_data(as_text=True)
+
+
+def test_a_paste_into_the_text_box_is_the_boxs_own_unless_it_is_files_alone(client):
+    '''Files pasted into the text box are sent when the paste holds no text, or only their names, which a file manager
+    copies beside them. Any other text goes into the box, though a picture of it came along (Word, Excel). A paste in
+    another field is that field's, and one outside every field is sent.'''
+    scripts = page_code(client)
+    assert block(scripts, 'function postTransfer(transfer) {', 27) == [
+        'function postTransfer(transfer) {',
+        'const formData = new FormData();',
+        'const files = Array.from(transfer.files || []);',
+        'if (files.length) {',
+        'for (const file of files) formData.append(uploadField(file), file);',
+        '} else {',
+        "const text = transfer.getData('text/plain') || transfer.getData('text/html');",
+        'if (!text.trim()) return;',
+        "formData.append('message', text);",
+        '}',
+        'upload(formData);',
+        '}',
+        'function pastesFiles(transfer) {',
+        'const files = Array.from(transfer.files);',
+        "const lines = transfer.getData('text/plain').split(/[\\r\\n]+/).filter((line) => line.trim());",
+        'return files.length > 0 && lines.every((line) => files.some((file) => line.trim().endsWith(file.name)));',
+        '}',
+        "document.body.addEventListener('paste', function(e) {",
+        "const inTextBox = document.activeElement === document.getElementById('message');",
+        'if (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData))) {',
+        'return;',
+        '}',
+        'if (!canPost()) return;',
+        'e.preventDefault();',
+        'postTransfer(e.clipboardData);',
+        '});',
+        "document.body.addEventListener('dragover', function(e) {"]
+
+
+def test_a_markdown_file_sent_as_the_page_sends_it_is_a_text_post_up_to_64_kib(client):
+    '''The `text` field is what makes a `.md` file show rendered (test_text_posts has the field's rules).'''
+    client.post('/message', data={'text': [(io.BytesIO(b'# hi\n'), 'a.md'), (io.BytesIO(b'x' * 65537), 'b.markdown')]})
+    assert sorted((m['filename'], m['type']) for m in messages(client)) == [('a.md', 'text'), ('b.markdown', 'file')]

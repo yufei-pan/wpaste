@@ -363,67 +363,113 @@ window.addEventListener('storage', function(e) {
 // ===========================================================================
 // Compose / upload
 // ===========================================================================
+const PICKERS = ['image', 'video', 'file'];      // the pickers' ids, each also an upload field
+
+// The bar under the text box: how far an upload is, then how it ended (a failure takes the bar's place, style.css).
+function showUpload(state, said, percent) {
+	document.getElementById('progress').className = 'progress active ' + state;
+	document.getElementById('uploadProgress').textContent = said;
+	document.getElementById('progressBar').style.width = percent + '%';
+}
+
+// The one way the page sends anything: the form, a paste, a drop. Resolves, however it ends, to whether it was sent.
+// "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
+// screen or show another upload that is still going. An answer that doesn't come once the whole post has gone (`gone`)
+// says nothing about the post: it may be stored, so the page says that, and looks. No time limit: a slow link may take
+// any time, and the form has its Stop (abort).
+function upload(formData, xhr = new XMLHttpRequest()) {
+	return new Promise((resolve) => {
+		let gone = false, stopped = false;
+		showUpload('uploading', '0%', 0);
+		// Both: a small post makes no `progress` in some browsers, and Firefox's `load` comes only as the answer starts.
+		xhr.upload.onprogress = xhr.upload.onload = (e) => {
+			gone = e.loaded === e.total;
+			const percent = Math.round(100 * e.loaded / e.total);
+			showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);
+		};
+		xhr.onabort = () => { stopped = true; };
+		xhr.onloadend = () => {
+			if (xhr.status === 200) {
+				showUpload('upload-complete', 'Sent', 100);
+				setTimeout(() => {
+					if (document.getElementById('uploadProgress').textContent === 'Sent') {
+						document.getElementById('progress').classList.remove('active');
+					}
+				}, 1500);
+			} else {
+				// 0: no answer came, or a file could not be read (a folder dropped). 400: nothing was stored (an empty send).
+				const failed = {
+					0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'
+						: stopped ? 'Stopped' : 'Upload failed: connection lost?',
+					400: 'Nothing to send', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
+				}[xhr.status] || 'Upload failed';
+				showUpload('upload-failed', failed, 0);
+				showToast(failed);
+				if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+			}
+			if (xhr.status === 200 || gone) checkForUpdates();
+			resolve(xhr.status === 200);
+		};
+		xhr.open('POST', api('/message'));
+		xhr.send(formData);
+	});
+}
+
+// The upload field for a file, by what the file is, however it came: a Markdown file goes as text, so it shows rendered
+// (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
+// browser knows no type of goes by the picker it came from; so does a `.ts`, which browsers call a video and which is
+// most often TypeScript.
+function uploadField(file, picker = 'file') {
+	if (MARKDOWN_NAME.test(file.name)) return 'text';
+	if (/\.ts$/i.test(file.name)) return picker;
+	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
+}
+
+// What was typed and picked stays until it has been sent. Meanwhile the pickers and Clear take no tap, the text box takes
+// the next message, which is then left in it, and the Send button is Stop, once a double tap is over (ACTION_HOLD_MS):
+// before that a tap on it does nothing, so a double tap on Send posts once. `inert`, not `disabled`, which Firefox keeps
+// across a reload.
+let sending = null;         // the form's upload while it goes: { xhr, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
-	const message = document.getElementById('message').value;
-	const formData = new FormData(this);
+	if (sending) {
+		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();
+		return;
+	}
+	const text = document.getElementById('message');
+	const message = text.value;
+	const formData = new FormData();
 	formData.append('message', message);
-
-	const xhr = new XMLHttpRequest();
-	xhr.open('POST', api('/message'), true);
-
-	const progress = document.getElementById('progress');
-	progress.classList.add('active');
-
-	xhr.upload.addEventListener('progress', function(e) {
-		if (e.lengthComputable) {
-			const percentComplete = (e.loaded / e.total) * 100;
-			const uploadProgress = document.getElementById('uploadProgress');
-			uploadProgress.textContent = `${percentComplete.toFixed(0)}%`;
-			uploadProgress.className = 'uploading';
-			document.getElementById('progressBar').style.width = `${percentComplete}%`;
-		}
-	});
-
-	xhr.onload = function() {
-		const uploadProgress = document.getElementById('uploadProgress');
-		if (xhr.status === 200) {
-			document.getElementById('messageForm').reset();
-			document.getElementById('message').value = '';
-			document.getElementById('image-name').textContent = '';
-			document.getElementById('video-name').textContent = '';
-			document.getElementById('file-name').textContent = '';
-			uploadProgress.textContent = 'Sent';
-			uploadProgress.className = 'upload-complete';
-			document.getElementById('progressBar').style.width = '100%';
-			checkForUpdates();
-		} else if (xhr.status === 401) {
-			uploadProgress.textContent = 'Login required';
-			uploadProgress.className = 'upload-failed';
-			document.getElementById('progressBar').style.width = '0%';
-			openLoginModal(BOARD, BOARD_DISPLAY);
-		} else {
-			// 400: the server stored nothing (an empty send)
-			uploadProgress.textContent = xhr.status === 413 ? 'Too large' : xhr.status === 400 ? 'Nothing to send' : 'Upload failed';
-			uploadProgress.className = 'upload-failed';
-			document.getElementById('progressBar').style.width = '0%';
-		}
-		setTimeout(function() {
-			progress.classList.remove('active');
-			document.getElementById('progressBar').style.width = '0%';
-			uploadProgress.textContent = '';
-		}, 1500);
-	};
-
-	xhr.send(formData);
+	for (const id of PICKERS) {
+		for (const file of document.getElementById(id).files) formData.append(uploadField(file, id), file);
+	}
+	const send = this.querySelector('[type=submit]');
+	const others = this.querySelectorAll('.uploads, [type=reset]');
+	for (const part of others) part.inert = true;
+	sending = { xhr: new XMLHttpRequest(), at: performance.now() };
+	const doubleTap = new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));
+	doubleTap.then(() => { send.textContent = 'Stop'; });
+	if (await upload(formData, sending.xhr)) {
+		const typed = text.value;
+		this.reset();
+		if (typed !== message) text.value = typed;
+	}
+	await doubleTap;
+	sending = null;
+	send.textContent = 'Send message';
+	for (const part of others) part.inert = false;
 });
 
-document.getElementById('clearButton').addEventListener('click', function() {
-	document.getElementById('messageForm').reset();
-	document.getElementById('image-name').textContent = '';
-	document.getElementById('video-name').textContent = '';
-	document.getElementById('file-name').textContent = '';
-});
+// The names of the picked files; Clear, and a form that was sent, take them away. Written as the page shows too: Firefox
+// keeps the picked files across a reload, and they would go, unseen, with the next message.
+for (const id of PICKERS) {
+	const picker = document.getElementById(id), names = document.getElementById(id + '-name');
+	const showNames = () => { names.textContent = Array.from(picker.files, (file) => file.name).join('; '); };
+	picker.addEventListener('change', showNames);
+	window.addEventListener('pageshow', showNames);
+	document.getElementById('messageForm').addEventListener('reset', () => { names.textContent = ''; });
+	showNames();
+}
 
 // ===========================================================================
 // Rendering helpers (HTML / Markdown / plain)
@@ -602,6 +648,8 @@ function isPaste(message) {
 	return !message.filename || message.filename === `${message.id}.txt`;
 }
 
+const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text
+
 // A named text file is shown by its name, which the sender chose: a Markdown
 // file renders even when it holds only headings and paragraphs, and code
 // stays plain. Only a paste, where nothing else is known, is guessed from
@@ -621,9 +669,8 @@ function isPaste(message) {
 // heading) shows its source, with a Show Rendered, which reads it as HTML.
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
-		const name = message.filename.toLowerCase();
-		if (/\.(md|markdown)$/.test(name)) return 'markdown';
-		if (/\.html?$/.test(name)) return 'html';
+		if (MARKDOWN_NAME.test(message.filename)) return 'markdown';
+		if (/\.html?$/i.test(message.filename)) return 'html';
 		return 'plain';
 	}
 	if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {
@@ -1318,47 +1365,32 @@ function showToast(message) {
 // ===========================================================================
 // Paste / drag-drop (respect post permission; prompt login when blocked)
 // ===========================================================================
-function postFormData(formData) {
-	fetch(api('/message'), { method: 'POST', body: formData })
-		.then(response => {
-			if (response.status === 401) {
-				openLoginModal(BOARD, BOARD_DISPLAY);
-				return;
-			}
-			if (!response.ok) {
-				showToast(response.status === 413 ? 'Too large to upload' : 'Upload failed');
-				return;
-			}
-			checkForUpdates();
-		})
-		.catch(error => { console.error('Error:', error); showToast('Upload failed'); });
-}
-
-function uploadField(file) {
-	if (file.type.startsWith('image/')) return 'image';
-	if (file.type.startsWith('video/')) return 'video';
-	return 'file';
-}
-
-// One paste or drop makes one message: the files if there are any, otherwise
+// One paste or drop makes one upload: the files if there are any, otherwise
 // the plain text (a rich copy also carries an HTML twin of the same text).
 function postTransfer(transfer) {
 	const formData = new FormData();
 	const files = Array.from(transfer.files || []);
 	if (files.length) {
-		for (const file of files) {
-			formData.append(uploadField(file), file);
-		}
+		for (const file of files) formData.append(uploadField(file), file);
 	} else {
 		const text = transfer.getData('text/plain') || transfer.getData('text/html');
 		if (!text.trim()) return;
 		formData.append('message', text);
 	}
-	postFormData(formData);
+	upload(formData);
+}
+
+// Whether a paste into the text box is for the board, not for the box: it holds files, and no text but their names, which
+// a file manager copies beside them. Text copied in Word or Excel comes with a picture of itself: that text is for the box.
+function pastesFiles(transfer) {
+	const files = Array.from(transfer.files);
+	const lines = transfer.getData('text/plain').split(/[\r\n]+/).filter((line) => line.trim());
+	return files.length > 0 && lines.every((line) => files.some((file) => line.trim().endsWith(file.name)));
 }
 
 document.body.addEventListener('paste', function(e) {
-	if (inEditableField()) {
+	const inTextBox = document.activeElement === document.getElementById('message');
+	if (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData))) {
 		return;   // let the focused field (compose, board name, TOTP code…) paste normally
 	}
 	if (!canPost()) return;
@@ -1408,21 +1440,6 @@ async function deleteAllMessages() {
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 	checkForUpdates();
 }
-
-document.getElementById('image').addEventListener('change', function() {
-	const fileNames = Array.from(this.files).map(file => file.name).join('; ');
-	document.getElementById('image-name').textContent = fileNames;
-});
-
-document.getElementById('video').addEventListener('change', function() {
-	const fileNames = Array.from(this.files).map(file => file.name).join('; ');
-	document.getElementById('video-name').textContent = fileNames;
-});
-
-document.getElementById('file').addEventListener('change', function() {
-	const fileNames = Array.from(this.files).map(file => file.name).join('; ');
-	document.getElementById('file-name').textContent = fileNames;
-});
 
 // ===========================================================================
 // Modal infrastructure

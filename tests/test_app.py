@@ -602,8 +602,9 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
     # reads one key of its own, `wpaste-login:<board>`, never the theme's.)
     assert [line for line in scripts if "addEventListener('storage'" in line] == [
         "window.addEventListener('storage', function(e) {"]
-    assert not [line for line in scripts if "addEventListener('pageshow'" in line
-                or "addEventListener('change'" in line and 'deviceDark' in line]
+    assert [line for line in scripts if "addEventListener('pageshow'" in line
+            or "addEventListener('change'" in line and 'deviceDark' in line] == [
+        "window.addEventListener('pageshow', showNames);"]      # the picked files' names, nothing of the theme's
     # The switch stores under the key wpasteTheme() reads, and the device's scheme is the one theme.js asks for.
     assert [line for line in scripts if line.startswith('const THEME_KEY')] == ["const THEME_KEY = 'wpaste-theme';"]
     assert "const deviceDark = matchMedia('(prefers-color-scheme: dark)');" in scripts
@@ -799,8 +800,8 @@ def test_a_401_stops_the_poll_for_good(client):
     polls a board the page can't read until a login reloads the page. The loop of `checkForUpdates` reads it too
     (`while (pollAgain && pollTimer)`): a poll a tick asked for during a hold (pollAgain) is not sent once a 401 has
     stopped the polling, where it would meet a second 401 or, on a server that fails, set the dot to offline over the
-    locked panel. Five callers do not read it: an upload's end
-    (two), a delete, Delete all and saved settings each ask for one poll, whose own 401 stops again. A short list's 401
+    locked panel. Four callers do not read it: an upload's end, a
+    delete, Delete all and saved settings each ask for one poll, whose own 401 stops again. A short list's 401
     after a whole list was handed over is dropped (`fetchMessages`'s `dropped`), and the next poll's own stops it. The
     panel is drawn under a strip in the perm the 401 carries (`takeDenial`: a private board shown as "public" otherwise)
     and over no cards (`renderLocked` clears the list first). A check of whole statements: no test runs the page's

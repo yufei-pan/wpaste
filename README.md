@@ -190,8 +190,9 @@ and U+200B, lone surrogates, and the line and paragraph separators. Three charac
 the soft hyphen), and so do spaces of every kind. The flags of England, Scotland and Wales are built from invisible tag
 characters, which are replaced, so they show with `_` after the black flag (a known limitation). Newlines and tabs in a text body stay too. `/text/<id>` still sends the stored bytes as they are.
 
-A text file sent as a `text` part (as `curl -F text=@notes.md` does; the page's own file
-picker and drop send each file as a file card, never as a text post) keeps its name,
+A text file sent as a `text` part (as `curl -F text=@notes.md` does; the page itself sends
+only `.md` and `.markdown` files so, picked, pasted or dropped, and every other text file as
+a file card) keeps its name,
 and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` and
 `.htm` as HTML, anything else (code, logs) as plain text. Markdown is CommonMark with GitHub's tables and `~~strikethrough~~`,
 a line break kept as a line break (markdown-it); a task list's `[ ]` and `[x]`
@@ -365,8 +366,8 @@ Windows-1252, UTF-16 without a mark) keeps only its file link (a known limitatio
 A text post may offer choices in options blocks. A text post is a paste, or a text file that arrives as one: the
 `wpaste` command sends a UTF-8 file with no NUL byte, up to 64 KiB, as a text post, unless it is an image (an SVG, say),
 a PDF, PostScript or RTF document, or only blanks; those go as files. A longer text is stored as a file, and so is a
-UTF-16 file, and a file post gets no buttons; the page's file pickers and drop send each file as a file, image or video
-post, never as a text post, so a text file chosen or dropped on the page gets none. Each option becomes a button on the
+UTF-16 file, and a file post gets no buttons; the page sends only a `.md` or `.markdown` file as a text post, so any other
+text file picked, pasted or dropped on the page gets none. Each option becomes a button on the
 post for a visitor who may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the
 question's post id), which shows about half a second after the tap (later if its POST answers later), without waiting
 for the next poll. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a
@@ -647,7 +648,7 @@ def preview(post, ctx):
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
 - Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline
-- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files
+- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended, *Send* is *Stop* meanwhile, and what was typed and picked stays until it has been sent
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
