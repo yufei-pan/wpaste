@@ -1732,7 +1732,8 @@ function openSettingsModal() {
 	document.getElementById('deleteBoardBtn').onclick = async function() {
 		if (!confirm('Delete this board and everything in it? This cannot be undone.')) return;
 		const r = await post(api('/delete_board'));
-		if (r.ok) { window.location = '/'; return; }
+		// 404: the board is gone already, as a second try finds it when the answer to the first one was lost.
+		if (r.ok || r.status === 404) { window.location = '/'; return; }
 		if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Could not delete the board.';

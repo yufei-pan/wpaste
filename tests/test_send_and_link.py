@@ -506,6 +506,15 @@ def test_a_post_that_gets_no_answer_may_have_arrived_and_the_page_looks_at_once(
         ".catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })", 'lookAfresh();']
 
 
+def test_delete_board_tried_again_after_a_lost_answer_goes_on_as_after_a_success(client):
+    '''The first try may have deleted the board and lost its answer: the next one finds no such board, a 404, and the page
+    leaves for the public board.'''
+    slug, _ = new_board(client)
+    assert client.post(f'/b/{slug}/delete_board').status_code == 200
+    assert client.post(f'/b/{slug}/delete_board').status_code == 404
+    assert "if (r.ok || r.status === 404) { window.location = '/'; return; }" in page_code(client)
+
+
 def test_a_button_whose_request_gets_no_answer_says_so(client):
     '''Log in, Create, Save, Delete, Delete all, Delete board and Log out said nothing when the request itself failed. They
     all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, looks at the list
