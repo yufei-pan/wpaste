@@ -1135,7 +1135,8 @@ def page_tags(client, text):
 RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary', 'p', 'td', 'sup', 'kbd', 'rp'], True) | dict.fromkeys(
     ['title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext',     # GitHub's nine
      'int', 'branch', 'post-id', 'path', 'T,', 'my@example.com', 'h7', 'bold', 'b-c', 'b:c', 'b)', 'b<EOF', 'form', 'body',
-     'link', 'dialog', 'select', 'template', 'dir', 'address', 'button', 'input', 'label', 'video', 'svg'], False)
+     'link', 'dialog', 'select', 'template', 'dir', 'address', 'button', 'input', 'label', 'audio', 'math', 'meter',
+     'progress', 'video', 'svg'], False)
 
 
 def test_a_name_in_angle_brackets_is_a_tag_only_when_it_is_an_html_element_that_shows_what_is_in_it(client):
