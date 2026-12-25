@@ -712,6 +712,7 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     reads = [line for line in scripts if any(name in line for name in LAYOUT_READS)]
     assert reads == ['card.focus({ preventScroll: true });', 'card.scrollIntoView();', 'at = scrollY;',
                      'if (at === null || Math.abs(scrollY - at) <= 1) return;',
+                     'if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;',
                      'if (previous && previous.focus) previous.focus({ preventScroll: true });',
                      'if (focusable) focusable.focus();']
 
@@ -999,7 +1000,7 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 CHECK_LIMIT = [
     'const checkLimit = (raw) => {',
-    "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };",
+    'const cut = (s, ms) => { try { renderHTML(s, mode, raw, ms); return false; } catch (e) { return true; } };',
     "const parts = '*a* `a` ![a](b) a@b.co\\n'.repeat(100);",
     'let reads = 0;',
     'performance.now = () => reads++;',
@@ -1018,7 +1019,7 @@ JUDGING = [
     "const el = document.createElement('div');",
     "el.className = 'markdown-body';",
     'try {',
-    "el.innerHTML = renderHTML(s, 'markdown', raw);",
+    'el.innerHTML = renderHTML(s, mode, raw);',
     'box.appendChild(el);',
     'el.offsetHeight;',
     '} catch (e) {',
@@ -1067,7 +1068,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     """tests/markdown_shapes.js draws each shape through the page's own `renderHTML` (render.js loaded with addScriptTag
     after DOMPurify and markdown-it: no copy of the renderers, the bound or `sanitize`) into a `.markdown-body` in the
     page's structure, 390 px wide with style.css loaded, and forces its layout, as a layout alone can hold a tab; in the
-    three engines, under both renderers, each in a page of its own and judged against its own REF, with no limit on the
+    three engines, under every renderer (a paste's and a file's, raw HTML kept and as text), each in a page of its own and judged against its own REF, with no limit on the
     parse; `checkLimit` alone passes one. The page it draws in, and the judging, from `run` to the answer's `over`,
     are pinned, and so is its budget, RATIO times REF's time: each part of them is a way to pass what should fail."""
     with open(os.path.join(ROOT, 'tests', 'markdown_shapes.js'), encoding='utf-8') as f:
@@ -1076,10 +1077,11 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
-    # Both renderers, each drawn through renderHTML with its own rawHTML (the one `raw` of `check`), never a fixed one.
+    # Every renderer, each drawn through renderHTML with its own mode and rawHTML (`check`'s), never a fixed one.
     assert [line for line in shapes if 'renderHTML(' in line] == [
-        "el.innerHTML = renderHTML(s, 'markdown', raw);", CHECK_LIMIT[1]]
-    assert "const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];" in shapes
+        'el.innerHTML = renderHTML(s, mode, raw);', CHECK_LIMIT[1]]
+    start = shapes.index("const RENDERERS = [['raw HTML kept', true, 'markdown'], ['raw HTML as text', false, 'markdown'],")
+    assert shapes[start + 1] == "['a file, raw HTML kept', true, 'markdown-file'], ['a file, raw HTML as text', false, 'markdown-file']];"
     start = shapes.index('for (const renderer of RENDERERS) {')
     assert shapes[start - 1:start + 8] == [
         'out[engine] = {};', 'for (const renderer of RENDERERS) {',
@@ -1088,7 +1090,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/purify.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });',
         'await p.addScriptTag({ path: `${DIR}/render.js` });',
-        'out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {']
+        'out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw, mode]]) => {']
     names = r'markdownit\(|\b(sanitize|markdownRenderers|PADDED_CELLS_MAX|PARAGRAPH_PARTS_MAX|DOMPurify|8000)\b'
     assert not [line for line in shapes if re.search(names, line)]
     assert "const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;" in shapes

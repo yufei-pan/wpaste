@@ -834,7 +834,7 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
 4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js`,
    `render.js` and `style.css`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to
    run one engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is
-   aborted by the tool while its browser keeps running): `over` empty under both renderers (it names each row by its
+   aborted by the tool while its browser keeps running): `over` empty under every renderer (it names each row by its
    renderer) in WebKit, Chromium and Firefox (a shape whose 16 KiB run takes over a second is not run at 64 KiB, and
    `over` names it: that fails too). A run on a busy host can meet a GC: run it again before calling a shape over.
    A shape still over is the reason this library was taken, gone: don't ship that version. The suite fails when the

@@ -1,6 +1,6 @@
 '''The new posts a POST answers, the page opened at one of them (`#message-<id>`), the page's one-column layout, and what
-the page sends (the form, a paste, a drop). No test runs the page: what it does in a browser is checked by hand, and its
-statements and rules are pinned here, whole.'''
+the page sends (the form, a paste, a drop). No test runs the page: what it does in a browser is checked by hand, and most
+of these statements and rules are pinned here, whole (not the drop's handler).'''
 import io
 import re
 
@@ -75,7 +75,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
     has it, and goes to it at each change of the list's height (a picture above that loads, a card above drawn at its real
     height), after that frame's layout, until the address names another place (Chromium follows a `#` only as it lays the
     frame out, just before the observer runs, which would pull the page back) or the scroll is not where it left it: the
-    visitor's own, which also takes the post out of the address, or every reload of the tab would jump back to it (the
+    visitor's own (not the pull up to the page's end that a list that got shorter makes), which also takes the post out of the address, or every reload of the tab would jump back to it (the
     post alone: a `#` followed in the same frame stays). The browser's own keeping of the scroll is off meanwhile: opened
     at a card among the first drawn, Chromium followed the help box to the page's end as the list grew, which looked like
     the visitor's scroll.'''
@@ -86,7 +86,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         "const entry = renderedMessages.get(location.hash.replace('#message-', ''));", 'if (entry) showLinked(entry.el);']
     at = scripts.index(LINKED_LINE)
     assert scripts[at - 2:at] == ['} else {', 'messagesDiv.insertBefore(entry.el, state.next);']
-    assert block(scripts, 'let leaveLinked = () => {};', 36) == [
+    assert block(scripts, 'let leaveLinked = () => {};', 38) == [
         'let leaveLinked = () => {};',
         'function showLinked(card) {',
         'leaveLinked();',
@@ -104,6 +104,7 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         '});',
         'const moved = () => {',
         'if (at === null || Math.abs(scrollY - at) <= 1) return;',
+        'if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;',
         'leaveLinked();',
         "if (named()) history.replaceState(history.state, '', location.pathname + location.search);",
         '};',
@@ -112,7 +113,8 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
         "window.removeEventListener('scroll', moved);",
         "page.style.overflowAnchor = '';",
         '};',
-        "card.classList.add('linked');",
+        "card.classList.remove('linked');",
+        "afterNextFrame().then(() => card.classList.add('linked'));",
         "page.style.overflowAnchor = 'none';",
         'hold.observe(card.parentNode);',
         "window.addEventListener('scroll', moved);",
@@ -200,7 +202,8 @@ def test_no_field_is_smaller_than_16_px(client):
 
 # --- sending from the page ---------------------------------------------------------------------------------------------
 def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ended(client):
-    '''The form, a paste and a drop all call `upload`, the only code that posts a message: one bar with its progress, then
+    '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
+    bar with its progress, then
     how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
     another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. Once the whole
     post has gone, an answer that doesn't come says nothing about the post: the page says that it may have arrived, and
@@ -237,8 +240,8 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         '} else {',
         'const failed = {',
         "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
-        ": stopped ? 'Stopped' : 'Upload failed: connection lost?',",
-        '400: \'Nothing to send\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
+        ": stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',",
+        '400: \'Nothing arrived. If you picked a file, pick it again.\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed';",
         "showUpload('upload-failed', failed, 0);",
         'showToast(failed);',
@@ -258,22 +261,25 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     ]
     rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
     assert rules['.upload-failed #progressContainer'] == 'display: none;'
-    assert rules['.upload-failed #uploadProgress'] == 'position: static; transform: none;'
+    assert rules['.upload-failed #uploadProgress'] == 'position: static; transform: none; padding: 0;'
 
 
 def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both_until_they_are_sent(client):
     '''The form's fields go into the upload by hand: the text once (the form's own data held it already, and it was added
     again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
     Stop, which aborts it; a tap on it within a double tap's time does nothing, so a double tap posts once and stops
-    nothing. Only a 200 empties the form, and leaves text typed since.'''
+    nothing, and after a Stop the form is freed that long after the tap, so a double tap on Stop sends nothing again. Only a 200 empties the form, and leaves text typed since.'''
     scripts = page_code(client)
     assert "const PICKERS = ['image', 'video', 'file'];" in scripts
-    assert block(scripts, 'let sending = null;', 31) == [
+    assert block(scripts, 'let sending = null;', 34) == [
         'let sending = null;',
         "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
         'e.preventDefault();',
         'if (sending) {',
-        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();',
+        'if (performance.now() - sending.at > ACTION_HOLD_MS) {',
+        'sending.at = performance.now();',
+        'sending.xhr.abort();',
+        '}',
         'return;',
         '}',
         "const text = document.getElementById('message');",
@@ -287,14 +293,14 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         "const others = this.querySelectorAll('.uploads, [type=reset]');",
         'for (const part of others) part.inert = true;',
         'sending = { xhr: new XMLHttpRequest(), at: performance.now() };',
-        'const doubleTap = new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));',
-        "doubleTap.then(() => { send.textContent = 'Stop'; });",
+        "const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
         'if (await upload(formData, sending.xhr)) {',
         'const typed = text.value;',
         'this.reset();',
         'if (typed !== message) text.value = typed;',
         '}',
-        'await doubleTap;',
+        'await new Promise((resolve) => setTimeout(resolve, sending.at + ACTION_HOLD_MS - performance.now()));',
+        'clearTimeout(stop);',
         'sending = null;',
         "send.textContent = 'Send message';",
         'for (const part of others) part.inert = false;',
@@ -438,7 +444,9 @@ def test_a_picture_the_browser_cannot_draw_is_its_files_link(client):
         '}',
     ]
     assert [line for line in scripts if 'fileLink(' in line] == [
-        'function fileLink(message) {', scripts[at - 1], 'view.el = fileLink(message);']
+        'function fileLink(message) {', scripts[at - 1],
+        "video.addEventListener('error', () => contentContainer.appendChild(fileLink(message)), { once: true });",
+        'view.el = fileLink(message);']
 
 
 # --- a request that gets no answer --------------------------------------------------------------------------------------

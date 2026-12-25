@@ -650,7 +650,7 @@ def preview(post, ctx):
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
 - Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline
-- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended, *Send* is *Stop* meanwhile, and what was typed and picked stays until it has been sent
+- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended, *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again and clears it)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser

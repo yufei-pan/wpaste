@@ -397,22 +397,25 @@ textarea#message::placeholder { color: var(--muted); }
     background: var(--accent);
     transition: width 0.3s ease;
 }
+/* On a chip of its own, so that it reads over the bar however far that has got. */
 #uploadProgress {
     position: absolute;
-    top: 0;
+    top: 50%;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate(-50%, -50%);
+    padding: 0 0.6em;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
     line-height: 1.4em;
     font-family: var(--mono);
     font-size: 0.74rem;
     font-weight: 600;
 }
-.uploading       { color: var(--accent-ink); }
-.upload-complete { color: var(--on-fill); }   /* on the full bar, an --accent fill */
+.uploading, .upload-complete { color: var(--accent-ink); }
 /* What went wrong takes the bar's place, in as many lines as it needs. */
 .upload-failed   { color: var(--danger-ink); }
 .upload-failed #progressContainer { display: none; }
-.upload-failed #uploadProgress { position: static; transform: none; }
+.upload-failed #uploadProgress { position: static; transform: none; padding: 0; }
 
 /* --- Messages -------------------------------------------------------------- */
 .messages-heading {

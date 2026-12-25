@@ -397,11 +397,12 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 					}
 				}, 1500);
 			} else {
-				// 0: no answer came, or a file could not be read (a folder dropped). 400: nothing was stored (an empty send).
+				// 0: no answer came, or a file could not be read (a folder dropped; a picked file edited since, in Chromium).
+				// 400: nothing was stored (an empty send; Firefox sends nothing of such a file).
 				const failed = {
 					0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'
-						: stopped ? 'Stopped' : 'Upload failed: connection lost?',
-					400: 'Nothing to send', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
+						: stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',
+					400: 'Nothing arrived. If you picked a file, pick it again.', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
 				}[xhr.status] || 'Upload failed';
 				showUpload('upload-failed', failed, 0);
 				showToast(failed);
@@ -425,15 +426,19 @@ function uploadField(file, picker = 'file') {
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
 
-// What was typed and picked stays until it has been sent. Meanwhile the pickers and Clear take no tap, the text box takes
-// the next message, which is then left in it, and the Send button is Stop, once a double tap is over (ACTION_HOLD_MS):
-// before that a tap on it does nothing, so a double tap on Send posts once. `inert`, not `disabled`, which Firefox keeps
-// across a reload.
+// What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again and so
+// empties the form). Meanwhile the pickers and Clear take no tap, the text box takes the next message, which is then left
+// in it, and the Send button is Stop, once a double tap is over (ACTION_HOLD_MS): before that a tap on it does nothing,
+// so a double tap on Send posts once. The form is freed no sooner than that after the last tap that did something (Send,
+// or Stop), so a double tap on Stop sends nothing again. `inert`, not `disabled`, which Firefox keeps across a reload.
 let sending = null;         // the form's upload while it goes: { xhr, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
 	if (sending) {
-		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();
+		if (performance.now() - sending.at > ACTION_HOLD_MS) {
+			sending.at = performance.now();
+			sending.xhr.abort();
+		}
 		return;
 	}
 	const text = document.getElementById('message');
@@ -447,14 +452,14 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	const others = this.querySelectorAll('.uploads, [type=reset]');
 	for (const part of others) part.inert = true;
 	sending = { xhr: new XMLHttpRequest(), at: performance.now() };
-	const doubleTap = new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));
-	doubleTap.then(() => { send.textContent = 'Stop'; });
+	const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
 	if (await upload(formData, sending.xhr)) {
 		const typed = text.value;
 		this.reset();
 		if (typed !== message) text.value = typed;
 	}
-	await doubleTap;
+	await new Promise((resolve) => setTimeout(resolve, sending.at + ACTION_HOLD_MS - performance.now()));
+	clearTimeout(stop);
 	sending = null;
 	send.textContent = 'Send message';
 	for (const part of others) part.inert = false;
@@ -853,14 +858,15 @@ function drawCards(state, cards, ms) {
 	return true;
 }
 
-// The card a link names (`#message-<id>`; the ids are /message's answer), once it is in place: scrolled to, marked for a
-// moment (.linked in style.css) and given the focus when nothing has it, so that Tab goes on from there. The browser's own
-// jump came at the load, before there was a card. The cards and pictures above it take their real heights only as they
-// are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page goes to the card
-// again each time the list's height changes, until the address names another place or the visitor scrolls: the scroll is
-// then not where this left it (to a pixel, as a browser may round it), and the address lets go of the post, or every
-// reload of the tab would jump back to it. The browsers that do keep the scroll are told not to for as long: what they
-// keep in view may be the help, which the growing list pushes down.
+// The card a link names (`#message-<id>`; the ids are /message's answer), once it is in place: scrolled to, marked for
+// a moment (.linked in style.css) and given the focus when nothing has it, so that Tab goes on from there. The
+// browser's own jump came at the load, before there was a card. The cards and pictures above it take their real heights
+// only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
+// goes to the card again each time the list's height changes, until the address names another place or the visitor
+// scrolls: the scroll is then not where this left it (to a pixel, as a browser may round it), and the address lets go
+// of the post, or every reload of the tab would jump back to it. One move is not the visitor's: a list that got shorter
+// pulls the scroll up to the page's new end, and the next go-to puts that right. The browsers that do keep the scroll
+// are told not to for as long: what they keep in view may be the help, which the growing list pushes down.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
 function showLinked(card) {
 	leaveLinked();
@@ -878,6 +884,7 @@ function showLinked(card) {
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;
+		if (scrollY < at && scrollY >= page.scrollHeight - innerHeight - 1) return;	// pulled up to the page's end
 		leaveLinked();
 		if (named()) history.replaceState(history.state, '', location.pathname + location.search);
 	};
@@ -886,7 +893,9 @@ function showLinked(card) {
 		window.removeEventListener('scroll', moved);
 		page.style.overflowAnchor = '';
 	};
-	card.classList.add('linked');
+	// Off and on again after the next frame, as pulseLive does: a card linked before is ringed again.
+	card.classList.remove('linked');
+	afterNextFrame().then(() => card.classList.add('linked'));
 	page.style.overflowAnchor = 'none';
 	hold.observe(card.parentNode);
 	window.addEventListener('scroll', moved);
@@ -1003,6 +1012,8 @@ function buildMessage(message, time) {
 		video.src = message.content;
 		video.controls = true;
 		video.style.maxWidth = '100%';
+		// One this browser can't play keeps its player, which says nothing and saves nothing: its file's link under it.
+		video.addEventListener('error', () => contentContainer.appendChild(fileLink(message)), { once: true });
 		view.el = video;
 
 	} else if (message.type === 'file') {

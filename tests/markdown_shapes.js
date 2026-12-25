@@ -1,10 +1,10 @@
 // The by-hand check of the page's Markdown renderer (docs/deps.md, markdown-it, "Updating it"): a list of text shapes
 // that make a Markdown parser's time, or its output, grow faster than the text (made by hand from reviews and sweeps,
 // not every such shape), each made at 16 KiB and at 64 KiB (TEXT_POST_MAX, the most a text post holds; one shape is a
-// short text, as its comment says) and drawn as the page draws a post under each of its two renderers (`RENDERERS`):
-// render.js's own `renderHTML` with its `rawHTML` argument true (raw HTML kept for DOMPurify, as on a board only its
-// owner may post to) and false (raw HTML shown as text, which is what a stranger's Markdown gets on a board anyone may
-// post to). render.js is loaded with addScriptTag (so what is timed is what the page runs, options included), then the
+// short text, as its comment says) and drawn as the page draws a post under each of its renderers (`RENDERERS`):
+// render.js's own `renderHTML`, for a paste and for a `.md` file (mode 'markdown-file', whose line ends are no breaks),
+// each with its `rawHTML` argument true (raw HTML kept for DOMPurify, as on a board only its owner may post to) and
+// false (raw HTML shown as text, which is what a stranger's Markdown gets on a board anyone may post to). render.js is loaded with addScriptTag (so what is timed is what the page runs, options included), then the
 // post goes into a `.markdown-body` in a card of the page's structure (`PAGE`), 390 px wide, with static/css/style.css
 // loaded, and its layout is forced, as the layout of what a post draws can hold a tab however quick its parse. In
 // WebKit, Chromium and Firefox. Copy this file, static/js/vendor/markdown-it.min.js, static/js/vendor/purify.min.js,
@@ -13,7 +13,7 @@
 // aborted by the tool while its browser keeps running, and the Playwright container's memory is limited: to run one
 // engine at a time, shorten ENGINES (and RENDERERS) in the copy (each renderer has a page of its own: Firefox's page
 // crashed with both in one). It answers, per engine and renderer, the five slowest shapes and every shape that broke a
-// rule below or was not run (every line names its renderer); `over` empty under both renderers in all three engines is
+// rule below or was not run (every line names its renderer); `over` empty under every renderer in all three engines is
 // a pass (a shape is not run when its 16 KiB run is over SKIP_MS, and then `over` names it as that and as nothing else;
 // when REF itself is not run no ratio is judged, and `over` says so). The shapes run with no limit on the parse
 // (renderHTML's `ms`), and so none on a paragraph's parts. That each of the three rules that need a limit cuts a post
@@ -39,7 +39,8 @@ async (page) => {
   if (!DIR) throw new Error('set DIR to the folder that holds markdown-it.min.js, purify.min.js, render.js and style.css');
   const ENGINES = ['webkit', 'chromium', 'firefox'];
   const REF = 'table rows', RATIO = 4, SKIP_MS = 1000;
-  const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];
+  const RENDERERS = [['raw HTML kept', true, 'markdown'], ['raw HTML as text', false, 'markdown'],
+    ['a file, raw HTML kept', true, 'markdown-file'], ['a file, raw HTML as text', false, 'markdown-file']];
   // The elements around a Markdown post's `.markdown-body` on the page (templates/index.html, buildMessage in
   // static/js/scripts.js), and a phone's width, where text wraps into the most lines.
   const PAGE = '<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1.0">' +
@@ -60,7 +61,7 @@ async (page) => {
         await p.addScriptTag({ path: `${DIR}/purify.min.js` });
         await p.addScriptTag({ path: `${DIR}/markdown-it.min.js` });
         await p.addScriptTag({ path: `${DIR}/render.js` });
-        out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw]]) => {
+        out[engine][renderer[0]] = await p.evaluate(([REF, RATIO, SKIP_MS, [renderer, raw, mode]]) => {
           const fill = (unit, n, head = '', tail = '') =>
             head + unit.repeat(Math.max(0, Math.floor((n - head.length - tail.length) / unit.length))) + tail;
           const climb = (indent, marker, n, depth = Infinity) => {  // lines nested one deeper each, again from the top
@@ -188,7 +189,7 @@ async (page) => {
             '> x 9, then code spans in one word': (n) => fill('`a`' + 'b'.repeat(130), n, '>'.repeat(9)),
           };
           // A post as the page draws it (buildTextElement, buildMessage): render.js's renderHTML, with the renderer's
-          // `rawHTML` (`RENDERERS`), into a `.markdown-body`, put in the card and laid out (reading `offsetHeight`).
+          // `mode` and `rawHTML` (`RENDERERS`), into a `.markdown-body`, put in the card and laid out (reading `offsetHeight`).
           // Gives the time (`ms`) and what it threw ('' when nothing).
           const box = document.querySelector('.content-container');
           const run = (s, raw) => {
@@ -197,7 +198,7 @@ async (page) => {
             const el = document.createElement('div');
             el.className = 'markdown-body';
             try {
-              el.innerHTML = renderHTML(s, 'markdown', raw);
+              el.innerHTML = renderHTML(s, mode, raw);
               box.appendChild(el);
               el.offsetHeight;
             } catch (e) {
@@ -212,7 +213,7 @@ async (page) => {
           // 50 by the block rule alone, and the one paragraph of the second by the inline rule alone. Under a limit that
           // clock never reaches, a paragraph of 500 parts, 100 of each kind, passes and one of 501 does not.
           const checkLimit = (raw) => {
-            const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };
+            const cut = (s, ms) => { try { renderHTML(s, mode, raw, ms); return false; } catch (e) { return true; } };
             const parts = '*a* `a` ![a](b) a@b.co\n'.repeat(100);
             let reads = 0;
             performance.now = () => reads++;

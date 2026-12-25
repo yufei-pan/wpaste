@@ -44,8 +44,9 @@ function makeMarkdownRenderer(html, breaks) {
 	};
 	md.block.ruler.before('table', 'in_time', inTime);
 	md.inline.ruler.before('text', 'in_time', inTime);
-	// The last rule of all, so that it counts the links `linkify` makes. Each token with a tag makes an element, but one
-	// that closes it; a picture's alt text makes none.
+	// The last rule of all, so that it counts the links `linkify` makes. Each token with a tag counts, but one that closes
+	// it: it makes an element, but for a line end in a file (`breaks` off), which counts all the same; a picture's alt
+	// text makes none.
 	const isPart = (token) => token.tag && token.nesting >= 0;
 	md.core.ruler.push('parts_max', (state) => {
 		if (state.env.deadline === Infinity) return;
