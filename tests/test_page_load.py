@@ -991,6 +991,7 @@ RENDER_CODE = [
     '}',
     ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
      '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
+    'const CLOSING = /[\\p{Pe}\\p{Pf},;:!?、，。；：！？…]/u;',
     'function makeMarkdownRenderer(html, breaks) {',
     'const md = markdownit({ html: html, linkify: true, breaks: breaks });',
     "md.linkify.add('//', null);",
@@ -1001,7 +1002,7 @@ RENDER_CODE = [
      " : this.src[start - 1] ?? ' ';"),
     "const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';",
     'if (canSplitWord && run.length > 1 && (CJK.test(before) || CJK.test(after))) {',
-    'run.can_open = /\\S/.test(after);',
+    'run.can_open ||= /\\S/.test(after) && !CLOSING.test(after);',
     'run.can_close = /\\S/.test(before);',
     '}',
     'return run;',
@@ -1077,7 +1078,7 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
     PADDED_CELLS_MAX padded cells; where raw HTML is kept, what looks like a tag is one only where TAG matches, and shows
     as text elsewhere (below); a run of two or more `*` or `~` beside a Chinese, Japanese or Korean character opens
-    and closes wherever no blank stops it; DOMPurify cleans what comes out. No line of scripts.js names marked."""
+    and closes wherever no blank, and for opening no closing mark, stops it; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1162,6 +1163,20 @@ def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japan
         assert cjk.fullmatch(char), char
     for char in 'a1é.,:*~“”…—·Жا🚀✅ \n':
         assert not cjk.search(char), char
+
+
+def test_a_run_of_stars_beside_chinese_opens_nothing_before_a_closing_mark(client):
+    """`王**、李**` and `好的~~，明天见~~` are masked names and drawn-out words, and their marks were gone: before a mark that
+    ends a word or a bracket no bold or struck text starts, unless CommonMark says so. An opening bracket or quote starts
+    one (`これは**「強調」**です`), and so does a full stop (`使用**.env**文件`)."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    marks = re.search(r'^const CLOSING = /\[\\p\{Pe\}\\p\{Pf\}(.*)\]/u;$', render, re.M).group(1)
+
+    def closing(char):
+        return char in marks or unicodedata.category(char) in ('Pe', 'Pf')      # what `\p{Pe}` and `\p{Pf}` are
+
+    assert all(map(closing, '、，。；：！？…,;:!?）」』】》〉〕)]}”’'))
+    assert not any(map(closing, '「『（【《〈“‘([{.结重한aA1*~`-/ '))
 
 
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):

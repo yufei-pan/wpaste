@@ -198,8 +198,8 @@ and the page shows it by that name: `.md` and `.markdown` as Markdown, `.html` a
 a line break in a paste kept as a line break, and in a `.md` or `.markdown` file a space, as in
 other Markdown viewers, unless the line ends in two spaces or a backslash (markdown-it); a task list's `[ ]` and `[x]`
 show as written. Bold and strikethrough beside a Chinese, Japanese or Korean character need no space:
-`**结论：**可以上线` is bold up to the colon. A single `*` there keeps CommonMark's rule, so the stars of a formula or of
-a masked name stay. A bare address is a link when it starts with `https://`,
+`**结论：**可以上线` is bold up to the colon. A single `*` keeps CommonMark's rule, and so do two before a closing mark
+(`王**、李**` keeps its stars). A bare address is a link when it starts with `https://`,
 `http://` or `ftp://` (`//example.com/a` stays text), and an e-mail address is a
 link (`mailto:`); a bare `www.` address or domain is not. To keep a post quick to
 draw, its tables get at most 8,000 cells added to short rows, and all its link

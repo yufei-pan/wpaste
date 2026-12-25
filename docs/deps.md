@@ -788,17 +788,18 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   their defaults. What `makeMarkdownRenderer` changes besides, through what markdown-it exports:
   - *Emphasis beside Chinese, Japanese and Korean:* CommonMark closes no `**` between a mark and a letter, and such text
     has no spaces, so `**结论：**可以上线` showed its stars. `md.inline.State` is a subclass whose `scanDelims` lets a run
-    of two or more `*` or `~` beside a character of `CJK` open and close wherever no blank stops it. That is less than
-    the published amendment (https://github.com/tats-u/markdown-cjk-friendly), which does the same for a single `*`: by
-    it `总价=单价*（1+税率）*数量` and two masked names in one line (`张*、李*`) are italics and their stars are gone, so a
-    single `*` keeps CommonMark's rule here, and italics by one star that need the amendment show their stars. The
-    amendment's plugin, markdown-it-cjk-friendly 3.0.0 (2026-08-22, MIT,
-    437,000 downloads in the week to 2026-12-24), was read and not taken: it does the same in 90 lines of its own and 9
-    KB of its dependency get-east-asian-width (MIT), comes as an ES module only, which needs a build step to be served
-    here, and replaces `scanDelims` whole, so a change of markdown-it's own would not reach us. With single runs taken
-    too, as the amendment has them, ours and the plugin gave the same HTML on 300,000 random texts of such letters and
-    marks, Latin, emoji and stars, 10,170 of them other than markdown-it's (2026-12-25). `CJK` leaves out the plugin's rarest: Tangut, Nüshu, the vertical forms of marks, some
-    symbols (the won sign), and a mark followed by a variation selector.
+    of two or more `*` or `~` beside a character of `CJK` close after anything but a blank, and open before anything but a
+    blank or a closing mark (`CLOSING`). That is less than the published amendment
+    (https://github.com/tats-u/markdown-cjk-friendly), which has no such exception and does the same for a single `*`: by
+    it the marks of `王**、李**`, `好的~~，明天见~~` and `总价=单价*（1+税率）*数量` are gone. What needs more shows its stars
+    (`报告**。您要用马吗？**`), and two masked names before a letter still lose theirs (`张**已付款，李**未付款`), as by
+    CommonMark. Of 2,327 real Markdown files with such letters and a `**` or `~~`, 37 come out other than by CommonMark's
+    rule, all of them bold that was meant (2026-12-25). The amendment's plugin, markdown-it-cjk-friendly 3.0.0
+    (2026-08-22, MIT, 437,000 downloads in the week to 2026-12-24), was read and not taken: it is 90 lines of its own and
+    9 KB of its dependency get-east-asian-width (MIT), comes as an ES module only, which needs a build step to be served
+    here, and replaces `scanDelims` whole, so a change of markdown-it's own would not reach us. `CJK` leaves out the
+    plugin's rarest: Tangut, the vertical forms of marks, some symbols (the won sign), and a mark followed by a variation
+    selector.
   - *Tags that are text:* where raw HTML is kept, markdown-it's own `html_inline` and `html_block` rules are asked only
     where a tag starts by render.js's `TAG` (each rule taken from an instance of its own, by `enableOnly` and `getRules`,
     and put back by `at`): a comment, a name of HTML's elements for text, lists, tables and pictures, or an SVG, a video
@@ -914,7 +915,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      it, on its own and inside a `<div>`; a pasted one with its opening tag over three lines; `<video controls>`, a
      `<source>`, a blank line, a line of text, `</video>`; a `<details>` with a list in it.
    - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
-     `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*` and `**/*.md` are as CommonMark has them.
+     `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*`, `王**、李**`, `好的~~，明天见~~` and `**/*.md` are as
+     CommonMark has them.
    - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown; a log
      with `**` in it inside a `<pre>`, and a page led by a comment with `**bold**` in it, are HTML on a board only its
      owner posts to.
