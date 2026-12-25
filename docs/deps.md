@@ -4,8 +4,9 @@ What wpaste ships that it didn't write, why, what it uses of it, and what to wat
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
 entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here
 (none of the check's shapes costs a tab more than four times a dense 64 KiB table, the check's gate; a stranger's post
-can still make the parse run for seconds, so the parse has a time limit) has to be checked again at every update. The versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1,
-TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotli 1.2.1.
+can still make the parse run for seconds, so the parse has a time limit) has to be checked again at every update. The
+versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, pyotp 2.12.0, filetype 1.2.0,
+pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 ## One line each
 
