@@ -207,8 +207,10 @@ def test_no_field_is_smaller_than_16_px(client):
 # --- sending from the page ---------------------------------------------------------------------------------------------
 def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ended(client):
     '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
-    bar with its progress, then how it ended. One byte of each file is read before anything goes: with a file that can't
-    be read (a folder; in Chromium and WebKit a file changed since it was picked) nothing is sent, and the page says so.
+    bar with its progress, then how it ended. The last byte of each file is read before anything goes, and has to be
+    there (readLastByte; an empty file is read whole): with a file that can't be read (a folder, one of 0 bytes too; in
+    Chromium and WebKit a file changed since it was picked) or one that has become shorter (Firefox) nothing is sent, and
+    the page says so.
     A Stop while the files are read ends the wait, and no request is made; after that it aborts the request.
     onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless another upload
     has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that doesn't come, a
@@ -220,18 +222,22 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     assert [line for line in scripts if 'upload(' in line] == [
         'async function upload(formData, stop = new AbortController()) {',
         'const sent = await upload(formData, sending.stop);', 'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 53) == [
+    assert block(scripts, 'function showUpload(state, said, percent) {', 57) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
         "document.getElementById('progressBar').style.width = percent + '%';",
+        '}',
+        'async function readLastByte(file) {',
+        'const end = await (file.size ? file.slice(-1) : file).arrayBuffer();',
+        "if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');",
         '}',
         'async function upload(formData, stop = new AbortController()) {',
         'leaveLinked();',
         "showUpload('uploading', '0%', 0);",
         "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
         'try {',
-        "const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));",
+        "const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || readLastByte(part)));",
         'await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);',
         '} catch (e) {',
         'fail(stop.signal.aborted ? \'Stopped\' : "Nothing was sent: a file can\'t be read. Pick it again (a folder can\'t be sent).");',

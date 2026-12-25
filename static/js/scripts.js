@@ -387,15 +387,23 @@ function showUpload(state, said, percent) {
 	document.getElementById('progressBar').style.width = percent + '%';
 }
 
+// The last byte of a file is there to be read, or this throws (upload): it does for a folder, one the system gives 0 bytes
+// too (read whole, as an empty file is), and for a file that has become shorter since it was picked, which Firefox reads
+// short with no error.
+async function readLastByte(file) {
+	const end = await (file.size ? file.slice(-1) : file).arrayBuffer();
+	if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');
+}
+
 // The one way the page sends anything: the form, a paste, a drop. Resolves, however it ends, to whether it was sent.
 // "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
-// screen or show another upload that is still going. A file that can't be read (a folder; in Chromium and WebKit a file
-// changed since it was picked) would end as no answer, or in WebKit not at all, so one byte of each is read before
-// anything goes. `stop` is the form's Stop: while the files are read it ends the wait and nothing is sent, and after that
-// it aborts the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it
-// was from one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner
-// leaves no sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as
-// the browser has said) is "Stopped". No time limit: a slow link may take any time.
+// screen or show another upload that is still going. A file that can't be read (a folder; a file changed since it was
+// picked) would go as an empty one, end as no answer, or never end, so each file is read (readLastByte) before anything
+// goes. `stop` is the form's Stop: while the files are read it ends the wait and nothing is sent, and after that it aborts
+// the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was from
+// one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner leaves no
+// sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as the
+// browser has said) is "Stopped". No time limit: a slow link may take any time.
 async function upload(formData, stop = new AbortController()) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
@@ -403,7 +411,7 @@ async function upload(formData, stop = new AbortController()) {
 	showUpload('uploading', '0%', 0);
 	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
 	try {
-		const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));
+		const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || readLastByte(part)));
 		await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);
 	} catch (e) {
 		fail(stop.signal.aborted ? 'Stopped' : "Nothing was sent: a file can't be read. Pick it again (a folder can't be sent).");
