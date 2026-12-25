@@ -102,6 +102,17 @@ don't raise these again without new evidence.
 - Approved: 2026-12-25, chief's decision (C1354), option "Known limitation (Recommended)"; undo words: "give visitors
   without a login a share of their own during a flood".
 
+### A connection that breaks as a post is sent can leave the post there twice
+- Kind: known limitation.
+- What the operator sees: the same post twice, and "Sent". Chromium and Firefox send a POST again by themselves when a
+  connection they had kept open breaks before the answer has come; when the first one had arrived whole, both are
+  stored. The page sends it once each time (Chromium 160 and Firefox 162, with a relay that breaks connections,
+  2026-12-25). It takes a break between the post's arrival and its answer.
+- Why: rare, nothing is lost, and Delete takes the second one away. To know the second one the server would need a number
+  the page gives each sending, which changes what a POST means.
+- Revisit when: a double is seen in real use.
+- Approved: 2026-12-25, chief's decision (C1398), option "Known limitation (Recommended)".
+
 ### A stranger can take every held-poll slot, and every open board then polls every 5 s
 - Kind: known limitation.
 - What the operator sees: anyone who may read a board (on the public default board, anyone) can hold every held-poll
