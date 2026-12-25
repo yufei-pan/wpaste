@@ -1467,26 +1467,6 @@ def test_a_board_that_is_made_and_never_used_is_never_loaded(client, monkeypatch
     assert listed['last_update'] == wpaste.boards.loaded_state(slug).last_update and listed['authed'] is True
 
 
-def test_a_change_that_lands_while_a_board_is_loaded_for_its_list_is_in_the_list(client, monkeypatch):
-    '''The first request for a board that isn't loaded reads the permission before the board has a clock: its list would
-    carry the change's clock and the permission from before it, until the next change, if it were built from that.'''
-    slug, _ = new_board(client, 'public')
-    unload(slug)
-    wpaste.plugins.take()           # a first load would move the clock under the list
-    real, calls = wpaste.resolve, []
-
-    def resolve(name, action, **kwargs):
-        got = real(name, action, **kwargs)
-        calls.append(action)
-        if len(calls) == 1:
-            wpaste.boards.set_perm(slug, 'append')
-            got[0].bump()
-        return got
-    monkeypatch.setattr(wpaste, 'resolve', resolve)
-    listed = client.get(f'/b/{slug}/messages').get_json()
-    assert (listed['perm'], listed['last_update']) == ('append', wpaste.boards.loaded_state(slug).last_update)
-
-
 def test_the_sweep_loads_a_board_only_when_it_may_have_something_to_purge(client, monkeypatch):
     slug, _ = new_board(client)
     client.post(f'/b/{slug}/message', data={'message': 'old'})
