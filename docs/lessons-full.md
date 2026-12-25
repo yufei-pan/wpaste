@@ -749,3 +749,22 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   browser holds what it gives the page (a login's cookie) needs the page to fetch again once it does: a plain poll came
   at its next tick, usually seconds later, and a held poll answers the instant the clock moves, which can be before the
   browser has what the change gives the page.
+
+## 2026-12-25 A post can't act as the page
+- Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
+  gives each id and name in a post the prefix `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`); a hook gives what
+  refers to one (a `#place` link, a label's `for`, an image map, an SVG's `url(#...)`, ARIA's lists of ids) the same
+  prefix, so all of that goes on working inside the post. The page (`/`, `/b/<slug>`) is sent with a policy,
+  `form-action 'none'; base-uri 'none'; frame-ancestors 'self'` (`PAGE_CSP`): the browser sends no form from it (its own
+  are sent by its script, as before), and no other site can show the board in a frame.
+- Why we had to change: a post is drawn inside the board's page, under the visitor's login, and only `<style>` was taken
+  out beyond DOMPurify's defaults. Those stop script, but not HTML that needs none: a form in a post could be sent as
+  the visitor, an element could stand in for one the page looks up by its id, and a label could press the page's own
+  buttons.
+- Original design was wrong because: "no script" was taken for "can do nothing". The sanitizer's defaults are made for a
+  page that has no names or logins of its own at stake; what is safe inside this page is for this page to say.
+- Lesson: what visitors write is drawn inside an app's own page only once all that acts with the page's authority is out
+  of it, not script alone: forms, what opens above the page, and the names by which the page finds its elements and
+  labels press them; such names get a prefix nothing of the page's has, and what refers to them follows, so nothing
+  honest is lost; and the page carries a policy that refuses what the cleaner may miss, each layer tested without the
+  other.

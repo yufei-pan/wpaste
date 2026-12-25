@@ -31,8 +31,22 @@ TSVZ 5.18, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; and from 2026-12-12 Brotl
   bytes from a static file.
 - **pytest** (`requirements-dev.txt`): the test runner, dev only, never shipped.
 - **DOMPurify** 3.4.17 (`static/js/vendor/purify.min.js`, Apache-2.0 or MPL-2.0): sanitises a post rendered as HTML
-  or Markdown before the board shows it, the industry norm for that; run with `FORBID_TAGS: ['style']` (its npm
-  package's one dependency is types only, `@types/trusted-types`).
+  or Markdown before the board shows it, the industry norm for that (its npm package's one dependency is types only,
+  `@types/trusted-types`). Run with the options of `sanitize` in `static/js/render.js`, each one's reason beside it.
+  The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and `SANITIZE_NAMED_PROPS` puts its prefix
+  (`user-content-`) on ids and names but on nothing that refers to them, so our `uponSanitizeAttribute` hook does that
+  (`REFERENCES`), or a table of contents, a label and an inline SVG's arrowheads stop working. At an update the suite
+  fails when its list of attributes gains one of those that would let a post reach the page's controls. By hand, at an
+  update or a change of `sanitize`, of `REFERENCES` or of `PAGE_CSP` (`app.py`), on a throwaway server, in Chromium,
+  WebKit and Firefox:
+  - Log in to one board and open another, where HTML posts hold a form to each of the first board's POST routes and one
+    to another site, a label that names a button of the page, fields with the ids of the page's own, and a popover:
+    clicks on them send nothing and press nothing of the page, nothing opens outside its card, and Log in and Settings
+    send what was typed. The forms again with the policy taken off the page's answer, and with `form` left out of
+    `FORBID_TAGS`: each alone stops them.
+  - An HTML report with headings, a table, a picture, an inline style, a table of contents, a label and its checkbox,
+    and an inline SVG with a gradient, a clip and an arrowhead looks as it did before the change, its links jump to
+    their places, and the label ticks its box.
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
   board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm
   that aren't a React component (in the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million,

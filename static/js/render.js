@@ -3,10 +3,32 @@
 // (templates/index.html), so that tests/markdown_shapes.js runs this very file with addScriptTag and what it times is
 // what the page runs; scripts.js can't be loaded on a bare page (it reads the board's page at once).
 
-// <style> would restyle the whole page (a pasted HTML document could blank it).
+// A post is drawn inside the page, beside the page's own controls and under the visitor's login, so nothing in it may
+// act as the page. DOMPurify lets no script through; `sanitize` also takes out:
+// - <style>: it would restyle the whole page (a pasted HTML document could blank it);
+// - <form> (what it holds stays): the browser would send it to any address, the board's own too. The page's policy
+//   refuses that as well (PAGE_CSP in app.py); each is enough without the other;
+// - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its card;
+// - the page's names: every id and name in a post gets the prefix `user-content-` (SANITIZE_NAMED_PROPS), which nothing
+//   of the page's own has, so the page never finds a post's element where it looks for its own (getElementById gives
+//   the document's first).
 function sanitize(html) {
-	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });
+	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'], SANITIZE_NAMED_PROPS: true });
 }
+
+// A post's references to its elements get the same prefix, so that they go on working (a table of contents, a label, the
+// arrowheads and gradients of an inline SVG) and never reach the page's elements (a label clicks what it names). Each
+// row: the attributes, and the place in their value where a name starts, unless it has the prefix already.
+const REFERENCES = [
+	[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/, /(^|\s)(?=\S)(?!user-content-)/g],
+	[/^((xlink:)?href|usemap)$/, /^#(?=.)(?!user-content-)/],
+	[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#(?!user-content-)/g],
+];
+DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
+	for (const [names, start] of REFERENCES) {
+		if (names.test(attribute.attrName)) attribute.attrValue = attribute.attrValue.replace(start, '$&user-content-');
+	}
+});
 
 // Markdown is rendered by markdown-it, not marked, whose time grew faster than the text on shapes anyone can paste to a
 // public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). A stranger's post can still

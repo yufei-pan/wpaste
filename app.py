@@ -1094,6 +1094,16 @@ def board_fields(slug, perm, authed):
 # ---------------------------------------------------------------------------
 # Routes — front page + favicon
 # ---------------------------------------------------------------------------
+# What the page takes away from every post drawn in it, whatever render.js's `sanitize` let through (each is enough
+# without the other):
+#   form-action 'none'      the browser sends no form, to the board or anywhere else. The page's own forms are read by
+#                           scripts.js, which stops the browser's send and sends by fetch.
+#   base-uri 'none'         no <base> turns the page's relative addresses to another site.
+#   frame-ancestors 'self'  no other site shows the board in a frame, under something of its own that takes the clicks.
+# No script-src yet: the page has an inline handler (Delete all) and, with PREFER_SECURE_COOKIES, an inline script.
+PAGE_CSP = "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+
+
 @app.route('/', defaults={'slug': None})
 @app.route('/b/<slug>')
 def index(slug):
@@ -1131,12 +1141,13 @@ def index(slug):
     # The template draws the board's strip, compose box, Delete all and locked panel from these, by the server's own
     # matrix, so the first frame is already right; scripts.js then draws the same from data-board-state, a named
     # board's fields as /messages answers them.
-    return render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
+    page = render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
                            board_state=(board_fields(cslug, perm, authed) if m else None),
                            display=((m and m['display']) or cslug), perm=perm, authed=authed,
                            can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
                            locked=bool(m) and not can(perm, 'read', authed),
                            wait=(WAIT_MAX if held_polls.slots else 0))
+    return Response(page, headers={'Content-Security-Policy': PAGE_CSP})
 
 @app.route('/favicon.ico')
 def favicon():

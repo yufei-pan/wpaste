@@ -914,8 +914,20 @@ def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
 
 RENDER_CODE = [
     'function sanitize(html) {',
-    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });",
+    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'],"
+    ' SANITIZE_NAMED_PROPS: true });',
     '}',
+    'const REFERENCES = [',
+    '[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/,'
+    r' /(^|\s)(?=\S)(?!user-content-)/g],',
+    '[/^((xlink:)?href|usemap)$/, /^#(?=.)(?!user-content-)/],',
+    r"""[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#(?!user-content-)/g],""",
+    '];',
+    "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {",
+    'for (const [names, start] of REFERENCES) {',
+    "if (names.test(attribute.attrName)) attribute.attrValue = attribute.attrValue.replace(start, '$&user-content-');",
+    '}',
+    '});',
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
@@ -973,10 +985,10 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):
     """A script with `async` or `defer`, or markdown-it.min.js, DOMPurify or render.js after scripts.js, would not be
     there when buildTextElement calls renderHTML, and every Markdown and HTML post would show as plain text, silently
-    (the card's catch). render.js needs DOMPurify and markdown-it only when renderHTML runs, but a reader of the page
-    expects its libraries first. So the page's script tags, in order: the head's inline one (only when secure cookies
-    are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries, render.js and scripts.js at
-    the end of the body, each a plain blocking script."""
+    (the card's catch). render.js needs DOMPurify as it runs (its hook), and markdown-it only when renderHTML does, but
+    a reader of the page expects its libraries first. So the page's script tags, in order: the head's inline one (only
+    when secure cookies are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries,
+    render.js and scripts.js at the end of the body, each a plain blocking script."""
     page = client.get('/').get_data(as_text=True)
     tags = re.findall(r'<script\b[^>]*>', page)
     assert [t for t in tags if re.search(r'\b(async|defer|type)\b', t)] == []
@@ -1097,17 +1109,142 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
     assert shapes[start:start + len(JUDGING) + 1] == JUDGING + ['await p.close();']
 
 
-def test_sanitize_keeps_a_posts_style_element_out_of_the_page_and_every_rendering_goes_through_it(client):
-    """DOMPurify runs with FORBID_TAGS: ['style'], on every rendering (HTML and Markdown alike): a <style> in a post
-    would restyle the whole page (a pasted HTML document could blank it). renderHTML returns only what `sanitize`
-    gave, in both of its returns, and render.js calls DOMPurify nowhere else."""
+def test_sanitize_keeps_what_acts_as_the_page_out_of_a_post_and_every_rendering_goes_through_it(client):
+    """DOMPurify runs on every rendering, HTML and Markdown alike: renderHTML returns only what `sanitize` gave, in both
+    of its returns, and render.js calls DOMPurify nowhere else. No <style> (it would restyle the whole page: a pasted
+    HTML document could blank it), no <form> (the browser would send it with the visitor's login), no `popover` or
+    `command` (what they open is drawn above the whole page, out of its card), and each id and name with DOMPurify's
+    prefix (SANITIZE_NAMED_PROPS), so a post's element is never found in place of the page's own."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
-    assert [line for line in render if 'DOMPurify.sanitize(' in line] == [
-        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style'] });"]
+    assert [line for line in render if 'DOMPurify' in line] == [
+        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'],"
+        ' SANITIZE_NAMED_PROPS: true });',
+        "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {"]
     start = render.index('function renderHTML(content, mode, rawHTML, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
         "if (mode !== 'markdown') return sanitize(content);",
         'return sanitize(markdownRenderers.get(html).render(content, env));']
+
+
+def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name():
+    """What else would let a post reach the page's controls, or take the visitor's keys, is not in DOMPurify's own list of
+    attributes, so `sanitize` names none of it: an update that adds one fails here. The control: the list read is the
+    right one, as it holds what `sanitize` does name and what a report needs."""
+    with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
+        source = f.read()
+    lists = [set(words.split('.')) for words in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source)]
+    html, = [words for words in lists if 'usemap' in words]
+    assert {'action', 'method', 'for', 'popover', 'command', 'popovertarget', 'commandfor', 'id', 'name', 'href', 'style',
+            'headers', 'tabindex'} <= html
+    assert not html & {'form', 'formaction', 'formmethod', 'formtarget', 'accesskey', 'autofocus', 'contenteditable',
+                       'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv'}
+    assert not any(words & {'formaction', 'accesskey', 'autofocus', 'contenteditable', 'ping', 'srcdoc'}
+                   for words in lists)
+    tags, = [words for words in lists if 'blockquote' in words]
+    assert {'form', 'input', 'button', 'label'} <= tags and not tags & {'iframe', 'object', 'embed', 'base', 'meta', 'link'}
+
+
+def test_nothing_of_the_page_has_the_prefix_a_posts_names_get(client):
+    """The page looks its own elements up by id in the whole document, posts included. DOMPurify gives each id and name
+    in a post its prefix, so none can be the page's as long as no element of the page's own has it: those of
+    index.html, and those scripts.js makes. The control: every id scripts.js looks up is among the ones found."""
+    with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
+        source = f.read()
+    assert source.count('`user-content-`') == 1 and '.SANITIZE_NAMED_PROPS||!1' in source
+    slug, _ = new_board(client)
+    scripts = client.get('/static/js/scripts.js').get_data(as_text=True)
+    pages = [client.get('/').get_data(as_text=True), client.get(f'/b/{slug}').get_data(as_text=True),
+             wpaste.app.test_client().get(f'/b/{slug}').get_data(as_text=True)]
+    ids = {name for text in [*pages, scripts] for name in re.findall(r'\bid="([^"]+)"', text)}
+    looked_up = set(re.findall(r"getElementById\('([^']+)'\)", scripts))
+    assert {'retentionInput', 'codeInput', 'modal', 'messages'} <= looked_up <= ids
+    assert [line for line in code_lines(scripts) if re.search(r"(?<!dataset)\.(id|name) = |getElementById\((?!')", line)] == [
+        'messageElement.id = `message-${message.id}`;']
+    assert not [text for text in [*pages, scripts] if 'user-content-' in text]
+
+
+def reference(name, value):
+    """What render.js's hook makes of an attribute: its REFERENCES, read by Python's `re` (the patterns use nothing the
+    two engines read differently)."""
+    with open(os.path.join(ROOT, 'static', 'js', 'render.js'), encoding='utf-8') as f:
+        render = code_lines(f.read())
+    rows = render[render.index('const REFERENCES = [') + 1:render.index('];')]
+    assert len(rows) == 3
+    for row in rows:
+        names, start, every = re.fullmatch(r'\[/(.+)/, /(.+)/(g?)\],', row).groups()
+        if re.search(names, name):
+            value = re.sub(start, r'\g<0>user-content-', value, count=0 if every else 1)
+    return value
+
+
+@pytest.mark.parametrize('name, value, expected', [
+    # a label, and the lists of ids
+    ('for', 'deleteAllBtn', 'user-content-deleteAllBtn'),
+    ('for', 'a b', 'user-content-a user-content-b'),
+    ('for', 'user-content-a', 'user-content-a'),                        # already a post's name
+    ('headers', 'c1 r1', 'user-content-c1 user-content-r1'),
+    ('aria-labelledby', 'title desc', 'user-content-title user-content-desc'),
+    # a place in the post
+    ('href', '#part', '#user-content-part'),
+    ('href', '#user-content-part', '#user-content-part'),               # a page copied from GitHub
+    ('xlink:href', '#shade', '#user-content-shade'),
+    ('usemap', '#plan', '#user-content-plan'),
+    # an inline SVG's paint, arrowheads and clips
+    ('fill', 'url(#shade)', 'url(#user-content-shade)'),
+    ('marker-end', "url('#arrow')", "url('#user-content-arrow')"),
+    ('style', 'fill:url(#a);stroke:url( "#b" )', 'fill:url(#user-content-a);stroke:url( "#user-content-b" )'),
+    # what refers to nothing in the post stays as it is
+    ('href', '#', '#'),
+    ('href', 'https://example.com/#part', 'https://example.com/#part'),
+    ('href', '/b/notes#part', '/b/notes#part'),
+    ('fill', '#fff', '#fff'),
+    ('style', 'color:#abc;background:url(/image/a#b)', 'color:#abc;background:url(/image/a#b)'),
+    ('title', 'url(#shade) for #part', 'url(#shade) for #part'),
+    ('aria-label', 'deleteAllBtn', 'deleteAllBtn'),
+    ('for', '', ''),
+])
+def test_a_posts_references_follow_its_names(name, value, expected):
+    """A post's names get a prefix, so what refers to them in the same post (a table of contents, a label, an SVG's
+    arrowheads) gets it too and goes on working, and a label can name no element of the page's own."""
+    assert reference(name, value) == expected
+
+
+def test_the_page_carries_a_policy_of_its_own(client):
+    """The page's policy takes from a post what `sanitize` might let through: no form is sent by the browser, no <base>
+    moves the page's addresses, no other site frames the board. On every page index draws (the default board, a board
+    logged in and out, one that doesn't exist; gzipped too), once, and on nothing else that index or the list answers:
+    the control, as a header put on every answer would replace the policies posts and plugins are sent with."""
+    assert wpaste.PAGE_CSP == "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    slug, _ = new_board(client)
+    stranger = wpaste.app.test_client()
+    for r in (client.get('/'), client.get(f'/b/{slug}'), stranger.get(f'/b/{slug}'), client.get('/b/no-such-board'),
+              client.get('/', headers={'Accept-Encoding': 'gzip'})):
+        assert r.status_code == 200 and r.content_type == 'text/html; charset=utf-8'
+        assert r.headers.getlist('Content-Security-Policy') == [wpaste.PAGE_CSP]
+    for r in (client.get('/', headers={'User-Agent': 'curl/8.5.0'}), client.get('/messages')):
+        assert r.status_code == 200 and 'Content-Security-Policy' not in r.headers
+
+
+def test_the_page_sends_its_own_forms_by_script(client):
+    """The page's policy lets the browser send no form, so each form of the page's own is read by scripts.js, whose
+    handler stops the browser's send first; one left to the browser would do nothing, in silence. Every <form> of
+    index.html and scripts.js, and every submit handler, in the order they stand."""
+    page = client.get('/').get_data(as_text=True)
+    script = client.get('/static/js/scripts.js').get_data(as_text=True)
+    forms = re.findall(r'<form\b[^>]*>', page) + re.findall(r'<form\b[^>]*>', script)
+    assert [re.search(r'\bid="(\w+)"', form).group(1) for form in forms] == [
+        'boardForm', 'messageForm', 'codeForm', 'codeForm', 'settingsForm']
+    assert not [form for form in forms if re.search(r'\b(action|method|target)=', form)]
+    scripts = code_lines(script)
+    handlers = [i for i, line in enumerate(scripts) if re.search(r"'submit'|\.onsubmit\b", line)]
+    assert [scripts[i] for i in handlers] == [
+        "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
+        "document.getElementById('boardForm').addEventListener('submit', async function(e) {",
+        "document.getElementById('codeForm').onsubmit = async function(e) {",
+        "document.getElementById('codeForm').onsubmit = async function(e) {",
+        "document.getElementById('settingsForm').onsubmit = async function(e) {"]
+    assert all(scripts[i + 1] == 'e.preventDefault();' for i in handlers)
+    assert not re.search(r'\.submit\(|requestSubmit|formaction', page + script)
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):

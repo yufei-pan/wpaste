@@ -277,6 +277,13 @@ excepted), so an uploaded HTML or SVG page can be viewed but never runs script
 as wpaste. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as
 plain text, so no upload can run as a script on wpaste's pages.
 
+A post the board draws (Markdown, HTML) is cleaned in the browser first (by DOMPurify), so that it can't act as the
+page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing) and opens
+nothing above the page, and its ids and names are its own, so nothing in it can stand in for the board's own fields and
+buttons or label them. Links from one place in a post to another, its labels and an inline SVG's gradients and
+arrowheads go on working. The page also carries a policy (CSP) that lets the browser send no form at all from it, and
+lets no other site show the board in a frame.
+
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
