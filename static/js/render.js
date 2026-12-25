@@ -76,38 +76,17 @@ const PADDED_CELLS_MAX = 8000;
 // for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
 // most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
-// Where raw HTML is kept (`rawHTML` below), what looks like a tag is one only when its name is among SHOWN, HTML's
-// elements that show what is written in them, or among CLOSED, from an opening one to its closing one, neither of them
-// named in a code span. Anything else shows as the text it is, as every tag does where raw HTML is not kept, and so does
-// a bare `<area>`, `<img>`, `<input>`, `<source>` or `<track>`, with no attribute to say what it holds: such a tag is
-// most often a word of the text (`<int>`, `wpaste get <post-id>`, `cp <source> <dest>`, "the <script> tag"), and as a
-// tag it took itself out of its line, or with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays
-// hidden. An element of SHOWN left open does what it does, as on GitHub (`<details>` hides what follows, `<s>` strikes
-// it).
-const SHOWN = /^(?:a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr)$/i;
-// These hide the text in them, hold tags of their own, or are oftener a word of the text (`cd <dir>`), so they are tags
-// only from an opening one to its closing one, with every tag between the two (an SVG's `<path>`).
-const CLOSED = /^(?:audio|canvas|data|datalist|dialog|dir|math|menu|meter|output|progress|rp|search|select|svg|template|video)$/i;
-// Where in `text` a tag that is one starts, or a comment. A code span on one line is stepped over, as what it names is a
-// word of the text that opens and closes nothing. In one pass, as a post may hold thousands.
-function tagsIn(text) {
-	// `waiting`: where the tags that are none yet start; `open`: by CLOSED name, where in `waiting` its open ones are.
-	const tags = new Set(), waiting = [], open = new Map();
-	for (const { 0: found, index, 1: end, 2: name } of text.matchAll(/``.*?``|`[^`\n]*`|<(?:!--|(?!(?:area|img|input|source|track)>)(\/?)([a-z][^\s\/<>]*))/gi)) {
-		if (found[0] === '`') continue;
-		if (!name || SHOWN.test(name)) { tags.add(index); continue; }
-		waiting.push(index);
-		if (!CLOSED.test(name)) continue;
-		const key = name.toLowerCase();
-		if (!open.has(key)) open.set(key, []);
-		if (!end) { open.get(key).push(waiting.length - 1); continue; }
-		const from = open.get(key).pop();
-		if (from === undefined) continue;
-		for (const at of waiting.splice(from)) tags.add(at);
-		// An element opened between the two and not closed there is closed by no later tag.
-		for (const places of open.values()) while (places.at(-1) >= waiting.length) places.pop();
-	}
-	return tags;
+// Where raw HTML is kept (`rawHTML` below), these are tags. Anything else in angle brackets shows as the text it is, as
+// every tag does where raw HTML is not kept: it is most often a word (`<int>`, `<post-id>`, "the <script> tag").
+// - A comment, which stays hidden.
+// - A tag of HTML's elements for text, lists, tables and pictures.
+// - An element that draws or plays, whole: from an opening tag with an attribute to the first closing one, with no
+//   backtick between (it is Markdown's code there) and no second opening one. So none is left open over what follows.
+const TAG = /<(?:!--|\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
+const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');
+function tagAt(text, at) {
+	TAG.lastIndex = at;
+	return TAG.exec(text);
 }
 // Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
 // `**结论：**可以上线` closes nothing and all four stars show. A run of two or more `*` or `~` beside one of these characters
@@ -139,41 +118,38 @@ function makeMarkdownRenderer(html, breaks) {
 	md.block.ruler.before('table', 'in_time', inTime);
 	md.inline.ruler.before('text', 'in_time', inTime);
 	if (html) {
-		// markdown-it's own two rules for raw HTML, each asked only where a tag starts, or a comment.
+		// markdown-it's own two rules for raw HTML, each asked only where a tag starts.
 		const own = (part, name) => {
 			const { ruler } = markdownit()[part];
 			ruler.enableOnly(name);
 			return ruler.getRules('')[0];
 		};
 		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
-		const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);
-		// A paragraph, a list item and the like are judged by their own text alone. A closing tag there whose opening one a
-		// block of raw HTML kept (`<video>`, then a blank line) is a tag all the same, by `env.opened`: as text it would leave
-		// the element open over all that follows.
-		const closing = /<\/([a-z][^\s\/<>]*)/iy;
-		const closesOpened = (state, at) => {
-			closing.lastIndex = at;
-			return state.env.opened?.has(closing.exec(state.src)?.[1].toLowerCase());
+		// In a paragraph, an opening tag with no attribute is a word too (`-t <s>`, "the <details> element") when its closing
+		// one doesn't follow there; <br>, <hr> and <wbr> have none.
+		const isWord = (state, tag) => {
+			if (state.src[TAG.lastIndex] !== '>' || /^<(?:\/|w?br$|hr$)/i.test(tag)) return false;
+			// Where each closing tag stands last, looked up once for the paragraph.
+			state.closings ??= new Map(Array.from(state.src.matchAll(/<\/\w+/g), (tag) => [tag[0].toLowerCase(), tag.index]));
+			return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);
 		};
-		md.inline.ruler.at('html_inline', (state, silent) =>
-			(starts(state, state.pos) || closesOpened(state, state.pos)) && inlineTag(state, silent));
+		md.inline.ruler.at('html_inline', (state, silent) => {
+			const tag = tagAt(state.src, state.pos);
+			if (!tag?.[1]) return tag && !isWord(state, tag[0]) && inlineTag(state, silent);
+			if (!silent) state.push('html_inline', '', 0).content = tag[0];
+			state.pos += tag[0].length;
+			return true;
+		});
 		md.block.ruler.at('html_block', (state, line, end, silent) => {
-			let at = state.bMarks[line] + state.tShift[line];
-			// Such a closing tag alone on its line also ends the paragraph before it (`silent` asks that): inside a paragraph
-			// the browser ignores `</video>`, and the video would still take all that follows.
-			if (silent && closesOpened(state, at) && /^<\/[a-z]+\s*>\s*$/i.test(state.src.slice(at, state.eMarks[line]))) return true;
-			if (!starts(state, at) || !blockOfTags(state, line, end, silent)) return false;
-			// markdown-it passes such a block through whole, its lines without their indents and quote marks: so each `<` in
-			// it is the post's next one from where the block starts, and is text unless a tag of the post's starts there.
-			if (!silent) {
-				const block = state.tokens.at(-1);
-				block.content = block.content.replace(/<([a-z]*)/gi, (found, name) => {
-					at = state.src.indexOf('<', at);
-					if (!state.tags.has(at++)) return '&lt;' + name;
-					if (CLOSED.test(name)) (state.env.opened ??= new Set()).add(name.toLowerCase());
-					return found;
-				});
+			const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);
+			if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;
+			if (silent) return true;
+			// A blank line ends such a block, but not inside an SVG or a video that starts on a line of its own in it.
+			for (let at = line; at < state.line; at++) {
+				if (tagOn(at)?.[1]) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) state.line++;
 			}
+			state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)
+				.replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);
 			return true;
 		}, { alt: ['paragraph', 'reference', 'blockquote'] });
 	}

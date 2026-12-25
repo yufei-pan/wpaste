@@ -800,17 +800,20 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     marks, Latin, emoji and stars, 10,170 of them other than markdown-it's (2026-12-25). `CJK` leaves out the plugin's rarest: Tangut, Nüshu, the vertical forms of marks, some
     symbols (the won sign), and a mark followed by a variation selector.
   - *Tags that are text:* where raw HTML is kept, markdown-it's own `html_inline` and `html_block` rules are asked only
-    where `tagsIn` found a tag (each taken from an instance of its own, by `enableOnly` and `getRules`, and put back by
-    `at`), and the block rule escapes the others inside the block it made, by the tags of the whole post. `tagsIn` steps
-    over a code span on one line, so that a tag named there pairs with nothing. A paragraph is judged by its own text, so
-    the block rule notes in `env.opened` the elements of `CLOSED` it kept open: their closing tags are tags in a
-    paragraph too, and one alone on its line ends the paragraph, as the browser ignores `</video>` inside a `<p>` (after
-    other words on its line, or in a list item, it still does, and the video takes what follows). A tag that is text no
-    longer holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the script;
-    DOMPurify cleans it all the same. With both changes 95 of 4,229 real Markdown files (the documentation of the
-    packages on one machine) came out other than before, words in angle brackets that had vanished showing now, and in
-    13 of them the lines around such a tag are paragraphs; the 7 with `**` or `~~` beside a Chinese, Japanese or Korean
-    character came out the same (2026-12-25).
+    where a tag starts by render.js's `TAG` (each rule taken from an instance of its own, by `enableOnly` and `getRules`,
+    and put back by `at`): a comment, a name of HTML's elements for text, lists, tables and pictures, or an SVG, a video
+    and the like as a whole, from an opening tag with an attribute to its closing one, so that none is left open over what
+    follows. In a paragraph an opening tag with no attribute that isn't closed there is a word too (`isWord`). The block
+    rule runs on over the blank lines of an SVG that starts a line, and writes every other `<` of its block as `&lt;`. It
+    asks where the parser stands, so what a code span or a fence names never comes to it. A tag that is text no longer
+    holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the script;
+    DOMPurify cleans it all the same.
+    Of 17,139 Markdown files with a `<name` in them (one machine's packages, documents and agents' reports, many of them
+    versions of one text), 4,167 come out other than by markdown-it's rules alone: the words in angle brackets show, and
+    in 126 the lines around one are paragraphs or lists again (2026-12-25). Three hold a video or an SVG as an element. A
+    word with more after its name (`<a trip>`) is still taken for a tag, in about 20. Four kinds of SVG show as source, and
+    none of these files has one: with no attribute, with a backtick in it, with another SVG in it (which is drawn), and
+    with a blank line in it where the opening tag takes several lines or comes after other text on its line.
   Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens
@@ -903,13 +906,13 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    The suite fails when the vendored file no longer holds `tableCellBudget`, which `renderHTML` sets: without it
    markdown-it's own limit, 100,000 cells, applies, so find what bounds the padding in that version first.
 5. Look at these on a board only its owner posts to and on one where strangers may, in the three engines, at 390 and
-   1280 px (the same after a change of `tagsIn`, `CJK`, the detection or `dir` in `buildTextElement`):
-   - `the <script> tag is removed.` then a paragraph, `reads <int> as a tag`, `cp <path> x`, `cp <source> <dest>`: each
-     shows whole, and `<code>cat<<EOF</code>` closes. An SVG with a blank line in it, on its own and inside a `<div>`, an
-     `<svg>` inside an `<svg>` and a `<details>` with a list in it are drawn (as source where strangers may post).
-   - The paragraph after each of these shows: `<video controls>`, a `<source>`, a blank line, a line of text,
-     `</video>`; `<dialog open>`, a blank line, `Some **text** </dialog>`; ``Use <dialog> (closed by `</dialog>`) for
-     modals.``; ``Wrap `<svg>` with <int> and close with `</svg>`.``, where `<int>` shows too.
+   1280 px (the same after a change of `TAG`, `isWord`, `CJK`, the detection or `dir` in `buildTextElement`):
+   - Each of these shows whole, and so does the paragraph after it: `the <script> tag is removed.`, `reads <int> as a
+     tag`, `cp <source> <dest>`, `the <details> element folds`, `pass -t <s> for seconds`, `needs <video preload="none">
+     here`, ``Use <dialog> (closed by `</dialog>`) for modals.``; and `<code>cat<<EOF</code>` closes.
+   - These are drawn (as source where strangers may post), and the paragraph after each shows: an SVG with a blank line in
+     it, on its own and inside a `<div>`; a pasted one with its opening tag over three lines; `<video controls>`, a
+     `<source>`, a blank line, a line of text, `</video>`; a `<details>` with a list in it.
    - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
      `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*` and `**/*.md` are as CommonMark has them.
    - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown; a log

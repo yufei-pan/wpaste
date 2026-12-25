@@ -941,14 +941,13 @@ def test_the_markdown_renderer_is_markdown_it_15_2_1_as_npm_ships_it():
                      'punycode.js 2.3.1']
 
 
-# The names of HTML's elements that a Markdown post's raw HTML may use, and those it may use only where it closes them.
+# The names of HTML's elements that a Markdown post's raw HTML may use, and those that are tags only whole (render.js, TAG).
 TAG_NAMES = (
-    'a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|'
-    'cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|'
-    'footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|'
-    'nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|'
-    'summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr')
-CLOSED_NAMES = 'audio|canvas|data|datalist|dialog|dir|math|menu|meter|output|progress|rp|search|select|svg|template|video'
+    'a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|'
+    'dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|'
+    'kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|'
+    'strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr')
+WHOLE_NAMES = 'audio|math|meter|progress|svg|video'
 RENDER_CODE = [
     'let namePrefix;',
     'let postNames;',
@@ -983,25 +982,12 @@ RENDER_CODE = [
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
-    rf'const SHOWN = /^(?:{TAG_NAMES})$/i;',
-    rf'const CLOSED = /^(?:{CLOSED_NAMES})$/i;',
-    'function tagsIn(text) {',
-    'const tags = new Set(), waiting = [], open = new Map();',
-    ('for (const { 0: found, index, 1: end, 2: name } of '
-     'text.matchAll(/``.*?``|`[^`\\n]*`|<(?:!--|(?!(?:area|img|input|source|track)>)(\\/?)([a-z][^\\s\\/<>]*))/gi)) {'),
-    "if (found[0] === '`') continue;",
-    'if (!name || SHOWN.test(name)) { tags.add(index); continue; }',
-    'waiting.push(index);',
-    'if (!CLOSED.test(name)) continue;',
-    'const key = name.toLowerCase();',
-    'if (!open.has(key)) open.set(key, []);',
-    'if (!end) { open.get(key).push(waiting.length - 1); continue; }',
-    'const from = open.get(key).pop();',
-    'if (from === undefined) continue;',
-    'for (const at of waiting.splice(from)) tags.add(at);',
-    'for (const places of open.values()) while (places.at(-1) >= waiting.length) places.pop();',
-    '}',
-    'return tags;',
+    (rf'const TAG = /<(?:!--|\/?(?:{TAG_NAMES})(?=[\s\/>])|({WHOLE_NAMES})\s'
+     r'(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;'),
+    "const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');",
+    'function tagAt(text, at) {',
+    'TAG.lastIndex = at;',
+    'return TAG.exec(text);',
     '}',
     ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
      '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
@@ -1034,28 +1020,29 @@ RENDER_CODE = [
     "return ruler.getRules('')[0];",
     '};',
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
-    "const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);",
-    'const closing = /<\\/([a-z][^\\s\\/<>]*)/iy;',
-    'const closesOpened = (state, at) => {',
-    'closing.lastIndex = at;',
-    'return state.env.opened?.has(closing.exec(state.src)?.[1].toLowerCase());',
+    'const isWord = (state, tag) => {',
+    "if (state.src[TAG.lastIndex] !== '>' || /^<(?:\\/|w?br$|hr$)/i.test(tag)) return false;",
+    ('state.closings ??= new Map(Array.from(state.src.matchAll(/<\\/\\w+/g), (tag) => [tag[0].toLowerCase(), '
+     'tag.index]));'),
+    "return !(state.closings.get(tag.toLowerCase().replace('<', '</')) > state.pos);",
     '};',
-    "md.inline.ruler.at('html_inline', (state, silent) =>",
-    '(starts(state, state.pos) || closesOpened(state, state.pos)) && inlineTag(state, silent));',
-    "md.block.ruler.at('html_block', (state, line, end, silent) => {",
-    'let at = state.bMarks[line] + state.tShift[line];',
-    ('if (silent && closesOpened(state, at) && /^<\\/[a-z]+\\s*>\\s*$/i.test(state.src.slice(at, '
-     'state.eMarks[line]))) return true;'),
-    'if (!starts(state, at) || !blockOfTags(state, line, end, silent)) return false;',
-    'if (!silent) {',
-    'const block = state.tokens.at(-1);',
-    'block.content = block.content.replace(/<([a-z]*)/gi, (found, name) => {',
-    "at = state.src.indexOf('<', at);",
-    "if (!state.tags.has(at++)) return '&lt;' + name;",
-    'if (CLOSED.test(name)) (state.env.opened ??= new Set()).add(name.toLowerCase());',
-    'return found;',
+    "md.inline.ruler.at('html_inline', (state, silent) => {",
+    'const tag = tagAt(state.src, state.pos);',
+    'if (!tag?.[1]) return tag && !isWord(state, tag[0]) && inlineTag(state, silent);',
+    "if (!silent) state.push('html_inline', '', 0).content = tag[0];",
+    'state.pos += tag[0].length;',
+    'return true;',
     '});',
+    "md.block.ruler.at('html_block', (state, line, end, silent) => {",
+    'const tagOn = (line) => tagAt(state.src, state.bMarks[line] + state.tShift[line]);',
+    'if (!tagOn(line) || !blockOfTags(state, line, end, silent)) return false;',
+    'if (silent) return true;',
+    'for (let at = line; at < state.line; at++) {',
+    ('if (tagOn(at)?.[1]) while (state.line < end && state.bMarks[state.line] < TAG.lastIndex) '
+     'state.line++;'),
     '}',
+    'state.tokens.at(-1).content = state.getLines(line, state.line, state.blkIndent, true)',
+    ".replace(TAG_OR_LESS, (found) => found === '<' ? '&lt;' : found);",
     'return true;',
     "}, { alt: ['paragraph', 'reference', 'blockquote'] });",
     '}',
@@ -1088,8 +1075,8 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
     throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
-    PADDED_CELLS_MAX padded cells; where raw HTML is kept, what looks like a tag is one only where tagsIn says so, and
-    shows as text elsewhere (below); a run of two or more `*` or `~` beside a Chinese, Japanese or Korean character opens
+    PADDED_CELLS_MAX padded cells; where raw HTML is kept, what looks like a tag is one only where TAG matches, and shows
+    as text elsewhere (below); a run of two or more `*` or `~` beside a Chinese, Japanese or Korean character opens
     and closes wherever no blank stops it; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
@@ -1104,52 +1091,62 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
 
 
-# The name of a tag in a post on a board only its owner posts to, and whether it is a tag wherever it stands: else it shows
-# as the text it is, but between the two tags of an element of CLOSED.
-RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary', 'p', 'td', 'sup', 'kbd'], True) | dict.fromkeys(
-    ['title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext',     # GitHub's nine
-     'int', 'branch', 'post-id', 'path', 'T,', 'my@example.com', 'h7', 'bold', 'b-c', 'b:c', 'form', 'body', 'link',
-     'dialog', 'select', 'video', 'svg', 'dir'], False)
-
-
-def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(client):
-    """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
-    all that followed: a tag is one only when its name is among SHOWN (an element that shows what is written in it; not
-    a bare `<img>`, `<input>` and the like), or from an opening tag of CLOSED to its closing one. Read here by the page's
-    own two lists; `tagsIn`, pinned above, and what the browsers draw are checked by hand (docs/deps.md, markdown-it)."""
+def page_tags(client, text):
+    """The tags of a text by the page's own pattern, as its block rule looks for them: from each `<` that starts none it
+    goes on to the next."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
-    shown, closed = (re.compile(re.search(rf'^const {name} = /(.*)/i;$', render, re.M).group(1), re.I)
-                     for name in ('SHOWN', 'CLOSED'))
-    assert {name: bool(shown.match(name)) for name in RAW_TAGS} == RAW_TAGS
-    for name in ('svg', 'VIDEO', 'select', 'template', 'dialog'):
-        assert closed.match(name) and not shown.match(name)
-    assert not closed.match('svgx') and not closed.match('path')
-    # The cleaner keeps every one of these names, so none is a tag here and gone there, and none is in both patterns.
+    pattern = re.search(r'^const TAG = /(.*)/iy;$', render, re.M).group(1)
+    return [found.group(0) for found in re.finditer(pattern + '|<', text, re.I) if found.group(0) != '<']
+
+
+# A name in angle brackets in a post on a board only its owner posts to, and whether it is a tag (else it is text).
+RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary', 'p', 'td', 'sup', 'kbd', 'rp'], True) | dict.fromkeys(
+    ['title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext',     # GitHub's nine
+     'int', 'branch', 'post-id', 'path', 'T,', 'my@example.com', 'h7', 'bold', 'b-c', 'b:c', 'b)', 'b<EOF', 'form', 'body',
+     'link', 'dialog', 'select', 'template', 'dir', 'address', 'button', 'input', 'label', 'video', 'svg'], False)
+
+
+def test_a_name_in_angle_brackets_is_a_tag_only_when_it_is_an_html_element_that_shows_what_is_in_it(client):
+    """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
+    all that followed. Its opening tag, with an attribute too, and its closing one are tags by the page's own pattern,
+    or none of the three is. What the page then draws, and which lone opening tag in a paragraph is a word (`isWord`, pinned
+    above), are checked by hand (docs/deps.md, markdown-it)."""
+    for name, is_tag in RAW_TAGS.items():
+        for tag in (f'<{name}>', f'<{name} x="1">', f'</{name}>', f'<{name}/>'):
+            assert bool(page_tags(client, tag)) is is_tag, tag
+    assert page_tags(client, '<!-- note -->') == ['<!--']
+    # The cleaner keeps every one of these names, so none is a tag here and gone there.
     with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
         source = f.read()
     # Its first three lists are the tags it allows (HTML's, SVG's, MathML's); the attributes' lists follow.
     tags = [names.split('.') for names in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source)][:3]
     assert [names[0] for names in tags] == ['a', 'svg', 'math']
     kept = {name for names in tags for name in names}
-    names = set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'))
-    assert names <= kept and set(CLOSED_NAMES.split('|')) <= kept and not names & set(CLOSED_NAMES.split('|'))
+    assert set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|')) | set(WHOLE_NAMES.split('|')) <= kept
 
 
-def test_a_tag_named_in_a_code_span_pairs_with_nothing(client):
-    """`Use <dialog> (closed by `</dialog>`)` made a tag of the word, and the dialog took all that followed: what a code
-    span on one line holds is stepped over, so it opens and closes nothing. Read here by the page's own pattern; the pairs
-    it then makes, and what the browsers draw, are checked by hand (docs/deps.md, markdown-it)."""
-    render = client.get('/static/js/render.js').get_data(as_text=True)
-    pattern = re.search(r'text\.matchAll\(/(.*)/gi\)', render).group(1)
+SVG = '<svg width="9">\n<rect/>\n\n<text x="1">a</text>\n</svg>'
+WHOLE = {
+    'an SVG with a blank line in it, and its closing tag named after it': (f'{SVG}\n\nended without </svg>', [SVG]),
+    'a word before it, and one after it': (f'<int> {SVG} <branch>', [SVG]),
+    'an opening tag over two lines, in capitals': ('<VIDEO\nsrc="a.mp4"></video >', ['<VIDEO\nsrc="a.mp4"></video >']),
+    'a word, with no attribute': ('the <svg> element ends with </svg>', []),
+    'left open': ('needs <video preload="none"> here', []),
+    'left open, its closing tag in a code span': ('<video controls> (closed by `</video>`)', []),
+    'left open, its closing tag in a fence': ('<svg width="9">\n\n```\n</svg>\n```', []),
+    'left open, then another': (f'<svg width="5"/> {SVG}', [SVG]),
+    'another element closed': ('<svg width="9"></svgs></video>', []),
+}
 
-    def tags(text):
-        return [found.group(0) for found in re.finditer(pattern, text, re.I) if not found.group(0).startswith('`')]
 
-    assert tags('Use <dialog> (closed by `</dialog>`) for modals.') == ['<dialog']
-    assert tags('Wrap `<svg>` with <int> and close with `</svg>`.') == ['<int']
-    assert tags('`` ` `` then <svg></svg> and `x`') == ['<svg', '</svg']      # a backtick of its own, in two
-    assert tags('a ` alone <svg>\nand ` one </svg>') == ['<svg', '</svg']     # no span crosses a line
-    assert tags('<video controls></video> <input> <source src="a"> cat<<EOF') == ['<video', '</video', '<source', '<EOF']
+@pytest.mark.parametrize('name', WHOLE)
+def test_an_svg_or_a_video_is_a_tag_only_whole_so_none_is_left_open_over_what_follows(client, name):
+    """`The <video> tag` or `Use <svg width="9">` in a report hid all that followed it, or a part of it: such an element is
+    one tag from its opening one, with an attribute, to its first closing one, or it is text. A backtick between the two
+    is Markdown's code, where a closing tag is only named; another opening one starts its own (and keeps the search as
+    long as the text: each `<svg ` read to the end of a post of nothing else would take its square)."""
+    text, tags = WHOLE[name]
+    assert page_tags(client, text) == tags
 
 
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):

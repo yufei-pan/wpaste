@@ -221,9 +221,10 @@ comment and one heading are not enough. What starts as git's or diff's output do
 it holds, and a whole page (`<!doctype` or `<html` first) is HTML. On a private or Read-only board so is a paste that
 starts with `<`, ends with `>` and holds only elements of HTML's, such as a log in a `<pre>`. A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
-click is the visitor's. On a private or Read-only board raw HTML renders; in a Markdown post there a tag that is no
-element of HTML's, or that would hide what follows it (`<int>`, `<branch>`, `<script>`), shows as the text it is, as does a bare `<source>` or `<input>`; an
-element left open, such as `<details>` or `<s>`, still does what it does. A post of
+click is the visitor's. On a private or Read-only board raw HTML renders. In a Markdown post there that is HTML's elements
+for text, lists, tables and pictures, and an SVG, a video or an audio player from its opening tag, with an attribute, to its
+closing one; anything else in angle brackets shows as the text it is (`<int>`, `<branch>`, `<script>`, a `<button>`), and so
+does a tag with no attribute that its paragraph doesn't close (`pass -t <s>`, "the `<details>` element"). A post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A
 post of lines of 49 nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as
