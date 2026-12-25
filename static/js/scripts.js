@@ -572,9 +572,9 @@ function looksLikeMarkdown(str) {
 // (.own-colours in style.css).
 const OWN_COLOURS = '[style*="color" i], [style*="background" i], [color], [bgcolor], svg';
 
-// `rawHTML` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), and how long
-// its parse may run.
-function buildTextElement(content, mode, rawHTML, ms) {
+// `rawHTML`, `id` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), the
+// post's id, which its ids and names are prefixed with, and how long its parse may run.
+function buildTextElement(content, mode, rawHTML, id, ms) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
@@ -585,7 +585,7 @@ function buildTextElement(content, mode, rawHTML, ms) {
 	if (mode === 'markdown') {
 		div.classList.add('markdown-body');
 	}
-	div.innerHTML = renderHTML(content, mode, rawHTML, ms);
+	div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
@@ -860,7 +860,7 @@ function buildMessage(message, time) {
 			contentContainer.appendChild(textName);
 		}
 		try {
-			view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);
+			view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);
 		} catch (e) {
 			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
 			// a public board (a parse that ran past MARKDOWN_MS, a paragraph of too many parts; marked, before 2026-12-12,
@@ -905,7 +905,8 @@ function buildMessage(message, time) {
 		// SVG). Shown as an image, it runs no script; the download stays.
 		// On an open board only the download: drawing one takes the browser
 		// as long as its maker likes, in every visitor's tab, with no click
-		// (as raw HTML there, above).
+		// (as raw HTML there, above). The server sends it there as a plain
+		// download too (send_post_file), so no post's picture draws it.
 		if (!open && /\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
 			svg.loading = 'lazy';
@@ -982,7 +983,7 @@ function buildMessage(message, time) {
 		showRawButton.onclick = function() {
 			const isCurrentlyRaw = view.mode === 'plain';
 			const newMode = isCurrentlyRaw ? textMode : 'plain';
-			const newElement = buildTextElement(message.content, newMode, view.rawHTML);
+			const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);
 			contentContainer.replaceChild(newElement, view.el);
 			view.el = newElement;
 			view.mode = newMode;
@@ -1132,7 +1133,7 @@ function copyFormats(formats) {
 function messageFormats(message, view) {
 	if (message.type === 'text') {
 		const formats = { 'text/plain': message.content };
-		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);
+		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);
 		return formats;
 	}
 	return { 'text/plain': messageRawUrl(message) || '' };

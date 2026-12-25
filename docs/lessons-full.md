@@ -752,32 +752,34 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 
 ## 2026-12-25 A post can't act as the page
 - Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
-  gives each id and name in a post the prefix `user-content-` (DOMPurify's `SANITIZE_NAMED_PROPS`); a hook gives what
-  refers to one (a `#place` link, a label's `for`, an image map, an SVG's `url(#...)`, ARIA's lists of ids) the same
-  prefix, so all of that goes on working inside the post. The page (`/`, `/b/<slug>`) is sent with a policy,
-  `form-action 'none'; base-uri 'none'; frame-ancestors 'self'` (`PAGE_CSP`): the browser sends no form from it (its own
-  are sent by its script, as before), and no other site can show the board in a frame.
+  gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's
+  `url(#...)`, ARIA's lists of ids), the prefix `user-content-<the post's id>-`, so all of that goes on working inside
+  the post and nothing but a link to `#top` or to another card reaches out of it. The box that holds a post contains its
+  layout and paint. The page (`/`, `/b/<slug>`) is sent with a policy, `form-action 'none'; base-uri 'none';
+  frame-ancestors 'self'` (`PAGE_CSP`): the browser sends no form from it (its own are sent by its script, as before),
+  and no other site can show the board in a frame.
 - Why we had to change: a post is drawn inside the board's page, under the visitor's login, and only `<style>` was taken
-  out beyond DOMPurify's defaults. Those stop script, but not HTML that needs none: a form in a post could be sent as
-  the visitor, an element could stand in for one the page looks up by its id, and a label could press the page's own
-  buttons.
+  out beyond DOMPurify's defaults. Those stop script, but not all that acts with the page's authority without one.
 - Original design was wrong because: "no script" was taken for "can do nothing". The sanitizer's defaults are made for a
   page that has no names or logins of its own at stake; what is safe inside this page is for this page to say.
 - Lesson: what visitors write is drawn inside an app's own page only once all that acts with the page's authority is out
-  of it, not script alone: forms, what opens above the page, and the names by which the page finds its elements and
-  labels press them; such names get a prefix nothing of the page's has, and what refers to them follows, so nothing
-  honest is lost; and the page carries a policy that refuses what the cleaner may miss, each layer tested without the
-  other.
+  of it, not script alone: forms, what opens above the page or lies over its controls, and the names by which the page
+  finds its elements and labels press them; each item's names get a prefix of its own, which nothing of the page's has,
+  and what refers to them follows, so nothing honest is lost; and the page carries a policy that refuses what the
+  cleaner may miss, each layer tested without the other.
 
-## 2026-12-25 An uploaded page opened by its address loads nothing
-- Changed: a post's own bytes (`/file/<id>` and the like, and a viewer plugin's `ctx.send_post`) go out under `POST_CSP`:
-  `sandbox`, as before, and `default-src 'none'` with inline styles and `data:` pictures, sound, video and fonts allowed.
-  An uploaded HTML page shows what its file holds; a style sheet, a font or a picture at another address does not load.
-  A PDF still goes out with none.
-- Why we had to change: `sandbox` alone stops script and forms, but a page can ask a server for something the moment a
-  character is typed into it (a font for that character), and the page stands at the board's own address, where a
-  visitor may take a box for the board's.
+## 2026-12-25 An uploaded page opened by its address shows only what it holds
+- Changed: a post's own bytes (`/file/<id>` and the like, and a viewer plugin's `ctx.send_post`) go out under
+  `POST_CSP`: `sandbox`, as before, and `default-src 'none'` with inline and `data:` styles and `data:` pictures, sound,
+  video and fonts allowed; a video or sound goes out under `MEDIA_CSP`, the same but that its page keeps the board's
+  origin and may load its own address. An uploaded HTML page shows what its file holds; a style sheet, a font or a
+  picture at another address does not load. On a board anyone may post to, an SVG file goes out as a download. A PDF
+  still goes out with no policy.
+- Why we had to change: `sandbox` alone stops script and forms, not what a page loads, and what a page loads tells
+  another site about the visitor, while the page stands at the board's own address. `sandbox` alone also gives the page
+  the browser makes around a video or sound no origin, and Chromium then plays nothing.
 - Original design was wrong because: it asked what an upload could do to the board, not what it could learn from the
   visitor and tell someone else.
-- Lesson: a page needs no script to tell another site what is typed into it, so an upload shown at the app's own address
-  is served under a policy that lets it load only what its file holds, not only under one that stops script.
+- Lesson: a page needs no script to tell another site about its visitor, so an upload shown at the app's own address is
+  served under a policy that lets it fetch no style sheet, font, picture or frame from elsewhere, not only under one
+  that stops script.

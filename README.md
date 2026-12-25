@@ -274,18 +274,25 @@ find messages/ boards/ -name '*.deleted' -delete   # your BASE_DIR and BOARDS_DI
 
 Uploaded files are served under a policy (CSP, `POST_CSP` in `app.py`; PDFs
 excepted) that lets an uploaded HTML or SVG page be viewed but run no script,
-send no form and load nothing from anywhere: what the file itself holds shows
-(inline styles, `data:` pictures and fonts), and a style sheet, font or picture
-at another address, on the board or another site, does not, so put them into the
-file. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as plain
-text, so no upload can run as a script on wpaste's pages.
+send no form and load no style sheet, font, picture, script or frame from
+elsewhere (a browser's own resource hint, a `<link>` that asks for a connection
+or a page ahead of time, may still contact the site it names). What the file
+itself holds shows (inline styles, `data:` style sheets, pictures and fonts),
+and a style sheet, font or picture at another address, on the board or another
+site, does not, so put them into the file. A video or sound opened by its
+address plays, where the browser plays its kind (under `MEDIA_CSP`, which keeps
+the board's origin and still runs nothing). On a board anyone may post to, an
+SVG file is sent as a download. A post whose type would be JavaScript (`.js`,
+`.mjs`) is sent as plain text, so no upload can run as a script on wpaste's
+pages.
 
 A post the board draws (Markdown, HTML) is cleaned in the browser first (by DOMPurify), so that it can't act as the
-page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing) and opens
-nothing above the page, and its ids and names are its own, so nothing in it can stand in for the board's own fields and
-buttons or label them. Links from one place in a post to another, its labels and an inline SVG's gradients and
-arrowheads go on working. The page also carries a policy (CSP) that lets the browser send no form at all from it, and
-lets no other site show the board in a frame.
+page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing), opens
+nothing above the page and stays in its own box, off its card's buttons, and its ids and names are its own, so nothing
+in it can stand in for the board's own fields and buttons, label them or reach into another post. Links from one place in
+a post to another, its labels and an inline SVG's gradients and arrowheads go on working, as do a link to the top of the
+page (`#top`) and one to another post's card (`#message-<id>`). The page also carries a policy (CSP) that lets the
+browser send no form at all from it, and lets no other site show the board in a frame.
 
 ## Plugins
 

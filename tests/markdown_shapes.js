@@ -197,7 +197,7 @@ async (page) => {
             const el = document.createElement('div');
             el.className = 'markdown-body';
             try {
-              el.innerHTML = renderHTML(s, 'markdown', raw);
+              el.innerHTML = renderHTML(s, 'markdown', raw, 'Ab12Cd34');
               box.appendChild(el);
               el.offsetHeight;
             } catch (e) {
@@ -212,7 +212,7 @@ async (page) => {
           // 50 by the block rule alone, and the one paragraph of the second by the inline rule alone. Under a limit that
           // clock never reaches, a paragraph of 500 parts, 100 of each kind, passes and one of 501 does not.
           const checkLimit = (raw) => {
-            const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };
+            const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, 'Ab12Cd34', ms); return false; } catch (e) { return true; } };
             const parts = '*a* `a` ![a](b) a@b.co\n'.repeat(100);
             let reads = 0;
             performance.now = () => reads++;

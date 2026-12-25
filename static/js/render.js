@@ -8,25 +8,46 @@
 // - <style>: it would restyle the whole page (a pasted HTML document could blank it);
 // - <form> (what it holds stays): the browser would send it to any address, the board's own too. The page's policy
 //   refuses that as well (PAGE_CSP in app.py); each is enough without the other;
-// - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its card;
-// - the page's names: every id and name in a post gets the prefix `user-content-` (SANITIZE_NAMED_PROPS), which nothing
-//   of the page's own has, so the page never finds a post's element where it looks for its own (getElementById gives
-//   the document's first).
-function sanitize(html) {
+// - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its box;
+// - the page's names, and other posts': every id and name in a post gets the prefix `user-content-<its message's id>-`
+//   (the hook below), so the page never finds a post's element where it looks for its own (getElementById gives the
+//   document's first), and two posts made from one template keep to themselves. SANITIZE_NAMED_PROPS is DOMPurify's
+//   own `user-content-` for a name that reached it with none.
+let namePrefix;		// of the post being cleaned
+let postNames;		// its elements' names, read at its first link that may mean a place outside it
+function sanitize(html, id) {
+	namePrefix = `user-content-${id}-`;
+	postNames = null;
 	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'], SANITIZE_NAMED_PROPS: true });
 }
 
-// A post's references to its elements get the same prefix, so that they go on working (a table of contents, a label, the
-// arrowheads and gradients of an inline SVG) and never reach the page's elements (a label clicks what it names). Each
-// row: the attributes, and the place in their value where a name starts, unless it has the prefix already.
+// A post's names, and its references to them, get the prefix, so that the references go on working (a table of contents,
+// a label, the arrowheads and gradients of an inline SVG) and never reach an element of the page's or of another post's
+// (a label clicks what it names). Each row: the attributes, and the place in their value where a name starts.
 const REFERENCES = [
-	[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/, /(^|\s)(?=\S)(?!user-content-)/g],
-	[/^((xlink:)?href|usemap)$/, /^#(?=.)(?!user-content-)/],
-	[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#(?!user-content-)/g],
+	[/^(id|name)$/, /^/],
+	[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/, /(^|\s)(?=\S)/g],
+	[/^((xlink:)?href|usemap)$/, /^#(?=.)/],
+	[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#/gi],
 ];
+// Where no `#` is in the value, only these hold a name; most attributes of a big post (a table cell's style, a link's
+// address) are done with after this one look.
+const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;
+// A link to the top of the page (`#top`, in any case) or to another post's card (`#message-<id>`) stays as it is,
+// unless the post has an element of that name. No element of a post can have a card's id, its names all being prefixed.
+const OUTSIDE = /^#(top|message-[a-z0-9]{8})$/i;
 DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
+	const { attrName, attrValue } = attribute;
+	if (!attrValue.includes('#') && !HOLDS_NAMES.test(attrName)) return;
+	if (OUTSIDE.test(attrValue) && /^(xlink:)?href$/.test(attrName)) {
+		// A form's own properties can be hidden by its fields' names, and forms are taken out: none is asked.
+		postNames ??= new Set(Array.from(element.getRootNode().querySelectorAll('[id]:not(form), a[name]'),
+			(named) => [named.getAttribute('id'), named.getAttribute('name')]).flat());
+		const name = attrValue.slice(1);
+		if (!postNames.has(name) && !postNames.has(namePrefix + name)) return;
+	}
 	for (const [names, start] of REFERENCES) {
-		if (names.test(attribute.attrName)) attribute.attrValue = attribute.attrValue.replace(start, '$&user-content-');
+		if (names.test(attrName)) attribute.attrValue = attribute.attrValue.replace(start, (found) => found + namePrefix);
 	}
 });
 
@@ -86,10 +107,10 @@ function makeMarkdownRenderer(html) {
 // and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
 // `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes, and a
 // paragraph may hold any number of parts.
-function renderHTML(content, mode, rawHTML, ms = Infinity) {
-	if (mode !== 'markdown') return sanitize(content);
+function renderHTML(content, mode, rawHTML, id, ms = Infinity) {
+	if (mode !== 'markdown') return sanitize(content, id);
 	const html = rawHTML === true;
 	if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));
 	const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };
-	return sanitize(markdownRenderers.get(html).render(content, env));
+	return sanitize(markdownRenderers.get(html).render(content, env), id);
 }

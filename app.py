@@ -1100,6 +1100,8 @@ def board_fields(slug, perm, authed):
 #                           scripts.js, which stops the browser's send and sends by fetch.
 #   base-uri 'none'         no <base> turns the page's relative addresses to another site.
 #   frame-ancestors 'self'  no other site shows the board in a frame, under something of its own that takes the clicks.
+# The template's two forms are `method="dialog"`, which outside a <dialog> sends nothing and starts no navigation: a
+# Send or Enter before scripts.js has run keeps what was typed (a refused send still stopped Chromium's script load).
 # No script-src yet: the page has an inline handler (Delete all) and, with PREFER_SECURE_COOKIES, an inline script.
 PAGE_CSP = "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
@@ -1768,13 +1770,18 @@ JAVASCRIPT_TYPES = frozenset({
 # What a post's own bytes may do when they are opened as a page (an uploaded HTML or SVG file, at the board's address):
 #   sandbox                      no script, no form, and an origin of its own, so it can never act as wpaste (read or
 #                                change boards with the visitor's login).
-#   default-src 'none'           it asks no server for anything: a page needs no script to tell one what is typed into
-#                                it (a font asked for as a character first shows, say).
-#   style-src 'unsafe-inline', data: for pictures, sound, video and fonts    what the file itself holds still shows.
-#   'self' for media             the browser's own page around a video or sound opened by its address loads it again.
+#   default-src 'none'           it loads no style sheet, font, picture, script or frame from anywhere: what a page
+#                                loads tells another site about the visitor, with no script. (A browser's own resource
+#                                hint, a <link> that asks for a connection or a page ahead of time, is not held by it.)
+#   'unsafe-inline' and data:    what the file itself holds still shows.
 # On a picture, a sound or a file that a page loads the policy does nothing.
-POST_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self' data:; "
+POST_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; media-src data:; "
             "font-src data:")
+# A video or sound opened by its own address: the browser draws a page of its own around it, which loads it again. That
+# page keeps the board's origin (without one Chromium plays nothing) and may load its own address ('self': WebKit asks
+# for it). It still runs no script and sends no form.
+MEDIA_CSP = ("sandbox allow-same-origin; default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; "
+             "media-src 'self' data:; font-src data:")
 
 
 def media_essence(content_type):
@@ -1785,8 +1792,9 @@ def media_essence(content_type):
 def send_post_file(state, row, mime=None):
     '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given
     (with its parameters as given; a bare text type gets `; charset=utf-8`), else a text row as text/plain, else what
-    filetype sniffs, then what the name says, else octet-stream. Never under a JavaScript type (JAVASCRIPT_TYPES).
-    send_file gives ranges and ETags.'''
+    filetype sniffs, then what the name says, else octet-stream. With no `mime` given, an SVG on a board strangers may
+    post to goes out as octet-stream too, a download: drawn as a picture, it takes a browser as long as its maker likes.
+    Never under a JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
     file_path = confined_path(state, row)
     if file_path is None:
         abort(404, description="Message not found.")
@@ -1806,6 +1814,10 @@ def send_post_file(state, row, mime=None):
             # post). A real type is ASCII, so anything else goes out as octet-stream.
             guessed = mimetypes.guess_type(download_name)[0]
             mime = kind.mime if kind else (guessed if guessed and guessed.isascii() else 'application/octet-stream')
+            # Strangers may post here: the rule the page's openBoard() mirrors.
+            perm = PUBLIC_PERM if state.slug is None else (boards.meta(state.slug) or {}).get('perm')
+            if media_essence(mime) == 'image/svg+xml' and can(perm, 'post', False):
+                mime = 'application/octet-stream'
     essence = media_essence(mime)
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
@@ -1820,7 +1832,7 @@ def send_post_file(state, row, mime=None):
     # `sandbox` and under the default plugin CSP alike, checked 2026-12-07;
     # Safari unchecked), and a PDF can't script this origin anyway.
     if essence != 'application/pdf':
-        response.headers['Content-Security-Policy'] = POST_CSP
+        response.headers['Content-Security-Policy'] = MEDIA_CSP if essence.startswith(('audio/', 'video/')) else POST_CSP
     return response
 
 

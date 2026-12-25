@@ -405,7 +405,7 @@ def test_a_list_is_drawn_from_the_top_its_first_cards_at_once_and_the_rest_a_chu
     assert 'const FIRST_CARDS = 12;' in scripts and 'const CHUNK_MS = 30;' in scripts
     assert [line for line in scripts if 'MARKDOWN_MS' in line] == [
         'const MARKDOWN_MS = 500;', 'if (!drawCards(drawing, FIRST_CARDS, MARKDOWN_MS)) drawRest();',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);']
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);']
     assert [line for line in scripts if 'drawing' in line and 'drawing.' not in line] == [
         'let drawing = null;', 'let drawingLoop = false;', 'drawing = null;',
         'drawing = { list: list, at: 0, next: messagesDiv.firstChild,',
@@ -501,10 +501,10 @@ def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(clien
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(CARD_MODE[0])
     assert scripts[start:start + len(CARD_MODE) + 1] == CARD_MODE + ["if (message.type === 'text') {"]
-    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);')
+    start = scripts.index('view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);')
     assert scripts[start - 1:start + 6] == [
         'try {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);',
         '} catch (e) {',
         "console.error('Showing a post as plain text, its rendering failed:', e);",
         "view.mode = 'plain';",
@@ -514,10 +514,10 @@ def test_a_card_whose_rendering_throws_shows_its_source_with_show_rendered(clien
     # textMode is a const (CARD_MODE), so the button is there for every post that is not plain text, whatever it shows.
     assert scripts.count("if (textMode !== 'plain') {") == 1
     assert [line for line in scripts if 'buildTextElement(' in line] == [
-        'function buildTextElement(content, mode, rawHTML, ms) {',
-        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, MARKDOWN_MS);',
+        'function buildTextElement(content, mode, rawHTML, id, ms) {',
+        'view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);',
         "view.el = buildTextElement(message.content, 'plain');",
-        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);']
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);']
 
 
 # --- a stranger's raw HTML, on a board anyone may post to ----------------------------------------------------------
@@ -539,7 +539,7 @@ OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(con
 HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
     "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
-    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',  # buildTextElement: the one place a post's text is parsed
+    'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',  # buildTextElement: the one place a post's text is parsed
     "document.getElementById('messages').innerHTML = '';",  # three that empty a container
     "body.innerHTML = '';",
     "document.getElementById('modalBody').innerHTML = '';",
@@ -608,7 +608,7 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'showRawButton.onclick = function() {',
         "const isCurrentlyRaw = view.mode === 'plain';",
         "const newMode = isCurrentlyRaw ? textMode : 'plain';",
-        'const newElement = buildTextElement(message.content, newMode, view.rawHTML);',
+        'const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);',
         'contentContainer.replaceChild(newElement, view.el);',
         'view.el = newElement;',
         'view.mode = newMode;',
@@ -622,14 +622,14 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     start = scripts.index('function messageFormats(message, view) {')
     assert scripts[start + 1:start + 5] == [
         "if (message.type === 'text') {", "const formats = { 'text/plain': message.content };",
-        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);",
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);",
         'return formats;']
     assert [line for line in scripts if 'messageFormats(' in line] == [
         'function messageFormats(message, view) {',
         "showToast(copyFormats(messageFormats(message, view)) ? copiedLabel(message) : 'Copy failed');",
         'for (const [type, data] of Object.entries(messageFormats(entry.message, entry.view))) {']
     # The only innerHTML a post's text reaches is the rendering's (buildTextElement), never the plain view.
-    start = scripts.index('function buildTextElement(content, mode, rawHTML, ms) {')
+    start = scripts.index('function buildTextElement(content, mode, rawHTML, id, ms) {')
     assert scripts[start + 1:start + 6] == [
         "if (mode === 'plain') {", "const pre = document.createElement('pre');", 'pre.textContent = content;',
         "if (content.length > MIXED_MAX_PLAIN && RTL_CAPABLE.test(content)) pre.classList.add('break-anywhere');",
@@ -638,7 +638,8 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
 
 def test_an_svg_file_is_drawn_only_on_a_board_whose_posts_are_its_owners(client):
     '''How long an SVG takes to draw is up to who made it, and any size is stored: on a board anyone may post to, a file
-    named .svg is a download like any other, with no picture, by the card's one `open` (CARD_MODE). On a private or read
+    named .svg is a download like any other, with no picture, by the card's one `open` (CARD_MODE); the server sends it
+    there as one too, so no post's picture draws it either (test_app). On a private or read
     board it shows above its link, as it did. The two lines that give a post's address to a picture are the image post's
     (raster only: the server's sniffer confirms it) and this one.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -938,19 +939,35 @@ def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
 
 
 RENDER_CODE = [
-    'function sanitize(html) {',
-    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'],"
-    ' SANITIZE_NAMED_PROPS: true });',
+    'let namePrefix;',
+    'let postNames;',
+    'function sanitize(html, id) {',
+    'namePrefix = `user-content-${id}-`;',
+    'postNames = null;',
+    "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'], "
+    'SANITIZE_NAMED_PROPS: true });',
     '}',
     'const REFERENCES = [',
+    '[/^(id|name)$/, /^/],',
     '[/^(for|list|headers|aria-(activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns))$/,'
-    r' /(^|\s)(?=\S)(?!user-content-)/g],',
-    '[/^((xlink:)?href|usemap)$/, /^#(?=.)(?!user-content-)/],',
-    r"""[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#(?!user-content-)/g],""",
+    r' /(^|\s)(?=\S)/g],',
+    '[/^((xlink:)?href|usemap)$/, /^#(?=.)/],',
+    '[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\\(\\s*["\']?#/gi],',
     '];',
+    'const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;',
+    'const OUTSIDE = /^#(top|message-[a-z0-9]{8})$/i;',
     "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {",
+    'const { attrName, attrValue } = attribute;',
+    "if (!attrValue.includes('#') && !HOLDS_NAMES.test(attrName)) return;",
+    'if (OUTSIDE.test(attrValue) && /^(xlink:)?href$/.test(attrName)) {',
+    "postNames ??= new Set(Array.from(element.getRootNode().querySelectorAll('[id]:not(form), a[name]'),",
+    "(named) => [named.getAttribute('id'), named.getAttribute('name')]).flat());",
+    'const name = attrValue.slice(1);',
+    'if (!postNames.has(name) && !postNames.has(namePrefix + name)) return;',
+    '}',
     'for (const [names, start] of REFERENCES) {',
-    "if (names.test(attribute.attrName)) attribute.attrValue = attribute.attrValue.replace(start, '$&user-content-');",
+    'if (names.test(attrName)) attribute.attrValue = attribute.attrValue.replace(start, (found) => found + '
+    'namePrefix);',
     '}',
     '});',
     'const markdownRenderers = new Map();',
@@ -976,12 +993,12 @@ RENDER_CODE = [
     '});',
     'return md;',
     '}',
-    'function renderHTML(content, mode, rawHTML, ms = Infinity) {',
-    "if (mode !== 'markdown') return sanitize(content);",
+    'function renderHTML(content, mode, rawHTML, id, ms = Infinity) {',
+    "if (mode !== 'markdown') return sanitize(content, id);",
     'const html = rawHTML === true;',
     'if (!markdownRenderers.has(html)) markdownRenderers.set(html, makeMarkdownRenderer(html));',
     'const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };',
-    'return sanitize(markdownRenderers.get(html).render(content, env));',
+    'return sanitize(markdownRenderers.get(html).render(content, env), id);',
     '}']
 
 
@@ -1000,8 +1017,8 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     names = r'\b(sanitize|markdownRenderers|makeMarkdownRenderer|PADDED_CELLS_MAX|PARAGRAPH_PARTS_MAX|DOMPurify|markdownit)\b'
     assert not [line for line in scripts if re.search(names, line)]
     assert [line for line in scripts if 'renderHTML(' in line] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
-        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML);"]
+        'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',
+        "if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);"]
     assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
@@ -1030,7 +1047,7 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 CHECK_LIMIT = [
     'const checkLimit = (raw) => {',
-    "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, ms); return false; } catch (e) { return true; } };",
+    "const cut = (s, ms) => { try { renderHTML(s, 'markdown', raw, 'Ab12Cd34', ms); return false; } catch (e) { return true; } };",
     "const parts = '*a* `a` ![a](b) a@b.co\\n'.repeat(100);",
     'let reads = 0;',
     'performance.now = () => reads++;',
@@ -1049,7 +1066,7 @@ JUDGING = [
     "const el = document.createElement('div');",
     "el.className = 'markdown-body';",
     'try {',
-    "el.innerHTML = renderHTML(s, 'markdown', raw);",
+    "el.innerHTML = renderHTML(s, 'markdown', raw, 'Ab12Cd34');",
     'box.appendChild(el);',
     'el.offsetHeight;',
     '} catch (e) {',
@@ -1109,7 +1126,7 @@ def test_the_shapes_check_runs_the_pages_own_render_js_and_judges_each_shape_by_
         'await p.addScriptTag({ path: `${DIR}/render.js` });']
     # Both renderers, each drawn through renderHTML with its own rawHTML (the one `raw` of `check`), never a fixed one.
     assert [line for line in shapes if 'renderHTML(' in line] == [
-        "el.innerHTML = renderHTML(s, 'markdown', raw);", CHECK_LIMIT[1]]
+        "el.innerHTML = renderHTML(s, 'markdown', raw, 'Ab12Cd34');", CHECK_LIMIT[1]]
     assert "const RENDERERS = [['raw HTML kept', true], ['raw HTML as text', false]];" in shapes
     start = shapes.index('for (const renderer of RENDERERS) {')
     assert shapes[start - 1:start + 8] == [
@@ -1138,33 +1155,36 @@ def test_sanitize_keeps_what_acts_as_the_page_out_of_a_post_and_every_rendering_
     """DOMPurify runs on every rendering, HTML and Markdown alike: renderHTML returns only what `sanitize` gave, in both
     of its returns, and render.js calls DOMPurify nowhere else. No <style> (it would restyle the whole page: a pasted
     HTML document could blank it), no <form> (the browser would send it with the visitor's login), no `popover` or
-    `command` (what they open is drawn above the whole page, out of its card), and each id and name with DOMPurify's
-    prefix (SANITIZE_NAMED_PROPS), so a post's element is never found in place of the page's own."""
+    `command` (what they open is drawn above the whole page, out of its card), and each id and name with a prefix of the
+    post's own, so a post's element is never found in place of the page's own or of another post's."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert [line for line in render if 'DOMPurify' in line] == [
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'],"
         ' SANITIZE_NAMED_PROPS: true });',
         "DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {"]
-    start = render.index('function renderHTML(content, mode, rawHTML, ms = Infinity) {')
+    start = render.index('function renderHTML(content, mode, rawHTML, id, ms = Infinity) {')
     assert [line for line in render[start:] if 'return ' in line] == [
-        "if (mode !== 'markdown') return sanitize(content);",
-        'return sanitize(markdownRenderers.get(html).render(content, env));']
+        "if (mode !== 'markdown') return sanitize(content, id);",
+        'return sanitize(markdownRenderers.get(html).render(content, env), id);']
 
 
 def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name():
-    """What else would let a post reach the page's controls, or take the visitor's keys, is not in DOMPurify's own list of
-    attributes, so `sanitize` names none of it: an update that adds one fails here. The control: the list read is the
-    right one, as it holds what `sanitize` does name and what a report needs."""
+    """What else would let a post reach the page's controls, or take the visitor's keys, is not among the attributes
+    DOMPurify allows, so `sanitize` names none of it: an update that adds one fails here. It allows on every element the
+    union of its HTML, SVG, MathML and XML lists, so the union is what is asked. The control: it holds what `sanitize`
+    does name, what a report needs, and one name of each list."""
     with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
         source = f.read()
     lists = [set(words.split('.')) for words in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source)]
     html, = [words for words in lists if 'usemap' in words]
+    svg, = [words for words in lists if 'viewbox' in words]
+    mathml, = [words for words in lists if 'columnalign' in words]
+    xml, = [set(re.findall(r'`([^`]+)`', found)) for found in re.findall(r'\[(`xlink:href`[^\]]*)\]', source)]
+    allowed = html | svg | mathml | xml
     assert {'action', 'method', 'for', 'popover', 'command', 'popovertarget', 'commandfor', 'id', 'name', 'href', 'style',
-            'headers', 'tabindex'} <= html
-    assert not html & {'form', 'formaction', 'formmethod', 'formtarget', 'accesskey', 'autofocus', 'contenteditable',
-                       'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv'}
-    assert not any(words & {'formaction', 'accesskey', 'autofocus', 'contenteditable', 'ping', 'srcdoc'}
-                   for words in lists)
+            'headers', 'tabindex', 'viewbox', 'columnalign', 'xlink:href'} <= allowed
+    assert not allowed & {'form', 'formaction', 'formmethod', 'formtarget', 'accesskey', 'autofocus', 'contenteditable',
+                          'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv'}
     tags, = [words for words in lists if 'blockquote' in words]
     assert {'form', 'input', 'button', 'label'} <= tags and not tags & {'iframe', 'object', 'embed', 'base', 'meta', 'link'}
 
@@ -1188,36 +1208,50 @@ def test_nothing_of_the_page_has_the_prefix_a_posts_names_get(client):
     assert not [text for text in [*pages, scripts] if 'user-content-' in text]
 
 
-def reference(name, value):
-    """What render.js's hook makes of an attribute: its REFERENCES, read by Python's `re` (the patterns use nothing the
-    two engines read differently)."""
+PREFIX = 'user-content-M1-'          # what render.js puts before a name in the post `M1`
+
+
+def render_lines():
     with open(os.path.join(ROOT, 'static', 'js', 'render.js'), encoding='utf-8') as f:
-        render = code_lines(f.read())
+        return code_lines(f.read())
+
+
+def reference(name, value):
+    """What render.js's hook makes of an attribute of the post `M1`: its REFERENCES, read by Python's `re` (the patterns
+    use nothing the two engines read differently)."""
+    render = render_lines()
     rows = render[render.index('const REFERENCES = [') + 1:render.index('];')]
-    assert len(rows) == 3
+    assert len(rows) == 4
     for row in rows:
-        names, start, every = re.fullmatch(r'\[/(.+)/, /(.+)/(g?)\],', row).groups()
+        names, start, flags = re.fullmatch(r'\[/(.+)/, /(.+)/([gi]*)\],', row).groups()
         if re.search(names, name):
-            value = re.sub(start, r'\g<0>user-content-', value, count=0 if every else 1)
+            value = re.sub(start, lambda found: found[0] + PREFIX, value, count=0 if 'g' in flags else 1,
+                           flags=re.I if 'i' in flags else 0)
     return value
 
 
 @pytest.mark.parametrize('name, value, expected', [
+    # the names themselves, whatever they are written with: a post can write no other post's prefix
+    ('id', 'part', PREFIX + 'part'),
+    ('name', 'old', PREFIX + 'old'),
+    ('id', 'user-content-part', PREFIX + 'user-content-part'),
+    ('id', 'user-content-M2-part', PREFIX + 'user-content-M2-part'),
     # a label, and the lists of ids
-    ('for', 'deleteAllBtn', 'user-content-deleteAllBtn'),
-    ('for', 'a b', 'user-content-a user-content-b'),
-    ('for', 'user-content-a', 'user-content-a'),                        # already a post's name
-    ('headers', 'c1 r1', 'user-content-c1 user-content-r1'),
-    ('aria-labelledby', 'title desc', 'user-content-title user-content-desc'),
+    ('for', 'deleteAllBtn', PREFIX + 'deleteAllBtn'),
+    ('for', 'a b', f'{PREFIX}a {PREFIX}b'),
+    ('for', 'user-content-a', PREFIX + 'user-content-a'),
+    ('headers', 'c1 r1', f'{PREFIX}c1 {PREFIX}r1'),
+    ('aria-labelledby', 'title desc', f'{PREFIX}title {PREFIX}desc'),
     # a place in the post
-    ('href', '#part', '#user-content-part'),
-    ('href', '#user-content-part', '#user-content-part'),               # a page copied from GitHub
-    ('xlink:href', '#shade', '#user-content-shade'),
-    ('usemap', '#plan', '#user-content-plan'),
+    ('href', '#part', f'#{PREFIX}part'),
+    ('href', '#user-content-part', f'#{PREFIX}user-content-part'),
+    ('xlink:href', '#shade', f'#{PREFIX}shade'),
+    ('usemap', '#plan', f'#{PREFIX}plan'),
     # an inline SVG's paint, arrowheads and clips
-    ('fill', 'url(#shade)', 'url(#user-content-shade)'),
-    ('marker-end', "url('#arrow')", "url('#user-content-arrow')"),
-    ('style', 'fill:url(#a);stroke:url( "#b" )', 'fill:url(#user-content-a);stroke:url( "#user-content-b" )'),
+    ('fill', 'url(#shade)', f'url(#{PREFIX}shade)'),
+    ('fill', 'URL(#shade)', f'URL(#{PREFIX}shade)'),
+    ('marker-end', "url('#arrow')", f"url('#{PREFIX}arrow')"),
+    ('style', 'fill:url(#a);stroke:Url( "#b" )', f'fill:url(#{PREFIX}a);stroke:Url( "#{PREFIX}b" )'),
     # what refers to nothing in the post stays as it is
     ('href', '#', '#'),
     ('href', 'https://example.com/#part', 'https://example.com/#part'),
@@ -1229,9 +1263,25 @@ def reference(name, value):
     ('for', '', ''),
 ])
 def test_a_posts_references_follow_its_names(name, value, expected):
-    """A post's names get a prefix, so what refers to them in the same post (a table of contents, a label, an SVG's
-    arrowheads) gets it too and goes on working, and a label can name no element of the page's own."""
+    """A post's names get a prefix of its own, so what refers to them in the same post (a table of contents, a label, an
+    SVG's arrowheads) gets it too and goes on working, and names no element of the page's own or of another post's. The
+    hook looks no further at a value with no `#` in it unless the attribute is one that holds bare names."""
     assert reference(name, value) == expected
+    holds, = [line for line in render_lines() if line.startswith('const HOLDS_NAMES = ')]
+    if expected != value:
+        assert '#' in value or re.search(re.fullmatch(r'const HOLDS_NAMES = /(.+)/;', holds)[1], name)
+
+
+def test_only_a_link_to_the_top_or_to_a_card_may_mean_a_place_outside_its_post():
+    """`#top`, in any case, is the top of the page to a browser, and `#message-<id>` is a card: such a link stays as it is
+    unless the post has an element of that name (the hook, pinned whole in RENDER_CODE). The id is a card's own, as
+    generate_random_id makes it, so a report's own `#message-format` follows its names like any other link."""
+    line, = [line for line in render_lines() if line.startswith('const OUTSIDE = ')]
+    pattern = re.fullmatch(r'const OUTSIDE = /(.+)/i;', line)[1]
+    made = wpaste.generate_random_id({})
+    assert [v for v in ['#top', '#Top', f'#message-{made}', '#topic', '#message-format', '#message', '#', 'top',
+                        '/b/notes#top', f'#{PREFIX}top'] if re.search(pattern, v, re.I)] == [
+        '#top', '#Top', f'#message-{made}']
 
 
 def test_the_page_carries_a_policy_of_its_own(client):
@@ -1252,14 +1302,19 @@ def test_the_page_carries_a_policy_of_its_own(client):
 
 def test_the_page_sends_its_own_forms_by_script(client):
     """The page's policy lets the browser send no form, so each form of the page's own is read by scripts.js, whose
-    handler stops the browser's send first; one left to the browser would do nothing, in silence. Every <form> of
-    index.html and scripts.js, and every submit handler, in the order they stand."""
+    handler stops the browser's send first; one left to the browser would do nothing, in silence. The two forms that are
+    on the page before scripts.js runs are `method="dialog"`: outside a <dialog> such a submit starts no navigation, so
+    what was typed stays and the script still loads (Chromium cancels a script on its way at a send the policy refuses).
+    The others are made by scripts.js. Every <form> of index.html and scripts.js, and every submit handler, in the order
+    they stand."""
     page = client.get('/').get_data(as_text=True)
     script = client.get('/static/js/scripts.js').get_data(as_text=True)
     forms = re.findall(r'<form\b[^>]*>', page) + re.findall(r'<form\b[^>]*>', script)
     assert [re.search(r'\bid="(\w+)"', form).group(1) for form in forms] == [
         'boardForm', 'messageForm', 'codeForm', 'codeForm', 'settingsForm']
-    assert not [form for form in forms if re.search(r'\b(action|method|target)=', form)]
+    assert [re.findall(r'\b(action|method|target)="([^"]*)"', form) for form in forms] == [
+        [('method', 'dialog')], [('method', 'dialog')], [], [], []]
+    assert '<dialog' not in page + script
     scripts = code_lines(script)
     handlers = [i for i, line in enumerate(scripts) if re.search(r"'submit'|\.onsubmit\b", line)]
     assert [scripts[i] for i in handlers] == [
@@ -1327,7 +1382,7 @@ TEXT_DIRECTION = [
     'return sum;',
     '}']
 BUILD_TEXT_ELEMENT = [
-    'function buildTextElement(content, mode, rawHTML, ms) {',
+    'function buildTextElement(content, mode, rawHTML, id, ms) {',
     "if (mode === 'plain') {",
     "const pre = document.createElement('pre');",
     'pre.textContent = content;',
@@ -1338,7 +1393,7 @@ BUILD_TEXT_ELEMENT = [
     "if (mode === 'markdown') {",
     "div.classList.add('markdown-body');",
     '}',
-    'div.innerHTML = renderHTML(content, mode, rawHTML, ms);',
+    'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
@@ -1433,13 +1488,14 @@ def test_a_plain_posts_card_needs_nothing_from_render_js(client):
     assert [line for line in plain_path if re.search(r'\b(%s)\b' % '|'.join(names), line)] == []
     rest = scripts[scripts.index('return pre;'):scripts.index('return div;')]
     assert [line for line in rest if re.search(r'\b(%s)\b' % '|'.join(names), line)] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML, ms);']
+        'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);']
 
 
 # Every rule of style.css whose selector holds `.content-container` or `.plugin-button` (at any depth): (depth, selector,
 # declarations with the blanks folded and the comments out).
 CARD_AND_BUTTON_RULES = [
-    (0, '.content-container', 'padding: 1.1rem; overflow-x: auto; overflow-wrap: break-word;'),
+    (0, '.content-container',
+     'padding: 1.1rem; overflow-x: auto; overflow-wrap: break-word; contain: layout paint;'),
     (0, '.content-container:focus-visible', 'outline-offset: -2px;'),
     (0, '.content-container > p:first-child',
      'margin-top: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); word-break: break-all;'),
@@ -1477,15 +1533,16 @@ def test_every_rule_that_names_the_card_box_or_a_plugin_button_is_pinned_whole(c
             if re.search(r'\.content-container|\.plugin-button', selector)] == CARD_AND_BUTTON_RULES
 
 
-def test_a_card_holds_its_post_in_with_a_rule_of_its_own(client):
-    """`contain: layout paint` keeps what a post puts at a fixed place inside its own card, clipped to it; the same
-    containment comes with `content-visibility: auto`, which is there for speed and may go, and which a browser may not
-    know. The card's rule alone sets either, and no other rule takes it back."""
+def test_a_posts_box_holds_it_in_so_it_reaches_nothing_of_its_card_or_the_page(client):
+    """`contain: layout paint` on the box that holds a post keeps all the post draws, what it puts at a fixed place too,
+    inside that box and clipped to it: nothing of a post lies over the page or over its card's own buttons, or takes a
+    click meant for them. The card's `content-visibility: auto` holds a post in the card only, which the buttons are
+    part of, and is there for speed. These two rules alone set either, and no other rule takes it back."""
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, [' '.join(d.split()) for d in body.split(';')
                                if re.match(r'\s*(contain|content-visibility)\s*:', d)])
             for depth, selector, body in css if re.search(r'(?<![\w-])(contain|content-visibility)\s*:', body)] == [
-        (0, '.message', ['content-visibility: auto', 'contain: layout paint'])]
+        (0, '.message', ['content-visibility: auto']), (0, '.content-container', ['contain: layout paint'])]
 
 
 def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):
