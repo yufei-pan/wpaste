@@ -7,8 +7,6 @@
 // origin, whose own document the reader fills (fillFrame, below: no chapter's
 // frame goes to a blob: address), under the page's policy and its own
 // (BOOK_POLICY, below), in which no script runs.
-import './foliate/view.js';
-import { collapse } from './foliate/epubcfi.js';
 
 const { book, key } = document.body.dataset;
 const view = document.createElement('foliate-view');
@@ -16,74 +14,46 @@ const placeText = document.getElementById('place');
 const turnButtons = [document.getElementById('prev'), document.getElementById('next')];
 const errorLine = document.getElementById('error');
 const encryptedLine = document.getElementById('encrypted');
+const unloadedLine = document.getElementById('unloaded');
 
-// --- The policy each file of the book carries. foliate-js makes every file of
-// the book it shows (a chapter, a picture, a style sheet, a font) a blob: URL
-// of this page's origin, and each one passes its `data` event first
-// (book.transformTarget: its Loader's createURL, the one place it makes them
-// but a media overlay's audio, which the reader never plays). Such a URL also
-// opens in a tab of its own, its address pasted there, and in that tab
-// Chromium gives the document no policy at all (crbug.com/40053796; the HTML
-// standard has it take the policy of the page that made it, and a tab the
-// reader opened on one with window.open did in WebKit): a book's script would
-// run as wpaste, with the reader's login. So the reader writes the policy into
-// each file's own bytes, where it holds however the file is opened:
-// - an XML document (XHTML whose root is XHTML's <html>, SVG whose root is an
-//   <svg>) gets a <meta> policy as the first thing in its root, in the book's
-//   own <head> when that comes first (an SVG document that is a page of a
-//   reflowable book first goes inside an XHTML page, and goes as XHTML); only
-//   the root is written back, so nothing comes before it. Of the instructions
-//   before the root, foliate-js gives a blob: URL to the href of the first one
-//   that has data, when only instructions come before it, and to no other: its
-//   loop starts at the document's first node and stops at a comment or a
-//   doctype, and after it replaces an instruction (replaceWith takes it out of
-//   the document) it has no next sibling to go on to. Any other keeps the
-//   href the book wrote, and styleSheetOf takes only a blob: URL.
-//   Each instruction that names a style sheet of the book by a blob: URL
-//   becomes a <link> after the policy, in order (left before the root, an
-//   instruction's sheet loads before the policy, and Chromium sent the board a
-//   request that sheet's @import named); any other (an XSL transform, a sheet
-//   of another address) goes;
-// - HTML, and XHTML that isn't well-formed or has another root, gets a doctype
-//   and the <meta> policy before its text, and goes as HTML (in standards mode);
+// --- What a file of the book is at its own address. foliate-js makes every
+// file of the book it shows (a chapter, a picture, a style sheet, a font) a
+// URL, and each one passes its `data` event first (book.transformTarget: its
+// Loader's createURL, the one place it makes them but a media overlay's audio,
+// which the reader never plays). That URL is a blob: one of this page's origin,
+// which also opens in a tab of its own, its address pasted there, where
+// Chromium and Firefox give the document no policy at all (crbug.com/40053796):
+// a page of the book would run its script there as wpaste, with the reader's
+// login. So no file of a book is a page at its address:
+// - an XHTML or HTML page goes as plain text, its type on a line before it, by
+//   which fillFrame knows it: a chapter gets into its frame by fillFrame alone,
+//   and a book frames nothing (stripBookControls), so no browser ever loads one
+//   as a page;
+// - an SVG file, a page or a picture (which an <img> takes as image/svg+xml
+//   alone), goes by a data: address, not a blob: one (the line of epub.js that
+//   makes the URL): opened on its own it is a page of no site. fillFrame takes
+//   a page's text out of that address. Its XML declaration goes: the address
+//   holds UTF-8, whatever encoding the declaration names;
 // - any other file keeps its type only when no script can run from a file of
-//   that type (INERT), else it goes as plain text (FALLBACK), which a browser
-//   shows as text in a tab of its own; in the reader a chapter of another
-//   type shows as its text, or a picture, sound or video (fillFrame).
-// In the reader fillFrame writes it into each chapter's frame too, before the
-// chapter. Nothing in the policy names this origin, so a book's document sends
-// no request to the board of its own accord (a fetch, a form, a picture, a
-// style sheet). A ping is stopped only where a browser applies the policy to
-// one: Playwright's WebKit sent one from a chapter's frame (seen once,
-// 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
-// Safari unchecked); on the public board a ping to a delete route would be
-// obeyed (its delete routes are open to anyone). So fillFrame removes a
-// CHAPTER's pings; a file of the book opened on its own keeps its ping. Two
-// things are not the policy's to stop:
-// Chromium's prerender hint (a GET that a <link> names) and a link opened in a
-// new tab by a middle click or the menu (foliate-js takes clicks only), which
-// goes to the link's own address, a relative one resolved against the reader's.
-const BOOK_POLICY = [
-	"default-src 'none'",                     // anything not named below: no script, no request, no worker, no <object>
-	"style-src blob: data: 'unsafe-inline'",  // the book's style sheets, its <style> and style="", and the reader's
-	                                          // colours in each chapter (foliate-js's setStyles)
-	"img-src blob: data:",                    // the book's pictures (blob: once foliate-js has read them from the zip)
-	"font-src blob: data:",                   // its fonts, the same way
-	"media-src blob: data:",                  // its audio and video, the same way
-	"frame-src blob:",                        // a file of the book framed in a chapter
-	"form-action 'none'",                     // no form posts (form-action has no fallback to default-src)
-	"base-uri 'none'",                        // no <base> (base-uri has no fallback to default-src either)
-].join('; ');
+//   that type (INERT), and only the type itself, without what the book writes
+//   after it, so that every browser reads the type that was checked (no file
+//   needs a parameter: docs/deps.md). Else it goes as plain text too (FALLBACK),
+//   and so does a sound or video that is a playlist by its first line, whatever
+//   its type: a player may fetch the addresses a playlist names.
+
+// The types of the book's pages, and the namespaces of their roots.
+const PAGES = ['application/xhtml+xml', 'image/svg+xml', 'text/html'];
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
-const XML_ROOTS = { 'application/xhtml+xml': [XHTML_NS, 'html'], 'image/svg+xml': ['http://www.w3.org/2000/svg', 'svg'] };
+const SVG_NS = 'http://www.w3.org/2000/svg';
 // The types EPUB books give fonts (font/*, and EPUB 2's).
 const FONT_TYPES = ['font/[a-z0-9.-]+', 'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)'];
 const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);
 // The types a file keeps: no script can run from a file of one, opened on its own.
 const INERT = anyOf([
 	'image/[a-z0-9.-]+',     // a picture, shown as one or not at all; not SVG (image/svg+xml, a document: no + here)
-	'audio/[a-z0-9.-]+',     // audio and video, shown in the browser's player
-	'video/[a-z0-9.-]+',
+	// audio and video, shown in the browser's player; not a playlist (audio/mpegurl), which names addresses of its own
+	// for the player to fetch, whatever the page's policy (Apple's players play one; docs/deps.md)
+	'(?:audio|video)/(?!.*mpegurl)[a-z0-9.-]+',
 	...FONT_TYPES,           // a font: downloaded
 	'text/css',              // a style sheet, shown as text (typed otherwise, a chapter in standards mode refuses it)
 	'text/plain',            // text, shown as text: no browser reads text/plain as a document that runs script
@@ -91,13 +61,152 @@ const INERT = anyOf([
 // The type of any other file: plain text, in UTF-8 (a book's text formats are).
 const FALLBACK = 'text/plain;charset=utf-8';
 
+// The line that stands in for a chapter of the book that can't be shown.
+const DAMAGED = "This part of the book is damaged and can't be shown.";
+
+// foliate-js awaits the data and the type it is handed back. A file the zip
+// can't give (a damaged entry) gets DAMAGED in its place, as a file of its own
+// kind, which a damaged chapter shows: left to fail, it failed its chapter's
+// load, and the chapter before was shown again in its place (one damaged
+// picture or style sheet hid a chapter, in the first one the whole book).
+function onBookFile({ detail }) {
+	const data = detail.data = Promise.resolve(detail.data).catch(e => {
+		console.warn('wpaste epub: a file of the book could not be read', e);
+		return DAMAGED;
+	});
+	const essence = String(detail.type ?? '').split(';')[0].trim().toLowerCase();
+	const text = () => data.then(given => (given instanceof Blob ? given.text() : given ?? DAMAGED));
+	if (essence === 'image/svg+xml') {
+		detail.data = text().then(svg => svg.replace(/^<\?xml\s[^>]*\?>/, ''));
+		detail.type = essence;
+	} else if (PAGES.includes(essence)) {
+		detail.data = text().then(page => `${essence}\n${page}`);
+		detail.type = FALLBACK;
+	} else {
+		const type = INERT.test(essence) ? essence : FALLBACK;
+		detail.type = !/^(?:audio|video)\//.test(type) ? type : data.then(async given =>
+			(given instanceof Blob && await given.slice(0, 7).text() === '#EXTM3U' ? FALLBACK : type));
+	}
+}
+
+// --- A chapter in its frame. foliate-js sends each chapter's frame to the
+// chapter's blob: address, and Firefox for iPhone makes any frame's move to a
+// blob: address a download (its own navigation rule decides before WebKit
+// does), so no book showed there. Its two load sites (paginator.js,
+// fixed-layout.js: docs/deps.md) call this instead, as
+// globalThis.wpasteFillFrame (below), with the frame and that address: the
+// frame keeps its own blank document, of this origin, and the reader fills it
+// from the chapter's file, read back from its blob: URL (epub_csp's
+// connect-src), or, for an SVG page, out of its data: address.
+//
+// Nothing of the book reaches the frame before it is all parsed and stripped. A
+// page (PAGES) is parsed first, by DOMParser, into a tree that loads and runs
+// nothing (parsePage), and what a book may not choose is taken out of it
+// (stripBookControls). Then the frame's document is opened and its parser meets
+// the book's policy (BOOK_POLICY), no-referrer, and no look-up of a link's site
+// ahead of a click (over plain HTTP Firefox looks up each one), so they hold
+// over everything the frame then shows (a policy put in by script doesn't:
+// Chromium and WebKit let a style sheet named after it load; a book's own <meta
+// http-equiv> is stripped, so none turns that look-up on again), and a copy of
+// the tree's root takes the place of the parser's: XML as the XML parser made
+// it (its namespaced attributes and empty elements as they are), HTML as the
+// HTML parser made it. A copy (importNode), not the tree moved: WebKit loads no
+// <source> of a sound or video moved from another document. A picture, sound or
+// video goes in its own element, with no margin around it (a picture that is a
+// page of a fixed-layout book shows whole), anything else as its text. Closing
+// the document fires the frame's load, which foliate-js waits for as after a
+// move, once the chapter's pictures and style sheets have loaded. The document
+// is in standards mode and has the page's policy too (a frame's blank document
+// takes its parent's). A file that can't be fetched leaves the frame blank.
+//
+// The chapter's document has the page's address, where a blob: document had
+// its own. So a relative address foliate-js left as it was (a link, or a file
+// the book lacks) names a path of the board's site: a link relative to the book
+// (most are) opens a Not Found page, a root-relative one opens that path of the
+// site (such as /messages, the public board's list as JSON), and //host opens
+// that host. The book's policy refuses to fetch it, but a browser opens a
+// link's address itself in a new tab (a middle click, the menu's Open in New
+// Tab; foliate-js takes clicks only): a GET, which changes no post or setting
+// (docs/deps.md). And a document at that address sends the reader's whole
+// address as its referrer when its policy says so, which a book may set. So
+// stripBookControls takes out what a book may not choose.
+const BOOK_POLICY = [
+	"default-src 'none'",                     // anything not named below: no script, no request, no worker, no frame, no
+	                                          // <object>. Nothing here names this origin: a chapter asks the board for
+	                                          // nothing of its own accord (a fetch, a form, a picture, a style sheet)
+	"style-src blob: data: 'unsafe-inline'",  // the book's style sheets, its <style> and style="", and the reader's
+	                                          // colours in each chapter (foliate-js's setStyles)
+	"img-src blob: data:",                    // the book's pictures (blob: once foliate-js has read them from the zip)
+	"font-src blob: data:",                   // its fonts, the same way
+	"media-src blob: data:",                  // its audio and video, the same way
+	"form-action 'none'",                     // no form posts (form-action has no fallback to default-src)
+	"base-uri 'none'",                        // no <base> (base-uri has no fallback to default-src either)
+].join('; ');
+
+const BOOK_CONTROLS = ['referrerpolicy', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];
+// Element's own, to call on a book's elements: a <form>'s control named
+// getAttribute or removeAttribute answers for the form's method.
+const { getAttribute, removeAttribute } = Element.prototype;
+
+// Takes out of a chapter's parsed tree what no policy stops, so that a book asks
+// nothing of any site but by a link its reader follows:
+// - every frame (<iframe>, <frame>): one to another site, though refused, opened
+//   a connection to it in Chromium, and one of the book's own (srcdoc) had the
+//   page's address and a policy the book set;
+// - every <link> but to a file of the book (blob:, or data:): a prerender hint
+//   sent a GET (to the board with the reader's login), a preconnect hint opened
+//   a connection, and a dns-prefetch hint has a name looked up;
+// - every <meta http-equiv>, which speaks to the browser in the server's name. A
+//   refresh sent the frame to the reader's page, the board or another site,
+//   which the page's frame-src refuses, and Chromium put its error page in the
+//   chapter and paging stopped there. And one can have WebKit send requests
+//   that no policy stops. No chapter needs one: its text has been decoded by
+//   then, and foliate-js gives its root a language;
+// - its choice of referrer (every <meta name="referrer"> and referrerpolicy);
+// - every ping: the book's policy stops one only where a browser applies it to
+//   pings. Playwright's WebKit sent one from a chapter's frame (seen once,
+//   2026-12-08; Safari unchecked).
+// querySelectorAll doesn't enter a <template>'s content: a declarative shadow
+// root's link and hint stay in that <template>, inert.
+// Its srcset, sizes and loading go too, so a picture shows the file its src
+// names, loaded before the renderer counts the chapter's pages (a <picture>'s
+// <source> without a srcset is passed over; a sound's or video's needs none). A
+// picture the browser picks or sizes later moved them: a chapter's end out of
+// reach, a swipe undone, a picture of no size. sizes also goes for a reason of
+// its own: sizes="auto, ..." has a browser style of its own, with or without a
+// srcset, which draws a picture without width and height 300 x 150.
+// A sound's or video's preload goes for the count of pages too: a video with
+// preload="none" and no size grew when it was played, which Firefox's count
+// doesn't see, and the chapter's last page was then out of reach.
+// Its tabindex goes too, the root's as well, so that its text can't take the
+// focus: the paginator scrolls back to the start of what a tap focused, and a
+// tap on such text turned nothing or went pages back.
+// And a name that is a property of a document (close, body, documentElement):
+// an img, form, embed or object of that name (an object of that id too; an
+// img's id only beside a name) answers for the chapter document's own,
+// so that <img name="close"> made doc.close() throw and the chapter never
+// loaded. Other ids stay (<img id="title">): links and styles go by them.
+function stripBookControls(root) {
+	for (const el of root.querySelectorAll('iframe, frame, link:not([href^="blob:"], [href^="data:"]), '
+		+ 'meta[http-equiv], meta[name="referrer" i]')) el.remove();
+	for (const attribute of BOOK_CONTROLS) {
+		for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);
+	}
+	for (const el of root.querySelectorAll('img, form, embed, object')) {
+		const hides = a => getAttribute.call(el, a) in document;
+		if (hides('name') || hides('id')) removeAttribute.call(el, 'name');
+		if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');
+	}
+}
+
 // The style sheet an xml-stylesheet instruction (`node`) names, when it names
 // one of the book: of a CSS type (exactly text/css, or none, as browsers have
-// it) and a blob: URL (a file of the book: foliate-js put the URL in its
-// place); else null. Its pseudo-attributes must read as XML reads attributes
-// (name="value" or name='value'), as browsers read them, but for the spaces
-// between them, which may be none: foliate-js's rewrite of an instruction
-// whose href doesn't come first drops the space before the href
+// it) and a blob: URL (a file of the book: foliate-js put the URL in the place
+// of the href of the first instruction that has data, when only instructions
+// come before it, and of no other); else null. Its pseudo-attributes must read
+// as XML reads attributes (name="value" or name='value'), as browsers read them,
+// but for the spaces between them, which may be none: foliate-js's rewrite of an
+// instruction whose href doesn't come first drops the space before the href
 // (type="text/css"href="blob:...").
 const PSEUDO = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gy;
 
@@ -113,184 +222,82 @@ function styleSheetOf(node) {
 	return css && /^blob:/.test(pseudo.href ?? '') ? pseudo : null;
 }
 
-// The file (its data, of the type `essence`, at `name` in the book) as it goes
-// into its blob: URL, with its policy, and the type it goes as.
-async function withPolicy(data, essence, name) {
-	const text = data instanceof Blob ? await data.text() : String(data ?? '');
-	const root = XML_ROOTS[essence];
-	if (root) {
-		const doc = new DOMParser().parseFromString(text, essence);
-		let top = doc.documentElement;
-		if (!doc.querySelector('parsererror') && top?.namespaceURI === root[0] && top.localName === root[1]) {
-			// An SVG document that is a page of a reflowable book goes in an XHTML page: foliate-js's paginator
-			// needs a <body> (its fixed-layout renderer shows an SVG page as it is).
-			if (top.localName === 'svg' && !view.isFixedLayout && view.book.sections.some(section => section.id === name)) {
-				const svg = top;
-				top = doc.createElementNS(XHTML_NS, 'html');
-				doc.replaceChild(top, svg);
-				top.appendChild(doc.createElementNS(XHTML_NS, 'body')).appendChild(svg);
-				essence = 'application/xhtml+xml';
-			}
-			const first = top.firstElementChild;
-			const head = first?.namespaceURI === XHTML_NS && first.localName === 'head' ? first
-				: top.insertBefore(doc.createElementNS(XHTML_NS, 'head'), top.firstChild);
-			const meta = head.insertBefore(doc.createElementNS(XHTML_NS, 'meta'), head.firstChild);
-			meta.setAttribute('http-equiv', 'Content-Security-Policy');
-			meta.setAttribute('content', BOOK_POLICY);
-			let at = meta;
-			for (const node of doc.childNodes) {
-				if (node === top) break;
-				const sheet = styleSheetOf(node);
-				if (!sheet) continue;
-				const link = doc.createElementNS(XHTML_NS, 'link');
+// The root of a page of the book, from its file's text, its type on the first line (onBookFile; for an SVG page,
+// fillFrame), in a tree that loads and runs nothing; null for any other file. Only the root goes on into the frame, so
+// a style sheet that an instruction of the document names becomes a <link> in it; any other instruction (an XSL
+// transform, a sheet of another address) goes. An SVG document goes inside an XHTML page in a reflowable book, whose
+// paginator needs a <body>, and an XHTML page with none gets one for the same reason, holding all its root held but
+// the head, as the paginator sizes a page by what its body holds. XHTML and SVG that isn't well-formed, or has another
+// root, is read as HTML.
+function parsePage(text) {
+	const type = PAGES.find(type => text.startsWith(`${type}\n`));
+	if (!type) return null;
+	const parse = type => new DOMParser().parseFromString(text.slice(text.indexOf('\n') + 1), type);
+	if (type !== 'text/html') {
+		const doc = parse(type);
+		let root = doc.documentElement;
+		const is = (namespace, name) => root?.namespaceURI === namespace && root.localName === name;
+		if ((is(XHTML_NS, 'html') || is(SVG_NS, 'svg')) && !doc.querySelector('parsererror')) {
+			const element = name => doc.createElementNS(XHTML_NS, name);
+			const links = [...doc.childNodes].map(styleSheetOf).filter(Boolean).map(({ href, media }) => {
+				const link = element('link');
 				link.setAttribute('rel', 'stylesheet');
-				link.setAttribute('href', sheet.href);
-				if (sheet.media) link.setAttribute('media', sheet.media);
-				at = head.insertBefore(link, at.nextSibling);
+				link.setAttribute('href', href);
+				if (media) link.setAttribute('media', media);
+				return link;
+			});
+			if (root.localName === 'svg' && !view.isFixedLayout) {
+				const page = element('html');
+				root.replaceWith(page);
+				page.appendChild(element('body')).append(root);
+				root = page;
 			}
-			return [new XMLSerializer().serializeToString(top), essence];   // UTF-8, XML's own default
+			if (root.localName === 'html' && !doc.head) root.prepend(element('head'));
+			if (root.localName === 'html' && !doc.body) {
+				const body = element('body');
+				for (const node of [...root.childNodes]) if (node !== doc.head) body.append(node);
+				root.append(body);
+			}
+			(doc.head ?? root).prepend(...links);
+			return root;
 		}
-		if (essence === 'image/svg+xml') return [data, FALLBACK];  // no picture
 	}
-	return [`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">${text}`,
-		'text/html;charset=utf-8'];
-}
-
-// foliate-js awaits the data and the type it is handed back. A file the zip
-// can't give (a damaged entry) gets a line of text in its place, of its own
-// kind, which a damaged chapter shows: left to fail, it failed its chapter's
-// load, and the chapter before was shown again in its place (one damaged
-// picture or style sheet hid a chapter, in the first one the whole book).
-function onBookFile({ detail }) {
-	const data = detail.data = Promise.resolve(detail.data).catch(e => {
-		console.warn('wpaste epub: a file of the book could not be read', e);
-		return "This part of the book is damaged and can't be shown.";
-	});
-	const { type } = detail;
-	const essence = String(type ?? '').split(';')[0].trim().toLowerCase();
-	if (essence !== 'text/html' && !XML_ROOTS[essence]) {
-		if (!INERT.test(essence)) detail.type = FALLBACK;
-		return;
-	}
-	const file = data.then(given => withPolicy(given, essence, detail.name));
-	detail.data = file.then(([made]) => made);
-	detail.type = file.then(([, made]) => made, () => type);  // a failure here fails on the data
-}
-
-// --- A chapter in its frame. foliate-js sends each chapter's frame to the
-// chapter's blob: address, and Firefox for iPhone makes any frame's move to a
-// blob: address a download (its own navigation rule decides before WebKit
-// does), so no book showed there. Its two load sites (paginator.js,
-// fixed-layout.js: docs/deps.md) call this instead, as
-// globalThis.wpasteFillFrame (below), with the frame and that address: the
-// frame keeps its own blank document, of this origin, and the reader fills it
-// from the chapter's file, read back from its blob: URL (epub_csp's
-// connect-src).
-//
-// Nothing of the book reaches the frame before it is all parsed and stripped.
-// An XHTML, SVG or HTML chapter is parsed first, by DOMParser, into a tree that
-// loads and runs nothing, and what a book may not choose is taken out of it
-// (stripBookControls). Then the frame's document is opened and its parser meets
-// the book's policy and no-referrer, so they hold over everything the frame
-// then shows (a policy put in by script doesn't: Chromium and WebKit let a style
-// sheet named after it load), and a copy of the tree's root takes the place of
-// the parser's: XML as the XML parser made it (its namespaced attributes and
-// empty elements as they are), HTML as the HTML parser made it. A copy
-// (importNode), not the tree moved: WebKit loads no <source> of a sound or
-// video moved from another document. A picture, sound or video goes in its own
-// element, with no margin around it (a picture that is a page of a fixed-layout
-// book shows whole), anything else as its text. Closing the document fires the
-// frame's load, which foliate-js waits for as after a move, once the chapter's
-// pictures and style sheets have loaded. The document is in standards mode and
-// has the page's policy too (a frame's blank document takes its parent's). A
-// file that can't be fetched leaves the frame blank (an XHTML or SVG chapter
-// whose text can't be read shows the browser's XML error, not a blank frame).
-//
-// The chapter's document has the page's address, where a blob: document had
-// its own. So a relative address foliate-js left as it was (a link, or a file
-// the book lacks) names a path of the board's site: a link relative to the book
-// (most are) opens a Not Found page, a root-relative one opens that path of the
-// site (such as /messages, the public board's list as JSON), and //host opens
-// that host. The book's policy refuses to fetch it, but a browser opens a
-// link's address itself in a new tab (a middle click, the menu's Open in New
-// Tab), and Chromium's prerender hint is a request no policy covers: GETs both,
-// which change no post or setting (docs/deps.md). And a document at that
-// address sends the reader's whole address as its referrer when its policy says
-// so, which a book may set; stripBookControls takes out what a book may not
-// choose (BOOK_CONTROLS' attributes, every frame, and every referrer and
-// http-equiv <meta>).
-// A blob: document sent no referrer at all.
-const BOOK_CONTROLS = ['referrerpolicy', 'srcdoc', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];
-// Element's own, to call on a book's elements: a <form>'s control named
-// getAttribute or removeAttribute answers for the form's method.
-const { getAttribute, removeAttribute } = Element.prototype;
-
-// Takes from a chapter's parsed tree its own referrer policy (every <meta
-// name="referrer"> and referrerpolicy attribute), its pings, every frame it
-// holds (<iframe>, <frame>: another page of the book in one spoke for itself,
-// with nothing taken out of it) and every <meta http-equiv>, which speaks to
-// the browser in the server's name: only the reader's policy does that. No
-// chapter needs one: its text is decoded by then, and a refresh sent the frame
-// to the reader's page, the board or another site, which the page's frame-src
-// refuses: Chromium put its error page in the chapter and paging stopped there.
-// The book's policy stops a ping only where a browser applies it to pings:
-// Playwright's WebKit sent one from a chapter's frame (seen once, 2026-12-08;
-// Safari unchecked). querySelectorAll doesn't enter a <template>'s content: a
-// declarative shadow root's link and hint stay in that <template>, inert.
-// Its srcset, sizes and loading go too, so a picture shows the file its src
-// names, loaded before the renderer counts the chapter's pages (a <picture>'s
-// <source> without a srcset is passed over; a sound's or video's needs none). A
-// picture the browser picks or sizes later moved them: a chapter's end out of
-// reach, a swipe undone, a picture of no size. sizes also goes for a reason of
-// its own: sizes="auto, ..." has a browser style of its own, with or without a
-// srcset, which draws a picture without width and height 300 x 150.
-// A sound's or video's preload goes for the count of pages too: a video with
-// preload="none" and no size grew when it was played, which Firefox's count
-// doesn't see, and the chapter's last page was then out of reach.
-// Its tabindex goes too, the root's as well, so that its text can't take the
-// focus: the paginator scrolls back to the start of what a tap focused, and a
-// tap on such text turned nothing or went pages back.
-// And a name that is a property of a document (close, body, documentElement):
-// an img, form, iframe, embed or object of that name (an object of that id
-// too; an img's id only beside a name) answers for the chapter document's own,
-// so that <img name="close"> made doc.close() throw and the chapter never
-// loaded. Other ids stay (<img id="title">): links and styles go by them.
-function stripBookControls(root) {
-	for (const meta of root.querySelectorAll('meta[name="referrer" i]')) meta.remove();
-	for (const el of root.querySelectorAll('meta[http-equiv], iframe, frame')) el.remove();
-	for (const attribute of BOOK_CONTROLS) {
-		for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);
-	}
-	for (const el of root.querySelectorAll('img, form, iframe, embed, object')) {
-		const hides = a => getAttribute.call(el, a) in document;
-		if (hides('name') || hides('id')) removeAttribute.call(el, 'name');
-		if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');
-	}
+	// The root by Document's own getter: in a parsed HTML tree too a named element answers .documentElement (Firefox,
+	// WebKit), and would be stripped and copied in place of the chapter.
+	const root = Reflect.get(Document.prototype, 'documentElement', parse('text/html'));
+	// The frame's own parser reads HTML with scripting on, where a noscript holds text; DOMParser reads it with
+	// scripting off, as elements (a <link> in one would apply).
+	for (const el of root.querySelectorAll('noscript')) el.textContent = el.innerHTML;
+	return root;
 }
 
 // Fills a chapter's frame: how, and why, is the comment above ("A chapter in its frame").
 async function fillFrame(frame, url) {
+	const svg = url.startsWith('data:');         // an SVG page, whose address holds its text (onBookFile)
 	let response = null;
-	try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
+	try {
+		if (!svg) response = await fetch(url);
+	} catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
 	const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-	const media = !XML_ROOTS[essence] && { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];
-	const text = response && !media ? await response.text().catch(() => '') : '';
+	const media = { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];
+	const text = svg ? `image/svg+xml\n${decodeURIComponent(url.slice(url.indexOf(',') + 1))}`
+		: response && !media ? await response.text().catch(() => '') : '';
 	const doc = frame.contentDocument;
 	if (!doc) return;                   // the frame left the page meanwhile
-	// The root by Document's own getter: in a parsed HTML tree too a named element answers .documentElement
-	// (Firefox, WebKit), and would be stripped and copied in place of the chapter.
-	const parsed = XML_ROOTS[essence] || essence === 'text/html'
-		? Reflect.get(Document.prototype, 'documentElement', new DOMParser().parseFromString(text, essence)) : null;
+	const parsed = parsePage(text);
 	if (parsed) stripBookControls(parsed);
-	// The frame's own parser reads HTML with scripting on, where a noscript holds text; DOMParser reads it
-	// with scripting off, as elements (a <link> in one would apply).
-	if (essence === 'text/html') for (const el of parsed.querySelectorAll('noscript')) el.textContent = el.innerHTML;
-	// In WebKit a filled frame is transparent, where a document of its own had a white page: a fixed-layout
-	// page of no colour of its own would show its text on the dark page.
-	if (view.isFixedLayout) frame.style.backgroundColor = '#fff';
+	// A fixed-layout page is drawn on white, in the light scheme, whatever the reader's theme. In WebKit a filled
+	// frame is transparent, where a document of its own had a white page: a page of no colour of its own would show
+	// its text on the dark page. And a page that can be dark had light text on that white: its frame says light for
+	// its media queries, and its root for its colours, which Playwright's WebKit takes from the device whatever the
+	// frame says (color-scheme: light dark; docs/deps.md says what that costs a page that says dark alone).
+	if (view.isFixedLayout) {
+		Object.assign(frame.style, { backgroundColor: '#fff', colorScheme: 'light' });
+		parsed?.style.setProperty('color-scheme', 'light', 'important');
+	}
 	doc.open();
 	doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`
-		+ '<meta name="referrer" content="no-referrer">');
+		+ '<meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">');
 	try {
 		if (parsed) doc.replaceChild(doc.importNode(parsed, true), doc.documentElement);
 		else if (response) {
@@ -322,7 +329,13 @@ function savedPlace() {
 	try { return localStorage.getItem(key); } catch (e) { return null; }
 }
 
+// A place holds the ids of the elements on its way, as long as the book makes them: one could fill the site's storage,
+// and from then on no other book's place was kept, nor the theme. The longest place 70 public books can give is 439
+// characters (2026-12-24), so a longer one than this is no real book's, and isn't kept.
+const PLACE_MAX = 4000;
+
 function keepPlace(cfi) {
+	if (cfi.length > PLACE_MAX) return;
 	try { localStorage.setItem(key, cfi); } catch (e) { /* blocked or full: the place isn't kept */ }
 }
 
@@ -369,22 +382,32 @@ function showTheme() {
 // beside one that is loading, and the second load takes away the frame the
 // first one waits on: a chapter skipped, or the lock held for good and no turn
 // until a reload.
-let loading = false;
-const held = () => loading || !shown;
+// A fixed-layout book's renderer has no lock at all: two turns at once each
+// showed their pages, and the later to load stayed, which could be the first
+// one's, behind the place the book was then at. So there nothing moves until the
+// turn before is done.
+let loading = false, turning = false;
+const held = () => loading || turning || !shown;
 
 function go(move) {
-	if (!held()) move();
+	if (held()) return;
+	const turn = move();
+	if (!view.isFixedLayout) return;
+	turning = true;
+	turn.finally(() => { turning = false; });
 }
 
 // A chapter is loading from the paginator's call of its section's load until a
-// frame after its document has loaded (onLoad), or until load gives no file. A
-// load that throws (foliate-js's loader on a chapter it can't take; a damaged
-// file of the book doesn't, as onBookFile's stand-in takes its place) counts as
-// no file: the paginator's own catch loses its place, and soon no turn works.
+// frame after its document has loaded (onLoad). A load that gives no file (the
+// zip lacks the chapter's, or it is empty) or throws (foliate-js's loader on a
+// chapter it can't take) gives the page that says so: with no file the paginator
+// showed the chapter before again and lost the place, and its own catch loses
+// where it is in the book, so that soon no turn works.
 // The snap at the end of a touch goes through go() too: it runs a frame after
 // the touch's end, so one queued just before the load is held as well.
 function watchLoads() {
 	const { renderer } = view;
+	const damaged = URL.createObjectURL(new Blob([`text/html\n${DAMAGED}`], { type: FALLBACK }));
 	const snap = renderer.snap.bind(renderer);
 	renderer.snap = (vx, vy) => go(() => snap(vx, vy));
 	for (const section of view.book.sections) {
@@ -397,8 +420,7 @@ function watchLoads() {
 			} catch (e) {
 				console.warn('wpaste epub: a chapter could not be loaded', e);
 			}
-			if (!src) loading = false;      // no file: no frame, and no load event
-			return src;
+			return src || damaged;
 		};
 	}
 }
@@ -518,11 +540,10 @@ function onLink(e) {
 // link by xlink:href and an image map's area, each with its own address (the
 // vendored epub.js leaves a link's address as the book has it: docs/deps.md).
 // The browser would send the chapter's frame to the link's target, which the
-// policy refuses (frame-src allows blob: only: another site, or the board;
-// Chromium then shows its error page in the chapter, and paging stops there).
-// An address outside the book opens as
-// foliate's links do; a place in the book is followed when foliate-js finds it
-// there; anything else does nothing.
+// policy refuses (frame-src; Chromium then shows its error page in the chapter,
+// and paging stops there). An address outside the book opens as foliate's links
+// do; a place in the book is followed when foliate-js finds it there; anything
+// else does nothing.
 const XLINK = 'http://www.w3.org/1999/xlink';
 
 function onChapterLink(e, index) {
@@ -564,6 +585,7 @@ function onLoad({ detail: { doc, index } }) {
 // shows, which takes a while for a big book on a phone's link, or a long
 // chapter, and then how far in the page is.
 let shown = false;      // a page of the book has been shown (its first relocate)
+let seen = null;        // the range of the last page that had something on it
 
 function onRelocate({ detail }) {
 	shown = true;
@@ -572,17 +594,23 @@ function onRelocate({ detail }) {
 	// and in the range itself, which foliate-js holds after a turn within a chapter and goes back to when the screen is
 	// turned. A range with boxes is kept whole: its end may be on a later page at another width. A page on which
 	// foliate-js sees nothing (no element wholly in view, no text) gives the chapter's body, which opens at the start:
-	// the place kept before it stays.
+	// the place kept before it stays, and the range goes back to that place too (in the same chapter).
 	const { cfi, range } = detail;
 	const noBox = range?.getClientRects().length === 0;
 	const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';
 	if (noBox) range.collapse(false);
-	if (cfi && !nothing) keepPlace(noBox ? collapse(cfi, true) : cfi);
+	if (!nothing) {
+		seen = range;
+		if (cfi) keepPlace(noBox ? collapse(cfi, true) : cfi);
+	} else if (seen?.startContainer.ownerDocument === range.startContainer.ownerDocument) {
+		range.setStart(seen.startContainer, seen.startOffset);
+		range.setEnd(seen.endContainer, seen.endOffset);
+	}
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 
-// A book that can't be read (a zip that isn't a book, a broken one, a chapter
-// foliate can't load): one line, below the bar, whose Download stays.
+// A book that can't be read (a zip that isn't a book, a broken one), or didn't
+// load: one line, below the bar, whose Download stays.
 function fail(error, line = errorLine) {
 	console.warn('wpaste epub: this book could not be shown', error);
 	document.getElementById('book').hidden = true;
@@ -619,12 +647,40 @@ async function encrypted(epub) {
 	});
 }
 
+// foliate-js makes the key of a font hidden the IDPF's way with crypto.subtle, which a page over plain HTTP off
+// localhost doesn't have, and without it the whole book failed to open. There this key of zeros leaves the font as it
+// is, noise: no browser takes it, and the text shows in the next font.
+crypto.subtle ??= { digest: async () => new ArrayBuffer(20) };
+
+// All that comes over the network comes first: the book, and every module of
+// foliate-js the reader uses (view.js would ask for four of them later). So a
+// lost connection is told from a book that can't be read, and a reload helps.
+let collapse;
+
+async function load() {
+	const [answer, cfi] = await Promise.all([
+		fetch(book), import('./foliate/epubcfi.js'), import('./foliate/view.js'), import('./foliate/vendor/zip.js'),
+		import('./foliate/epub.js'), import('./foliate/paginator.js'), import('./foliate/fixed-layout.js'),
+	]);
+	if (!answer.ok) throw new Error(`the book's address answered ${answer.status}`);
+	collapse = cfi.collapse;
+	return new File([await answer.blob()], 'book.epub');
+}
+
 async function start() {
 	document.getElementById('book').append(view);
+	let file;
 	try {
-		await view.open(book);
-		// Every file of the book carries its policy (onBookFile): a foliate-js
-		// without the hook would make files that carry none, so no book opens.
+		file = await load();
+	} catch (error) {
+		fail(error, unloadedLine);
+		return;
+	}
+	try {
+		await view.open(file);
+		// onBookFile says what each file of the book is at its address: a
+		// foliate-js without the hook would leave each file as the book types it,
+		// so no book opens.
 		if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');
 		view.book.transformTarget.addEventListener('data', onBookFile);
 		if (await encrypted(view.book)) {

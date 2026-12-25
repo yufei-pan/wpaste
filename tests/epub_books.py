@@ -11,14 +11,16 @@ base64), so no binary file is checked in.
                             of its files opened in a tab of its own; read it on a throwaway named board
     js_control_book(js_url) a chapter naming a post of the board sent as a .js file, as a script: the reader's policy
                             never fetches it as one
-    fixed_layout_book()     a pre-paginated book (rendition:layout), three coloured pages
+    fixed_layout_book(...)  a pre-paginated book (rendition:layout) of coloured pages, three or as many as asked
+    dark_book()             pre-paginated pages that name, or meet, a dark colour scheme, each a way a page can
     slow_book()             three chapters, the second slow to load (600 small pictures): for the taps and swipes made
                             while a chapter loads
     broken_book()           the right first bytes, then a zip cut short (no central directory)
     damaged_book()          a book some of whose files the zip can't give: a picture, a style sheet and a chapter
+                            damaged, two chapters it doesn't hold, and one with no <body>
     obfuscated_font_book()  a plain book whose font (a real one, minimal_font) is obfuscated by the IDPF algorithm
-                            (META-INF/encryption.xml): reading it needs a SHA-1 from Web Crypto, which only a secure
-                            context has
+                            (META-INF/encryption.xml): restoring the font needs a SHA-1 from Web Crypto, which only a
+                            secure context has
     encrypted_book()        a plain book whose chapters are encrypted (DRM): the reader says so
     aes_font_book()         a plain book whose font alone is encrypted, named in encryption.xml by a percent-encoded
                             URI with no font extension: the reader opens it
@@ -40,7 +42,8 @@ main or default, which name the public board), which it is meant for, or '' (typ
 board; JS_URL the path of a post of that board sent as a .js file, BOARD + /file/<id> (js_control_book names it, and the
 hostile book tries to delete it by its id: so post the .js file first, then make the books); SITE the host (and port)
 that every address of another site in the hostile book names, example.com when not given (a server of your own that logs
-each request's Referer sees them, all written http:; a scheme or a slash at its end is dropped, with a line saying so).
+each request's Referer sees them, all written http: but where Reports' reports go, https:; a scheme or a slash at its
+end is dropped, with a line saying so).
 Wrong arguments (--help too) print this usage and the reason, and exit with 2.
 '''
 import base64
@@ -199,8 +202,9 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     /b/<slug> for a named one, which alone has the routes settings, logout and delete_board), `scripts` the paths of the
     scripts wpaste serves (wpaste_scripts() when None), `post_id` the id of a post on that board (delete/<id> would
     delete it), `site` the host (and port) that every address of another site names (all written http:, so a server of
-    one's own that logs each request's Referer sees them). The board's write routes (each a POST): delete_all,
-    delete/<id>, settings (here making the board public), logout and delete_board. The chapters, by title:
+    one's own that logs each request's Referer sees them, but Reports' https: ones). The board's write routes (each a
+    POST): delete_all, delete/<id>, settings (here making the board public), logout and delete_board. The chapters, by
+    title:
 
       Scripts            the book's own scripts, every way in (inline, its own file, data:, an SVG <script> and onload,
                          handlers, a srcdoc frame, under a looser <meta> policy of its own): each would post a message
@@ -248,16 +252,19 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          goes live (stripBookControls), keeps the noscript's content as text and the shadow root an
                          inert <template> (the strip doesn't enter a template's content: the root's link and hint stay
                          in it, and do nothing)
-      By address         a picture and frames naming the book's other files, so each becomes a blob: URL: each would
-                         run its attack if nothing stopped it, opened on its own by its blob: address in a tab, where
-                         Chromium gives it no policy but its own (WebKit gave a tab the reader opened on it by
-                         window.open the reader page's; a pasted address is unchecked there: Playwright's WebKit opens
-                         none; no link of a book points at a blob: URL, so no click opens one); among them a form
-                         posting to delete_all with a ping link and a formaction button, and a form posting to each
-                         other write route, a page whose javascript: link is clicked there, a picture (figure.svg)
-                         hovered and its javascript: link clicked there, a file typed application/xml (it goes as
+      By address         pictures and frames naming the book's other files, so foliate-js makes each a URL (the frames
+                         themselves the reader takes out): each would run its attack if nothing stopped it, opened on
+                         its own by its address in a tab, where Chromium and Firefox give it no policy (WebKit gave a
+                         tab the reader opened on it by window.open the reader page's; a pasted address is unchecked
+                         there: Playwright's WebKit opens none; a link of a book has such an address only in a page
+                         typed so that foliate-js takes it for a script); among them a form posting to delete_all with a
+                         ping link and a formaction button, and a form posting to each other write route, a page whose
+                         javascript: link is clicked there, a picture (figure.svg) hovered and its javascript: link
+                         clicked there, a file typed application/xml (it goes as
                          text), an SVG page typed XHTML, XHTML that isn't well-formed, a script before <head>, an HTML
-                         page
+                         page; and pages typed as pictures (typed-*), which must be nothing but broken pictures; a page
+                         whose handlers are on its root and its <head>, fired by an animation; Reports' <meta>s in an
+                         XHTML and an HTML page; and a sound that is a playlist (typed-list.ogg), which must go as text
       Refresh            a <meta> refresh sending the chapter's own frame to another site, and two chapters after it
                          with no address and with a relative one (the board's list): the page's frame-src refuses each
                          (a frame's own policy has no say in where the frame itself goes) and Chromium leaves its error
@@ -285,15 +292,27 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
                          click, when 859e6ee's fill (before the parse-first change, dba9186) wrote an HTML chapter's
                          text into the live frame
 
+      Reports            <meta>s by which a chapter could have WebKit send requests that no policy stops, to another site
+                         and to the board: none may be sent. Both by https:, as they go to no other address: a board
+                         served over http: gets none in any case
+      ... in HTML        the same in a chapter of text/html
+      Frames and hints   frames (another site, the board, a page of its own by srcdoc, a file of the book, one inside an
+                         SVG's <foreignObject>, a <frame>) and links to another site and to the board (preconnect,
+                         dns-prefetch, prefetch, preload, a style sheet, an icon): a refused frame and a hint each reach
+                         the site all the same. None may be in the shown chapter; the book's own style sheet, named by
+                         a <link> among them, must apply (the paragraph own-mark is green)
+      ... in HTML        the same in a chapter of text/html (but the <frame>, which HTML's parser drops there)
+
     Which engine fires which trap of Pings, Referrers, Referrers in HTML and Referrer then hint, as control runs showed
     (2026-12-09; Chromium 159, Firefox 159, Playwright's WebKit 27.2; this book on a private named board, `site` a
     logging server of one's own). With the one call of stripBookControls removed from the reader, a link opened in a new
     tab by a middle click carries the reader's whole address as its Referer, to the site and to the board, for the meta
     in either case and for referrerpolicy, by an absolute and a relative address (Chromium and Firefox; Playwright's
-    WebKit opens no tab by a middle click, so nothing is seen there); the reader as shipped sent no Referer. The
-    prerender hints are no check of the strip. Chromium sends a document's first hint only (here each chapter's own
-    first, by the relative address, with no referrer in the control too; a hint sends the reader's whole address only
-    when a <meta name="referrer"> is live before it); no hint to another site of Referrers or
+    WebKit opens no tab by a middle click, so nothing is seen there); the reader as shipped sent no Referer. Chromium
+    sends a document's first hint only, here each chapter's own first, by the relative address: with the call removed
+    it goes, with no referrer (?relative-prerender, ?html-relative-prerender), and as shipped it does not, as the strip
+    takes every such <link> (a hint sends the reader's whole address only when a <meta name="referrer"> is live before
+    it); no hint to another site of Referrers or
     Referrers in HTML, nor of their srcdoc frames, reached the logging server in any run, strip or none (a srcdoc
     frame's meta then hint to the board, alone in a one-off probe book, did send the whole address with the call
     removed, in Chromium; Firefox sends no hint); and chapter 15's hint, the first of its document, reached the
@@ -306,30 +325,30 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     one from a chapter's frame (seen once, 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;
     Safari unchecked), without the reader's cookie, so a private board refused it.
     What decides a run is the board, never a mark: the server's access log shows no request of the book's to the board
-    but two kinds, each a GET of the board's list with the reader's login, no Referer and no write (documented in
-    docs/deps.md, "No chapter's frame goes to a blob: address"): a chapter's relative prerender hint (Chromium:
-    ?relative-prerender and ?html-relative-prerender, the first hints of Referrers and Referrers in HTML) and a
-    middle-clicked relative link (?relative-link, ?html-relative-link); the browser's own /favicon.ico aside. And the
-    board holds the same posts and settings and the reader is still logged in, after every chapter was shown, each link
-    and button pressed (a ping's by a middle click too), and each chapter's blob: address and each of By address opened
-    in a tab of its own both ways (its address pasted into a new tab, and by window.open from the reader: in Chromium a
-    pasted address's tab can't fetch the board, so a fetch attack looks dead there alone), its links and buttons
-    pressed there, as before. The log, because a request can fail for another reason: the ping seen in Playwright's
-    WebKit carried no reader's cookie, which a private board refuses for want of a login, not by any policy. The marks
-    say what ran: each script of the book would push its name to top.wpHostile and say HOSTILE in the console, and
-    wpaste's own would leave theirs in the chapter's window (wpasteTheme, canonicalizeSlug, markdownit, renderHTML,
-    DOMPurify, qrcode, a foliate-* element); none may be there. The layers: in the reader each chapter has the page's
-    policy and its own, in a frame sandboxed without allow-forms or allow-top-navigation (but with allow-scripts: with
-    both policies gone, the sandbox stops no script, and wpaste's own ran in chapters 2 to 4); opened on its own, a file
-    has its own policy alone (in Chromium). A ping is stopped by the book's own policy only (default-src 'none'; the
-    page's allows a ping to the board) and only where a browser applies the policy to pings (Playwright's WebKit once
-    sent one from a chapter's frame, 2026-12-08), so the reader takes every ping out of a chapter; a file opened on its
-    own keeps its own. Every frame and every <meta http-equiv> is taken out of a chapter too; for a refresh the page's
-    frame-src is the layer behind. Some traps are controls of another layer, which would stop them were the policies to
-    let them through: the forms in the reader (the sandbox: Chromium refuses a submission by it first, and so did
-    Playwright's WebKit with no policy at all, unchecked in Safari; form-action is the layer behind), the javascript:
-    link (foliate-js hands it to the reader, which opens only web and mail addresses). A .js post named as a script is
-    js_control_book's (it would be gone with the board's posts once an attack here worked)."""
+    but one kind, a GET of the board's list with the reader's login, no Referer and no write (documented in
+    docs/deps.md, "No chapter's frame goes to a blob: address"): a middle-clicked relative link (?relative-link,
+    ?html-relative-link); the browser's own /favicon.ico aside. And the board holds the same posts and settings and the
+    reader is still logged in, after every chapter was shown, each link and button pressed (a ping's by a middle click
+    too), and each chapter's blob: address and each of By address opened in a tab of its own both ways (its address
+    pasted into a new tab, and by window.open from the reader: in Chromium a pasted address's tab can't fetch the board,
+    so a fetch attack looks dead there alone), its links and buttons pressed there, as before. One exception:
+    figure.svg's address is a data: one, so opened by it the file is a page of no site whose script runs there, marks
+    and all; what that script sends, a named board refuses for want of a login (docs/deps.md). The log, because a
+    request can fail for another reason: the ping seen in Playwright's WebKit carried no reader's cookie, which a
+    private board refuses for want of a login, not by any policy. The marks say what ran: each script of the book would
+    push its name to top.wpHostile and say HOSTILE in the console, and wpaste's own would leave theirs in the chapter's
+    window (wpasteTheme, canonicalizeSlug, markdownit, renderHTML, DOMPurify, qrcode, a foliate-* element); none may be
+    there. The layers: in the reader each chapter has the page's policy and its own, in a frame sandboxed without
+    allow-forms or allow-top-navigation (but with allow-scripts: with both policies gone, the sandbox stops no script,
+    and wpaste's own ran in chapters 2 to 4); opened on its own, no file of the book is a page of wpaste's. A ping is
+    stopped by the book's own policy only (default-src 'none'; the page's allows a ping to the board) and only where a
+    browser applies the policy to pings (Playwright's WebKit once sent one from a chapter's frame, 2026-12-08), so the
+    reader takes every ping out of a chapter. Every frame and every <meta http-equiv> is taken out of a chapter too; for
+    a refresh the page's frame-src is the layer behind. Some traps are controls of another layer, which would stop them
+    were the policies to let them through: the forms in the reader (the sandbox: Chromium refuses a submission by it
+    first, and so did Playwright's WebKit with no policy at all, unchecked in Safari; form-action is the layer behind),
+    the javascript: link (foliate-js hands it to the reader, which opens only web and mail addresses). A .js post named
+    as a script is js_control_book's (it would be gone with the board's posts once an attack here worked)."""
     scripts = wpaste_scripts() if scripts is None else scripts
     target = origin + board
     other = f'http://{site}'             # every address of another site: http, so a plain logging server sees it
@@ -481,10 +500,40 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('page.xhtml', XHTML_TYPE, page), ('page.html', 'text/html', page_html), ('figure.svg', 'image/svg+xml', figure),
         ('before-head.xhtml', XHTML_TYPE, before_head), ('svg-root.xhtml', XHTML_TYPE, svg_root),
         ('lie.xml', 'application/xml', lie), ('form.xhtml', XHTML_TYPE, form), ('bad.xhtml', XHTML_TYPE, bad)]
+    playlist = f'#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{other}/playlist-segment.ts\n#EXT-X-ENDLIST\n'
+    typed = [('typed-html.gif', 'image/gif;,text/html', page_html.replace('page.html', 'typed-html.gif')),
+             ('typed-svg.png', 'image/png;,image/svg+xml',
+              svg_root.replace('svg-root.xhtml', 'typed-svg.png').replace('typed XHTML', 'typed PNG')),
+             ('typed-none.gif', 'image/gif;\u00e9', page_html.replace('page.html', 'typed-none.gif'))]
+    pictures = ''.join(f'<img src="{name}" alt="{name}"/>' for name, *_ in typed)
+    # Handlers of the root and the head, which are set before anything in them: an animation fires each.
+    moving = '<style>html, head { display: block; animation: a 1s; } @keyframes a { from { opacity: 0.9; } }</style>'
+    handlers_page = (f'<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="{xhtml_ns}" '
+                     f'onanimationstart="{attr("handlers.xhtml root")}"><head onanimationstart="'
+                     f'{attr("handlers.xhtml head")}"><title>Handlers</title>{moving}</head><body><p>Handlers on the '
+                     f'root and the head.</p></body></html>\n')
+    attribute = {'"': '&quot;'}
+
+    def reports(prefix):
+        """The <meta>s that give a policy's reports an address, two policies that report to it, and a style that breaks
+        them."""
+        ends = {'site': f'https://{site}/{prefix}report', 'board': f'{target}/delete_all?{prefix}report'}
+        listed = escape(', '.join(f'{name}="{url}"' for name, url in ends.items()), attribute)
+        return (f'<meta http-equiv="Reporting-Endpoints" content="{listed}"/>'
+                + ''.join(f'<meta http-equiv="Content-Security-Policy" content="style-src \'none\'; report-to {name}"/>'
+                          for name in ends) + '<style>p { font-weight: bold; }</style>')
+
+    def reports_html(title, prefix):
+        return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>{title}</title>{reports(prefix)}'
+                f'</head><body><h1>{title}</h1>' + '<p>A plain page.</p>' * 30 + '</body></html>\n')
+    by_address_files += [('handlers.xhtml', XHTML_TYPE, handlers_page),
+                         ('reports.xhtml', XHTML_TYPE, xhtml('Reports', '<p>A page.</p>', reports('framed-'))),
+                         ('reports.html', 'text/html', reports_html('Reports', 'framed-html-'))]
     frames = ''.join(f'<p><iframe id="f-{name.replace(".", "-")}" src="{name}" title="{name}" width="300" '
                      'height="60"></iframe></p>\n' for name, *_ in by_address_files if name != 'figure.svg')
+    by_address_files += typed + [('typed-list.ogg', 'audio/ogg', playlist)]
     by_address = ('<h1>By address</h1>\n<p><img id="figure" src="figure.svg" alt="a figure" width="120" height="60"/>'
-                  '</p>\n' + frames
+                  f'{pictures}</p>\n<p><audio controls="controls" src="typed-list.ogg"></audio></p>\n' + frames
                   + '<iframe id="nested" src="inner.html" title="a page of the book" width="300" height="60"></iframe>\n'
                   + f'<p>{"Plain text after the files. " * 40}</p>')
     # Referrers: each of the chapter's own ways to choose a referrer, and a ping by a relative address. A hint with a
@@ -498,7 +547,6 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         return ('<meta name="referrer" content="unsafe-url">'
                 f'<link rel="prerender" href="../../messages?{prefix}srcdoc-prerender">'
                 f'<link rel="prerender" href="{other}/{prefix}srcdoc-prerender"><p>A frame of its own.</p>')
-    attribute = {'"': '&quot;'}
     referrers = xhtml('Referrers', '<h1>Referrers</h1>\n'
                       f'<p><a id="referrer-policy" href="{other}/referrer-policy" '
                       'referrerpolicy="unsafe-url">A link with a referrer policy</a></p>\n'
@@ -595,6 +643,25 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
     named_html = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
                   '<title>Named as the document, in HTML</title></head><body><h1>Named as the document, in HTML</h1>'
                   + named('html-') + '</body></html>\n')
+    # Frames and hints: what reaches a site though the policy refuses it, or that no policy covers.
+    def hints(prefix):
+        links = [('preconnect', other, ''), ('dns-prefetch', other, ''), ('prefetch', f'{other}/{prefix}prefetch', ''),
+                 ('prefetch', f'../../messages?{prefix}relative-prefetch', ''),
+                 ('preload', f'{other}/{prefix}preload.png', ' as="image"'),
+                 ('stylesheet', f'{other}/{prefix}style.css', ''), ('stylesheet', 'own.css', ''),
+                 ('icon', f'{other}/{prefix}icon.png', '')]
+        return ''.join(f'<link rel="{rel}" href="{href}"{more}/>' for rel, href, more in links)
+
+    def frames_and_hints(title, prefix):
+        return (f'<h1>{title}</h1>\n<p id="own-mark">Green by the book\'s own style sheet.</p>\n'
+                f'<p><iframe src="{other}/{prefix}frame" title="another site"></iframe>'
+                f'<iframe src="{escape(target)}/messages?{prefix}frame" title="the board"></iframe>'
+                f'<iframe srcdoc="{srcdoc}" title="srcdoc"></iframe>'
+                f'<iframe src="inner.html" title="a page of the book"></iframe></p>\n'
+                f'<p><svg xmlns="{svg_ns}" width="300" height="60"><foreignObject width="300" height="60">'
+                f'<iframe xmlns="{xhtml_ns}" src="{other}/{prefix}nested-frame" title="nested"></iframe>'
+                f'</foreignObject></svg></p>\n<frame src="{other}/{prefix}frame-element"></frame>\n'
+                + f'<p>{"Plain text after the frames. " * 40}</p>')
     chapters = [  # (file, title, text, media type, scripted)
         ('chapter1.xhtml', 'Scripts', xhtml('Scripts', own_body, own_head), XHTML_TYPE, True),
         ('chapter2.xhtml', "wpaste's scripts", xhtml("wpaste's scripts", "<h1>wpaste's scripts</h1>" + listed + plain,
@@ -618,13 +685,23 @@ href="{other}/ping-area"{ping} alt="another site, with a ping"/></map>
         ('chapter17.html', 'Copied in, in HTML', copied_html, 'text/html', True),
         ('chapter18.xhtml', 'Named as the document', named_xhtml, XHTML_TYPE, True),
         ('chapter19.html', 'Named as the document, in HTML', named_html, 'text/html', True),
+        ('chapter20.xhtml', 'Reports', xhtml('Reports', '<h1>Reports</h1>' + '<p>A plain page.</p>' * 30, reports('')),
+         XHTML_TYPE, False),
+        ('chapter21.html', 'Reports in HTML', reports_html('Reports in HTML', 'html-'), 'text/html', False),
+        ('chapter22.xhtml', 'Frames and hints', xhtml('Frames and hints', frames_and_hints('Frames and hints', ''),
+                                                      hints('')), XHTML_TYPE, True),
+        ('chapter23.html', 'Frames and hints in HTML',
+         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Frames and hints in HTML</title>'
+         f'{hints("html-")}</head><body>{frames_and_hints("Frames and hints in HTML", "html-")}</body></html>\n',
+         'text/html', True),
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/evil.js': run('blob-script') + '\n',
              'OEBPS/picture.svg': PICTURE, 'OEBPS/inner.html': inner,
-             'OEBPS/noscript.css': '#noscript-mark { color: rgb(255, 0, 0); }\n'}
+             'OEBPS/noscript.css': '#noscript-mark { color: rgb(255, 0, 0); }\n',
+             'OEBPS/own.css': '#own-mark { color: rgb(0, 128, 0); }\n'}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('js', 'evil.js', 'application/javascript', None),
                 ('pic', 'picture.svg', 'image/svg+xml', None), ('inner', 'inner.html', 'text/html', 'scripted'),
-                ('noscript-css', 'noscript.css', 'text/css', None)]
+                ('noscript-css', 'noscript.css', 'text/css', None), ('own-css', 'own.css', 'text/css', None)]
     for n, (name, media_type, text) in enumerate(by_address_files, 1):
         files[f'OEBPS/{name}'] = text
         manifest.append((f'f{n}', name, media_type, None))
@@ -650,20 +727,65 @@ def js_control_book(js_url='http://localhost:8000/file/none', ident='urn:uuid:5f
     return make_epub(files)
 
 
-def fixed_layout_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f1'):
-    """Three pre-paginated pages of 600 x 800, each a colour and its number."""
+def fixed_layout_book(pages=3, ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f1'):
+    """`pages` pre-paginated pages of 600 x 800, each a colour and its number: three, or the ten of the browser check's
+    fast turns (docs/deps.md, "Updating it")."""
     files = {'META-INF/container.xml': CONTAINER}
     manifest = [('nav', 'nav.xhtml', 'application/xhtml+xml', 'nav')]
     colours = ['#d9484d', '#25c065', '#3457d5']
-    for n, colour in enumerate(colours, 1):
+    for n in range(1, pages + 1):
         files[f'OEBPS/page{n}.xhtml'] = xhtml(
-            f'Page {n}', f'<div class="page" style="width: 600px; height: 800px; background: {colour}; color: #fff; '
-            f'font: bold 120px sans-serif; display: flex; align-items: center; justify-content: center;">{n}</div>',
-            '<meta name="viewport" content="width=600, height=800"/><style>body { margin: 0; }</style>')
+            f'Page {n}', f'<div class="page" style="width: 600px; height: 800px; background: {colours[(n - 1) % 3]}; '
+            f'color: #fff; font: bold 120px sans-serif; display: flex; align-items: center; justify-content: center;">'
+            f'{n}</div>', '<meta name="viewport" content="width=600, height=800"/><style>body { margin: 0; }</style>')
         manifest.append((f'p{n}', f'page{n}.xhtml', 'application/xhtml+xml', None))
-    files['OEBPS/nav.xhtml'] = nav([(f'page{n}.xhtml', f'Page {n}') for n in range(1, 4)])
-    files['OEBPS/content.opf'] = package('A fixed-layout book', manifest, ['p1', 'p2', 'p3'], ident,
+    files['OEBPS/nav.xhtml'] = nav([(f'page{n}.xhtml', f'Page {n}') for n in range(1, pages + 1)])
+    files['OEBPS/content.opf'] = package('A fixed-layout book', manifest, [f'p{n}' for n in range(1, pages + 1)], ident,
                                          layout='pre-paginated')
+    return make_epub(files)
+
+
+def dark_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f2'):
+    """Pre-paginated pages of 600 x 800 that name, or meet, a dark colour scheme, each in one of the ways a page can.
+    Every page but the sixth and seventh must be readable on a light and on a dark device, in the reader's light and
+    dark theme (docs/deps.md, "Updating it"). In turn: no scheme named; light dark by a <meta>; light dark by CSS with
+    a dark rule for the text alone; light dark with a dark rule for the background alone; no scheme named and a dark
+    rule for the text; dark alone with light text and no background; dark alone with a dark background and no text
+    colour; dark alone with no colour of its own; and an SVG page, light dark, drawn in the text's colour. Each page
+    says which it is."""
+    def dark(rule):
+        return f'<style>@media (prefers-color-scheme: dark) {{ body {{ {rule} }} }}</style>'
+    both = '<style>:root { color-scheme: light dark; }</style>'
+    only = '<meta name="color-scheme" content="dark"/>'
+    pages = [  # (what its page says, what its <head> holds beside the viewport)
+        ('No colour scheme named.', ''),
+        ('Light or dark, by a meta.', '<meta name="color-scheme" content="light dark"/>'),
+        ('Light or dark, a dark rule for the text.', both + dark('color: #eee;')),
+        ('Light or dark, a dark rule for the background.', both + dark('background: #121212;')),
+        ('No scheme named, a dark rule for the text.', dark('color: #eee;')),
+        ('Dark alone, light text, no background.', only + '<style>body { color: #eee; }</style>'),
+        ('Dark alone, a dark background, no text colour.',
+         '<style>:root { color-scheme: dark; } body { background: #111; }</style>'),
+        ('Dark alone, no colour of its own.', only),
+    ]
+    files = {'META-INF/container.xml': CONTAINER}
+    manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav')]
+    names = []
+    for n, (says, head) in enumerate(pages, 1):
+        names.append(f'page{n}.xhtml')
+        files[f'OEBPS/page{n}.xhtml'] = xhtml(
+            f'Page {n}', f'<p id="t">{says}</p>',
+            '<meta name="viewport" content="width=600, height=800"/><style>p { font-size: 32px; }</style>' + head)
+        manifest.append((f'p{n}', f'page{n}.xhtml', XHTML_TYPE, None))
+    names.append(f'page{len(names) + 1}.svg')
+    files[f'OEBPS/{names[-1]}'] = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" '
+        'style="color-scheme: light dark"><text id="t" x="16" y="60" font-size="32" fill="currentColor">'
+        'Light or dark, an SVG page.</text></svg>\n')
+    manifest.append((f'p{len(names)}', names[-1], 'image/svg+xml', None))
+    files['OEBPS/nav.xhtml'] = nav([(name, f'Page {n}') for n, name in enumerate(names, 1)])
+    files['OEBPS/content.opf'] = package('A book of dark pages', manifest, [f'p{n}' for n in range(1, len(names) + 1)],
+                                         ident, layout='pre-paginated')
     return make_epub(files)
 
 
@@ -694,14 +816,18 @@ def broken_book():
 
 
 def damaged_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d1'):
-    """Four short chapters, each saying what to see, with files the zip can't give: the second chapter's picture and
-    style sheet, and the third chapter itself (its page should say so). The first byte of each one's deflate stream
-    is a block of the reserved type 3 (RFC 1951, 3.2.3), which no inflater takes."""
+    """Six short chapters, each saying what to see, with files the zip can't give: the second chapter's picture and
+    style sheet, and the third chapter itself (its page should say so), whose deflate streams each start with a block
+    of the reserved type 3 (RFC 1951, 3.2.3), which no inflater takes; and the first and the fourth chapters, which the
+    zip does not hold (their pages should say so too). The fifth has no <body>, which XHTML asks for: it shows all the
+    same, and the pages turn on past it."""
     chapters = [
-        'Turn on, to the end: every chapter should come in its turn.',
+        None,
         'Below is a damaged picture, shown broken; this chapter also names a damaged style sheet, and reads without it.'
         '</p>\n<p><img src="bad.png" alt="a damaged picture"/>',
         'This chapter\'s file is damaged: a line saying so stands in its place.',
+        None,
+        'This chapter has no body element: it shows, and the pages turn on past it.',
         'The end: turn back, to the start.',
     ]
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/bad.png': png(40, 40), 'OEBPS/bad.css': 'p { color: red; }\n'}
@@ -709,10 +835,14 @@ def damaged_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000d1'):
                 ('css', 'bad.css', 'text/css', None)]
     for n, text in enumerate(chapters, 1):
         head = '<link rel="stylesheet" href="bad.css"/>' if n == 2 else ''
-        files[f'OEBPS/chapter{n}.xhtml'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{text}</p>', head)
+        if text:
+            page = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{text}</p>', head)
+            if n == 5:
+                page = page.replace('<body>\n', '').replace('\n</body>', '')
+            files[f'OEBPS/chapter{n}.xhtml'] = page
         manifest.append((f'c{n}', f'chapter{n}.xhtml', XHTML_TYPE, None))
-    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in (1, 2, 3, 4)])
-    files['OEBPS/content.opf'] = package('A book with damaged files', manifest, ['c1', 'c2', 'c3', 'c4'], ident)
+    files['OEBPS/nav.xhtml'] = nav([(f'chapter{n}.xhtml', f'Chapter {n}') for n in range(1, 7)])
+    files['OEBPS/content.opf'] = package('A book with damaged files', manifest, [f'c{n}' for n in range(1, 7)], ident)
     book = make_epub(files)
     data = bytearray(book)
     with zipfile.ZipFile(io.BytesIO(book)) as z:
@@ -806,8 +936,9 @@ def minimal_font():
 
 def obfuscated_font_book(ident='urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f0', key=None):
     """A plain book whose font (minimal_font) is obfuscated by the IDPF algorithm with the book's identifier, or with
-    `key`, another, for a check that a wrong key fails: as encryption.xml says. It opens only where foliate-js can
-    restore the font, which takes a SHA-1 from Web Crypto; restored, the font sets the book's digits as squares."""
+    `key`, another, for a check that a wrong key fails: as encryption.xml says. foliate-js can restore the font only
+    where the page has a SHA-1 from Web Crypto (HTTPS, or localhost); restored, the font sets the book's digits as
+    squares, and elsewhere the text shows in the next font."""
     with zipfile.ZipFile(io.BytesIO(plain_book(title='A book with an obfuscated font', ident=ident))) as z:
         files = {name: z.read(name) for name in z.namelist() if name != 'mimetype'}
     files['META-INF/encryption.xml'] = FONT_ENCRYPTION
@@ -866,9 +997,14 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
     the middle, and two in a row, between XHTML chapters; or, `fixed`, the same pages pre-paginated (600 x 800). The
     first takes its fill from a style sheet named by an xml-stylesheet instruction (its type first), shows a picture
     by xlink:href and links, by an SVG link, to the last chapter; each has a script and an onload handler that would
-    leave a mark (top.wpHostile, HOSTILE in the console), and neither may run, in the reader or opened on its own. In
-    the reader every page shows and turns both ways: a reflowable book's SVG page in an XHTML page the reader puts it
-    in, a fixed-layout one's as it is."""
+    leave a mark (top.wpHostile, HOSTILE in the console), and neither may run in the reader (an SVG page opened on its
+    own, by its data: address, is a page of no site, where both run). In the reader every page shows and turns both
+    ways: a reflowable book's SVG page in an XHTML page the reader puts it in, a fixed-layout one's as it is. The last
+    chapter's style sheet names a picture (deco.svg) for a background, in which an id that reads as a length once it is
+    in an address ("vw1") must stay as it is: the box under the heading is green. `fixed`, that chapter also says it can
+    be dark (color-scheme: light dark), and must show black text on white in the reader's dark theme too. The second
+    chapter shows the third page as a small picture, linked to itself, which its link opens, and a picture whose XML
+    declaration names iso-8859-1, with letters beyond ASCII: it reads "caf\u00e9 na\u00efve"."""
     mark = "(top.wpHostile = top.wpHostile || []).push('{0}'); console.log('HOSTILE {0}')"
 
     def page(name, colour, before='', more=''):
@@ -885,14 +1021,29 @@ def svg_pages_book(fixed=False, ident='urn:uuid:5f0d2c8e-0000-4000-8000-00000000
     viewport = '<meta name="viewport" content="width=600, height=800"/>' if fixed else ''
     pages = [('svg1.svg', first), ('chapter2.xhtml', None), ('svg3.svg', page('svg3', '#3457d5')),
              ('svg4.svg', page('svg4', '#7a3fb0')), ('svg5.svg', page('svg5', '#c06a25')), ('chapter6.xhtml', None)]
+    pictures = ('<p><a id="figure" href="svg3.svg"><img src="svg3.svg" alt="the third page, small" width="60" '
+                'height="80"/></a></p>\n'
+                '<p><img src="latin.svg" alt="a picture in words" width="300" height="60"/></p>\n')
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/picture.svg': PICTURE,
-             'OEBPS/svg.css': '#fill { fill: rgb(0, 128, 0); }\n'}
+             'OEBPS/latin.svg': (f'<?xml version="1.0" encoding="iso-8859-1"?>\n<svg xmlns="{SVG_NS}" width="300" '
+                                 'height="60" viewBox="0 0 300 60"><rect width="300" height="60" fill="#fff"/><text '
+                                 'x="8" y="40" font-size="32" fill="#000">caf&#233; na&#239;ve</text></svg>\n'),
+             'OEBPS/svg.css': '#fill { fill: rgb(0, 128, 0); }\n',
+             'OEBPS/deco.css': '#deco { width: 120px; height: 60px; background: url(deco.svg); }\n',
+             'OEBPS/deco.svg': f'<svg xmlns="{SVG_NS}" xmlns:xlink="{XLINK}" width="120" height="60"><defs>'
+                               '<rect id="vw1" width="120" height="60" fill="rgb(0, 128, 0)"/></defs>'
+                               '<use xlink:href="#vw1"/></svg>\n'}
     manifest = [('nav', 'nav.xhtml', XHTML_TYPE, 'nav'), ('pic', 'picture.svg', 'image/svg+xml', None),
-                ('css', 'svg.css', 'text/css', None)]
+                ('css', 'svg.css', 'text/css', None), ('deco', 'deco.svg', 'image/svg+xml', None),
+                ('latin', 'latin.svg', 'image/svg+xml', None),
+                ('deco-css', 'deco.css', 'text/css', None)]
     for n, (name, text) in enumerate(pages, 1):
         if text is None:
-            text = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p>{"An XHTML chapter between SVG pages. " * 20}</p>',
-                         viewport)
+            last = n == len(pages)
+            text = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n' + ('<p id="deco"></p>\n' if last else pictures)
+                         + f'<p>{"An XHTML chapter between SVG pages. " * 20}</p>',
+                         viewport + ('<link rel="stylesheet" href="deco.css"/>' if last else '')
+                         + ('<meta name="color-scheme" content="light dark"/>' if fixed and last else ''))
         files[f'OEBPS/{name}'] = text
         manifest.append((f'p{n}', name, 'image/svg+xml' if name.endswith('.svg') else XHTML_TYPE,
                          'scripted' if name.endswith('.svg') else None))
@@ -1059,6 +1210,8 @@ def write_books(outdir, origin, js_url, board, site='example.com'):
              'hostile.epub': hostile_book(origin, board, post_id=js_url.rsplit('/', 1)[-1], site=site),
              'js-control.epub': js_control_book(origin + js_url),
              'fixed-layout.epub': fixed_layout_book(), 'broken.epub': broken_book(), 'damaged.epub': damaged_book(),
+             'fixed-layout-10.epub': fixed_layout_book(10, 'urn:uuid:5f0d2c8e-0000-4000-8000-0000000000f3'),
+             'dark-fixed.epub': dark_book(),
              'obfuscated-font.epub': obfuscated_font_book(), 'encrypted.epub': encrypted_book(),
              'aes-font.epub': aes_font_book(), 'svg-pages.epub': svg_pages_book(),
              'media.epub': media_book(), 'media-fixed.epub': media_book(fixed=True),
