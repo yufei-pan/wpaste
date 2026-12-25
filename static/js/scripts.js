@@ -604,10 +604,10 @@ function looksLikeCode(str) {
 		|| (str.match(/^[ \t]*[\w.-]+:(\s|$)/gm) || []).length >= 2; // YAML-style keys
 }
 
-// How a text starts that is no Markdown, whatever signs it holds: the output of git and diff, whose `-`, `+`, `>` and `#`
-// lines are no lists, quotes and headings. In turn: `git diff` and `diff -r` (`diff -...`), a commit of `git show` or `git log`, a
+// How a text starts that is no Markdown, whatever signs it holds: a whole HTML page, which may hold some in a script or an
+// example, and the output of git and diff, whose `-`, `+`, `>` and `#` lines are no lists, quotes and headings: `git diff` and `diff -r` (`diff -...`), a commit of `git show` or `git log`, a
 // patch of `git format-patch`, the two file lines of a unified or a context diff, the first change of a plain `diff`.
-const NO_MARKDOWN = /^\s*(?:diff -\S|commit [0-9a-f]{7,64}(?: \(.*\))?\n[A-Z]\w+: |From [0-9a-f]{40} |--- \S.*\n\+\+\+ \S|\*\*\* \S.*\n--- \S|\d+(?:,\d+)?[acd]\d+(?:,\d+)?\n[<>] )/;
+const NO_MARKDOWN = /^\s*(?:<!doctype\s|<html[\s>]|diff -\S|commit [0-9a-f]{7,64}(?: \(.*\))?\n(?:author|merge): |from [0-9a-f]{40} |--- \S.*\n\+\+\+ \S|\*\*\* \S.*\n--- \S|\d+(?:,\d+)?[acd]\d+(?:,\d+)?\n[<>] )/i;
 function isJSON(str) {
 	try {
 		return typeof JSON.parse(str) === 'object';
@@ -668,31 +668,23 @@ const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a fil
 // own: a line end is a space there, a line break in a paste, render.js), and
 // code stays plain. Only a paste, where nothing else is known, is guessed from
 // its content.
-// On an open board (`open`) a paste that starts with `<` is taken for HTML
-// without isHTML's parse, which is itself the browser's slow work on a
+// Whether it is Markdown is asked first, on every board: a README often starts
+// with an HTML tag (`<h1 align="center">`) or a comment, and its signs (a strong
+// one, or two weak ones and no code hint) say what it is.
+// On an open board (`open`) any other paste that starts with `<` is taken for
+// HTML without isHTML's parse, which is itself the browser's slow work on a
 // hostile post (DOMParser alone: 13.7 s in Chromium 160 on `<p>`, 4,000
 // `<b a=N>` left open and `<p>a`, 2026-12-13): its card shows the source, and
-// the parse waits for Show Rendered. Unless it looks like Markdown
-// (looksLikeMarkdown: a strong sign, or two weak ones and no code hint): then
-// it is Markdown, drawn with its raw HTML as text (nothing parses it). That
-// holds for a Markdown note led by an HTML comment, an autolink or an unknown
-// tag, when it has such signs, and for an HTML paste with such signs, its tags
-// shown as text (about one in a hundred real HTML files of 1 to 64 KB that
-// start with `<` looked like Markdown, scanned 2026-12-13). A text that
-// starts with `<` and does not (PHP, XML, `<int> ...`, a comment and one
-// heading) shows its source, with a Show Rendered, which reads it as HTML.
+// the parse waits for Show Rendered, which reads it as HTML (PHP, XML,
+// `<int> ...`, a comment and one heading too).
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';
 		if (/\.html?$/i.test(message.filename)) return 'html';
 		return 'plain';
 	}
-	if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {
-		return 'html';
-	}
-	if (looksLikeMarkdown(content)) {
-		return 'markdown';
-	}
+	if (looksLikeMarkdown(content)) return 'markdown';
+	if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';
 	return 'plain';
 }
 

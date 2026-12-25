@@ -532,7 +532,7 @@ CARD_MODE = [
 
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
-OPEN_HTML = "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"
+OPEN_HTML = "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';"
 # What writes or parses markup in scripts.js, by the parser's own entry points (innerHTML, DOMParser and the like;
 # Copy's text/html goes through renderHTML on a click and is pinned by its own lines; most here take no post text: see
 # each line's note). A new one may be a new way for a stranger's raw HTML to be parsed, on
@@ -566,8 +566,8 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     - `openBoard` is the visitor's post permission (`can()` in boards.py, logged out: append and public), and canPost
       is it or a login, so the two can't disagree; the board's permission, never the login (the owner of an append
       board sees what strangers posted there too); the two lines that set `BOARD_PERM` are the page's whole view of it.
-    - detectTextMode takes a paste that starts with `<` for HTML without isHTML's parse on such a board (the parse is
-      the slow part) unless it looks like Markdown (then it is Markdown, drawn with its raw HTML as text), and isHTML,
+    - detectTextMode asks first whether a paste looks like Markdown (then it is, drawn with its raw HTML as text), and
+      takes any other that starts with `<` for HTML without isHTML's parse on such a board (the slow part), and isHTML,
       the one DOMParser, is called nowhere else; every line of the page that hands text to an HTML parser is listed.
     - The card's first view of an HTML post is its source (plain), with a Show Rendered button, and every rendering
       (the first, the toggle's, Copy's text/html: the Copy button and Ctrl+C) carries the card's `rawHTML`, which is
@@ -590,8 +590,7 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     # The detection: found by its text, not by its place.
     start = scripts.index('function detectTextMode(content, message, open) {')
     at = scripts.index(OPEN_HTML, start)
-    assert scripts[at:at + 3] == [OPEN_HTML, "return 'html';", '}']
-    assert scripts[at + 3] == 'if (looksLikeMarkdown(content)) {'
+    assert scripts[at - 1:at + 3] == ["if (looksLikeMarkdown(content)) return 'markdown';", OPEN_HTML, "return 'plain';", '}']
     assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == ['function isHTML(str) {', OPEN_HTML]
     start = scripts.index('function isHTML(str) {')
     assert scripts[start:start + len(IS_HTML)] == IS_HTML

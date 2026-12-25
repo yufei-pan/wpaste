@@ -86,7 +86,8 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
           '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
           '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x',
-          'diff ', 'diff -', 'commit 0123456', 'commit 0123456789abcdef (', 'commit 0123456 (a)\nAZ', 'From 0123456789',
+          '<!doctype', '<html', 'diff -', 'commit 0123456789abcdef', 'commit 0123456 (', 'commit 0123456 (a)\nauthor: ',
+          'commit 0123456\nmerge: ', 'from 0123456789',
           '--- a', '--- a\n+++ ', '*** a', '*** a\n--- ', '1,2c3,', '1c2\n< ']
 # The kinds of run are derived from the patterns' own text (a hand list of them missed one in every round: a run of
 # digits, then of letters), by three rules. 1: every character the patterns write that is not a letter, an escape read
@@ -104,7 +105,7 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
 # not in the list fails `test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold`.
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
 CLASSES = 'sSdDwWbB'
-LETTERS = 'acdfhiklmnoprstwAFZ'     # the letters of http, https, md, markdown, html, htm and of what git and diff write
+LETTERS = 'acdefghiklmnoprstuwy'  # the letters of the words the patterns write (http, markdown, html, diff, author)
 
 
 def written(bodies):
@@ -351,6 +352,7 @@ MACHINE_TEXTS = {
 REPORTS = {
     'a report that quotes a diff': '# Fix\n\n```diff\ndiff --git a/a b/a\n' + HEADS + HUNK + '```\n\n- done\n',
     'a report about a commit': 'commit ed9480a broke it:\n\n- **the list**\n',
+    'a report headed by its commit': 'Commit ed9480a\nBranch: main\n\n- **the list**\n',
     'a report about a diff': 'diff of the **two** files\n',
     'front matter': '---\ntitle: x\n---\n**bold**\n',
     'a note between dashes': '--- note ---\n**bold**\n',
@@ -396,22 +398,23 @@ def test_a_named_text_file_is_shown_by_its_name():
     assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
     assert r'const MARKDOWN_NAME = /\.(md|markdown)$/i;' in SCRIPT
     start = SCRIPT.index('function detectTextMode(content, message, open) {')
-    assert SCRIPT[start:start + 7] == [
+    assert SCRIPT[start:start + 10] == [
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
         "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
-        "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {"]
+        "if (looksLikeMarkdown(content)) return 'markdown';",
+        "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';", "return 'plain';", '}']
     for name, mode in FILE_NAMES.items():
         assert mode_of_name(name) == mode, name
 
 
 def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_in_no_diff_and_no_json():
-    '''Every paste that starts with `<` on a board anyone may post to is HTML or Markdown by looksLikeMarkdown alone
+    '''What a paste that starts with `<` on a board anyone may post to is depends on looksLikeMarkdown alone
     (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
     by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
     would make a comment and one heading Markdown, and every one-sign paste with it), in a text that does not start as
-    git's or diff's output and is no JSON; and the callers are the two
-    statements that use its answer. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
+    git's or diff's output and is no JSON; and its one caller, detectTextMode, asks it
+    first on every board. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
     a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
     start = SCRIPT.index('function isJSON(str) {')
     assert SCRIPT[start:start + 13] == [
@@ -421,9 +424,7 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
         '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
         'return signs && !isJSON(str);', '}']
     assert [line for line in SCRIPT if 'looksLikeMarkdown(' in line] == [
-        'function looksLikeMarkdown(str) {',
-        "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {",
-        'if (looksLikeMarkdown(content)) {']
+        'function looksLikeMarkdown(str) {', "if (looksLikeMarkdown(content)) return 'markdown';"]
     start = SCRIPT.index('function looksLikeCode(str) {')
     assert SCRIPT[start:start + 5] == [
         'function looksLikeCode(str) {', 'return /^#!/.test(str)', '|| /[;{}]\\s*$/m.test(str)',
@@ -433,17 +434,17 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
 def open_board_mode(text):
     '''detectTextMode's answer for a paste on a board anyone may post to, from the statements pinned above: HTML when the
     text starts with `<` (no parse) and does not look like Markdown, else Markdown when it does, else plain.'''
-    if text.strip().startswith('<') and not now(text):
-        return 'html'
-    return 'markdown' if now(text) else 'plain'
+    if now(text):
+        return 'markdown'
+    return 'html' if text.strip().startswith('<') else 'plain'
 
 
 # Pastes that start with `<`, and what a board anyone may post to makes of them. looksLikeMarkdown decides, a strong
 # sign or two weak ones and no code hint: the hostile HTML has none, so its source shows and nothing parses it until a
 # click; a note led by an HTML comment, an autolink or an unknown tag is Markdown, drawn with its raw HTML as text, only
 # with such signs (a Markdown note can start with a comment), so a comment and one heading shows its source, with Show
-# Rendered; and an HTML document with a strong Markdown sign shows as Markdown there too (about one in a hundred real
-# HTML files of 1 to 64 KB that start with `<`, scanned 2026-12-13). The last two rows ('an Extended Arabic-Indic digit,
+# Rendered; a whole page (a doctype or `<html>` first) is HTML whatever its scripts and examples hold (9 of 1,045 real ones have
+# Markdown's signs, 2026-12-25), and a piece of HTML with a strong Markdown sign shows as Markdown. The last two rows ('an Extended Arabic-Indic digit,
 # then a quote' and 'accented keys, a list and a heading') are where Python's `\d` and `\w` are Unicode and JavaScript's
 # ASCII (MIRROR reads them as JavaScript does): the page's answers, from its own functions run in Node on 2026-12-13.
 OPEN_BOARD_MODES = {
@@ -452,7 +453,10 @@ OPEN_BOARD_MODES = {
     'a comment, then one heading': ('<!-- note -->\n## Steps\n', 'html'),
     'an autolink, then a link': ('<https://example.com>\n\nsee [the docs](https://example.com/x)\n', 'markdown'),
     'an unknown tag, then a fence': ('<int>\n```\ncode\n```\n', 'markdown'),
-    'an HTML page with a Markdown link': ('<p>see [the docs](https://example.com/x)</p>\n', 'markdown'),
+    'a README that starts with a tag': ('<h1 align="center">x</h1>\n\n## Install\n\n- one\n- two\n', 'markdown'),
+    'a page with a fence in it': ('<!DOCTYPE html>\n<title>t</title><pre>```\nx\n```</pre>\n', 'html'),
+    'a page with no doctype and a bold word in a script': ('\n<html lang="en"><script>// **b**\n</script></html>\n', 'html'),
+    'a paragraph with a Markdown link': ('<p>see [the docs](https://example.com/x)</p>\n', 'markdown'),
     'the finding: 4,000 formatting tags left open': ('<p>' + ''.join(f'<b class={i}>' for i in range(4000)) + '<p>a', 'html'),
     'a paragraph': ('<p><b>hello</b> world</p>\n', 'html'),
     'a comment alone': ('<!-- x -->\n', 'html'),
@@ -479,7 +483,7 @@ OPEN_BOARD_MODES = {
 @pytest.mark.parametrize('name', OPEN_BOARD_MODES)
 def test_a_paste_that_starts_with_a_tag_on_a_board_anyone_may_post_to(name):
     '''On a board anyone may post to a paste that starts with `<` is HTML, shown as its source, unless it looks like
-    Markdown (the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
+    Markdown (as on a private board, where the others are HTML only when isHTML knows every tag of theirs; the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
     JavaScript reads them); any other paste is Markdown when it looks like it, else plain, as on every board. The
     hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
     text, mode = OPEN_BOARD_MODES[name]
