@@ -9,8 +9,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.security import safe_join
 from werkzeug.utils import cached_property
-from werkzeug.wsgi import get_content_length
-from collections import Counter
+from werkzeug.wsgi import get_content_length, wrap_file
 from datetime import datetime
 from urllib.parse import unquote_plus, unquote_to_bytes
 import time
@@ -360,6 +359,9 @@ def terminal_name(name):
 # may be a text post's text (TEXT_POST_MAX). Twice that leaves room for the form around it. Werkzeug's reading of a form
 # can take 45 times its size in memory: 6 MB here.
 SMALL_BODY_MAX = 2 * TEXT_POST_MAX
+# The fields of such a form, of either kind: the widest of ours (setup) has three, and a plugin's page may send its own.
+# Each costs time as the form is read: a hundred take under 1 ms of CPU (2026-12-25).
+SMALL_FORM_FIELDS = 100
 # The most one pasted text may hold, and an urlencoded /message as a whole (`curl -d`): the 64 MiB it was before this
 # server read its forms itself. A pasted log is a few MB, and anything larger goes as a file.
 PASTE_MAX = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
@@ -374,6 +376,12 @@ PART_HEADERS_MAX = 16 * 1024
 FORM_PARTS_MAX = 2000
 # A form stays in memory up to this size, then goes to the temp file: Werkzeug's own figure for one file of a form.
 SPOOL_MEMORY = 500 * 1024
+
+
+def body_is_left(environ):
+    '''Whether the request names a body that was not read to its end.'''
+    named = environ.get('CONTENT_LENGTH', '0') not in ('', '0') or 'HTTP_TRANSFER_ENCODING' in environ
+    return named and 'wpaste.body_read' not in environ
 
 
 def body_pieces(limit):
@@ -394,19 +402,26 @@ def body_pieces(limit):
             if not piece:
                 if length is not None:
                     raise ClientDisconnected()
-                return
+                break
             total += len(piece)
             if total > limit:
                 raise RequestEntityTooLarge()
             yield piece
+    environ['wpaste.body_read'] = True
 
 
 class SmallBodyRequest(app.request_class):
     '''A request whose body, whatever reads it (form, files, data, JSON), is at most SMALL_BODY_MAX and in memory whole
-    before any of it is used. /message does not read its body through it (PostForm).'''
+    before any of it is used, and a form of at most SMALL_FORM_FIELDS. /message does not read its body through it
+    (PostForm).'''
+    max_form_parts = SMALL_FORM_FIELDS          # Werkzeug's bound for a multipart form; it has none for the other kind
+
     @cached_property
     def stream(self):
-        return io.BytesIO(b''.join(body_pieces(SMALL_BODY_MAX)))
+        body = b''.join(body_pieces(SMALL_BODY_MAX))
+        if self.mimetype == 'application/x-www-form-urlencoded' and body.count(b'&') >= SMALL_FORM_FIELDS:
+            raise RequestEntityTooLarge()
+        return io.BytesIO(body)
 
 
 app.request_class = SmallBodyRequest
@@ -1765,18 +1780,14 @@ SHORT_LIST_GZIP_MAX = 1024 * 1024
 
 def short_list_response(entry, limit):
     '''The newest `limit` posts of a kept list as the answer, with `truncated`: cut out of its finished body, so no post
-    is written as JSON again. compress_answer gzips it up to SHORT_LIST_GZIP_MAX; past that it goes out of the kept body
-    a piece at a time, and takes no memory of its own.'''
+    is written as JSON again. compress_answer gzips it up to SHORT_LIST_GZIP_MAX, and leaves a longer one alone.'''
     count = len(entry.ends) - 1
     end = entry.ends[min(limit, count)]
     tail = entry.body[entry.ends[-1]:-2] + (b',"truncated":true}\n' if limit < count else b',"truncated":false}\n')
-    if end + len(tail) <= SHORT_LIST_GZIP_MAX:
-        return app.response_class(entry.body[:end] + tail, mimetype='application/json')
-    pieces = (entry.body[at:min(at + BODY_PIECE, end)] for at in range(0, end, BODY_PIECE))
-    response = app.response_class(itertools.chain(pieces, (tail,)), mimetype='application/json',
-                                  direct_passthrough=True)
-    response.content_length = end + len(tail)
-    response.vary.add('Accept-Encoding')
+    response = app.response_class(entry.body[:end] + tail, mimetype='application/json')
+    if end + len(tail) > SHORT_LIST_GZIP_MAX:
+        response.direct_passthrough = True
+        response.vary.add('Accept-Encoding')
     return response
 
 
@@ -2049,27 +2060,33 @@ held_polls = HeldPolls(0)       # none until gunicorn's hook tells the app its t
 # loopback socket took 2.6 MB from a sender whose other side read nothing, measured 2026-12-24; one of another
 # interface starts at 85 KB or more).
 SOCKET_TAKES = 64 * 1024
+# An answer made in memory (a list, the curl view) over this size goes out of a temp file with no name: whoever reads it
+# slowly then holds a place on the disk, and 96 of them no more than 96 MiB of memory. The largest live list is 716 KB.
+ANSWER_IN_MEMORY = 1024 * 1024
+# A client whose request is answered has this long, in s, to send more of its body, or to close a connection that ends:
+# gunicorn's own figure (util.close_graceful).
+CLIENT_RESTS = 2
+
 
 class Transfers:
     '''The threads that wait on a client, at most `slots` at a time (0: no bound, with no gunicorn hook; `flask run`
     makes a thread for every request). Nothing waits for a slot and nothing is refused for want of one: when all are
-    taken, the one that has moved no data for the longest is ended, among those of an address that holds over a quarter
-    of them, if one does. So a stranger who opens any number of uploads that stall, or of downloads that nobody reads,
-    ends their own, from one address or from many, and a transfer that moves, however slowly, goes on. (Ending one of
-    whoever holds the most, by itself, cut the owner's when strangers came from many addresses.)'''
+    taken, one is ended: first those with no login, then those on the board that was made last (board_made), and of
+    equals the one that has moved no data for the longest. Anybody can make a board and log in to it, but none older
+    than the owner's: so whatever strangers open, they end each other's, and none on an older board. (Neither an address
+    nor how much a transfer moves tells the owner from a stranger.)'''
     def __init__(self, slots):
         self.slots = slots
-        self._held = {}                 # socket -> (the visitor's address, since when)
+        self._held = {}                 # socket -> (board_made() of its request, since when)
         self._lock = threading.Lock()
 
-    def take(self, sock, address):
+    def take(self, sock, made=math.inf):
         if sock is None or not self.slots:
             return
         with self._lock:
             if len(self._held) >= self.slots and sock not in self._held:
-                counts = Counter(held_by for held_by, _ in self._held.values())
-                self._end(max(self._held, key=lambda s: (counts[self._held[s][0]] > self.slots / 4, self._idle(s))))
-            self._held[sock] = (address, time.monotonic())
+                self._end(max(self._held, key=lambda s: (self._held[s][0], self._idle(s))))
+            self._held[sock] = (made, time.monotonic())
 
     def release(self, sock):
         with self._lock:
@@ -2097,11 +2114,17 @@ class Transfers:
 transfers = Transfers(0)        # no bound until gunicorn's hook tells the app its threads
 
 
+def board_made():
+    '''When the board this request is logged in to was made, as board_authed found it; math.inf with no login.'''
+    made = [boards.meta(slug) for slug, authed in g.get('_authed', {}).items() if authed]
+    return min((float(meta['created']) for meta in made if meta), default=math.inf)
+
+
 @contextlib.contextmanager
 def waiting_on_client():
     '''Around the reading of a request's body.'''
     sock = request.environ.get('gunicorn.socket')
-    transfers.take(sock, visitor_network())
+    transfers.take(sock, board_made())
     try:
         yield
     finally:
@@ -2110,14 +2133,43 @@ def waiting_on_client():
 
 @app.after_request
 def count_a_long_answer(response):
-    '''An answer over SOCKET_TAKES is a transfer from here until it is sent: gunicorn.conf.py's post_request ends it.
-    Defined before every other after_request function, so that it runs last, on the answer as it goes out. The answer to
-    a HEAD and a 304 name a length that they don't send.'''
+    '''An answer over SOCKET_TAKES is a transfer from here until it is sent (finish_request), and one made in memory goes
+    out of a file over ANSWER_IN_MEMORY. Defined before every other after_request function, so that it runs last, on the
+    answer as it goes out. The answer to a HEAD and a 304 name a length that they don't send.'''
     length = response.content_length
     if request.method != 'HEAD' and response.status_code != 304 and (
             response.is_streamed if length is None else length > SOCKET_TAKES):
-        transfers.take(request.environ.get('gunicorn.socket'), visitor_network())
+        if response.is_sequence and length > ANSWER_IN_MEMORY:
+            with contextlib.suppress(OSError):          # a full disk: out of memory, then
+                spool = tempfile.TemporaryFile(dir=BASE_DIR)
+                spool.writelines(response.iter_encoded())
+                spool.seek(0)
+                response.response, response.direct_passthrough = wrap_file(request.environ, spool), True
+        transfers.take(request.environ.get('gunicorn.socket'), board_made())
     return response
+
+
+def finish_request(environ, answer):
+    '''Runs in a request's thread once its answer is sent, or the sending failed (gunicorn.conf.py's post_request): the
+    end of its transfer. Whatever is still to come from its client is waited for here, counted as a transfer: the rest of
+    a body that was refused, or that its route has no use for, which is thrown away; and where the connection ends with
+    this answer (gunicorn's Response says so), the client's own end of it. A client that rests for CLIENT_RESTS has had
+    its answer: the connection is shut.'''
+    sock = environ.get('gunicorn.socket')
+    try:
+        ends = sock is not None and answer.headers_sent and answer.should_close()
+        if ends or body_is_left(environ):
+            transfers.take(sock)
+            sock.settimeout(CLIENT_RESTS)
+            if ends:
+                sock.shutdown(socket.SHUT_WR)
+            while sock.recv(BODY_PIECE) if ends else environ['wsgi.input'].read(BODY_PIECE):
+                pass
+    except Exception:                   # it rests, or it is gone
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+    finally:
+        transfers.release(sock)
 
 
 def serve_threads(threads):

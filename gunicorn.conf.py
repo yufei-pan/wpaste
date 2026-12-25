@@ -38,11 +38,10 @@ bind = "127.0.0.1:8000"
 
 
 def post_request(worker, req, environ, resp):
-    '''Runs in a request's thread once its answer is sent, or the sending failed:
-    the end of an upload or a download (app.py, Transfers).'''
+    '''Runs in a request's thread once its answer is sent, or the sending failed.'''
     import app
 
-    app.transfers.release(environ.get('gunicorn.socket'))
+    app.finish_request(environ, resp)
 
 
 def post_worker_init(worker):

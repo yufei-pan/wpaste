@@ -7,6 +7,7 @@ import glob
 import io
 import itertools
 import json
+import math
 import os
 import random
 import runpy
@@ -19,6 +20,7 @@ import time
 import tracemalloc
 import types
 import unicodedata
+import weakref
 from urllib.parse import quote, quote_plus
 
 import pyotp
@@ -112,47 +114,74 @@ def conns():
 def test_a_transfer_past_the_slots_ends_the_idlest(conns):
     transfers = wpaste.Transfers(4)
     held = [conns.new() for _ in range(4)]
-    for i, s in enumerate(held):
-        transfers.take(s, f'visitor {i}')
+    for s in held:
+        transfers.take(s)
     time.sleep(0.3)
     for s in (held[0], held[1], held[3]):
         conns.moves(s)
     new = conns.new()
-    transfers.take(new, 'phone')
+    transfers.take(new)
     assert [conns.ended(s) for s in held] == [False, False, True, False] and not conns.ended(new)
     transfers.release(held[2])          # its thread wakes and ends it: gone already
-    transfers.take(new, 'phone')        # one that holds a slot takes no second
+    transfers.take(new)                 # one that holds a slot takes no second
     assert set(transfers._held) == {held[0], held[1], held[3], new}
     transfers.release(held[0])
-    transfers.take(conns.new(), 'phone')                    # a free slot ends nobody's
+    transfers.take(conns.new())                             # a free slot ends nobody's
     assert not any(conns.ended(s) for s in (held[1], held[3], new))
 
 
-def test_an_address_that_holds_over_a_quarter_of_the_slots_loses_first(conns):
-    '''However idle another's is; one that holds a quarter is as any other.'''
-    transfers = wpaste.Transfers(8)
-    owner, greedy, others = conns.new(), [conns.new() for _ in range(3)], [conns.new() for _ in range(4)]
-    transfers.take(owner, 'owner')
-    time.sleep(0.2)
-    for s in greedy:
-        transfers.take(s, 'greedy')
+def test_the_transfers_with_no_login_go_first_and_then_those_on_the_newest_board(conns):
+    '''However still the one on the oldest board is, whatever the others move and however many come.'''
+    transfers = wpaste.Transfers(4)
+    owner, second, newer, stranger = held = [conns.new() for _ in range(4)]
+    for s, made in zip(held, (100, 200, 300, math.inf)):
+        transfers.take(s, made)
         time.sleep(0.05)
-    for i, s in enumerate(others):
-        transfers.take(s, f'visitor {i}')
-    transfers.take(conns.new(), 'phone')
-    assert [conns.ended(s) for s in (owner, *greedy)] == [False, True, False, False]
-    transfers.take(conns.new(), 'phone')                    # greedy holds two of eight now: the idlest of all goes
-    assert [conns.ended(s) for s in (owner, *greedy[1:])] == [True, False, False]
+    conns.moves(stranger)
+    transfers.take(conns.new(), 300)
+    assert [conns.ended(s) for s in held] == [False, False, False, True]        # no login, though it moved last
+    transfers.take(conns.new(), 300)
+    assert [conns.ended(s) for s in held[:3]] == [False, False, True]           # the newest board's, its stillest
+    for made in [300, math.inf] * 20:                                           # a flood, of either kind
+        transfers.take(conns.new(), made)
+    assert not conns.ended(owner) and not conns.ended(second)
+    transfers.take(conns.new(), 100)                                            # another of the owner's gets in at once
+    assert sorted(made for made, _ in transfers._held.values())[:3] == [100, 100, 200]
+
+
+def test_a_transfer_is_as_old_as_the_board_its_request_is_logged_in_to(client):
+    slug, secret = new_board(client, 'public')
+    made = float(wpaste.boards.meta(slug)['created'])
+    code_of = lambda: {'X-TOTP': pyotp.TOTP(secret).now()}
+
+    def of(path, headers=None, client=client):
+        with client.application.test_request_context(path, method='POST', headers=headers):
+            if client is not anon:
+                with client.session_transaction() as s:
+                    wpaste.session.update(s)
+            wpaste.resolve(slug if path.startswith('/b/') else None, 'post')
+            return wpaste.board_made()
+    anon = wpaste.app.test_client()
+    assert abs(made - time.time()) < 60
+    assert of(f'/b/{slug}/message') == made == of(f'/b/{slug}/message', code_of(), anon)
+    assert of(f'/b/{slug}/message', client=anon) == math.inf == of(f'/b/{slug}/message', {'X-TOTP': '1'}, anon)
+    assert of('/message') == math.inf                       # the public board has no login
+    with wpaste.app.test_request_context('/'):
+        assert wpaste.board_made() == math.inf              # nothing has asked who it is
+        wpaste.g._authed = {'gone': True, slug: True}       # a board deleted meanwhile
+        assert wpaste.board_made() == made
+        wpaste.g._authed = {'gone': True}
+        assert wpaste.board_made() == math.inf
 
 
 def test_a_transfer_is_idle_since_it_began_at_the_earliest(conns):
     '''A connection kept alive for a while before its request is not idle for that time.'''
     transfers, old, young = wpaste.Transfers(2), conns.new(), conns.new()
     time.sleep(0.3)
-    transfers.take(old, 'a')
+    transfers.take(old)
     assert transfers._idle(old) < 0.2
     time.sleep(0.3)
-    transfers.take(young, 'a')
+    transfers.take(young)
     assert transfers._idle(old) >= 0.3 > 0.2 > transfers._idle(young)
     conns.moves(old)
     assert transfers._idle(old) < 0.2           # received
@@ -164,16 +193,21 @@ def test_a_transfer_is_idle_since_it_began_at_the_earliest(conns):
 def test_a_transfer_over_no_tcp_connection_is_idle_since_it_began():
     transfers, (a, b) = wpaste.Transfers(2), socket.socketpair()
     with a, b:
-        transfers.take(a, 'a')
+        transfers.take(a)
         time.sleep(0.1)
         assert transfers._idle(a) >= 0.1
 
 
 def test_without_a_hook_no_transfer_is_counted(conns):
-    transfers = wpaste.Transfers(0)
-    transfers.take(conns.new(), 'a')
-    wpaste.Transfers(3).take(None, 'a')
-    assert transfers._held == {}
+    transfers, counted = wpaste.Transfers(0), wpaste.Transfers(3)
+    transfers.take(conns.new())
+    counted.take(None)
+    assert transfers._held == counted._held == {}
+
+
+def sent(closes=False):
+    '''gunicorn's Response, as its hook gets it.'''
+    return types.SimpleNamespace(headers_sent=True, should_close=lambda: closes)
 
 
 def test_a_long_answer_holds_a_transfer_until_gunicorns_hook_ends_it(client, conns, monkeypatch):
@@ -191,9 +225,80 @@ def test_a_long_answer_holds_a_transfer_until_gunicorns_hook_ends_it(client, con
             ('GET', links['long.bin'], {'If-None-Match': tag}, []), ('GET', links['long.bin'], {}, [sock])):
         r = client.open(path, method=method, headers=headers, environ_overrides=environ)
         assert r.status_code == (304 if headers else 200) and list(transfers._held) == held, (method, path)
-        conf['post_request'](None, None, r.request.environ, None)
-        assert transfers._held == {}
+        conf['post_request'](None, None, r.request.environ, sent())
+        assert transfers._held == {} and not conns.ended(sock)
     conf['post_request'](None, None, {}, None)          # a request that failed before it had an environ
+    slug, _ = new_board(client)                         # and it is one of the board it is logged in to
+    upload(client, 'file', b'x' * (wpaste.SOCKET_TAKES + 1), 'long.bin', f'/b/{slug}')
+    client.get(messages(client, f'/b/{slug}')[0]['content'], environ_overrides=environ)
+    assert transfers._held[sock][0] == float(wpaste.boards.meta(slug)['created'])
+
+
+class Body(io.BytesIO):
+    '''A request's body as gunicorn hands it on, and what is counted at each read of it.'''
+    def __init__(self, data, transfers, ends=None):
+        super().__init__(data)
+        self.transfers, self.ends, self.seen = transfers, ends, []
+
+    def read(self, size=-1):
+        self.seen.append({s: made for s, (made, _) in self.transfers._held.items()})
+        data = super().read(size)
+        if not data and self.ends:
+            raise self.ends
+        return data
+
+
+@pytest.mark.parametrize('named', [{'CONTENT_LENGTH': '9'}, {'HTTP_TRANSFER_ENCODING': 'chunked'}])
+def test_what_is_left_of_a_body_is_read_as_a_transfer_once_the_answer_is_sent(conns, monkeypatch, named):
+    transfers, sock = wpaste.Transfers(4), conns.new()
+    monkeypatch.setattr(wpaste, 'transfers', transfers)
+    environ = lambda body: {'gunicorn.socket': sock, 'wsgi.input': body, **named}
+    ended = Body(b'x' * 200_000, transfers)
+    wpaste.finish_request(environ(ended), sent())
+    assert ended.seen == [{sock: math.inf}] * 5 and ended.tell() == 200_000     # a piece at a time, and the end
+    assert transfers._held == {} and not conns.ended(sock)                      # the connection goes on
+    for body in (Body(b'', transfers), Body(b'x', transfers)):                  # none is left of it
+        wpaste.finish_request({**environ(body), 'wpaste.body_read': True}, sent())
+        assert body.seen == []
+    rests = Body(b'x', transfers, TimeoutError())
+    wpaste.finish_request(environ(rests), sent())
+    assert conns.ended(sock) and transfers._held == {}
+    sock.close()                                                                # one that is gone already
+    wpaste.finish_request(environ(rests), sent())
+    assert transfers._held == {}
+
+
+def test_a_request_with_no_body_is_finished_at_once(conns, monkeypatch):
+    transfers = wpaste.Transfers(4)
+    monkeypatch.setattr(wpaste, 'transfers', transfers)
+    for named in ({}, {'CONTENT_LENGTH': '0'}, {'CONTENT_LENGTH': ''}):
+        body = Body(b'', transfers)
+        wpaste.finish_request({'gunicorn.socket': conns.new(), 'wsgi.input': body, **named}, sent())
+        assert body.seen == []
+
+
+def test_an_answer_that_ends_its_connection_waits_for_its_client_in_its_own_thread(conns, monkeypatch):
+    transfers = wpaste.Transfers(4)
+    monkeypatch.setattr(wpaste, 'transfers', transfers)
+    for closes_first in (True, False):
+        sock = conns.new()
+        client = conns.clients[sock]
+        client.settimeout(5)
+        thread = threading.Thread(target=wpaste.finish_request, args=({'gunicorn.socket': sock}, sent(closes=True)))
+        thread.start()
+        assert client.recv(1) == b''                    # the client is told: nothing more comes
+        assert list(transfers._held) == [sock]
+        client.sendall(b'what is left of a body')       # is read past
+        start = time.monotonic()
+        if closes_first:
+            client.shutdown(socket.SHUT_WR)
+        thread.join(5)
+        assert not thread.is_alive() and transfers._held == {} and sock.recv(1) == b''
+        assert (time.monotonic() - start < wpaste.CLIENT_RESTS * 0.9) is closes_first
+    never_sent = types.SimpleNamespace(headers_sent=False)      # the app failed: gunicorn is about to say so
+    sock = conns.new()
+    wpaste.finish_request({'gunicorn.socket': sock}, never_sent)
+    assert not conns.ended(sock)
 
 
 def test_an_answer_of_unknown_length_holds_a_transfer(client, conns, plugin_dir, monkeypatch):
@@ -540,27 +645,53 @@ def test_a_part_that_is_not_the_boards_is_read_past(client):
 def test_reading_a_body_holds_a_transfer_until_the_body_ends(client, conns, monkeypatch):
     transfers, sock = wpaste.Transfers(4), conns.new()
     monkeypatch.setattr(wpaste, 'transfers', transfers)
-    seen = []
-
-    class Body(io.BytesIO):
-        def read(self, size=-1):
-            seen.append({s: held_by for s, (held_by, _) in transfers._held.items()})
-            return super().read(size)
-    real = wpaste.store_post
-    monkeypatch.setattr(wpaste, 'store_post', lambda *a: seen.append(dict(transfers._held)) or real(*a))
-    environ = {'gunicorn.socket': sock, 'REMOTE_ADDR': '2001:db8:1:2:3::4'}
-    body = b'message=hi'
-    assert send(client, '/message', Body(body), CONTENT_LENGTH=str(len(body)), **environ).status_code == 200
-    assert seen == [{sock: '2001:db8:1:2::/64'}, {}]
+    environs, app = [], wpaste.app.wsgi_app             # as the server made it: the test client hands on a copy
+    monkeypatch.setattr(wpaste.app, 'wsgi_app', lambda environ, start: environs.append(environ) or app(environ, start))
+    real, during_the_save = wpaste.store_post, []
+    monkeypatch.setattr(wpaste, 'store_post', lambda *a: during_the_save.append(dict(transfers._held)) or real(*a))
     slug, _ = new_board(client)
-    assert send(client, f'/b/{slug}/login', Body(b'code=1'), CONTENT_LENGTH='99', **environ).status_code == 400
-    assert transfers._held == {}
+    made = float(wpaste.boards.meta(slug)['created'])
+    for path, counted_as in (('', math.inf), (f'/b/{slug}', made)):
+        body = Body(b'message=hi', transfers)
+        r = send(client, f'{path}/message', body, CONTENT_LENGTH='10', **{'gunicorn.socket': sock})
+        assert r.status_code == 200 and body.seen == [{sock: counted_as}] and during_the_save.pop() == {}
+        wpaste.finish_request(environs[-1], sent())
+        assert len(body.seen) == 1                      # it was read whole: nothing is left to wait for
+    for path, body, length, status in ((f'/b/{slug}/login', b'code=1', 99, 400), ('/message', b'message=x', 10 ** 9, 413),
+                                       (f'/b/{slug}x/message', b'message=x', 99, 404)):
+        body = Body(body, transfers)
+        r = send(client, path, body, CONTENT_LENGTH=str(length), **{'gunicorn.socket': sock})
+        assert r.status_code == status and transfers._held == {}
+        read = len(body.seen)
+        wpaste.finish_request(environs[-1], sent())
+        assert len(body.seen) > read and transfers._held == {}      # what is left of it is waited for once it is answered
 
 
 def raw(server, data):
     s = socket.create_connection(('127.0.0.1', server.port))
     s.sendall(data)
     return s
+
+
+def answer(s, sends=True):
+    '''One whole answer off a connection: (status, head, body). `sends`: whether a body comes after the head.'''
+    s.settimeout(20)
+    got = b''
+    while b'\r\n\r\n' not in got:
+        got += s.recv(1 << 16) or pytest.fail(f'the connection ended before its answer: {got[:200]}')
+    head, _, body = got.partition(b'\r\n\r\n')
+    named = [line for line in head.lower().split(b'\r\n') if line.startswith(b'content-length:')]
+    length = int(named[0].split(b':')[1]) if named and sends else 0
+    while len(body) < length:
+        body += s.recv(1 << 16) or pytest.fail(f'the answer was cut at {len(body)} of {length}')
+    return int(head.split()[1]), head, body
+
+
+def logged_in(server, slug):
+    '''Set a board up; (the Cookie header of its login, its secret).'''
+    secret = pyotp.random_base32()
+    with server.post(f'/b/{slug}/setup', f'secret={secret}&code={pyotp.TOTP(secret).now()}'.encode()) as r:
+        return f"Cookie: {r.headers['Set-Cookie'].split(';')[0]}\r\nX-Wpaste: 1\r\n", secret
 
 
 def slowest_get(server, times=10):
@@ -574,37 +705,160 @@ def slowest_get(server, times=10):
 
 
 def test_stalled_uploads_and_unread_downloads_stop_nothing(server):
-    '''Each held every thread for good. The owner's own slow upload goes on through all of it: it comes from the address
-    that holds the fewest (the test's strangers use 127.0.0.1, the owner 127.0.0.2).'''
-    body, content_type = multipart(('file', 'big.bin', b'z' * 9_000_000))
-    head = b'POST /message HTTP/1.1\r\nHost: x\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n'
-    ask = socket.create_connection(('127.0.0.1', server.port))
-    ask.sendall(head % (content_type.encode(), len(body)) + body)
-    assert b' 200 ' in ask.recv(100)
-    ask.close()
+    '''Each held every thread for good; here all the held polls are taken too, so only the threads kept for the rest
+    are left. The owner's upload to a board of theirs goes on through all of it, though it rests the whole time and
+    strangers log in to boards that they made later; and a new one gets in.'''
+    def upload(path, login, name, size):
+        body, content_type = multipart(('file', name, b'm' * size))
+        return (f'POST {path}/message HTTP/1.1\r\nHost: x\r\n{login}Content-Type: {content_type}\r\n'
+                f'Content-Length: {len(body)}\r\n\r\n'.encode(), body)
+    assert answer(raw(server, b''.join(upload('', '', 'big.bin', 9_000_000))))[0] == 200
     link = server.get('/messages')[1].split('"content":"')[1].split('"')[0]
-
-    mine = socket.create_connection(('127.0.0.1', server.port), source_address=('127.0.0.2', 0))
-    body, content_type = multipart(('file', 'mine.bin', b'm' * 100_000))
-    mine.sendall(head % (content_type.encode(), len(body)))
-    sent, held = 0, []
+    owner, _ = logged_in(server, 'mine')
+    time.sleep(1.1)                                 # a board is as old as the second it was made in
+    newer, _ = logged_in(server, 'theirs')
+    head, body = upload('/b/mine', owner, 'mine.bin', 100_000)
+    mine, held = raw(server, head + body[:1000]), []
+    seen = server.clock()
+    polls = [server.hold(f'/last-update?wait={seen}') for _ in range(24)]
     try:
-        for kind in ('stalled', 'unread'):
-            for _ in range(200):
-                if kind == 'stalled':
-                    held.append(raw(server, head % ((content_type if len(held) % 2 else URLENCODED).encode(), 100) + b'mess'))
-                else:
-                    held.append(raw(server, f'GET {link} HTTP/1.1\r\nHost: x\r\n\r\n'.encode()))
-            mine.sendall(body[sent:sent + 1000])
-            sent += 1000
+        for kind, first in (('stalled', upload('', '', 'a', 100)[0] + b'--XX'), ('unread', f'GET {link} HTTP/1.1\r\nHost: x\r\n\r\n'.encode()),
+                            ('logged in', upload('/b/theirs', newer, 'a', 100)[0] + b'--XX')):
+            held += [raw(server, first) for _ in range(120)]
             assert slowest_get(server) < 5, kind
-        mine.sendall(body[sent:])
-        mine.settimeout(20)
-        assert b' 200 ' in mine.recv(100)
-        assert '"mine.bin"' in server.get('/messages')[1]
+            assert answer(raw(server, b''.join(upload('/b/mine', owner, f'{kind}.bin', 100_000))))[0] == 200
+        assert all(thread.is_alive() for thread, _ in polls)
+        mine.sendall(body[1000:])
+        assert answer(mine)[0] == 200
+        listed = answer(raw(server, f'GET /b/mine/messages HTTP/1.1\r\nHost: x\r\n{owner}\r\n'.encode()))[2]
+        assert sorted(m['filename'] for m in json.loads(listed)['messages']) == ['logged in.bin', 'mine.bin', 'stalled.bin', 'unread.bin']
     finally:
         for s in [*held, mine]:
             s.close()
+
+
+def test_a_client_that_rests_after_its_answer_keeps_nobody_waiting(server):
+    '''However its request ends: each gets its whole answer, and then its connection is shut, whatever it still owes.'''
+    big = b'z' * 300_000
+    body, content_type = multipart(('file', 'big.bin', big))
+    head = f'POST /message HTTP/1.1\r\nHost: x\r\nContent-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n'
+    assert answer(raw(server, head.encode() + body))[0] == 200
+    link = json.loads(server.get('/messages')[1])['messages'][0]['content']
+    logged_in(server, 'mine')
+    owes = 'Content-Length: 900\r\n\r\nx'
+    tag = answer(raw(server, f'HEAD {link} HTTP/1.1\r\nHost: x\r\n\r\n'.encode()), sends=False)[1].split(b'ETag: ')[1].split(b'\r\n')[0]
+    asks = {
+        'refused': (401, f'POST /b/mine/message HTTP/1.1\r\nHost: x\r\n{owes}'),
+        'refused by its length': (413, 'POST /b/mine/login HTTP/1.1\r\nHost: x\r\nContent-Length: 900000\r\n\r\nx'),
+        'chunks that never end': (401, 'POST /b/mine/message HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab'),
+        'a GET': (200, f'GET /favicon.ico HTTP/1.1\r\nHost: x\r\n{owes}'),
+        'a HEAD': (200, f'HEAD {link} HTTP/1.1\r\nHost: x\r\n{owes}'),
+        'a 304': (304, f'GET {link} HTTP/1.1\r\nHost: x\r\nIf-None-Match: {tag.decode()}\r\n{owes}'),
+        'a file': (200, f'GET {link} HTTP/1.1\r\nHost: x\r\n{owes}'),
+        'a held poll': (200, f'GET /last-update?wait={server.clock()} HTTP/1.1\r\nHost: x\r\n{owes}'),
+        'HTTP/1.0': (200, 'GET /favicon.ico HTTP/1.0\r\nHost: x\r\n\r\n'),
+        'HTTP/1.0, a file': (200, f'GET {link} HTTP/1.0\r\nHost: x\r\n\r\n'),
+        'closing': (401, f'POST /b/mine/message HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{owes}'),
+    }
+    held = [(what, status, raw(server, ask.encode())) for what, (status, ask) in asks.items() for _ in range(5)]
+    try:
+        time.sleep(0.5)
+        server.post('/message').close()                 # ends the held polls
+        start = time.monotonic()
+        for what, status, s in held:
+            got, _, body = answer(s, sends=what not in ('a HEAD', 'a 304'))
+            assert got == status and (body == big) is what.endswith('a file'), what
+        for what, _, s in held:
+            assert s.recv(1) == b'', what
+        assert time.monotonic() - start < 10            # side by side: one after the other they take 2 s each
+        assert slowest_get(server) < 5
+    finally:
+        for _, _, s in held:
+            s.close()
+
+
+def test_the_rest_of_a_refused_body_that_comes_late_leaves_the_connection_usable(server):
+    logged_in(server, 'mine')
+    s = raw(server, b'POST /b/mine/message HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n' + b'x' * 100_000)
+    try:
+        assert answer(s)[0] == 401
+        time.sleep(0.5)
+        s.sendall(b'x' * 100_000)
+        for _ in range(2):
+            s.sendall(b'GET /last-update HTTP/1.1\r\nHost: x\r\n\r\n')
+            assert answer(s)[0] == 200
+    finally:
+        s.close()
+
+
+# --- answers made in memory, and forms of many fields -----------------------------------------------------------------
+def test_a_long_answer_made_in_memory_goes_out_of_a_file(client, monkeypatch):
+    '''So whoever reads it slowly holds none of it in memory, nor the list it was cut from.'''
+    monkeypatch.setattr(wpaste, 'ANSWER_IN_MEMORY', 100_000)
+    monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
+    wpaste.plugins.take()                               # their first load moves the clock
+    made, real = [], tempfile.TemporaryFile
+    monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile', lambda **k: made.append(real(**k)) or made[-1])
+    for i in range(5):
+        client.post('/message', data={'message': f'{i} ' * 30_000})
+    whole = client.get('/messages').data
+    data = json.loads(whole)
+    short = wpaste.list_json({**data, 'messages': data['messages'][:4], 'truncated': True})
+    curl = {'User-Agent': 'curl/8'}
+    view = client.get('/', headers=curl).data
+    assert len(view) > 300_000
+    asks = [('/messages', {}, whole), ('/messages?limit=4', {}, short),
+            ('/messages?limit=4', {'Accept-Encoding': 'gzip'}, short), ('/', curl, view)]
+    for path, headers, expected in asks:
+        r = client.get(path, headers=headers)
+        assert (r.data, int(r.headers['Content-Length'])) == (expected, len(expected)) and 'Content-Encoding' not in r.headers
+        client.get('/messages')                         # the board's list is kept, whichever is asked for
+        files, old = len(made), wpaste.default_board.lists[False]
+        r = client.get(path, headers=headers, buffered=False)
+        old, wpaste.default_board.lists[False] = weakref.ref(old), None
+        assert old() is None, path                      # freed, though the answer is not read yet
+        assert b''.join(r.response) == expected and len(made) == files + 1
+        r.close()
+        assert made[-1].closed, path
+        environ = {**r.request.environ, 'wsgi.file_wrapper': type('Wrapper', (wpaste.wrap_file({}, None).__class__,), {})}
+        it = wpaste.app.wsgi_app(environ, lambda *args: None)
+        assert type(it) is environ['wsgi.file_wrapper'], path               # as the server knows a file it may sendfile
+        it.close()
+    assert [name for name in os.listdir(wpaste.BASE_DIR) if not os.path.isdir(os.path.join(wpaste.BASE_DIR, name))] == []
+    assert client.get('/messages?limit=1', headers={'Accept-Encoding': 'gzip'}).headers['Content-Encoding'] == 'gzip'
+
+    upload(client, 'file', whole, 'big.bin')
+    link, files = messages(client)[0]['content'], len(made)
+    assert client.get(link).data == whole and len(made) == files            # a file is one already
+    client.post(f"/delete/{messages(client)[0]['id']}")
+
+    def full(**kwargs):
+        raise OSError(errno.ENOSPC, 'No space left on device')
+    monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile', full)
+    asks = [(path, headers, client.get(path, headers=headers).data) for path, headers, _ in asks]
+    assert len(asks[0][2]) == len(whole)
+    for path, headers, expected in asks:                # a full disk: out of memory
+        r = client.get(path, headers=headers)
+        assert (r.status_code, r.data) == (200, expected), path
+
+
+def test_a_small_form_has_at_most_a_hundred_fields(client, plugin_dir):
+    '''Of either kind, on every route but /message; what is in a field doesn't count.'''
+    plugin_dir.write('t', """
+        import flask
+        def action(post, ctx):
+            return {'fields': len(flask.request.form), 'value': len(flask.request.form.get('value', ''))}
+    """)
+    client.post('/message', data={'message': 'hi'})
+    path = f"/p/t/{messages(client)[0]['id']}"
+    slug, _ = new_board(client)
+    for n in (100, 101):
+        for body in ((b'&'.join(b'f%d=1' % i for i in range(n)), URLENCODED), multipart(*[(f'f{i}', None, b'1') for i in range(n)])):
+            assert send(client, f'/b/{slug}/login', *body).status_code == (401 if n == 100 else 413)
+            r = send(client, path, *body)
+            assert r.get_json() == {'fields': 100, 'value': 0} if n == 100 else r.status_code == 413
+    assert send(client, path, *multipart(('value', None, b'&' * 1000))).get_json() == {'fields': 1, 'value': 1000}
+    assert send(client, path, b'value=' + b'%26' * 1000).get_json() == {'fields': 1, 'value': 1000}
 
 
 @pytest.mark.parametrize('body', [{'message': 'x' * 10}, {'message': 'x' * 100_000}, 'text', 'file'])
@@ -1174,17 +1428,13 @@ def test_a_short_list_is_cut_from_the_kept_body(client):
             {**data, 'messages': data['messages'][:limit], 'truncated': limit < 6})
 
 
-def test_a_long_short_list_goes_out_of_the_kept_body_a_piece_at_a_time(client, monkeypatch):
+def test_a_long_short_list_is_not_gzipped(client, monkeypatch):
     monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
-    for i in range(5):
+    for i in range(3):
         client.post('/message', data={'message': f'{i}' * 60_000})
-    whole = client.get('/messages').get_json()
-    r = client.get('/messages?limit=4', headers={'Accept-Encoding': 'gzip'}, buffered=False)
-    pieces = list(r.response)
-    assert max(map(len, pieces)) <= wpaste.BODY_PIECE and 'Content-Encoding' not in r.headers
-    assert r.headers['Vary'] == 'Accept-Encoding' and int(r.headers['Content-Length']) == sum(map(len, pieces))
-    assert b''.join(pieces) == wpaste.list_json({**whole, 'messages': whole['messages'][:4], 'truncated': True})
-    assert client.get('/messages?limit=1', headers={'Accept-Encoding': 'gzip'}).headers['Content-Encoding'] == 'gzip'
+    for limit, coding in ((1, 'gzip'), (2, None)):
+        r = client.get(f'/messages?limit={limit}', headers={'Accept-Encoding': 'gzip'})
+        assert (r.headers.get('Content-Encoding'), r.headers['Vary']) == (coding, 'Accept-Encoding')
 
 
 @pytest.mark.parametrize('dest, loads', [(None, True), ('document', True), ('empty', True), ('image', False),
