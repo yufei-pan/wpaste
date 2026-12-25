@@ -426,7 +426,8 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
     assert SCRIPT[start:start + 16] == [
         'function isJSON(str) {', 'try {', "return typeof JSON.parse(str) === 'object';", '} catch (e) {', 'return false;',
         '}', '}', 'function holdsMarkdown(str) {',
-        r'return /\n[ \t]*\n(?:```|#{1,6} )/.test(str) && !/<pre\b/i.test(str);', '}', 'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
+        r'return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str) && !/<\/pre>/i.test(str);', '}',
+        'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
         'const signs = MARKDOWN_STRONG.some((re) => re.test(str))',
         '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
         'return signs && !isJSON(str);', '}']
@@ -507,6 +508,14 @@ HTML_AROUND = {
     'a wrapped list, its blank line holding spaces': ('<div>\n  \n# Plan\n- **a**\n</div>', True),
     'a log in a pre, with a comment line after a blank one': (
         '<h2>Build</h2>\n<div>\n<PRE>\n$ make\n\n# building target\n- compiled a.c\n\n    **2** files\n</PRE>\n</div>', False),
+    'a log in a pre, with a list after a blank line': ('<div>\n<pre>\n$ ls\n\n- a.c\n\n**2** files\n</pre>\n</div>', False),
+    'a report that only names a pre': ('<details>\n<summary>The <code><pre></code> bug</summary>\n\n## Cause\n\n- `a`\n\n</details>', True),
+    'a wrapped list': ('<details>\n<summary>Done</summary>\n\n- `make` passes\n- tests pass\n\n</details>', True),
+    'a wrapped list with stars': ('<div>\n\n* `a`\n* b\n\n</div>', True),
+    'a wrapped list with plus signs': ('<div>\n\n+ `a`\n+ b\n\n</div>', True),
+    'a wrapped numbered list': ('<div>\n\n1. run `make`\n2. done\n\n</div>', True),
+    'a wrapped table': ('<details>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</details>', True),
+    'wrapped bold': ('<div>\n\n**Status:** ok\n\n</div>', True),
     'an indented page with a bold word': ('<div>\n  <h2>Plan</h2>\n\n    <p>the word **bold** stays</p>\n\n    <ul><li>x</li></ul>\n</div>', False),
     'a page led by a comment': ('<!-- a generator -->\n<!doctype html>\n<html><body>\n<h2>P</h2>\n<p>a **bold** word</p>\n</body></html>', False),
     'lines with no blank one before them': (f'<div>\n# x\n{F}\ny\n{F}\n</div>', False),
@@ -517,11 +526,11 @@ HTML_AROUND = {
 @pytest.mark.parametrize('name', HTML_AROUND)
 def test_html_that_wraps_markdown_is_markdown_and_a_log_in_a_pre_is_html(name):
     '''Where raw HTML is kept, a paste that starts and ends with a tag, all of them HTML's, is HTML whatever signs it holds,
-    so a report wrapped in `<details>` showed its fences and headings as source. One with a fence or a heading after a
-    blank line and no `<pre>` is asked looksLikeMarkdown first (holdsMarkdown, pinned above and run here by its two
-    patterns). Of 13 such real files with Markdown's signs it leaves the 2 HTML ones as they are and makes 10 of the 11
-    Markdown ones Markdown (2026-12-25).'''
-    line, pre = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', '<pre'))
+    so a report wrapped in `<details>` showed its fences and headings as source. One with a fence, a heading, a list, a
+    table or bold text after a blank line and no closed `<pre>` is asked looksLikeMarkdown first (holdsMarkdown, pinned
+    above and run here by its two patterns). Of 27 such real files with Markdown's signs it leaves the 16 HTML ones as
+    they are and makes 10 of the 11 Markdown ones Markdown (2026-12-25).'''
+    line, pre = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', 'pre>'))
     text, markdown = HTML_AROUND[name]
     assert (bool(line.search(text)) and not pre.search(text)) is markdown
     assert now(text) or not markdown      # and then its signs make it Markdown
