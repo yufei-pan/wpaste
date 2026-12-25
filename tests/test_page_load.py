@@ -940,6 +940,14 @@ def test_the_markdown_renderer_is_markdown_it_15_2_1_as_npm_ships_it():
                      'punycode.js 2.3.1']
 
 
+# The names of HTML's elements that a Markdown post's raw HTML may use, and those it may use only where it closes them.
+TAG_NAMES = (
+    'a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|'
+    'cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|'
+    'footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|'
+    'nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|'
+    'summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr')
+CLOSED_NAMES = 'audio|canvas|data|datalist|dialog|dir|math|menu|meter|output|progress|rp|search|select|svg|template|video'
 RENDER_CODE = [
     'let namePrefix;',
     'let postNames;',
@@ -974,6 +982,12 @@ RENDER_CODE = [
     'const markdownRenderers = new Map();',
     'const PADDED_CELLS_MAX = 8000;',
     'const PARAGRAPH_PARTS_MAX = 500;',
+    rf'const TAGS = /<(?:!--|\/?(?:{TAG_NAMES})(?![^\s/>]))/iy;',
+    rf'const CLOSED = /<\/(?:{CLOSED_NAMES})\s*>/i;',
+    'function isTag(text, at) {',
+    'TAGS.lastIndex = at;',
+    'return TAGS.test(text);',
+    '}',
     'function makeMarkdownRenderer(html, breaks) {',
     'const md = markdownit({ html: html, linkify: true, breaks: breaks });',
     "md.linkify.add('//', null);",
@@ -983,6 +997,20 @@ RENDER_CODE = [
     '};',
     "md.block.ruler.before('table', 'in_time', inTime);",
     "md.inline.ruler.before('text', 'in_time', inTime);",
+    'if (html) {',
+    'const onlyTags = (state, at) => {',
+    'state.allTags ??= CLOSED.test(state.src);',
+    'md.options.html = state.allTags || isTag(state.src, at);',
+    'return false;',
+    '};',
+    "md.inline.ruler.before('html_inline', 'only_tags', (state) => onlyTags(state, state.pos));",
+    "md.block.ruler.before('html_block', 'only_tags', (state, line) => onlyTags(state, state.bMarks[line] + state.tShift[line]),",
+    "{ alt: ['paragraph', 'reference', 'blockquote'] });",
+    'md.renderer.rules.html_block = (tokens, i) => {',
+    'const block = tokens[i].content;',
+    "return CLOSED.test(block) ? block : block.replace(/</g, (lt, at) => isTag(block, at) ? lt : '&lt;');",
+    '};',
+    '}',
     'const isPart = (token) => token.tag && token.nesting >= 0;',
     "md.core.ruler.push('parts_max', (state) => {",
     'if (state.env.deadline === Infinity) return;',
@@ -1012,7 +1040,8 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
     throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
-    PADDED_CELLS_MAX padded cells; DOMPurify cleans what comes out. No line of scripts.js names marked."""
+    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among TAGS shows as text (below); DOMPurify
+    cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1024,6 +1053,39 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     assert not [line for line in scripts + render if re.search(r'\bmarked\b', line)]
     page = client.get('/').get_data(as_text=True)
     assert 'vendor/marked' not in page and page.count('/static/js/vendor/markdown-it.min.js?v=') == 1
+
+
+# A `<` in a post on a board only its owner posts to, and whether it starts a tag: else it shows as the text it is.
+RAW_TAGS = {
+    '<b>': True, '</b>': True, '<BR/>': True, '<h2 id="x">': True, '<img\nsrc="a.png">': True, '<!-- a note -->': True,
+    '<details>': True, '<s>': True, '<summary': True, '<p align="center">': True,
+    '<script>': False, '</script>': False, '<style>': False, '<title>': False, '<textarea>': False, '<iframe src="x">': False,
+    '<xmp>': False, '<noembed>': False, '<noframes>': False, '<plaintext>': False,        # the nine GitHub shows as text
+    '<int>': False, '<branch>': False, '<post-id>': False, '<path>': False, '<T, U>': False, '<my@example.com>': False,
+    '<h7>': False, '<bold>': False, '<b-c>': False, '<b:c>': False, '<form>': False, '<body>': False, '<link>': False,
+    '<dialog>': False, '<select>': False, '<video>': False, '<svg>': False, '<dir>': False,
+    '<!DOCTYPE html>': False, '<?php ?>': False, '< b>': False, '<': False}
+
+
+def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(client):
+    """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
+    all that followed: a tag is one only when its name is among TAGS (an element that shows what is written in it), or
+    where the paragraph or the HTML block closes an element of CLOSED. Read here by the page's own patterns, which the
+    test above pins; what the browsers draw is checked by hand (docs/deps.md, markdown-it)."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    tags, closed = (re.compile(re.search(rf'^const {name} = /(.*)/iy?;$', render, re.M).group(1), re.I)
+                    for name in ('TAGS', 'CLOSED'))
+    assert {text: bool(tags.match(text)) for text in RAW_TAGS} == RAW_TAGS
+    for text in ('<svg width="9"><path d="M0 0"/></svg>', '<video src="a.mp4" controls></video >', '<SELECT></SELECT>'):
+        assert closed.search(text)
+    for text in ('the <svg> and <video> tags', '<p></p>', '<table></table>', '</svgx>'):
+        assert not closed.search(text)
+    # The cleaner keeps every one of these names, so none is a tag here and gone there, and none is in both patterns.
+    with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
+        source = f.read()
+    kept = {name for names in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source) for name in names.split('.')}
+    names = set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'))
+    assert names <= kept and set(CLOSED_NAMES.split('|')) <= kept and not names & set(CLOSED_NAMES.split('|'))
 
 
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):

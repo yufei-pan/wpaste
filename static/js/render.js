@@ -76,6 +76,18 @@ const PADDED_CELLS_MAX = 8000;
 // for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
 // most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
+// Where raw HTML is kept (`rawHTML` below), a tag is a tag only when its name is one of these, HTML's elements that show
+// what is written in them; any other shows as the text it is, as every tag does where raw HTML is not kept. Such a tag is
+// most often a word of the text (`<int>`, `wpaste get <post-id>`, "the <script> tag"), and as a tag it took itself out of
+// its line, or with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays hidden.
+const TAGS = /<(?:!--|\/?(?:a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr)(?![^\s/>]))/iy;
+// These hide the text in them, hold tags of their own, or are oftener a word of the text (`cd <dir>`), so they are tags
+// only where they are closed too: in a paragraph or an HTML block that closes one, all tags are DOMPurify's to judge.
+const CLOSED = /<\/(?:audio|canvas|data|datalist|dialog|dir|math|menu|meter|output|progress|rp|search|select|svg|template|video)\s*>/i;
+function isTag(text, at) {
+	TAGS.lastIndex = at;
+	return TAGS.test(text);
+}
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
 function makeMarkdownRenderer(html, breaks) {
@@ -87,6 +99,22 @@ function makeMarkdownRenderer(html, breaks) {
 	};
 	md.block.ruler.before('table', 'in_time', inTime);
 	md.inline.ruler.before('text', 'in_time', inTime);
+	if (html) {
+		// Just before markdown-it's own two rules for raw HTML, which read this option each time: off, the `<` is text.
+		const onlyTags = (state, at) => {
+			state.allTags ??= CLOSED.test(state.src);
+			md.options.html = state.allTags || isTag(state.src, at);
+			return false;
+		};
+		md.inline.ruler.before('html_inline', 'only_tags', (state) => onlyTags(state, state.pos));
+		md.block.ruler.before('html_block', 'only_tags', (state, line) => onlyTags(state, state.bMarks[line] + state.tShift[line]),
+			{ alt: ['paragraph', 'reference', 'blockquote'] });
+		// The tags inside a block of raw HTML, which markdown-it passes through whole.
+		md.renderer.rules.html_block = (tokens, i) => {
+			const block = tokens[i].content;
+			return CLOSED.test(block) ? block : block.replace(/</g, (lt, at) => isTag(block, at) ? lt : '&lt;');
+		};
+	}
 	// The last rule of all, so that it counts the links `linkify` makes. Each token with a tag counts, but one that closes
 	// it: it makes an element, but for a line end in a file (`breaks` off), which counts all the same; a picture's alt
 	// text makes none.
