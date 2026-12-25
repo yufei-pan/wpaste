@@ -1405,7 +1405,7 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
     copy = scripts.index("document.addEventListener('copy', function(e) {")
     assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
     assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
-        'async function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
+        'async function upload(formData, stop = new AbortController()) {', 'const sent = await upload(formData, sending.stop);',
         'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
         'postTransfer(e.dataTransfer);']
 

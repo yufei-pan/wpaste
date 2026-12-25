@@ -1421,7 +1421,7 @@ def test_every_post_of_the_page_carries_its_header(client):
     header = "xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);"
     assert [lines[i] for i in posts if 'headers: OURS' not in lines[i]
             and not (lines[i].startswith('xhr.open(') and lines[i + 1] == header)] == []
-    assert len(posts) == 3 and len([line for line in lines if 'new XMLHttpRequest' in line]) == 2
+    assert len(posts) == 3 and len([line for line in lines if 'new XMLHttpRequest' in line]) == 1
     assert not [line for line in lines if re.search(r'sendBeacon|requestSubmit|\.submit\(', line)]
     root = Path(ROOT)
     pages = [*root.glob('templates/*.html'), *root.glob('plugins/*/templates/*.html'), *root.glob('plugins/*/static/*.js')]

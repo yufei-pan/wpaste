@@ -209,6 +209,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
     bar with its progress, then how it ended. One byte of each file is read before anything goes: with a file that can't
     be read (a folder; in Chromium and WebKit a file changed since it was picked) nothing is sent, and the page says so.
+    A Stop while the files are read ends the wait, and no request is made; after that it aborts the request.
     onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless another upload
     has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that doesn't come, a
     proxy's 502 to 504 too, says nothing sure about the post (in Firefox a connection that breaks at once leaves no sign
@@ -217,32 +218,34 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(' in line] == [
-        'async function upload(formData, xhr = new XMLHttpRequest()) {',
-        'const sent = await upload(formData, sending.xhr);', 'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 51) == [
+        'async function upload(formData, stop = new AbortController()) {',
+        'const sent = await upload(formData, sending.stop);', 'upload(formData);']
+    assert block(scripts, 'function showUpload(state, said, percent) {', 53) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
         "document.getElementById('progressBar').style.width = percent + '%';",
         '}',
-        'async function upload(formData, xhr = new XMLHttpRequest()) {',
+        'async function upload(formData, stop = new AbortController()) {',
         'leaveLinked();',
         "showUpload('uploading', '0%', 0);",
         "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
         'try {',
-        "await Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));",
+        "const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));",
+        'await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);',
         '} catch (e) {',
-        'fail("Nothing was sent: a file can\'t be read. Pick it again (a folder can\'t be sent).");',
+        'fail(stop.signal.aborted ? \'Stopped\' : "Nothing was sent: a file can\'t be read. Pick it again (a folder can\'t be sent).");',
         'return false;',
         '}',
         'return new Promise((resolve) => {',
-        'let gone = false, stopped = false;',
+        'const xhr = new XMLHttpRequest();',
+        'let gone = false;',
         'xhr.upload.onprogress = xhr.upload.onload = (e) => {',
         'gone = e.loaded === e.total;',
         'const percent = Math.round(100 * e.loaded / e.total);',
         "showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);",
         '};',
-        'xhr.onabort = () => { stopped = true; };',
+        'stop.signal.onabort = () => xhr.abort();',
         'xhr.onloadend = () => {',
         'if (xhr.status === 200) {',
         "showUpload('upload-complete', 'Sent', 100);",
@@ -253,7 +256,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         '}, 1500);',
         'checkForUpdates();',
         '} else {',
-        "fail(stopped && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {",
+        "fail(stop.signal.aborted && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {",
         "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
         '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed');",
@@ -280,7 +283,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
 def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both_until_they_are_sent(client):
     '''The form's fields go into the upload by hand: the text once (the form's own data held it already, and it was added
     again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
-    Stop, which aborts it; a tap on it within a double tap's time does nothing, so a double tap posts once and stops
+    Stop, which ends it wherever it is (upload's `stop`); a tap on it within a double tap's time does nothing, so a double tap posts once and stops
     nothing. The form is freed that long after the upload ended, however it ended, so a tap meant for Stop that comes
     just too late, or a second one, sends nothing. Only a 200 empties the form, and leaves text typed since.'''
     scripts = page_code(client)
@@ -290,7 +293,7 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
         'e.preventDefault();',
         'if (sending) {',
-        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();',
+        'if (performance.now() - sending.at > ACTION_HOLD_MS) sending.stop.abort();',
         'return;',
         '}',
         "const text = document.getElementById('message');",
@@ -303,10 +306,10 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         "const send = this.querySelector('[type=submit]');",
         "const others = this.querySelectorAll('.uploads, [type=reset]');",
         'for (const part of others) part.inert = true;',
-        'sending = { xhr: new XMLHttpRequest(), at: performance.now() };',
-        "const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
-        'const sent = await upload(formData, sending.xhr);',
-        'clearTimeout(stop);',
+        'sending = { stop: new AbortController(), at: performance.now() };',
+        "const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
+        'const sent = await upload(formData, sending.stop);',
+        'clearTimeout(showStop);',
         'if (sent) {',
         'const typed = text.value;',
         'this.reset();',

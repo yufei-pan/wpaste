@@ -391,31 +391,34 @@ function showUpload(state, said, percent) {
 // "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
 // screen or show another upload that is still going. A file that can't be read (a folder; in Chromium and WebKit a file
 // changed since it was picked) would end as no answer, or in WebKit not at all, so one byte of each is read before
-// anything goes. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was
-// from one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner
+// anything goes. `stop` is the form's Stop: while the files are read it ends the wait and nothing is sent, and after that
+// it aborts the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it
+// was from one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner
 // leaves no sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as
-// the browser has said) is "Stopped". No time limit: a slow link may take any time, and the form has its Stop (abort).
-async function upload(formData, xhr = new XMLHttpRequest()) {
+// the browser has said) is "Stopped". No time limit: a slow link may take any time.
+async function upload(formData, stop = new AbortController()) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	leaveLinked();
 	showUpload('uploading', '0%', 0);
 	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
 	try {
-		await Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));
+		const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));
+		await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);
 	} catch (e) {
-		fail("Nothing was sent: a file can't be read. Pick it again (a folder can't be sent).");
+		fail(stop.signal.aborted ? 'Stopped' : "Nothing was sent: a file can't be read. Pick it again (a folder can't be sent).");
 		return false;
 	}
 	return new Promise((resolve) => {
-		let gone = false, stopped = false;
+		const xhr = new XMLHttpRequest();
+		let gone = false;
 		// Both: a small post makes no `progress` in some browsers, and Firefox's `load` comes only as the answer starts.
 		xhr.upload.onprogress = xhr.upload.onload = (e) => {
 			gone = e.loaded === e.total;
 			const percent = Math.round(100 * e.loaded / e.total);
 			showUpload('uploading', gone ? 'Saving…' : percent + '%', percent);
 		};
-		xhr.onabort = () => { stopped = true; };
+		stop.signal.onabort = () => xhr.abort();
 		xhr.onloadend = () => {
 			if (xhr.status === 200) {
 				showUpload('upload-complete', 'Sent', 100);
@@ -427,7 +430,7 @@ async function upload(formData, xhr = new XMLHttpRequest()) {
 				checkForUpdates();
 			} else {
 				// 400: nothing was stored (an empty send; Firefox sends nothing of a picked file that has changed since).
-				fail(stopped && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {
+				fail(stop.signal.aborted && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {
 					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
 					413: 'Too large, or too many files at once', 507: "The server's disk is full",
 				}[xhr.status] || 'Upload failed');
@@ -453,15 +456,15 @@ function uploadField(file, picker = 'file') {
 
 // What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again, which
 // empties the form in Chromium and WebKit; Firefox keeps it). Meanwhile the pickers and Clear take no tap, the text box
-// takes the next message, which is then left in it, and the Send button is Stop, once a double tap is over
-// (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
+// takes the next message, which is then left in it, and the Send button is Stop (upload's `stop`), once a double tap is
+// over (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
 // long after the upload ended, however it ended: a tap meant for Stop that comes just too late sends nothing, and
 // neither does a second tap on Stop. `inert`, not `disabled`, which Firefox keeps across a reload.
-let sending = null;         // the form's upload while it goes: { xhr, at }
+let sending = null;         // the form's upload while it goes: { stop, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
 	if (sending) {
-		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.xhr.abort();
+		if (performance.now() - sending.at > ACTION_HOLD_MS) sending.stop.abort();
 		return;
 	}
 	const text = document.getElementById('message');
@@ -474,10 +477,10 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	const send = this.querySelector('[type=submit]');
 	const others = this.querySelectorAll('.uploads, [type=reset]');
 	for (const part of others) part.inert = true;
-	sending = { xhr: new XMLHttpRequest(), at: performance.now() };
-	const stop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	const sent = await upload(formData, sending.xhr);
-	clearTimeout(stop);
+	sending = { stop: new AbortController(), at: performance.now() };
+	const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
+	const sent = await upload(formData, sending.stop);
+	clearTimeout(showStop);
 	if (sent) {
 		const typed = text.value;
 		this.reset();
