@@ -925,6 +925,15 @@ function afterNextFrame() {
 	return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 
+// The link that saves a post's file.
+function fileLink(message) {
+	const a = document.createElement('a');
+	a.href = message.content;
+	a.textContent = message.filename || 'Download File';
+	a.download = '';
+	return a;
+}
+
 // One message card. `view` is what the content area shows right now (Show Raw
 // swaps it); Copy works from the message itself, never from the rendering.
 // On a board anyone may post to (openBoard, read as the card is built: a card
@@ -974,6 +983,8 @@ function buildMessage(message, time) {
 		}
 		const img = document.createElement('img');
 		img.loading = 'lazy';	// fetched as it nears the viewport: a long board opens without fetching every picture
+		// One this browser can't draw (HEIC, TIFF, a camera's raw file) is a file to it: its link, as a file post's.
+		img.onerror = () => { view.el = fileLink(message); contentContainer.replaceChildren(view.el); };
 		img.src = message.content;
 		img.style.maxWidth = '100%';
 		view.el = img;
@@ -1004,11 +1015,7 @@ function buildMessage(message, time) {
 			svg.alt = message.filename;
 			contentContainer.appendChild(svg);
 		}
-		const a = document.createElement('a');
-		a.href = message.content;
-		a.textContent = message.filename || 'Download File';
-		a.download = '';
-		view.el = a;
+		view.el = fileLink(message);
 
 	} else {
 		console.error('Unknown message type:', message.type);

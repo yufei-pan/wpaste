@@ -408,3 +408,22 @@ def test_a_picture_is_copied_in_the_tap_itself(client):
     at = scripts.index('copyMessage(entry.message, entry.view);')
     assert scripts[at - 2:at + 3] == [
         'e.preventDefault();', 'if (copiesPicture(entry.view)) {', 'copyMessage(entry.message, entry.view);', 'return;', '}']
+
+
+def test_a_picture_the_browser_cannot_draw_is_its_files_link(client):
+    '''A HEIC or a TIFF on most browsers, a camera's raw file on all: the server knows them as pictures, and the card
+    showed a broken one, with no way to save it.'''
+    scripts = page_code(client)
+    at = scripts.index('img.src = message.content;')
+    assert scripts[at - 1] == 'img.onerror = () => { view.el = fileLink(message); contentContainer.replaceChildren(view.el); };'
+    assert block(scripts, 'function fileLink(message) {', 7) == [
+        'function fileLink(message) {',
+        "const a = document.createElement('a');",
+        'a.href = message.content;',
+        "a.textContent = message.filename || 'Download File';",
+        "a.download = '';",
+        'return a;',
+        '}',
+    ]
+    assert [line for line in scripts if 'fileLink(' in line] == [
+        'function fileLink(message) {', scripts[at - 1], 'view.el = fileLink(message);']
