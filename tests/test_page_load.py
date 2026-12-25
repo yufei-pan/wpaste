@@ -665,6 +665,7 @@ def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(c
         # What the browser shows: the page without its HTML comments (a bullet commented out is still in its bytes).
         page = re.sub(r'<!--.*?-->', '', client.get(url).get_data(as_text=True), flags=re.S)
         assert 'placeholder="Type or paste a message…  Markdown renders automatically."' in page
+        assert page.count('<textarea ') == 1 and '<textarea id="message" name="message" dir="auto" ' in page
         assert ('renders automatically (on a board anyone may post to, HTML shows its source and '
                 '<em>Show Rendered</em> renders it); hit <em>Show Raw</em> on a rendered message to see the source.') in page
         assert 'Markdown and HTML render automatically' not in page
