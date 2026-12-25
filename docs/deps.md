@@ -755,11 +755,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   the table, where 15.2.0 took 3.8 to 9.7 times in the same rounds (6.8 to 9.4 s; timed outside the check, which leaves
   a shape so slow at 16 KiB out at 64). Every listed shape gives the same HTML on both versions, so figures here dated
   2026-12-21 and 2026-12-22, measured on 15.2.0, hold for what the browser does with it.
-  What render.js adds to it (emphasis beside Chinese, tags that are text, below) made none of the 114 shapes slower:
-  each shape three to nine times on the page before and after in turn, a paste with raw HTML kept and with it as text, in
-  the three engines (2026-12-25), but for `**重。` repeated, now emphasis, which takes 40 to 60 ms, where it was 7 to 16
-  ms of stars; `<int>` repeated, with raw HTML kept, takes 18 to 20 ms, where it was 400 to 500 of elements that showed
-  nothing (the fastest of 25 runs in each engine, on a loaded host). A block that reads from the right is slower to nest in WebKit: 64 KiB of quotes 99 deep of one Hebrew
+  What render.js and style.css add to it (emphasis beside Chinese and tags that are text, below; code that reads from the
+  left) made two kinds of the 116 shapes slower, by more than the runs' own spread: `**重。` repeated, now emphasis, takes
+  37 to 67 ms in the three engines, where it was 7 to 16 ms of stars, and code spans in one word, each isolated now, take
+  130 to 164 ms in Chromium for 92 (```` ``a ````), half of the dense table, and 45 for 10. Each shape in turn on a page
+  before and after, a paste with raw HTML kept and with it as text (2026-12-25).
+  A block that reads from the right is slower to nest in WebKit: 64 KiB of quotes 99 deep of one Hebrew
   letter each took 1.0 to 1.2 s with `dir` and 0.65 to 0.7 without; text that runs in both directions took the same.
   Code that goes line by line (`unicode-bidi: plaintext`, style.css) is slower in WebKit where a fence holds many short
   right-to-left lines: 21,000 lines of one Hebrew letter took ten times as long as before, as long as the same lines as
