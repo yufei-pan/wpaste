@@ -6,6 +6,7 @@ runs the page: the patterns are taken out of scripts.js and timed in Python's `r
 browsers' are, though not the same one (it differs from JavaScript's on line ends and character classes: a carriage
 return never reaches the page's detection, as read_text in app.py reads a post's text with universal newlines, but a
 U+2028 does), and the answers of the rewritten patterns are compared with the ones they replaced.'''
+import json
 import random
 import re
 import signal
@@ -36,16 +37,17 @@ def literals(first, last):
 
 STRONG = literals('const MARKDOWN_STRONG', 'const MARKDOWN_WEAK')
 WEAK = literals('const MARKDOWN_WEAK', 'function looksLikeCode')
-CODE = literals('function looksLikeCode', 'function looksLikeMarkdown')
+CODE = literals('function looksLikeCode', 'const NO_MARKDOWN')
+STARTS = literals('const NO_MARKDOWN', 'function isJSON')                          # what no Markdown starts with
 NAMES = literals('const MARKDOWN_NAME', 'async function fetchMessages')           # the file name's two tests
 EVERY = literals('function isHTML', 'async function fetchMessages')
 
 
 def test_every_pattern_of_the_detection_is_found():
-    '''The timing below is only as good as the list of patterns: four strong signs, six weak, the three code hints and
-    the two name tests, and the whole of the detection's code holds no other literal.'''
-    assert (len(STRONG), len(WEAK), len(CODE), len(NAMES)) == (4, 6, 3, 2)
-    assert len(EVERY) == 15, [body for _, _, body in EVERY]
+    '''The timing below is only as good as the list of patterns: four strong signs, six weak, the three code hints, the
+    start that is no Markdown and the two name tests, and the whole of the detection's code holds no other literal.'''
+    assert (len(STRONG), len(WEAK), len(CODE), len(STARTS), len(NAMES)) == (4, 6, 3, 1, 2)
+    assert len(EVERY) == 16, [body for _, _, body in EVERY]
 
 
 # The longest a post can be as text is TEXT_POST_MAX, 64 KiB, so no input here is longer than 65,536 characters.
@@ -83,7 +85,9 @@ TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is long
 TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http://', '[a](https://', '[a](#', '[a](./',
           '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
           '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
-          'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x']
+          'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x',
+          'diff ', 'diff -', 'commit 0123456', 'commit 0123456789abcdef (', 'commit 0123456 (a)\nAZ', 'From 0123456789',
+          '--- a', '--- a\n+++ ', '*** a', '*** a\n--- ', '1,2c3,', '1c2\n< ']
 # The kinds of run are derived from the patterns' own text (a hand list of them missed one in every round: a run of
 # digits, then of letters), by three rules. 1: every character the patterns write that is not a letter, an escape read
 # as what it stands for (`\n` is a line feed, `\[` a bracket); a class (`\s`, `\d`) adds nothing here. 2: one of each
@@ -100,7 +104,7 @@ TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http:/
 # not in the list fails `test_the_run_kinds_are_made_from_the_patterns_and_from_every_class_they_hold`.
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r'}
 CLASSES = 'sSdDwWbB'
-LETTERS = 'adhklmnoprstw'     # the letters of http, https, md, markdown, html and htm: to `\w` a letter is a letter
+LETTERS = 'acdfhiklmnoprstwAFZ'     # the letters of http, https, md, markdown, html, htm and of what git and diff write
 
 
 def written(bodies):
@@ -121,7 +125,7 @@ for token in TOKENS:
         GENERATED[f'{token!r}, then {name} to the bound, then x'] = (
             token + run * ((TEXT_MAX - len(token) - 1) // len(run)) + 'x')
     GENERATED[f'{token!r} repeated to the bound'] = token * (TEXT_MAX // len(token))
-# The slowest any pattern took on any input above, those listed and those in GENERATED (3,204 inputs; Python 3.13, in
+# The slowest any pattern took on any input above, those listed and those in GENERATED (then 3,204 inputs; Python 3.13, in
 # Docker, best of three): 3.7 ms of CPU time (2026-12-21, at load averages of 290 to 530), and 2.0 ms by the clock at a
 # load of 8 (2026-12-13). The patterns they replaced took, by the clock, on 20,000 blank lines, 0.31 s (`^\s*>\s+\S`)
 # and, for four others, until STOP stopped them, and on the first 14 inputs above some old pattern reached STOP on 10 (a
@@ -258,10 +262,19 @@ def as_javascript_reads(patterns):
 
 
 MIRROR = (as_javascript_reads(STRONG), as_javascript_reads(WEAK), as_javascript_reads(CODE))
+NO_MARKDOWN = as_javascript_reads(STARTS)[0]
+
+
+def is_json(text):
+    '''isJSON: JSON.parse takes the whole text, and it is an array or an object.'''
+    try:
+        return isinstance(json.loads(text), (list, dict))
+    except ValueError:
+        return False
 
 
 def now(text):
-    return is_markdown(text, *MIRROR)
+    return not NO_MARKDOWN.search(text) and is_markdown(text, *MIRROR) and not is_json(text)
 
 
 def before(text):
@@ -314,6 +327,49 @@ SAMPLES = {
 }
 
 
+# What git and diff print, and JSON: plain, though each holds signs enough for Markdown (it was drawn so before: a removed
+# line's `-` became a bullet, its indented text a code block, a `# comment` line of the context a heading). And the
+# reports that quote such a text, or start nearly like one, which are Markdown as they were.
+HUNK = '@@ -1,4 +1,4 @@ def f():\n     x = 1\n-        return **kwargs\n+        return **options    # `kwargs` before\n # a comment\n'
+HEADS = 'index a012c18..76bc78b 100644\n--- a/app.py\n+++ b/app.py\n'
+COMMIT = 'commit ed9480a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7'
+MACHINE_TEXTS = {
+    'git diff': 'diff --git a/app.py b/app.py\n' + HEADS + HUNK,
+    'git diff, copied with a blank line above': '\n diff --git a/app.py b/app.py\n' + HEADS + HUNK,
+    'a merge': 'diff --cc app.py\n' + HEADS + HUNK,
+    'diff -r': 'diff -ru old/app.py new/app.py\n--- old/app.py\n+++ new/app.py\n' + HUNK,
+    'git show': COMMIT + '\nAuthor: A <a@b.co>\nDate:   Tue\n\n    **Fix** it\n\ndiff --git a/a b/a\n' + HEADS + HUNK,
+    'git log, with branches': COMMIT + ' (HEAD -> main, origin/main)\nAuthor: A <a@b.co>\n\n    **Fix** it\n',
+    'git show of a merge, a short hash': 'commit ed9480a\nMerge: 1a2b3c4 5d6e7f8\n\n    **Fix** it\n' + HUNK,
+    'git format-patch': 'From ed9480a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7 Mon Sep 17 00:00:00 2001\n' + HEADS + HUNK,
+    'a unified diff': '--- a/app.py\t2026-12-01\n+++ b/app.py\t2026-12-02\n' + HUNK,
+    'a context diff': '*** a/app.py\n--- b/app.py\n***************\n*** 1,2 ****\n! **a**\n--- 1,2 ----\n! **b**\n',
+    'a plain diff': '12,13c12\n< # a **b**\n< - c\n---\n> - d\n',
+    'a plain diff of one line': '7a8\n> - see **b**\n',
+    'a JSON answer': '{\n  "role": "assistant",\n  "content": "1. **Read** it\\n2. see [x](/y)"\n}\n',
+    'a JSON list': '["see **a**", "c"]'}
+REPORTS = {
+    'a report that quotes a diff': '# Fix\n\n```diff\ndiff --git a/a b/a\n' + HEADS + HUNK + '```\n\n- done\n',
+    'a report about a commit': 'commit ed9480a broke it:\n\n- **the list**\n',
+    'a report about a diff': 'diff of the **two** files\n',
+    'front matter': '---\ntitle: x\n---\n**bold**\n',
+    'a note between dashes': '--- note ---\n**bold**\n',
+    'a mail': 'From the **board**: ok\n',
+    'a list of numbers': '1. a\n> **b**\n',
+    'a sentence in quotes, which JSON.parse takes too': '"this is **very** good"\n',
+    'JSON with a word after it': '{"a": "see **b**"}\nis what came back\n'}
+
+
+@pytest.mark.parametrize('name', MACHINE_TEXTS)
+def test_a_diff_and_json_are_no_markdown(name):
+    assert before(MACHINE_TEXTS[name]) and not now(MACHINE_TEXTS[name])
+
+
+@pytest.mark.parametrize('name', REPORTS)
+def test_a_report_that_quotes_a_diff_or_starts_nearly_like_one_is_markdown_as_before(name):
+    assert before(REPORTS[name]) and now(REPORTS[name])
+
+
 # A named text file is shown by its name (detectTextMode), in any case, whatever its content.
 FILE_NAMES = {
     'notes.md': 'markdown-file', 'NOTES.MD': 'markdown-file', 'v1.2.md': 'markdown-file',
@@ -349,18 +405,21 @@ def test_a_named_text_file_is_shown_by_its_name():
         assert mode_of_name(name) == mode, name
 
 
-def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint():
+def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_in_no_diff_and_no_json():
     '''Every paste that starts with `<` on a board anyone may post to is HTML or Markdown by looksLikeMarkdown alone
     (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
     by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
-    would make a comment and one heading Markdown, and every one-sign paste with it), and the callers are the two
+    would make a comment and one heading Markdown, and every one-sign paste with it), in a text that does not start as
+    git's or diff's output and is no JSON; and the callers are the two
     statements that use its answer. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
     a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
-    start = SCRIPT.index('function looksLikeMarkdown(str) {')
-    assert SCRIPT[start:start + 9] == [
-        'function looksLikeMarkdown(str) {', 'if (!str || !str.trim()) {', 'return false;', '}',
-        'if (MARKDOWN_STRONG.some((re) => re.test(str))) {', 'return true;', '}',
-        'return MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str);', '}']
+    start = SCRIPT.index('function isJSON(str) {')
+    assert SCRIPT[start:start + 13] == [
+        'function isJSON(str) {', 'try {', "return typeof JSON.parse(str) === 'object';", '} catch (e) {', 'return false;',
+        '}', '}', 'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
+        'const signs = MARKDOWN_STRONG.some((re) => re.test(str))',
+        '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
+        'return signs && !isJSON(str);', '}']
     assert [line for line in SCRIPT if 'looksLikeMarkdown(' in line] == [
         'function looksLikeMarkdown(str) {',
         "if (open ? content.trim().startsWith('<') && !looksLikeMarkdown(content) : isHTML(content)) {",

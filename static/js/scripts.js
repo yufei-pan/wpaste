@@ -604,14 +604,23 @@ function looksLikeCode(str) {
 		|| (str.match(/^[ \t]*[\w.-]+:(\s|$)/gm) || []).length >= 2; // YAML-style keys
 }
 
-function looksLikeMarkdown(str) {
-	if (!str || !str.trim()) {
+// How a text starts that is no Markdown, whatever signs it holds: the output of git and diff, whose `-`, `+`, `>` and `#`
+// lines are no lists, quotes and headings. In turn: `git diff` and `diff -r` (`diff -...`), a commit of `git show` or `git log`, a
+// patch of `git format-patch`, the two file lines of a unified or a context diff, the first change of a plain `diff`.
+const NO_MARKDOWN = /^\s*(?:diff -\S|commit [0-9a-f]{7,64}(?: \(.*\))?\n[A-Z]\w+: |From [0-9a-f]{40} |--- \S.*\n\+\+\+ \S|\*\*\* \S.*\n--- \S|\d+(?:,\d+)?[acd]\d+(?:,\d+)?\n[<>] )/;
+function isJSON(str) {
+	try {
+		return typeof JSON.parse(str) === 'object';
+	} catch (e) {
 		return false;
 	}
-	if (MARKDOWN_STRONG.some((re) => re.test(str))) {
-		return true;
-	}
-	return MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str);
+}
+
+function looksLikeMarkdown(str) {
+	if (NO_MARKDOWN.test(str)) return false;
+	const signs = MARKDOWN_STRONG.some((re) => re.test(str))
+		|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));
+	return signs && !isJSON(str);
 }
 
 // `renderHTML` and what it needs (`sanitize`, the Markdown renderers) are in render.js, loaded before this script.
