@@ -755,9 +755,9 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Changed: what an EPUB book's page may hold in the reader. Every `<iframe>` and `<frame>`, every `<link>` that names
   anything but a file of the book, and every `<meta http-equiv>` is taken out of a chapter before it goes into its frame
   (`stripBookControls`), and `frame-src` is `'none'` in the page's policy and the book's. No file of a book is a page at
-  its own address any more: a page goes as `text/plain`, which only the reader's own parser reads as a page, and an SVG
-  picture by a `data:` address. Before, a frame of the book's own file showed, a frame of another site was refused, and
-  each page carried a policy in its own bytes, for a tab or a frame of its own.
+  its own address any more: an XHTML or HTML page goes as `text/plain`, which only the reader's own parser reads as a
+  page, and an SVG file, a picture or a page, by a `data:` address. Before, a frame of the book's own file showed, a
+  frame of another site was refused, and each page carried a policy in its own bytes, for a tab or a frame of its own.
 - Why we had to change: a refused frame and a hint each reached the site all the same (its author learned the reader's
   IP address and when the page was opened), a hint that named the board was a GET with the reader's login, and a `<meta
   http-equiv>` spoke to the browser in the server's name. The policy in the bytes didn't hold in every file and every

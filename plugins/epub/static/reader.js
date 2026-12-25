@@ -18,24 +18,28 @@ const unloadedLine = document.getElementById('unloaded');
 
 // --- What a file of the book is at its own address. foliate-js makes every
 // file of the book it shows (a chapter, a picture, a style sheet, a font) a
-// blob: URL of this page's origin, and each one passes its `data` event first
-// (book.transformTarget: its Loader's createURL, the one place it makes them
-// but a media overlay's audio, which the reader never plays). Such a URL also
-// opens in a tab of its own, its address pasted there, where Chromium and
-// Firefox give the document no policy at all (crbug.com/40053796): a page of
-// the book would run its script there as wpaste, with the reader's login. So no
-// file of a book is a page at its address:
-// - a page (XHTML, HTML, and an SVG document of the reading order) goes as
-//   plain text, its type on a line before it, by which fillFrame knows it: a
-//   chapter gets into its frame by fillFrame alone, and a book frames nothing
-//   (stripBookControls), so no browser ever loads one as a page;
-// - any other SVG document, a picture, which an <img> takes as image/svg+xml
-//   alone, goes by a data: address, not a blob: one (the line of epub.js that
-//   makes the URL): opened on its own it is a page of no site;
+// URL, and each one passes its `data` event first (book.transformTarget: its
+// Loader's createURL, the one place it makes them but a media overlay's audio,
+// which the reader never plays). That URL is a blob: one of this page's origin,
+// which also opens in a tab of its own, its address pasted there, where
+// Chromium and Firefox give the document no policy at all (crbug.com/40053796):
+// a page of the book would run its script there as wpaste, with the reader's
+// login. So no file of a book is a page at its address:
+// - an XHTML or HTML page goes as plain text, its type on a line before it, by
+//   which fillFrame knows it: a chapter gets into its frame by fillFrame alone,
+//   and a book frames nothing (stripBookControls), so no browser ever loads one
+//   as a page;
+// - an SVG file, a page or a picture (which an <img> takes as image/svg+xml
+//   alone), goes by a data: address, not a blob: one (the line of epub.js that
+//   makes the URL): opened on its own it is a page of no site. fillFrame takes
+//   a page's text out of that address. Its XML declaration goes: the address
+//   holds UTF-8, whatever encoding the declaration names;
 // - any other file keeps its type only when no script can run from a file of
 //   that type (INERT), and only the type itself, without what the book writes
 //   after it, so that every browser reads the type that was checked (no file
-//   needs a parameter: docs/deps.md). Else it goes as plain text too (FALLBACK).
+//   needs a parameter: docs/deps.md). Else it goes as plain text too (FALLBACK),
+//   and so does a sound or video that is a playlist by its first line, whatever
+//   its type: a player may fetch the addresses a playlist names.
 
 // The types of the book's pages, and the namespaces of their roots.
 const PAGES = ['application/xhtml+xml', 'image/svg+xml', 'text/html'];
@@ -72,13 +76,17 @@ function onBookFile({ detail }) {
 	});
 	const essence = String(detail.type ?? '').split(';')[0].trim().toLowerCase();
 	const text = () => data.then(given => (given instanceof Blob ? given.text() : given ?? DAMAGED));
-	if (essence === 'image/svg+xml' && !view.book.sections.some(section => section.id === detail.name)) {
-		detail.data = text();
+	if (essence === 'image/svg+xml') {
+		detail.data = text().then(svg => svg.replace(/^<\?xml\s[^>]*\?>/, ''));
 		detail.type = essence;
 	} else if (PAGES.includes(essence)) {
 		detail.data = text().then(page => `${essence}\n${page}`);
 		detail.type = FALLBACK;
-	} else detail.type = INERT.test(essence) ? essence : FALLBACK;
+	} else {
+		const type = INERT.test(essence) ? essence : FALLBACK;
+		detail.type = !/^(?:audio|video)\//.test(type) ? type : data.then(async given =>
+			(given instanceof Blob && await given.slice(0, 7).text() === '#EXTM3U' ? FALLBACK : type));
+	}
 }
 
 // --- A chapter in its frame. foliate-js sends each chapter's frame to the
@@ -89,25 +97,27 @@ function onBookFile({ detail }) {
 // globalThis.wpasteFillFrame (below), with the frame and that address: the
 // frame keeps its own blank document, of this origin, and the reader fills it
 // from the chapter's file, read back from its blob: URL (epub_csp's
-// connect-src).
+// connect-src), or, for an SVG page, out of its data: address.
 //
-// Nothing of the book reaches the frame before it is all parsed and stripped.
-// A page (PAGES) is parsed first, by DOMParser, into a tree that loads and runs
+// Nothing of the book reaches the frame before it is all parsed and stripped. A
+// page (PAGES) is parsed first, by DOMParser, into a tree that loads and runs
 // nothing (parsePage), and what a book may not choose is taken out of it
 // (stripBookControls). Then the frame's document is opened and its parser meets
-// the book's policy (BOOK_POLICY) and no-referrer, so they hold over everything
-// the frame then shows (a policy put in by script doesn't: Chromium and WebKit
-// let a style sheet named after it load), and a copy of the tree's root takes
-// the place of the parser's: XML as the XML parser made it (its namespaced
-// attributes and empty elements as they are), HTML as the HTML parser made it. A
-// copy (importNode), not the tree moved: WebKit loads no <source> of a sound or
-// video moved from another document. A picture, sound or video goes in its own
-// element, with no margin around it (a picture that is a page of a fixed-layout
-// book shows whole), anything else as its text. Closing the document fires the
-// frame's load, which foliate-js waits for as after a move, once the chapter's
-// pictures and style sheets have loaded. The document is in standards mode and
-// has the page's policy too (a frame's blank document takes its parent's). A
-// file that can't be fetched leaves the frame blank.
+// the book's policy (BOOK_POLICY), no-referrer, and no look-up of a link's site
+// ahead of a click (over plain HTTP Firefox looks up each one), so they hold
+// over everything the frame then shows (a policy put in by script doesn't:
+// Chromium and WebKit let a style sheet named after it load; a book's own <meta
+// http-equiv> is stripped, so none turns that look-up on again), and a copy of
+// the tree's root takes the place of the parser's: XML as the XML parser made
+// it (its namespaced attributes and empty elements as they are), HTML as the
+// HTML parser made it. A copy (importNode), not the tree moved: WebKit loads no
+// <source> of a sound or video moved from another document. A picture, sound or
+// video goes in its own element, with no margin around it (a picture that is a
+// page of a fixed-layout book shows whole), anything else as its text. Closing
+// the document fires the frame's load, which foliate-js waits for as after a
+// move, once the chapter's pictures and style sheets have loaded. The document
+// is in standards mode and has the page's policy too (a frame's blank document
+// takes its parent's). A file that can't be fetched leaves the frame blank.
 //
 // The chapter's document has the page's address, where a blob: document had
 // its own. So a relative address foliate-js left as it was (a link, or a file
@@ -155,8 +165,7 @@ const { getAttribute, removeAttribute } = Element.prototype;
 // - its choice of referrer (every <meta name="referrer"> and referrerpolicy);
 // - every ping: the book's policy stops one only where a browser applies it to
 //   pings. Playwright's WebKit sent one from a chapter's frame (seen once,
-//   2026-12-08; Safari unchecked), and on the public board, whose delete routes
-//   are open to anyone, a ping to one would be obeyed.
+//   2026-12-08; Safari unchecked).
 // querySelectorAll doesn't enter a <template>'s content: a declarative shadow
 // root's link and hint stay in that <template>, inert.
 // Its srcset, sizes and loading go too, so a picture shows the file its src
@@ -213,11 +222,13 @@ function styleSheetOf(node) {
 	return css && /^blob:/.test(pseudo.href ?? '') ? pseudo : null;
 }
 
-// The root of a page of the book, from its file's text (onBookFile: its type on the first line), in a tree that loads
-// and runs nothing; null for any other file. Only the root goes on into the frame, so a style sheet that an instruction
-// before it names becomes a <link> in it; any other instruction (an XSL transform, a sheet of another address) goes. An
-// SVG document goes inside an XHTML page in a reflowable book, whose paginator needs a <body>. XHTML and SVG that isn't
-// well-formed, or has another root, is read as HTML.
+// The root of a page of the book, from its file's text, its type on the first line (onBookFile; for an SVG page,
+// fillFrame), in a tree that loads and runs nothing; null for any other file. Only the root goes on into the frame, so
+// a style sheet that an instruction of the document names becomes a <link> in it; any other instruction (an XSL
+// transform, a sheet of another address) goes. An SVG document goes inside an XHTML page in a reflowable book, whose
+// paginator needs a <body>, and an XHTML page with none gets one for the same reason, holding all its root held but
+// the head, as the paginator sizes a page by what its body holds. XHTML and SVG that isn't well-formed, or has another
+// root, is read as HTML.
 function parsePage(text) {
 	const type = PAGES.find(type => text.startsWith(`${type}\n`));
 	if (!type) return null;
@@ -242,6 +253,11 @@ function parsePage(text) {
 				root = page;
 			}
 			if (root.localName === 'html' && !doc.head) root.prepend(element('head'));
+			if (root.localName === 'html' && !doc.body) {
+				const body = element('body');
+				for (const node of [...root.childNodes]) if (node !== doc.head) body.append(node);
+				root.append(body);
+			}
 			(doc.head ?? root).prepend(...links);
 			return root;
 		}
@@ -257,26 +273,31 @@ function parsePage(text) {
 
 // Fills a chapter's frame: how, and why, is the comment above ("A chapter in its frame").
 async function fillFrame(frame, url) {
+	const svg = url.startsWith('data:');         // an SVG page, whose address holds its text (onBookFile)
 	let response = null;
-	try { response = await fetch(url); } catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
+	try {
+		if (!svg) response = await fetch(url);
+	} catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }
 	const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
 	const media = { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];
-	const text = response && !media ? await response.text().catch(() => '') : '';
+	const text = svg ? `image/svg+xml\n${decodeURIComponent(url.slice(url.indexOf(',') + 1))}`
+		: response && !media ? await response.text().catch(() => '') : '';
 	const doc = frame.contentDocument;
 	if (!doc) return;                   // the frame left the page meanwhile
 	const parsed = parsePage(text);
 	if (parsed) stripBookControls(parsed);
 	// A fixed-layout page is drawn on white, in the light scheme, whatever the reader's theme. In WebKit a filled
 	// frame is transparent, where a document of its own had a white page: a page of no colour of its own would show
-	// its text on the dark page. And a page that can be dark (color-scheme: light dark) had white text on that white:
-	// its root says light for its colours, and its frame for its media queries (Chromium answers those by the device).
+	// its text on the dark page. And a page that can be dark had light text on that white: its frame says light for
+	// its media queries, and its root for its colours, which Playwright's WebKit takes from the device whatever the
+	// frame says (color-scheme: light dark; docs/deps.md says what that costs a page that says dark alone).
 	if (view.isFixedLayout) {
 		Object.assign(frame.style, { backgroundColor: '#fff', colorScheme: 'light' });
 		parsed?.style.setProperty('color-scheme', 'light', 'important');
 	}
 	doc.open();
 	doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`
-		+ '<meta name="referrer" content="no-referrer">');
+		+ '<meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">');
 	try {
 		if (parsed) doc.replaceChild(doc.importNode(parsed, true), doc.documentElement);
 		else if (response) {
@@ -308,9 +329,9 @@ function savedPlace() {
 	try { return localStorage.getItem(key); } catch (e) { return null; }
 }
 
-// A place holds the ids of the elements on its way, as long as the book makes them: one of 5,242,816 characters filled
-// the site's storage, and from then on no other book's place was kept, nor the theme. The longest place 70 public books
-// can give is 439 characters (2026-12-24), so a longer one than this is no real book's, and isn't kept.
+// A place holds the ids of the elements on its way, as long as the book makes them: one could fill the site's storage,
+// and from then on no other book's place was kept, nor the theme. The longest place 70 public books can give is 439
+// characters (2026-12-24), so a longer one than this is no real book's, and isn't kept.
 const PLACE_MAX = 4000;
 
 function keepPlace(cfi) {
@@ -657,8 +678,9 @@ async function start() {
 	}
 	try {
 		await view.open(file);
-		// Every file of the book carries its policy (onBookFile): a foliate-js
-		// without the hook would make files that carry none, so no book opens.
+		// onBookFile says what each file of the book is at its address: a
+		// foliate-js without the hook would leave each file as the book types it,
+		// so no book opens.
 		if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');
 		view.book.transformTarget.addEventListener('data', onBookFile);
 		if (await encrypted(view.book)) {

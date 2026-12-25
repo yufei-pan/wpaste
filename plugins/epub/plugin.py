@@ -2,8 +2,9 @@
 that browser, the board's theme followed. A viewer for the preview plugin.
 
 What a reader sees, which posts get Open, and what a book can and can't do in the reader: README, Plugins (the EPUB
-reader's four paragraphs). The page's policy is epub_csp's below; the policy each file of a book carries, and the rest
-of what the page's script does, are static/reader.js's; foliate-js, which draws the book: docs/deps.md.'''
+reader's four paragraphs). The page's policy is epub_csp's below; each chapter's own policy, what each file of a book is
+at its own address and the rest of what the page's script does are static/reader.js's; foliate-js, which draws the book:
+docs/deps.md.'''
 import secrets
 
 import flask
@@ -31,8 +32,9 @@ def epub_csp(nonce):
     return '; '.join([
         "default-src 'self'",          # anything not named below: wpaste only
         "connect-src 'self' blob:",    # the book's fetch (wpaste), and each chapter's file read back from its blob:
-                                       # URL to fill its frame (reader.js, fillFrame). A ping from a book's link to the
-                                       # board would pass this: the book's own policy (default-src 'none', reader.js),
+                                       # URL to fill its frame (reader.js, fillFrame; an SVG page comes out of its
+                                       # data: address, with no fetch). A ping from a book's link to the board would
+                                       # pass this: the book's own policy (default-src 'none', reader.js),
                                        # which a chapter's frame has too, stops it only where a browser applies it to
                                        # pings: Playwright's WebKit sent one from a chapter's frame (seen once,
                                        # 2026-12-08; a framed page's, left-clicked, sent none on 2026-12-09;

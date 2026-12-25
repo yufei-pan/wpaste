@@ -332,24 +332,28 @@ prevention, as its source had it on 2026-12-24); a web app added to the Home Scr
 reader follows the board's theme as it changes; the pages of a fixed-layout book keep their own colours, the light ones
 where a page has light and dark (its bar follows).
 
-The book is drawn by foliate-js (vendored with four lines changed, see `docs/deps.md`). No script of a book runs, nor
-any of wpaste's that a book names: the page runs only its own two scripts and the modules they import, which carry a
-nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and each chapter is under a policy of its own
-too, which lets it run no script and send no fetch or form to the board or anywhere else. What no policy stops the
-reader takes out of each chapter: frames, links that name anything but a file of the book (hints to the browser among
-them), pings, every `<meta http-equiv>` (a refresh among them) and the chapter's own choice of referrer. So a book asks
-nothing of any site, nor learns your address or when you read it, until you follow a link in it. No file of a book is a
-page of wpaste's when it is opened on its own (its address pasted into a tab): a chapter shows as text, and an SVG
-picture is a page of no site, which knows neither your login nor the board. Any other file keeps its type when no script
-can run from a file of that type (a picture, sound, video, font, style sheet or plain text); else it goes as plain text.
+The book is drawn by foliate-js (vendored with four lines changed, see `docs/deps.md`). In the reader no script of a
+book runs, nor any of wpaste's that a book names: the page runs only its own two scripts and the modules they import,
+which carry a nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and each chapter is under a
+policy of its own too, which lets it run no script and send no fetch or form to the board or anywhere else. What no
+policy stops the reader takes out of each chapter: frames, `<link>` elements that name anything but a file of the book
+(hints to the browser among them), pings, every `<meta http-equiv>` (a refresh among them) and the chapter's own choice
+of referrer. So a book asks nothing of any site, nor learns your address or when you read it, until you follow a link in
+it. No file of a book is a page of wpaste's when it is opened on its own (its address pasted into a tab): an XHTML or
+HTML chapter shows as text, and an SVG file, a picture or a page, is a page of no site, with no login of yours. Any
+other file keeps its type when no script can run from a file of that type (a picture, sound, video, font, style sheet or
+plain text); else it goes as plain text, and so does a playlist.
 
-Known limits of the reader (each in `docs/limitations.md`): a book's obfuscated fonts don't show over plain HTTP off
-localhost (its text takes the browser's); a link to a file the book's spine doesn't list (a picture, a PDF), or to
-`tel:` or `sms:`, does nothing when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab)
-goes to its own address: a Not Found page for a link to another page of the book, the reader again for one to a place in
-its page; a frame in a page of the book doesn't show; a picture a book offers in several files (`srcset`, `<picture>`)
-shows the one its `src` names, which can be less sharp on a dense screen; an SVG picture of the book opened in a tab of
-its own can contact the sites it names; and, above, Safari's deletion of saved places.
+Known limits of the reader (each in `docs/limitations.md`): a book's fonts obfuscated the IDPF's way don't show over
+plain HTTP off localhost (its text takes the browser's); in a fixed-layout book a chapter file the zip lacks shows a
+blank page, or is passed over; a link to a file the book's spine doesn't list (a picture, a PDF), or to `tel:` or
+`sms:`, does nothing when tapped or clicked; a link the browser opens itself (a middle click, Open in New Tab) goes to
+its own address: a Not Found page for a link to another page of the book, the reader again for one to a place in its
+page; a frame in a page of the book doesn't show; an SVG page of a fixed-layout book that names a style sheet by
+`<?xml-stylesheet?>`, and whose own style picks elements by their place (`:first-child`), may show a part in the wrong
+colour; a picture a book offers in several files (`srcset`, `<picture>`) shows the one its `src` names, which can be
+less sharp on a dense screen; an SVG picture or page of the book opened in a tab of its own can contact the sites it
+names; and, above, Safari's deletion of saved places.
 
 The text viewer gives Open to a file post whose first 8 KiB are text with no NUL character, in UTF-8 or in UTF-16 that
 starts with a byte-order mark (what Windows PowerShell 5.1 writes when it redirects output to a file): a log, CSV or

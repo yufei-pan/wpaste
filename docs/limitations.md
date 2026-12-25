@@ -130,23 +130,45 @@ don't raise these again without new evidence.
   off localhost doesn't have; the reader gives it a key that leaves the font as it is, so the book opens (before
   2026-12-25 it didn't). The font itself would take a SHA-1 of our own, about 20 lines.
 - Revisit when: an operator serving the board over plain HTTP reports it.
-- Approved: TO BE APPROVED.
+- Approved: 2026-12-25, chief's decision (C1353), option "Known limitation (Recommended)"; it takes the place of the
+  entry approved as C597; undo words: "unscramble such fonts with our own code".
 
 ### An EPUB book's SVG picture, opened in a tab of its own, can contact a site it names
 - Kind: known limitation.
 - What the operator sees: an SVG picture of a book whose address someone copies and pastes into a tab is a page of no
-  site there, with no login and no way to the board; like any page a link of the book opens, it can run its own script
-  and ask the sites it names for anything, and so tell them the reader's IP address. In the reader a book asks nothing
+  site there, with no login; like any page a link of the book opens, it can run its own script and ask the sites it
+  names for anything, and so tell them the reader's IP address. (An SVG page of a book goes by the same kind of address,
+  which the reader offers no way to copy unless the book also shows it as a picture.) In the reader a book asks nothing
   of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari itself
-  unchecked). On a board served over plain HTTP, Chromium and Firefox look up the name of a link's site ahead of a
-  click, as on any page (by their source, not measured).
+  unchecked).
 - Why: an `<img>` takes an SVG picture only as an SVG document, and a policy written into one doesn't hold in every
   browser once it is opened by its address. Until 2026-12-25 a chapter's frames and hint links could reach a site; the
   reader now takes them out.
 - Revisit when: books from strangers are read on a board.
 - Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09, the user: "Correct the entry
-  (Recommended)". Cut down 2026-12-24, the user, on taking frames and hint links out of a book: "Take them out
-  (Recommended)", which reverses both.
+  (Recommended)". Cut down to this on 2026-12-24 by the user's pick on frames and hint links, "Take them out
+  (Recommended)": what is left, a file of the book in a tab of its own reaching a site, was part of what they approved.
+
+### A fixed-layout EPUB book with a chapter file missing shows a blank page, or passes over it
+- Kind: known limitation.
+- What the operator sees: in a fixed-layout book whose reading order names a chapter file the zip doesn't hold, or an
+  empty one, that page is blank, or passed over with no word; a chapter file that is damaged shows the line that this
+  part of the book is damaged, and so does any of these in a reflowable book.
+- Why: the reader's stand-in page is the reflowable renderer's; the fixed-layout one draws a page with no file as blank
+  (`fixed-layout.js`, `#createFrame`), and changing that would reach into the library's internals for broken books only.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-08, chief's decision (C598), option "Known limitation (Recommended)".
+
+### An SVG page's own :first-child style may change in a fixed-layout EPUB book
+- Kind: known limitation.
+- What the operator sees: in an SVG page of a fixed-layout book that names a style sheet by `<?xml-stylesheet?>` and
+  whose own style picks elements by their place among their siblings (`:first-child`, `:nth-child`), a part may show in
+  the wrong colour.
+- Why: only the page's root goes into the chapter's frame, so the reader puts that style sheet in as a `<link>`, the
+  first child of the `<svg>`; a `<link>` put last would move the fault to `:last-child` and change the order of the
+  style sheets.
+- Revisit when: a real book shows it.
+- Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
 ### Safari may delete the EPUB reader's saved places
 - Kind: known limitation.
@@ -169,9 +191,9 @@ don't raise these again without new evidence.
   page left out of the spine), or to a `tel:` or `sms:` address, does nothing when tapped or clicked, with no message;
   links to its pages (a page the spine marks `linear="no"` too), to a place in a page, and to web and mail addresses
   work when tapped or clicked (a link the browser opens itself: the next entry).
-- Why: opening such a file needs an address made outside foliate-js's hooked path, which would then have to carry
-  the book's policy too; such links are rare in books, and EPUB 3.3 ("The spine element") requires every content
-  document that a book links to in its spine, so such a link is the book's own error.
+- Why: opening such a file needs an address made outside foliate-js's hooked path, where the reader gives each file its
+  type (`onBookFile`); such links are rare in books, and EPUB 3.3 ("The spine element") requires every content document
+  that a book links to in its spine, so such a link is the book's own error.
 - Revisit when: a real book needs it.
 - Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
 
@@ -191,8 +213,8 @@ don't raise these again without new evidence.
 
 ### A frame in an EPUB book's page doesn't show
 - Kind: known limitation.
-- What the operator sees: where a book's page holds a frame (`<iframe>`, `<frame>`), another file of the book, a page
-  written into it (`srcdoc`) or another site, nothing shows in its place.
+- What the operator sees: where a book's page holds a frame (`<iframe>`, `<frame>`) of another file of the book, of a
+  page written into it (`srcdoc`) or of another site, nothing shows in its place.
 - Why: a frame reaches the site it names even when the policy refuses it, Firefox for iPhone downloads a framed file of
   the book, and a frame written into a page has the reader's own address. The reader takes every frame out of a chapter.
   Of 283 public books only 8 frame anything, all of them tests of the W3C's (2026-12-24).
