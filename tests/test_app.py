@@ -674,7 +674,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '.finally(() => clearTimeout(deadline))',
         '.then(response => {',
         'if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
-        "else if (!response.ok) showToast('Action failed');",
+        "else showToast(response.ok ? 'Sent' : 'Action failed');",
         '})',
         ".catch(error => { console.error('Error:', error); showToast('Action failed'); })",
         '.then(() => minimum);',

@@ -2,6 +2,7 @@
 the page sends (the form, a paste, a drop). No test runs the page: what it does in a browser is checked by hand, and its
 statements and rules are pinned here, whole.'''
 import io
+import re
 
 import app as wpaste
 from conftest import LINKED_LINE, code_lines, messages, new_board
@@ -427,3 +428,40 @@ def test_a_picture_the_browser_cannot_draw_is_its_files_link(client):
     ]
     assert [line for line in scripts if 'fileLink(' in line] == [
         'function fileLink(message) {', scripts[at - 1], 'view.el = fileLink(message);']
+
+
+# --- a request that gets no answer --------------------------------------------------------------------------------------
+def test_a_button_whose_request_gets_no_answer_says_so(client):
+    '''Log in, Create, Save, Delete, Delete all, Delete board and Log out said nothing when the request itself failed. They
+    all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, and ends its
+    caller. The only other requests of the page say how they ended themselves.'''
+    scripts = page_code(client)
+    assert block(scripts, 'async function post(url, body) {', 11) == [
+        'async function post(url, body) {',
+        'try {',
+        "return await fetch(url, { method: 'POST', body: body });",
+        '} catch (e) {',
+        "const said = 'No answer from the server. Try again.';",
+        "const line = document.getElementById('modalErr');",
+        'if (line) line.textContent = said; else showToast(said);',
+        'throw e;',
+        '}',
+        '}',
+        'async function deleteMessage(messageIndex) {',
+    ]
+    assert [line for line in scripts if re.search(r'\bpost\(', line)] == [
+        'async function post(url, body) {',
+        'const r = await post(api(`/delete/${messageIndex}`));',
+        "const r = await post(api('/delete_all'));",
+        "const r = await post('/b/' + slug + '/setup', fd);",
+        "const r = await post('/b/' + slug + '/login', fd);",
+        "const r = await post(api('/settings'), fd);",
+        "const r = await post(api('/delete_board'));",
+        "await post(api('/logout'));",
+    ]
+    assert [line for line in scripts if re.search(r'\bfetch\(', line)] == [
+        "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
+        "return await fetch(url, { method: 'POST', body: body });",
+        "r = await fetch('/b/' + slug + '/access');",
+    ]

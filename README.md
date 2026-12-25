@@ -372,7 +372,7 @@ UTF-16 file, and a file post gets no buttons; the page sends only a `.md` or `.m
 text file picked, pasted or dropped on the page gets none. Each option becomes a button on the
 post for a visitor who may post on the board, and a tap posts `re <id>: <option>` on the same board (`<id>` is the
 question's post id), which shows about half a second after the tap (later if its POST answers later), without waiting
-for the next poll. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a
+for the next poll; a "Sent" says so where the list's top is off screen. An agent can post a question this way, and the user answers by a tap. A block, shown here inside a
 fence of four backticks so that this README, posted to a board, makes no buttons (another fence hides what is inside it,
 below):
 
@@ -532,13 +532,13 @@ abort`):
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
   action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
   redirected), so every open page of the board fetches the list again and draws the buttons your action may have
-  changed. The board page shows no body: it opens its login dialog on a 401, shows "Action failed" on any other
-  answer but a 2xx (the browser follows a redirect, so the answer it ends on counts), and refreshes the board whatever
-  the answer. From the tap until the answer has come and half a second has passed, the button takes no tap and the
-  board isn't redrawn (but for a board that turns out closed to the visitor, which shows its locked panel at once), so
-  a double tap runs your action once. An answer that takes longer than 30 seconds to come counts as failed: the page
-  shows "Action failed" and the button takes taps again, even if your action finishes later, and a tap then runs it
-  again, so answer well within that.
+  changed. The board page shows no body: it opens its login dialog on a 401, shows "Sent" on a 2xx, "Action failed" on
+  any other answer (the browser follows a redirect, so the answer it ends on counts), and refreshes the board whatever
+  the answer. From the tap until the answer has come and half a second has passed, the button takes no tap and the board
+  isn't redrawn (but for a board that turns out closed to the visitor, which shows its locked panel at once), so a
+  double tap runs your action once. An answer that takes longer than 30 seconds to come counts as failed: the page shows
+  "Action failed" and the button takes taps again, even if your action finishes later, and a tap then runs it again, so
+  answer well within that.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,

@@ -1172,7 +1172,7 @@ function runPluginAction(el, button, id) {
 		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
-			else if (!response.ok) showToast('Action failed');
+			else showToast(response.ok ? 'Sent' : 'Action failed');       // what it posted may be off screen
 		})
 		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
 		.then(() => minimum);
@@ -1424,15 +1424,28 @@ document.body.addEventListener('drop', function(e) {
 	postTransfer(e.dataTransfer);
 });
 
+// A POST of the page's buttons and dialogs. When no answer comes (no network, the server down) it says so, in the open
+// dialog when that has a line for it, and throws: its caller ends there.
+async function post(url, body) {
+	try {
+		return await fetch(url, { method: 'POST', body: body });
+	} catch (e) {
+		const said = 'No answer from the server. Try again.';
+		const line = document.getElementById('modalErr');
+		if (line) line.textContent = said; else showToast(said);
+		throw e;
+	}
+}
+
 async function deleteMessage(messageIndex) {
-	const r = await fetch(api(`/delete/${messageIndex}`), { method: 'POST' });
+	const r = await post(api(`/delete/${messageIndex}`));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 	checkForUpdates();
 }
 
 async function deleteAllMessages() {
 	if (!confirm('Delete all messages on this board?')) return;
-	const r = await fetch(api('/delete_all'), { method: 'POST' });
+	const r = await post(api('/delete_all'));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 	checkForUpdates();
 }
@@ -1531,7 +1544,7 @@ function openSetupModal(slug, display, secret, otpauth) {
 		fd.append('secret', secret);
 		fd.append('code', code);
 		fd.append('display', display);
-		const r = await fetch('/b/' + slug + '/setup', { method: 'POST', body: fd });
+		const r = await post('/b/' + slug + '/setup', fd);
 		if (r.ok) { window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Setup failed.';
@@ -1561,7 +1574,7 @@ function openLoginModal(slug, display) {
 		const code = document.getElementById('codeInput').value.trim();
 		const fd = new FormData();
 		fd.append('code', code);
-		const r = await fetch('/b/' + slug + '/login', { method: 'POST', body: fd });
+		const r = await post('/b/' + slug + '/login', fd);
 		if (r.ok) {
 			announceLogin(slug);
 			// This board again keeps the address's `#`, the post a link opened it at.
@@ -1610,7 +1623,7 @@ function openSettingsModal() {
 		const fd = new FormData();
 		fd.append('perm', perm);
 		fd.append('retention', retention);
-		const r = await fetch(api('/settings'), { method: 'POST', body: fd });
+		const r = await post(api('/settings'), fd);
 		if (r.ok) { closeModal(); checkForUpdates(); showToast('Settings saved'); return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Could not save.';
@@ -1618,13 +1631,13 @@ function openSettingsModal() {
 	document.getElementById('logoutBtn').onclick = doLogout;
 	document.getElementById('deleteBoardBtn').onclick = async function() {
 		if (!confirm('Delete this board and everything in it? This cannot be undone.')) return;
-		const r = await fetch(api('/delete_board'), { method: 'POST' });
+		const r = await post(api('/delete_board'));
 		if (r.ok) { window.location = '/'; }
 	};
 }
 
 async function doLogout() {
-	await fetch(api('/logout'), { method: 'POST' });
+	await post(api('/logout'));
 	window.location = '/b/' + BOARD;
 }
 
