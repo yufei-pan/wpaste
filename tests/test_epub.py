@@ -863,7 +863,7 @@ def test_the_book_is_served_as_the_board_serves_it(shipped, client):
     book = plain_book()
     m = file_post(client, book, 'book.epub')
     r = client.get(f'/file/{m["id"]}')
-    assert r.status_code == 200 and r.data == book and r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.status_code == 200 and r.data == book and r.headers['Content-Security-Policy'] == wpaste.POST_CSP
     assert zipfile.ZipFile(io.BytesIO(r.data)).namelist()[0] == 'mimetype'
 
 

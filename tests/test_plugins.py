@@ -1461,7 +1461,7 @@ def test_send_post_is_the_core_sending(plugin_dir, client):
     assert r.mimetype == 'application/pdf' and r.headers['Content-Disposition'].startswith('inline')
     assert 'Content-Security-Policy' not in r.headers and r.headers['X-Content-Type-Options'] == 'nosniff'
     r = client.get(f'/p/t/{mid}?mime=text/javascript')
-    assert r.mimetype == 'text/plain' and r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.mimetype == 'text/plain' and r.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
 
 # --- buttons in /messages -----------------------------------------------------------

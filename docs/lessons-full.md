@@ -768,3 +768,16 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   labels press them; such names get a prefix nothing of the page's has, and what refers to them follows, so nothing
   honest is lost; and the page carries a policy that refuses what the cleaner may miss, each layer tested without the
   other.
+
+## 2026-12-25 An uploaded page opened by its address loads nothing
+- Changed: a post's own bytes (`/file/<id>` and the like, and a viewer plugin's `ctx.send_post`) go out under `POST_CSP`:
+  `sandbox`, as before, and `default-src 'none'` with inline styles and `data:` pictures, sound, video and fonts allowed.
+  An uploaded HTML page shows what its file holds; a style sheet, a font or a picture at another address does not load.
+  A PDF still goes out with none.
+- Why we had to change: `sandbox` alone stops script and forms, but a page can ask a server for something the moment a
+  character is typed into it (a font for that character), and the page stands at the board's own address, where a
+  visitor may take a box for the board's.
+- Original design was wrong because: it asked what an upload could do to the board, not what it could learn from the
+  visitor and tell someone else.
+- Lesson: a page needs no script to tell another site what is typed into it, so an upload shown at the app's own address
+  is served under a policy that lets it load only what its file holds, not only under one that stops script.

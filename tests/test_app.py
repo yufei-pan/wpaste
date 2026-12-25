@@ -171,8 +171,22 @@ def test_uploaded_html_is_sandboxed(client):
     upload(client, 'file', b'<script>alert(1)</script>', 'evil.html')
     r = client.get(messages(client)[0]['content'])
     assert r.status_code == 200
-    assert r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
+
+def test_a_posts_own_bytes_ask_no_server_for_anything(client):
+    '''A page opened from its post runs no script, but one that loads from another site as something is typed into it (a
+    font, asked for as its first character shows) tells that site what it was. So what a post's bytes may load is what
+    the file holds (data:, an inline style), and a video or sound again by the browser's own page around it; no
+    directive names a scheme or a host. The page and the plugins are sent under policies of their own.'''
+    policy = dict((part.split()[0], part.split()[1:]) for part in wpaste.POST_CSP.split('; '))
+    assert policy == {'sandbox': [], 'default-src': ["'none'"], 'style-src': ["'unsafe-inline'"], 'img-src': ['data:'],
+                      'media-src': ["'self'", 'data:'], 'font-src': ['data:']}
+    upload(client, 'image', b'\x89PNG\r\n\x1a\n' + b'\x00' * 64, 'dot.png')
+    upload(client, 'file', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg')
+    for m in messages(client):
+        assert client.get(m['content']).headers.getlist('Content-Security-Policy') == [wpaste.POST_CSP], m['type']
+    assert wpaste.POST_CSP not in (wpaste.PAGE_CSP, wpaste.DEFAULT_PLUGIN_CSP)
 
 def test_pdf_is_not_sandboxed(client):
     upload(client, 'file', b'%PDF-1.4\n%%EOF', 'doc.pdf')
@@ -188,7 +202,7 @@ def test_a_javascript_post_is_served_as_plain_text(client, name):
     r = client.get(messages(client)[0]['content'])
     assert r.mimetype == 'text/plain'
     assert r.headers['X-Content-Type-Options'] == 'nosniff'
-    assert r.headers['Content-Security-Policy'] == 'sandbox'
+    assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
 
 @pytest.mark.parametrize('name', ['data:\u6587/x,a', 'data:\u00e9/x,a'])
 def test_a_type_guessed_from_a_name_that_is_not_ascii_is_sent_as_octet_stream(client, name):
@@ -227,7 +241,7 @@ def test_send_post_file_takes_the_type_it_is_given(client):
         utf16 = wpaste.send_post_file(wpaste.default_board, row, 'text/plain; charset=utf-16')
         bare = wpaste.send_post_file(wpaste.default_board, row, 'text/plain')
     assert pdf.mimetype == 'application/pdf' and 'Content-Security-Policy' not in pdf.headers
-    assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == 'sandbox'
+    assert text.mimetype == 'text/plain' and text.headers['Content-Security-Policy'] == wpaste.POST_CSP
     assert text.headers['Content-Type'] == bare.headers['Content-Type'] == 'text/plain; charset=utf-8'   # one charset
     assert utf16.headers['Content-Type'] == 'text/plain; charset=utf-16'
     for response in (pdf, text, utf16, bare):

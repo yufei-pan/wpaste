@@ -272,10 +272,13 @@ them loads fine. Nothing reads the old `.deleted` files; remove them with:
 find messages/ boards/ -name '*.deleted' -delete   # your BASE_DIR and BOARDS_DIR
 ```
 
-Uploaded files are served with `Content-Security-Policy: sandbox` (PDFs
-excepted), so an uploaded HTML or SVG page can be viewed but never runs script
-as wpaste. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as
-plain text, so no upload can run as a script on wpaste's pages.
+Uploaded files are served under a policy (CSP, `POST_CSP` in `app.py`; PDFs
+excepted) that lets an uploaded HTML or SVG page be viewed but run no script,
+send no form and load nothing from anywhere: what the file itself holds shows
+(inline styles, `data:` pictures and fonts), and a style sheet, font or picture
+at another address, on the board or another site, does not, so put them into the
+file. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as plain
+text, so no upload can run as a script on wpaste's pages.
 
 A post the board draws (Markdown, HTML) is cleaned in the browser first (by DOMPurify), so that it can't act as the
 page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing) and opens
@@ -645,7 +648,7 @@ def preview(post, ctx):
 ![The public board](etc/screenshot-board.png)
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
-- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline
+- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
 - Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)

@@ -170,7 +170,7 @@ def test_text_post_is_served_as_plain_text_whatever_it_starts_with(client):
         assert r.data == bodies[m['filename']]
         assert r.headers['Content-Type'] == 'text/plain; charset=utf-8', m['filename']
         assert r.headers['X-Content-Type-Options'] == 'nosniff'
-        assert r.headers['Content-Security-Policy'] == 'sandbox', m['filename']
+        assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP, m['filename']
 
 
 def test_a_real_pdf_file_post_is_still_served_as_a_pdf(client):

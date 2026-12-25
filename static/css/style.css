@@ -437,6 +437,10 @@ textarea#message::placeholder { color: var(--muted); }
        after the owner found scrolling a long board in Safari fine (2026-12-12). */
     content-visibility: auto;
     contain-intrinsic-block-size: auto 1000px;
+    /* A post stays in its card: one that sets `position: fixed` would else lie over the whole page, its buttons and
+       dialogs too. content-visibility brings this containment with it, but it is there for speed, and a browser
+       without it (Safari before 18) would have none. */
+    contain: layout paint;
 }
 /* The wide layout's mean card height (651 px measured at 1280 px, rounded), after the rule above so that it wins. */
 @media (min-width: 900px) {

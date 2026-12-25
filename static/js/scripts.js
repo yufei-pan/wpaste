@@ -903,7 +903,10 @@ function buildMessage(message, time) {
 	} else if (message.type === 'file') {
 		// The server keeps an SVG as a file (its image check doesn't know
 		// SVG). Shown as an image, it runs no script; the download stays.
-		if (/\.svg$/i.test(message.filename || '')) {
+		// On an open board only the download: drawing one takes the browser
+		// as long as its maker likes, in every visitor's tab, with no click
+		// (as raw HTML there, above).
+		if (!open && /\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
 			svg.loading = 'lazy';
 			svg.src = message.content;

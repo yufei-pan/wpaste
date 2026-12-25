@@ -636,6 +636,31 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
         'return pre;']
 
 
+def test_an_svg_file_is_drawn_only_on_a_board_whose_posts_are_its_owners(client):
+    '''How long an SVG takes to draw is up to who made it, and any size is stored: on a board anyone may post to, a file
+    named .svg is a download like any other, with no picture, by the card's one `open` (CARD_MODE). On a private or read
+    board it shows above its link, as it did. The two lines that give a post's address to a picture are the image post's
+    (raster only: the server's sniffer confirms it) and this one.'''
+    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    start = scripts.index("} else if (message.type === 'file') {")
+    assert scripts[start:start + 13] == [
+        "} else if (message.type === 'file') {",
+        r"if (!open && /\.svg$/i.test(message.filename || '')) {",
+        "const svg = document.createElement('img');",
+        "svg.loading = 'lazy';",
+        'svg.src = message.content;',
+        'svg.alt = message.filename;',
+        'contentContainer.appendChild(svg);',
+        '}',
+        "const a = document.createElement('a');",
+        'a.href = message.content;',
+        "a.textContent = message.filename || 'Download File';",
+        "a.download = '';",
+        'view.el = a;']
+    assert [line for line in scripts if '.src = message.' in line] == [
+        'img.src = message.content;', 'video.src = message.content;', 'svg.src = message.content;']
+
+
 def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(client):
     '''On a board anyone may post to an HTML post shows its source and Show Rendered renders it; on a private or
     read board HTML renders as it did. The page is one text for both, so the help says both and the compose box
@@ -1450,6 +1475,17 @@ def test_every_rule_that_names_the_card_box_or_a_plugin_button_is_pinned_whole(c
     css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
     assert [(depth, selector, ' '.join(body.split())) for depth, selector, body in css
             if re.search(r'\.content-container|\.plugin-button', selector)] == CARD_AND_BUTTON_RULES
+
+
+def test_a_card_holds_its_post_in_with_a_rule_of_its_own(client):
+    """`contain: layout paint` keeps what a post puts at a fixed place inside its own card, clipped to it; the same
+    containment comes with `content-visibility: auto`, which is there for speed and may go, and which a browser may not
+    know. The card's rule alone sets either, and no other rule takes it back."""
+    css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
+    assert [(depth, selector, [' '.join(d.split()) for d in body.split(';')
+                               if re.match(r'\s*(contain|content-visibility)\s*:', d)])
+            for depth, selector, body in css if re.search(r'(?<![\w-])(contain|content-visibility)\s*:', body)] == [
+        (0, '.message', ['content-visibility: auto', 'contain: layout paint'])]
 
 
 def test_a_markdown_post_makes_one_box_of_each_kind_of_emphasis(client):

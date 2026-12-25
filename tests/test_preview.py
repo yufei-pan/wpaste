@@ -60,7 +60,7 @@ def test_a_viewer_gives_one_open_and_open_answers_with_its_answer(previews, clie
         assert r.status_code == 200 and r.data == b'some text'
         assert r.headers['Content-Type'] == 'text/plain; charset=utf-8'
         assert r.headers['Content-Disposition'].startswith('inline')
-        assert r.headers['Content-Security-Policy'] == 'sandbox'
+        assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
         assert r.headers['X-Content-Type-Options'] == 'nosniff'
 
 
@@ -189,7 +189,7 @@ def test_a_viewer_never_sends_a_post_as_javascript(previews, client, how, mime, 
     m = file_post(client, b'<script>alert(1)</script>', 'p.xyz')
     r = client.get(f'/p/preview/{m["id"]}')
     assert r.status_code == 200 and r.mimetype == sent and r.headers['X-Content-Type-Options'] == 'nosniff'
-    assert r.headers['Content-Security-Policy'] == ('sandbox' if how == 'send_post' else wpaste.DEFAULT_PLUGIN_CSP)
+    assert r.headers['Content-Security-Policy'] == (wpaste.POST_CSP if how == 'send_post' else wpaste.DEFAULT_PLUGIN_CSP)
 
 
 def test_open_needs_read_permission(previews, client):

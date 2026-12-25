@@ -1765,6 +1765,18 @@ JAVASCRIPT_TYPES = frozenset({
 })
 
 
+# What a post's own bytes may do when they are opened as a page (an uploaded HTML or SVG file, at the board's address):
+#   sandbox                      no script, no form, and an origin of its own, so it can never act as wpaste (read or
+#                                change boards with the visitor's login).
+#   default-src 'none'           it asks no server for anything: a page needs no script to tell one what is typed into
+#                                it (a font asked for as a character first shows, say).
+#   style-src 'unsafe-inline', data: for pictures, sound, video and fonts    what the file itself holds still shows.
+#   'self' for media             the browser's own page around a video or sound opened by its address loads it again.
+# On a picture, a sound or a file that a page loads the policy does nothing.
+POST_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self' data:; "
+            "font-src data:")
+
+
 def media_essence(content_type):
     '''A Content-Type's essence, as browsers compare it: the type/subtype before any parameter, trimmed, lower case.'''
     return (content_type or '').split(';', 1)[0].strip().lower()
@@ -1803,15 +1815,12 @@ def send_post_file(state, row, mime=None):
         # second one after it (`text/plain; charset=utf-16; charset=utf-8`).
         response.content_type = mime
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    # An uploaded HTML/SVG page opened directly runs in a sandbox with no
-    # script and its own origin, so it can never act as wpaste (read or change
-    # boards with the viewer's session). PDF is exempt: browsers have refused
-    # to show a PDF under a restrictive CSP (a 2018 report had Chrome blank
-    # one; Chromium 159 showed one under `sandbox` and under the default plugin
-    # CSP alike, checked 2026-12-07; Safari unchecked), and a PDF can't script
-    # this origin anyway.
+    # PDF is exempt: browsers have refused to show a PDF under a restrictive
+    # CSP (a 2018 report had Chrome blank one; Chromium 159 showed one under
+    # `sandbox` and under the default plugin CSP alike, checked 2026-12-07;
+    # Safari unchecked), and a PDF can't script this origin anyway.
     if essence != 'application/pdf':
-        response.headers['Content-Security-Policy'] = 'sandbox'
+        response.headers['Content-Security-Policy'] = POST_CSP
     return response
 
 
