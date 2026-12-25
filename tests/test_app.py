@@ -601,6 +601,20 @@ def test_resolve_secret_key_keeps_one_key_and_replaces_a_loose_one(tmp_path, mon
     assert stat.S_IMODE(os.stat('.wpaste_secret').st_mode) == 0o600 and open('.wpaste_secret').read() == fresh
 
 
+def test_a_cookie_key_that_cannot_be_read_stops_the_start(tmp_path, monkeypatch):
+    """A new key in its place would end every login. One that can only be read is used as it is."""
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / '.wpaste_secret'
+    path.write_text('kept-key')
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip('this account reads any file (root)')
+    with pytest.raises(RuntimeError, match=re.escape(f"{path} can't be read")):
+        wpaste.resolve_secret_key({})
+    path.chmod(0o400)
+    assert wpaste.resolve_secret_key({}) == 'kept-key' and path.read_text() == 'kept-key'
+
+
 def test_a_cookie_key_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch):
     """A read-only working folder: every login would end at the next restart."""
     monkeypatch.chdir(tmp_path)
@@ -954,8 +968,8 @@ def test_page_of_a_board_that_does_not_exist_carries_no_state(client):
     assert not wpaste.boards.exists('never-made')
 
 def test_page_is_drawn_logged_in_by_its_session_alone(client):
-    '''The page's polls carry only its cookie: a code in the page's URL logs nothing in, and a wrong one is not
-    counted against the board (a bookmarked URL with an old code would otherwise lock its owner out).'''
+    '''The page's polls carry only its cookie: a code in the page's URL logs nothing in, and is not counted against
+    the board.'''
     slug, secret = new_board(client, 'read')
     anon = wpaste.app.test_client()
     assert page_body(anon, f'/b/{slug}', query_string={'totp': pyotp.TOTP(secret).now()})[1]['authed'] is False

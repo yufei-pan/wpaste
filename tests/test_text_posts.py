@@ -328,12 +328,13 @@ def post_named(client, field, name, data=b'# Hi\n'):
     return messages(client)[0]          # newest first
 
 
-@pytest.mark.parametrize('field', ['text', 'file', 'video', 'image'])
-def test_a_long_name_is_stored_cut_with_its_extension(client, field):
-    m = post_named(client, field, 'r' * 8000 + '.md')
+@pytest.mark.parametrize('field, data', [('text', b'# Hi\n'), ('file', b'# Hi\n'), ('video', b'\0\0\0\x18ftypmp42'),
+                                         ('image', b'# Hi\n')])
+def test_a_long_name_is_stored_cut_with_its_extension(client, field, data):
+    m = post_named(client, field, 'r' * 8000 + '.md', data)
     assert m['filename'] == 'r' * 252 + '.md'
     assert len(m['filename'].encode()) == wpaste.NAME_MAX_BYTES == 255
-    assert m['type'] == {'image': 'file', 'video': 'file'}.get(field, field)    # no picture, no video: kept as a file
+    assert m['type'] == {'image': 'file'}.get(field, field)         # no picture: kept as a file
     r = client.get(f"/{m['type']}/{m['id']}")
     assert r.status_code == 200 and 'r' * 252 + '.md' in r.headers['Content-Disposition']
 

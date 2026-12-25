@@ -108,11 +108,10 @@ def answered(thread, answer, timeout=5):
 @pytest.fixture(autouse=True)
 def plugins_loaded():
     '''The app's plugins are loaded before each test, whichever test runs first: a registry that has not loaded yet
-    loads at the first request that takes the plugins, which moves every board's clock and logs a line. A test that
-    read a board's clock before that request would then hold or answer on a clock already out of date (the first
-    request of test_without_the_servers_hook_no_poll_is_held), and one that reads the log
-    (test_the_threads_are_split) would find the load line in it; run after any other test of the process,
-    both passed. Each test of this file passes run alone.'''
+    loads at the first request that takes the plugins, which moves every board's clock. A test that read a board's
+    clock before that request would then hold or answer on a clock already out of date (the first request of
+    test_without_the_servers_hook_no_poll_is_held); run after any other test of the process, it passed. Each test of
+    this file passes run alone.'''
     wpaste.plugins.take()
 
 
@@ -460,7 +459,7 @@ def test_the_module_holds_no_poll_until_the_hook_says_so():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_the_page_is_told_how_long_a_poll_is_held_only_when_the_server_holds_any(client, capsys):
+def test_the_page_is_told_how_long_a_poll_is_held_only_when_the_server_holds_any(client):
     """The most the server holds a poll (data-wait, in s). How the threads are split is test_server_limits' part."""
     slug, _ = new_board(client, 'public')
     pages = '/', f'/b/{slug}'

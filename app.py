@@ -166,7 +166,7 @@ def load_config():
     config = dict(DEFAULT_CONFIG)
     source = 'the defaults'
     for path in CONFIG_SEARCH_PATHS:
-        if os.path.isfile(path):
+        if os.path.lexists(path):       # a link to nothing too (a disk that is not mounted): the open says so
             try:
                 with open(path) as f:
                     user_config = json.load(f)
@@ -185,10 +185,11 @@ def load_config():
             config[key] = rule(config[key])
         except (ValueError, TypeError, OverflowError) as e:
             raise RuntimeError(f"{source}: {key}: {e}") from None
-    # Deleting a board removes its folder: one named as the main board's folder would take that with it.
+    # Deleting a board removes its folder, a folder of BOARDS_DIR: the main board's must not be one of those, nor
+    # BOARDS_DIR itself. BOARDS_DIR inside BASE_DIR takes nothing with it.
     folders = [os.path.realpath(config[key]) for key in ('BASE_DIR', 'BOARDS_DIR')]
-    if os.path.commonpath(folders) in folders:
-        raise RuntimeError(f"{source}: BASE_DIR and BOARDS_DIR must be two folders, neither inside the other")
+    if os.path.commonpath(folders) == folders[1]:
+        raise RuntimeError(f"{source}: BASE_DIR and BOARDS_DIR must be two folders, BASE_DIR not inside BOARDS_DIR")
     return config
 
 _config = load_config()
@@ -225,7 +226,8 @@ def open_for_rows(path):
 def _load_existing_secret(path):
     '''Return the stored cookie key, or None if absent/empty/unsafe. A key file
     readable or writable by group/other may already be exposed, so we refuse it
-    (and a fresh one is generated, invalidating existing sessions).'''
+    (and a fresh one is generated, invalidating existing sessions). One that is
+    there and can't be read stops the start.'''
     if not os.path.isfile(path):
         return None
     try:
@@ -240,8 +242,9 @@ def _load_existing_secret(path):
         with open(path) as f:
             data = f.read().strip()
         return data or None
-    except OSError:
-        return None
+    except OSError as e:
+        raise RuntimeError(f"{os.path.abspath(path)} can't be read by the server's account ({e.strerror}): a new key "
+                           f"in its place would end every login") from None
 
 def _persist_secret(path, sk):
     '''Atomically write the key with mode 0o600, replacing any existing file
@@ -451,16 +454,15 @@ class PostForm:
     has, nor what is in them costs memory or open files. `message` is the pasted text: a str, or a FormPart when it is
     over TEXT_POST_MAX (it will be a file). `files` holds the uploads by field. Every other part is read past, not
     kept. A form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds
-    nothing, so the post answers "nothing to post". `folder` is where the temp file goes (it has no name there): on the
-    disk of the boards, which needs the room for the posts anyway, never the system's temp folder.'''
+    nothing, so the post answers "nothing to post". `spool` is that temp file, the caller's, who closes it.'''
     UPLOADS = ('text', 'image', 'video', 'file')
 
-    def __init__(self, folder):
+    def __init__(self, spool):
         self.message = ''
         self.files = MultiDict()
         self._pasted = False                    # the first `message` counts, any other is read past
         self._held, self._browser = b'', 'Origin' in request.headers
-        self._spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=folder)
+        self._spool = spool
         kind, options = parse_options_header(request.headers.get('Content-Type'))
         try:
             if kind == 'multipart/form-data':
@@ -791,6 +793,7 @@ if TRUSTED_PROXY_HOPS > 0:
 
 if not os.path.exists(BASE_DIR):
     os.makedirs(BASE_DIR)
+os.makedirs(BOARDS_DIR, exist_ok=True)      # before the registry is opened below: it may lie in this folder
 
 
 def generate_random_id(index, length=8):
@@ -818,10 +821,9 @@ def validate_image(stream):
 ISO_MEDIA_BOXES = frozenset({b'ftyp', b'moov', b'mdat', b'wide', b'free', b'skip', b'jP  '})
 
 def looks_like_video(stream):
-    '''Whether an upload is a video or a sound by its first bytes. A playlist is neither: a browser that is given one
-    as a video fetches from every host it names. filetype (1.2.0) misses much of what phones and recorders make: the
-    3GP, HEVC, AV1 and DASH brands of ISO media, a MOV with no `ftyp`, and an MPEG transport stream (a sync byte `G`
-    every 188 bytes, or every 192, four bytes in).'''
+    '''Whether an upload is a video or a sound by its first bytes: only one that starts as one is kept as a video.
+    filetype (1.2.0) misses much of what phones and recorders make: the 3GP, HEVC, AV1 and DASH brands of ISO media, a
+    MOV with no `ftyp`, and an MPEG transport stream (a sync byte `G` every 188 bytes, or every 192, four bytes in).'''
     head = stream.read(512)
     stream.seek(0)
     kind = filetype.guess(head)
@@ -1203,8 +1205,8 @@ def board_authed(slug):
         return cache[slug]
     authed = session_authed(slug)
     if not authed:
-        # The header only. Never the form: a POST is refused before its body is read. Never the address: a picture in a
-        # post, or a link, would have whoever sees it send wrong codes from their own address.
+        # A code is read from the header or the form only, and here from the header alone: a POST is refused before its
+        # body is read.
         code = request.headers.get('X-TOTP')
         if code:
             authed = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
@@ -1301,12 +1303,15 @@ SWEEP_INTERVAL = 60   # seconds
 def remove_old_days(state):
     '''Remove the folders of days whose every post has expired: what is left in one has no row (the server was killed in
     the middle of an upload). A day more than the retention, as a post copied across midnight lies in the folder of the
-    day before. Decided by the folder's name alone: an index that can't be read must cost no file.'''
+    day before. Decided by the folder's name alone: an index that can't be read must cost no file. BOARDS_DIR may lie in
+    the main board's folder: a folder that is it, or holds it, is no day's, whatever its name.'''
     retention = board_retention(state.slug)
     for day in os.listdir(state.base_dir) if retention else ():
         with contextlib.suppress(ValueError):           # not a day's folder
             if time.time() - datetime.strptime(day, '%Y-%m-%d').timestamp() > retention + 2 * DAY:
-                shutil.rmtree(os.path.join(state.base_dir, day), ignore_errors=True)
+                folder = os.path.join(os.path.realpath(state.base_dir), day)
+                if os.path.commonpath([folder, os.path.realpath(BOARDS_DIR)]) != folder:
+                    shutil.rmtree(folder, ignore_errors=True)
 
 
 def sweep():
@@ -1447,8 +1452,6 @@ def index(slug):
         perm, authed = PUBLIC_PERM, False
     elif m:
         # Logged in by the session alone: the page's polls carry only its cookie, so that is what they will answer.
-        # (board_authed also takes a code in the URL, which the polls never send, and counts a wrong one against the
-        # board.)
         perm, authed = m['perm'], session_authed(cslug)
     else:
         # A board that doesn't exist is drawn as private and logged out, as scripts.js starts without a state, and
@@ -1890,12 +1893,17 @@ def disk_is_full(e):
 @app.route('/b/<slug>/message', methods=['POST'])
 def post_message(slug):
     state, perm, authed = resolve(slug, 'post')
-    form = PostForm(BASE_DIR if slug is None else BOARDS_DIR)
-    if slug is not None:                # the body may have taken hours, and the board may have been closed meanwhile
-        perm = (boards.meta(state.slug) or abort(404))['perm']
-        if not can(perm, 'post', authed):
-            _deny(perm)
+    # The form's temp file (it has no name) lies on the disk of the boards, which needs the room for the posts anyway,
+    # never in the system's temp folder. It is closed however the request ends: an error's traceback would keep it
+    # open, and its disk space used, until Python's cycle collector came by.
+    with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=BASE_DIR if slug is None else BOARDS_DIR) as spool:
+        form = PostForm(spool)
+        resolve(slug, 'post')   # the body may have taken hours: the board may have been closed or deleted meanwhile
+        return store_form(state, form)
 
+
+def store_form(state, form):
+    '''Store what a /message's form (PostForm) holds on the board, and answer.'''
     stored = 0      # a POST that stores nothing must not answer success
     if store_paste(state, form.message):
         stored += 1
@@ -1910,7 +1918,7 @@ def post_message(slug):
             continue
         data = upload.stream.read(TEXT_POST_MAX + 1)
         upload.stream.seek(0)
-        name = clean_name(upload.filename)
+        name = upload.filename          # PostForm has cut it (clean_name)
         extension = name_extension(name)
         is_text = len(data) <= TEXT_POST_MAX and b'\0' not in data and _is_utf8(data)
         msg_type = 'text' if is_text else 'file'
@@ -1923,7 +1931,7 @@ def post_message(slug):
         for upload in form.files.getlist(field):
             if upload.filename == '':
                 continue
-            name = clean_name(upload.filename)
+            name = upload.filename
             msg_type, extension = field, name_extension(name)
             if field == 'image':
                 # Keep what the sniffer can't confirm as an image (e.g. SVG) as
@@ -2207,7 +2215,7 @@ def get_messages(slug):
     kept list's body for each request (short_list_response), never kept: a copy per N would grow with every N anyone
     asks for. compress_answer gzips it; brotli is the whole list's alone.'''
     if request.headers.get('Sec-Fetch-Dest') not in (None, 'empty', 'document'):
-        abort(403)              # a picture or a frame whose address is a list: one post can hold thousands
+        abort(403)              # no list as a picture or a frame (browsers say which over https and on localhost only)
     # The clock first, before the permission and the login are read (resolve): a settings change or a logout that
     # lands after resolve read them has not moved the clock yet when it is read here, so this answer carries the
     # clock from before it and the page fetches again.
@@ -2648,6 +2656,9 @@ def plugin_post(slug, name, message_id):
     nothing.'''
     in_action = request.method == 'POST'
     state, perm, authed = resolve(slug, 'post' if in_action else 'read')
+    if in_action:
+        request.stream              # the body is read here, whole (SmallBodyRequest), not inside the action
+        resolve(slug, 'post')       # it may have taken hours: the board may have been closed or deleted meanwhile
     registry = plugins.take()
     row = live_row(state, message_id)
     post = make_post(state, message_id, row) if row is not None else None

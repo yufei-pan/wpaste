@@ -1369,6 +1369,7 @@ document.body.addEventListener('drop', function(e) {
 async function deleteMessage(messageIndex) {
 	const r = await fetch(api(`/delete/${messageIndex}`), { method: 'POST', headers: OURS });
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete failed');   // says why the post stays
 	checkForUpdates();
 }
 
@@ -1376,6 +1377,7 @@ async function deleteAllMessages() {
 	if (!confirm('Delete all messages on this board?')) return;
 	const r = await fetch(api('/delete_all'), { method: 'POST', headers: OURS });
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete all failed');
 	checkForUpdates();
 }
 

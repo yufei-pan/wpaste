@@ -13,6 +13,7 @@ import random
 import runpy
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -57,6 +58,11 @@ def multipart(*parts):
                     (f'; filename="{filename}"' if filename is not None else '')).encode() + b'\r\n\r\n' + data
         out += b'--XX\r\n' + part + b'\r\n'
     return out + b'--XX--\r\n', 'multipart/form-data; boundary=XX'
+
+
+def spool():
+    '''A PostForm's temp file, which post_message makes and closes.'''
+    return tempfile.SpooledTemporaryFile(max_size=wpaste.SPOOL_MEMORY)
 
 
 def files_on_disk():
@@ -452,7 +458,7 @@ def test_an_urlencoded_paste_is_read_as_a_form_whatever_piece_an_escape_falls_in
         body = '&'.join(f'{encode(k)}={encode(v)}' for k, v in pairs) + rnd.choice(['', '&', '&message', '&=&'])
         with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
                 'wsgi.input': io.BytesIO(body.encode()), 'CONTENT_TYPE': URLENCODED, 'CONTENT_LENGTH': str(len(body))}):
-            assert wpaste.PostForm(None).message == text, body
+            assert wpaste.PostForm(spool()).message == text, body
     assert send(client, '/message', b'message&other=x&' + b'n' * 300 + b'=y').status_code == 400      # no paste in it
 
 
@@ -530,9 +536,11 @@ HEADERS = b'Content-Disposition: form-data; name="file"; filename="a"\r\n'
 @pytest.mark.parametrize('name, body, content_type, status', [
     ('one long text', b'message=' + b'x' * 20 * MIB, URLENCODED, 200),
     ('many short names', b'a&' * 10 * MIB, URLENCODED, 413),
+    ('one long name', b'n' * 20 * MIB, URLENCODED, 400),
+    ('one long other value', b'a=' + b'x' * 20 * MIB, URLENCODED, 400),
     ('one long text part', *multipart(('message', None, b'x' * 20 * MIB)), 200),
     ('many files that a spool each would hold', *multipart(*[('file', 'a', b'x' * 100_000)] * 200), 200),
-    ('long file names', *multipart(*[('file', 'n' * 9_000, b'x')] * 1_500), 200),
+    ('long file names', *multipart(*[('file', 'n' * 9_000, b'x')] * 600), 200),     # 5.4 MB of names, over the bound
     ('one part with many header lines', *multipart(HEADERS + b'A:\r\n' * 4 * MIB + b'\r\nx'), 413),
     ('a part that is never named', b'x' * 20 * MIB, multipart()[1], 413),
     ('bytes past the end', multipart(('file', 'a', b'x'))[0] + b'x' * 20 * MIB, multipart()[1], 413),
@@ -543,7 +551,7 @@ def test_no_form_takes_more_than_a_few_megabytes_of_memory(client, name, body, c
         with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
                 'wsgi.input': io.BytesIO(body), 'CONTENT_TYPE': content_type, **CHUNKED}):
             try:
-                form = wpaste.PostForm(None)
+                form = wpaste.PostForm(spool())
             except wpaste.RequestEntityTooLarge:
                 return 413
             return 200 if form.message or len(form.files) else 400
@@ -585,7 +593,7 @@ def test_a_file_is_the_bytes_that_were_sent_wherever_a_piece_of_the_form_ends(mo
         with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
                 'wsgi.input': Cut(body), 'CONTENT_TYPE': content_type, 'CONTENT_LENGTH': str(len(body)),
                 'HTTP_ORIGIN': 'https://b.example'}):
-            form = wpaste.PostForm(None)
+            form = wpaste.PostForm(spool())
             assert form.message == 'typed\n', (step, cut)
             assert [(k, f.filename, f.stream.read()) for k, f in form.files.items(multi=True)] == files, (step, cut)
 
@@ -604,12 +612,36 @@ def test_a_form_that_breaks_off_or_is_none_stores_nothing(client, monkeypatch):
     monkeypatch.setattr(wpaste, 'BODY_PIECE', 64)               # the first file is whole before the form breaks off
     whole, content_type = multipart(('file', 'a.bin', b'1'), ('file', 'b.bin', b'2'))
     assert send(client, '/message', whole, content_type.split(';')[0]).status_code == 400          # no boundary named
-    for cut in (whole[:-3], whole[:-4], whole[:-12]):           # between the last two dashes, before them, in a file
+    # between the last two dashes, before them, after a file's data, in a part's headers
+    for cut in (whole[:-3], whole[:-4], whole[:-10], whole[:-12]):
         assert send(client, '/message', cut, content_type, chunked=True).status_code == 400
     bad = b'Content-Disposition: form-data; name="file"; filename="\xff"\r\n\r\n2'
     assert send(client, '/message', *multipart(('file', 'a.bin', b'1'), bad)).status_code == 400
     assert send(client, '/message', b'message=hi', 'text/plain').status_code == 400
     assert messages(client) == []
+
+
+@pytest.mark.parametrize('end, status', [('stored', 200), ('cut', 400), ('too large', 413), ('closed to its sender', 401)])
+def test_a_form_leaves_no_temp_file_open_however_it_ends(client, monkeypatch, end, status):
+    '''An open one holds its disk space until Python's cycle collector comes by: an error's traceback keeps it.'''
+    slug, _ = new_board(client, 'public')
+    made, real = [], tempfile.SpooledTemporaryFile
+    monkeypatch.setattr(wpaste.tempfile, 'SpooledTemporaryFile', lambda **k: made.append(real(**k)) or made[-1])
+    body, content_type = multipart(('file', 'a.bin', b'x' * 2 * wpaste.SPOOL_MEMORY))
+    length = {}
+    if end == 'cut':
+        length, body = {'CONTENT_LENGTH': str(len(body))}, body[:-100]
+    elif end == 'too large':
+        monkeypatch.setattr(wpaste, 'FORM_PARTS_MAX', 0)
+    elif end == 'closed to its sender':
+        pieces = wpaste.body_pieces
+
+        def slow(limit):
+            yield from pieces(limit)
+            wpaste.boards.set_perm(slug, 'read')
+        monkeypatch.setattr(wpaste, 'body_pieces', slow)
+    r = send(wpaste.app.test_client(), f'/b/{slug}/message', body, content_type, **length)
+    assert r.status_code == status and [f.closed for f in made] == [True]
 
 
 def test_a_body_is_never_asked_for_past_its_end(client):
@@ -638,7 +670,7 @@ def test_a_part_that_is_not_the_boards_is_read_past(client):
     [m] = messages(client)
     assert m['filename'] == 'b.bin' and client.get(m['content']).data == b'4'
     with wpaste.app.test_request_context('/message', method='POST', data=body[0], content_type=body[1]):
-        form = wpaste.PostForm(None)
+        form = wpaste.PostForm(spool())
         assert list(form.files) == ['file'] and form._spool.tell() == 1         # and takes no room
 
 
@@ -877,6 +909,20 @@ def test_a_save_that_fails_leaves_nothing(client, monkeypatch, capsys, body):
     assert files_on_disk() == before and messages(client) == []
 
 
+def test_a_disk_that_fills_while_the_form_is_read_is_a_507(client, monkeypatch):
+    real = tempfile.SpooledTemporaryFile
+
+    def full(**k):
+        spool = real(**k)
+
+        def write(data):
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        spool.write = write
+        return spool
+    monkeypatch.setattr(wpaste.tempfile, 'SpooledTemporaryFile', full)
+    assert upload(client, 'file', b'x', 'a.txt').status_code == 507 and messages(client) == []
+
+
 def test_any_other_error_of_the_disk_is_a_500(client, monkeypatch):
     monkeypatch.setitem(wpaste.app.config, 'PROPAGATE_EXCEPTIONS', False)
     def fails(*args):
@@ -901,7 +947,7 @@ def test_a_paste_that_races_its_boards_deletion_leaves_no_folder(client, monkeyp
         return real(*args[:-1], save)
     monkeypatch.setattr(wpaste, 'store_post', store)
     if when == 'before':
-        monkeypatch.setattr(wpaste, 'PostForm', lambda folder, form=wpaste.PostForm: wpaste.boards.delete(slug) and form(folder))
+        monkeypatch.setattr(wpaste, 'PostForm', lambda spool, form=wpaste.PostForm: wpaste.boards.delete(slug) and form(spool))
     r = client.post(f'/b/{slug}/message', data={'message': 'late'})
     assert r.status_code == 404 and glob.glob(f'boards/{slug}*') == [] and state.deleted
     with pytest.raises(NotFound):                   # as a plugin's action that runs on
@@ -909,22 +955,32 @@ def test_a_paste_that_races_its_boards_deletion_leaves_no_folder(client, monkeyp
     assert glob.glob(f'boards/{slug}*') == []
 
 
-@pytest.mark.parametrize('level, status', [('append', 200), ('read', 401), ('private', 401), (None, 404)])
-def test_a_post_lands_only_on_a_board_that_is_still_open_to_its_sender(client, monkeypatch, level, status):
-    '''The body of an upload may take hours; its owner closes the board (or deletes it) before the last byte.'''
+@pytest.mark.parametrize('route', ['message', 'action'])
+@pytest.mark.parametrize('level, status', [('append', 200), ('read', 401), ('private', 401), (None, 404), ('again', 404)])
+def test_a_post_lands_only_on_a_board_that_is_still_open_to_its_sender(client, monkeypatch, route, level, status):
+    '''The body of an upload, or of a plugin's action, may take hours: before its last byte the owner closes the board,
+    deletes it, or deletes it and makes one of the same name.'''
     slug, _ = new_board(client, 'public')
-    real, anon = wpaste.PostForm, wpaste.app.test_client()
+    client.post(f'/b/{slug}/message', data={'message': '```options\nyes\n```'})
+    [m] = messages(client, f'/b/{slug}')
+    path, data = ((f'/b/{slug}/message', {'message': 'late'}) if route == 'message' else
+                  (f'/b/{slug}/p/options/{m["id"]}', {'value': 'late'}))
+    real = wpaste.body_pieces
 
-    def slow(folder):
-        form = real(folder)
-        wpaste.boards.set_perm(slug, level) if level else wpaste.boards.delete(slug)
-        return form
-    monkeypatch.setattr(wpaste, 'PostForm', slow)
-    r = anon.post(f'/b/{slug}/message', data={'message': 'late'})
-    assert r.status_code == status and (status != 401 or r.get_json()['auth_required'] is True)
-    if level:
-        assert client.post(f'/b/{slug}/message', data={'message': 'the owner'}).status_code == 200
-        assert len(messages(client, f'/b/{slug}')) == (2 if status == 200 else 1)
+    def slow(limit):
+        yield from real(limit)
+        if level in (None, 'again'):
+            wpaste.boards.delete(slug)
+        if level == 'again':
+            wpaste.boards.create(slug, slug, 'public')
+        elif level:
+            wpaste.boards.set_perm(slug, level)
+    monkeypatch.setattr(wpaste, 'body_pieces', slow)
+    r = wpaste.app.test_client().post(path, data=data)
+    assert r.status_code == (204 if (route, status) == ('action', 200) else status)
+    assert status != 401 or r.get_json()['auth_required'] is True
+    if level is not None:       # a board made again holds nothing of the one before
+        assert len(messages(client, f'/b/{slug}')) == {'append': 2, 'again': 0}.get(level, 1)
 
 
 def ftyp(brand):
@@ -943,11 +999,18 @@ def ftyp(brand):
     ('empty.mp4', b'', 'file'), ('picture.mp4', b'\x89PNG\r\n\x1a\n' + b'0' * 300, 'file'),
     ('G.mp4', b'Good evening, this is a text.', 'file')])
 def test_a_video_is_what_starts_as_one(client, name, start, kind):
-    '''A playlist sent as a video would have every visitor's browser fetch from the hosts it names.'''
+    '''Only what starts as a video or a sound is kept as a video.'''
     data = start + b'\0' * 600 if kind == 'video' else start
     upload(client, 'video', data, name)
     [m] = messages(client)
     assert (m['type'], m['filename']) == (kind, name) and client.get(m['content']).data == data
+
+
+def test_an_uploads_name_is_cut_once(client, monkeypatch):
+    real, cut = wpaste.clean_name, []
+    monkeypatch.setattr(wpaste, 'clean_name', lambda name: cut.append(name) or real(name))
+    r = client.post('/message', data={'text': (io.BytesIO(b'x'), 'a.txt'), 'file': (io.BytesIO(b'y'), 'b.bin')})
+    assert r.status_code == 200 and sorted(cut) == ['a.txt', 'b.bin']
 
 
 # --- codes ------------------------------------------------------------------------------------------------------------
@@ -1130,7 +1193,7 @@ def test_the_lookup_throttle_slides_and_forgets_its_visitors(clock):
 
 
 def test_a_code_in_the_address_is_no_code(client, clock):
-    '''A picture in a post, or a link, would have whoever sees it send wrong codes.'''
+    '''A code is read from the header or the form only.'''
     slug, secret = new_board(client)
     anon = wpaste.app.test_client()
     for typed in (code(secret), *[wrong_code(secret)] * 11):
@@ -1182,6 +1245,13 @@ def test_every_post_of_the_page_carries_its_header(client):
     assert "const OURS = { 'X-Wpaste': '1' };" in lines
 
 
+def test_a_delete_that_was_not_done_says_why(client):
+    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    for url, failed in (('api(`/delete/${messageIndex}`)', 'Delete failed'), ("api('/delete_all')", 'Delete all failed')):
+        at = lines.index(f"const r = await fetch({url}, {{ method: 'POST', headers: OURS }});")
+        assert lines[at + 2] == f"if (!r.ok) showToast((await r.json().catch(() => ({{}}))).message || '{failed}');"
+
+
 def test_the_login_dialog_sends_the_two_codes_before_in_front_of_the_next(client):
     lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     at = lines.index("fd.append('code', typed.length > 6 ? typed : before + typed);")
@@ -1204,12 +1274,6 @@ def test_a_boards_retention_is_short(client, value, status):
                                              ('', 'my-board'), ('default', 'my-board')])
 def test_a_boards_display_name_leads_to_that_board(display, stored):
     assert boards.clean_display(display, 'my-board') == stored
-
-
-def made_and_not_loaded(client):
-    '''A board as it is after a restart: in the registry, its folder as its posts left it, not loaded.'''
-    slug, secret = new_board(client)
-    return slug, secret
 
 
 def unload(slug):
@@ -1235,6 +1299,7 @@ def test_a_change_that_lands_while_a_board_is_loaded_for_its_list_is_in_the_list
     both again, or its list would carry the change's clock and the permission from before it, until the next change.'''
     slug, _ = new_board(client, 'public')
     unload(slug)
+    wpaste.plugins.take()           # a first load would move the clock under the list
     real, calls = wpaste.resolve, []
 
     def resolve(name, action):
@@ -1339,6 +1404,7 @@ def test_a_post_whose_file_cannot_be_removed_stays(client, monkeypatch, capsys):
 
 
 def test_a_disk_that_fails_for_a_moment_costs_no_post_its_row(client, monkeypatch):
+    wpaste.plugins.take()           # a first load would move the clock under the list made below
     client.post('/message', data={'message': 'healthy'})
     upload(client, 'file', b'x', 'f.bin')
     state, real_stat, real_open = wpaste.default_board, os.stat, open
@@ -1429,6 +1495,37 @@ def test_the_folders_of_expired_days_go_with_what_has_no_row(client, monkeypatch
             os.remove(os.path.join(base, folder, 'orphan.bin'))
 
 
+def test_old_days_go_by_the_boards_own_retention(client, monkeypatch):
+    '''A board set to never keeps its folders, however short the server's retention.'''
+    slug, _ = new_board(client)
+    assert client.post(f'/b/{slug}/settings', data={'retention': '0'}).status_code == 200
+    client.post(f'/b/{slug}/message', data={'message': 'loads it'})
+    orphan = os.path.join(wpaste.boards.state(slug).base_dir, '2001-01-01', 'orphan.bin')
+    os.makedirs(os.path.dirname(orphan))
+    open(orphan, 'w').close()
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1)
+    wpaste.sweep()
+    assert os.path.exists(orphan)
+    os.remove(orphan)
+
+
+def test_a_boards_folder_named_like_a_day_is_not_removed_as_one(monkeypatch):
+    '''It may lie in the main board's folder, where the folders of days go by their names.'''
+    day = os.path.join(wpaste.default_board.base_dir, '2001-01-01')
+    os.makedirs(os.path.join(day, 'boards'))
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 1)
+    try:
+        for boards_dir in (day, os.path.join(day, 'boards')):
+            monkeypatch.setattr(wpaste, 'BOARDS_DIR', boards_dir)
+            wpaste.sweep()
+            assert os.path.isdir(boards_dir)
+        monkeypatch.setattr(wpaste, 'BOARDS_DIR', 'boards/')
+        wpaste.sweep()
+        assert not os.path.exists(day)
+    finally:
+        shutil.rmtree(day, ignore_errors=True)
+
+
 def test_what_the_browser_and_the_journal_keep_of_a_private_board(client, capsys):
     assert client.get('/b/a-new-name/access').headers['Cache-Control'] == 'no-store'
     capsys.readouterr()
@@ -1455,6 +1552,7 @@ def test_the_compiled_class_is_the_rule_for_every_code_point(keep):
 
 
 def test_a_short_list_is_cut_from_the_kept_body(client):
+    wpaste.plugins.take()           # a first load would move the clock, and the first list would not be kept
     for i in range(6):
         client.post('/message', data={'message': f'post {i} "messages":[ \u6f22 \\ "'})
     whole = client.get('/messages')
@@ -1478,7 +1576,7 @@ def test_a_long_short_list_is_not_gzipped(client, monkeypatch):
 @pytest.mark.parametrize('dest, loads', [(None, True), ('document', True), ('empty', True), ('image', False),
                                          ('iframe', False), ('script', False)])
 def test_a_list_is_no_picture(client, dest, loads):
-    '''One post can hold thousands of pictures whose address is a list of the board, each with another limit.'''
+    '''A list is read by a script or opened, never drawn as a picture or framed.'''
     headers = {'Sec-Fetch-Dest': dest} if dest else {}
     for path in ('/messages', '/messages?limit=1'):
         assert client.get(path, headers=headers).status_code == (200 if loads else 403), path
@@ -1502,6 +1600,15 @@ def test_a_config_file_that_cannot_be_loaded_stops_the_start(tmp_path, monkeypat
     assert wpaste.load_config()['RETENTION_TIME'] == 30 * wpaste.DAY
     path.unlink()
     assert wpaste.load_config()['RETENTION_TIME'] == 4 * 3600
+
+
+def test_a_config_that_is_a_link_to_nothing_stops_the_start(tmp_path, monkeypatch):
+    '''As on a disk that is not mounted: on the defaults the sweep would delete what the config meant to keep.'''
+    path = tmp_path / 'wpaste.config.json'
+    path.symlink_to(tmp_path / 'unmounted' / 'wpaste.config.json')
+    monkeypatch.setattr(wpaste, 'CONFIG_SEARCH_PATHS', [str(path)])
+    with pytest.raises(RuntimeError, match=f"{path} can't be loaded"):
+        wpaste.load_config()
 
 
 @pytest.fixture
@@ -1530,13 +1637,14 @@ def test_a_value_that_a_key_cannot_take_stops_the_start_and_names_the_key(config
 
 def test_a_config_is_read_key_by_key(config, capsys):
     assert set(wpaste.CONFIG_RULES) == set(wpaste.DEFAULT_CONFIG)
+    defaults = config()             # read before the file holds the example
     read = config(_comment='text', _comment_boards='text', RETENTION_TIMES='4h', INDEX_REWRITE_INTERVAL='20h', RETENTION_TIME=0,
                   MAX_CONTENT_LENGTH='1GB', MAX_SESSIONS='3', DEBUG=False)
     assert (read['INDEX_REWRITE_INTERVAL'], read['RETENTION_TIME'], read['MAX_CONTENT_LENGTH'], read['MAX_SESSIONS'],
             read['DEBUG']) == (72000, 0, 1024 ** 3, 3, False)
     assert "Ignoring unknown config keys" in (out := capsys.readouterr().out) and "['RETENTION_TIMES']" in out
     with open(os.path.join(ROOT, 'wpaste.config.example.json')) as f:
-        assert config(**json.load(f)) == {**wpaste.load_config(), 'SECRET_KEY': ''}
+        assert config(**json.load(f)) == defaults
     assert 'Ignoring' not in capsys.readouterr().out
     with pytest.raises(RuntimeError, match="can't be loaded"):
         with open(wpaste.CONFIG_SEARCH_PATHS[0], 'w') as f:
@@ -1545,8 +1653,8 @@ def test_a_config_is_read_key_by_key(config, capsys):
 
 
 @pytest.mark.parametrize('base, boards_dir, stops', [
-    ('data', 'data', True), ('data/', './data', True), ('data', 'data/boards', True), ('data/main', 'data', True),
-    ('.', 'boards', True), ('data', 'data-boards', False), ('messages/', 'boards/', False)])
+    ('data', 'data', True), ('data/', './data', True), ('data', 'data/boards', False), ('data/main', 'data', True),
+    ('.', 'boards', False), ('data', 'data-boards', False), ('messages/', 'boards/', False)])
 def test_the_main_boards_folder_and_the_boards_folder_stay_apart(config, base, boards_dir, stops):
     if stops:
         with pytest.raises(RuntimeError, match='BASE_DIR and BOARDS_DIR'):
@@ -1575,3 +1683,29 @@ def test_a_file_that_cannot_be_written_stops_the_start(tmp_path):
     for refused in (str(tmp_path), str(tmp_path / 'no-folder' / 'boards.nsv')):
         with pytest.raises(RuntimeError, match=refused):
             wpaste.open_for_rows(refused)
+
+
+def start(folder, **config):
+    '''Import app in `folder`, as a worker does at its start.'''
+    (folder / 'wpaste.config.json').write_text(json.dumps(config))
+    env = {**os.environ, 'HOME': str(folder), 'PYTHONPATH': os.pathsep.join([ROOT, os.environ.get('PYTHONPATH', '')])}
+    # 60 s: as the other subprocess of the suite (test_held_polls); an import takes about a second.
+    return subprocess.run([sys.executable, '-c', 'import app'], cwd=folder, env=env, capture_output=True, text=True,
+                          timeout=60)
+
+
+def test_a_registry_inside_a_boards_folder_that_is_not_there_yet_starts(tmp_path):
+    '''A first start, or a restore into an empty folder.'''
+    r = start(tmp_path, BOARDS_DIR='data/boards', REGISTRY_FILE='data/boards/boards.nsv')
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / 'data' / 'boards' / 'boards.nsv').exists()
+
+
+@pytest.mark.parametrize('name', ['mainIndex.tsv', 'boards.nsv'])
+def test_the_start_stops_on_an_index_or_a_registry_it_cannot_write(tmp_path, name):
+    path = tmp_path / name
+    path.touch(mode=0o400)
+    if os.access(path, os.W_OK):
+        pytest.skip('this account writes any file (root)')
+    r = start(tmp_path)
+    assert r.returncode != 0 and f"{path} can't be written" in r.stderr, r.stderr

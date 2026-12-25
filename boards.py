@@ -76,8 +76,8 @@ RESERVED_SLUGS = {'default', 'main'}   # both name the default/root board
 _SLUG_SUB = re.compile(r'[^a-z0-9]+')
 
 # A board's display name is stored at most this long: canonical_slug's maxlen, because the page sends the slug as the
-# display name. Setup is the only place a name comes in, and anyone can call it: a form field may be 64 MiB, and the
-# row (name included) is written again on every login, so an uncapped name grew the registry by megabytes.
+# display name. Setup is the only place a name comes in, and anyone can call it: its form may be 128 KiB, and the row
+# (name included) is written again on every login, so an uncapped name would grow the registry.
 DISPLAY_MAX = 64
 
 def canonical_slug(raw, maxlen=64):
