@@ -652,10 +652,11 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   next change; kept, every visitor would have); and a hook could read who asked, which a shared answer cannot depend on.
   The first kept lists (the same day) were keyed on the permission and login read, the keys also the memory of who
   asked: each review found a race that lost a key or kept the old permission's list.
-- Lesson: an answer kept until a change signal moves is built from what is read after the signal (here the permission,
-  login, plugins and posts), so it never carries a signal newer than what it holds; it is served to a later look only
-  while the signal reads what that look read, and kept only if the signal still reads the same as its build ends; it is
-  kept in places fixed by the kinds of viewer the signal can't tell apart (here logged in or not), never made by who
+- Lesson (whom a kept list is served to, and what is kept, changed 2026-12-25: "Requests that wait for a list share the
+  next one"): an answer kept until a change signal moves is built from what is read after the signal (here the
+  permission, login, plugins and posts), so it never carries a signal newer than what it holds; it is served to a later
+  look only while the signal reads what that look read, and kept only if the signal still reads the same as its build
+  ends; it is kept in places fixed by the kinds of viewer the signal can't tell apart (here logged in or not), never made by who
   asked, and every change rebuilds every readable place, so no memory of who asked can be lost; whatever else a hook
   inside it may read is taken out of the hook's contract, and every build runs in the same environment, so a hook can't
   tell who built it; what changes the answer without moving the signal (here a post expiring by time) bounds how long it
@@ -935,3 +936,21 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   names one had no way to ask whether it applied.
 - Lesson: a safety rule the core keeps in its default answer is passed by the code that may name an answer of its own, so
   the core answers that code the rule's question, and the code never reads the permission a second time.
+
+## 2026-12-25 Requests that wait for a list share the next one
+- Changed: a build of a board's list reads the permission itself and takes nothing from who asked (`build_list(state,
+  authed)`). A request that finds its list out of date waits for the build in flight and takes any list that was begun
+  after it came (`BoardList.begun`), whatever has changed since, so as a rule it waits for one more build (what was
+  seen, not a promise: the lock is not fair). A list is kept
+  whatever landed during its build; a later request is served it only while it is current. A list request asks `resolve`
+  again once it has its list: a login that has ended by then is answered as a visitor's, a board closed or deleted by
+  then with its `401` or `404`, where the answer was the one from before the change, under the clock from before it.
+- Why we had to change: a list served a waiting request only when its clock was the one that request had read, though any
+  list that was begun after the request came holds all it asked for.
+- Original design was wrong because: it tied a shared list to what one request had read (its clock, its permission, its
+  login) to keep the three in step, where a list needs only its own clock and permission, and the login can be asked
+  after it.
+- Lesson: an answer that is made for many takes nothing from the one who happens to make it: whoever waited gets any
+  that was begun after they came, by the order of the two and not by the version each had read, so one or two are made
+  however many wait and however often the thing changes; and what one asker may see is asked again once the answer is
+  there, never built into it.

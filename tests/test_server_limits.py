@@ -979,7 +979,7 @@ def test_the_rest_of_a_refused_body_that_comes_late_leaves_the_connection_usable
 def test_a_long_answer_made_in_memory_goes_out_of_a_file(client, monkeypatch):
     '''So whoever reads it slowly holds none of it in memory, nor the list it was cut from.'''
     monkeypatch.setattr(wpaste, 'ANSWER_IN_MEMORY', 100_000)
-    monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
+    monkeypatch.setattr(wpaste, 'LIST_GZIP_MAX', 100_000)
     wpaste.plugins.take()                               # their first load moves the clock
     made, dirs, real = [], set(), tempfile.TemporaryFile
     monkeypatch.setattr(wpaste.tempfile, 'TemporaryFile',
@@ -1478,26 +1478,6 @@ def test_a_board_that_is_made_and_never_used_is_never_loaded(client, monkeypatch
     assert listed['last_update'] == wpaste.boards.loaded_state(slug).last_update and listed['authed'] is True
 
 
-def test_a_change_that_lands_while_a_board_is_loaded_for_its_list_is_in_the_list(client, monkeypatch):
-    '''The first request for a board that isn't loaded has no clock to read before it reads the permission: it reads
-    both again, or its list would carry the change's clock and the permission from before it, until the next change.'''
-    slug, _ = new_board(client, 'public')
-    unload(slug)
-    wpaste.plugins.take()           # a first load would move the clock under the list
-    real, calls = wpaste.resolve, []
-
-    def resolve(name, action):
-        got = real(name, action)
-        calls.append(action)
-        if len(calls) == 1:
-            wpaste.boards.set_perm(slug, 'append')
-            got[0].bump()
-        return got
-    monkeypatch.setattr(wpaste, 'resolve', resolve)
-    listed = client.get(f'/b/{slug}/messages').get_json()
-    assert (listed['perm'], listed['last_update']) == ('append', wpaste.boards.loaded_state(slug).last_update)
-
-
 def test_the_sweep_loads_a_board_only_when_it_may_have_something_to_purge(client, monkeypatch):
     slug, _ = new_board(client)
     client.post(f'/b/{slug}/message', data={'message': 'old'})
@@ -1748,13 +1728,21 @@ def test_a_short_list_is_cut_from_the_kept_body(client):
             {**data, 'messages': data['messages'][:limit], 'truncated': limit < 6})
 
 
-def test_a_long_short_list_is_not_gzipped(client, monkeypatch):
-    monkeypatch.setattr(wpaste, 'SHORT_LIST_GZIP_MAX', 100_000)
+def test_a_long_short_list_or_curl_view_is_not_gzipped(client, plugin_dir, monkeypatch):
+    '''Each is made for its request, and a gzip of it would be too. A plugin's page and a static file are gzipped
+    whatever their size.'''
+    monkeypatch.setattr(wpaste, 'LIST_GZIP_MAX', 50_000)
+    plugin_dir.write('p', "def page(post, ctx):\n    return 'p' * 200_000\n")
     for i in range(3):
-        client.post('/message', data={'message': f'{i}' * 60_000})
-    for limit, coding in ((1, 'gzip'), (2, None)):
-        r = client.get(f'/messages?limit={limit}', headers={'Accept-Encoding': 'gzip'})
-        assert (r.headers.get('Content-Encoding'), r.headers['Vary']) == (coding, 'Accept-Encoding')
+        client.post('/message', data={'message': f'{i}' * 40_000})
+    mid = messages(client)[0]['id']
+    for path, agent, coding in (('/messages?limit=1', 'a browser', 'gzip'), ('/messages?limit=2', 'a browser', None),
+                                ('/', 'curl/8', None), (f'/p/p/{mid}', 'a browser', 'gzip'),
+                                ('/static/js/scripts.js', 'a browser', 'gzip')):
+        r = client.get(path, headers={'Accept-Encoding': 'gzip', 'User-Agent': agent})
+        assert (r.status_code, r.headers.get('Content-Encoding')) == (200, coding), path
+        assert 'Accept-Encoding' in r.headers['Vary'], path
+    assert len(client.get('/static/js/scripts.js').data) > 50_000
 
 
 @pytest.mark.parametrize('dest, loads', [(None, True), ('document', True), ('empty', True), ('image', False),
