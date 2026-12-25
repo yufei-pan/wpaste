@@ -92,8 +92,8 @@ def test_what_is_no_picture_is_left_to_the_other_viewers(shipped, client):
     """A picture sent as a file shows as a file card, and a text or a video is no picture whatever its name."""
     upload(client, 'file', PNG, 'as-a-file.png')
     upload(client, 'text', SVG, 'as-text.svg')
-    upload(client, 'video', b'\0', 'clip.svg')
-    assert [m['buttons'] for m in messages(client)] == [[], [], []]
+    upload(client, 'video', b'\0\0\0\x18ftypisom' + bytes(12), 'clip.svg')       # an MP4's first box
+    assert [(m['type'], m['buttons']) for m in messages(client)] == [('video', []), ('text', []), ('file', [])]
     upload(client, 'file', b'%PDF-1.4\n', 'really-a-pdf.svg')
     m = messages(client)[0]
     assert m['buttons'] == OPEN and client.get(f'/p/preview/{m["id"]}').mimetype == 'application/pdf'

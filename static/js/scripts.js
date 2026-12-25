@@ -40,6 +40,9 @@ function api(suffix) {
 	return BOARD ? ('/b/' + BOARD + suffix) : suffix;
 }
 
+// Goes with every POST: the server takes none from a browser without it (app.py, only_our_script_writes).
+const OURS = { 'X-Wpaste': '1' };
+
 // Mirror of canonical_slug() in boards.py — keep the two in sync.
 function canonicalizeSlug(raw) {
 	if (!raw) return '';
@@ -402,7 +405,8 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 				const failed = {
 					0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'
 						: stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',
-					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required', 413: 'Too large', 507: "The server's disk is full",
+					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
+					413: 'Too large, or too many files at once', 507: "The server's disk is full",
 				}[xhr.status] || 'Upload failed';
 				showUpload('upload-failed', failed, 0);
 				showToast(failed);
@@ -412,17 +416,17 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 			resolve(xhr.status === 200);
 		};
 		xhr.open('POST', api('/message'));
+		xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);
 		xhr.send(formData);
 	});
 }
 
 // The upload field for a file, by what the file is, however it came: a Markdown file goes as text, so it shows rendered
 // (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
-// browser knows no type of goes by the picker it came from; so does a `.ts`, which browsers call a video and which is
-// most often TypeScript.
+// browser knows no type of goes by the picker it came from. A `.ts`, which browsers call a video and which is most
+// often TypeScript, goes as it is called: the server keeps as a video only what starts as one.
 function uploadField(file, picker = 'file') {
 	if (MARKDOWN_NAME.test(file.name)) return 'text';
-	if (/\.ts$/i.test(file.name)) return picker;
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
 
@@ -1185,7 +1189,7 @@ function runPluginAction(el, button, id) {
 	if (button.value != null) body.append('value', button.value);
 	const ctrl = new AbortController();
 	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
-	const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })
+	const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
 		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
@@ -1452,7 +1456,7 @@ document.body.addEventListener('drop', function(e) {
 // dialog when that has a line for it, and throws: its caller ends there.
 async function post(url, body) {
 	try {
-		return await fetch(url, { method: 'POST', body: body });
+		return await fetch(url, { method: 'POST', headers: OURS, body: body });
 	} catch (e) {
 		const said = 'No answer from the server. Try again.';
 		const line = document.getElementById('modalErr');
@@ -1464,6 +1468,7 @@ async function post(url, body) {
 async function deleteMessage(messageIndex) {
 	const r = await post(api(`/delete/${messageIndex}`));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete failed');   // says why the post stays
 	checkForUpdates();
 }
 
@@ -1471,6 +1476,7 @@ async function deleteAllMessages() {
 	if (!confirm('Delete all messages on this board?')) return;
 	const r = await post(api('/delete_all'));
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete all failed');
 	checkForUpdates();
 }
 
@@ -1619,11 +1625,12 @@ function openLoginModal(slug, display) {
 		</form>
 		<div class="modal-err" id="modalErr"></div>`;
 	openModal(node);
+	let before = '';	// the codes typed before this one, the last two, once the board has asked for three in a row
 	document.getElementById('codeForm').onsubmit = async function(e) {
 		e.preventDefault();
-		const code = document.getElementById('codeInput').value.trim();
+		const input = document.getElementById('codeInput'), typed = input.value.replace(/\s/g, '');
 		const fd = new FormData();
-		fd.append('code', code);
+		fd.append('code', typed.length > 6 ? typed : before + typed);
 		const r = await post('/b/' + slug + '/login', fd);
 		if (r.ok) {
 			announceLogin(slug);
@@ -1632,6 +1639,10 @@ function openLoginModal(slug, display) {
 			return;
 		}
 		const j = await r.json().catch(() => ({}));
+		if (j.next_code) {
+			if (!before.endsWith(typed)) before = (before + typed).slice(-12);	// one sent twice counts once
+			input.value = ''; input.focus();
+		}
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};
 }

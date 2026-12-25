@@ -2,19 +2,32 @@
 from __future__ import annotations     # annotations such as `str | None` stay unevaluated: imports on Python 3.9 too
 from flask import (Flask, request, jsonify, render_template, send_file, send_from_directory, abort,
                    session, g, make_response, Response)
-from werkzeug.exceptions import HTTPException, InternalServerError
+from werkzeug.datastructures import FileStorage, MultiDict
+from werkzeug.exceptions import ClientDisconnected, HTTPException, InternalServerError, RequestEntityTooLarge
+from werkzeug.http import parse_options_header
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.security import safe_join
+from werkzeug.utils import cached_property
+from werkzeug.wsgi import get_content_length, wrap_file
 from datetime import datetime
+from urllib.parse import unquote_plus, unquote_to_bytes
 import time
 import os
 import ast
+import errno
+import functools
+import io
 import re
+import shutil
+import socket
+import struct
 import sys
 import math
 import random
 import json
 import secrets
+import contextlib
 import contextvars
 import dataclasses
 import gc
@@ -37,7 +50,7 @@ import jinja2
 import filetype
 
 from boards import (Boards, BoardState, RateLimiter, canonical_slug, clean_display, can,
-                    new_secret, valid_secret_form, verify_code, provisioning_uri,
+                    new_secret, valid_secret_form, right_code, client_network, provisioning_uri, DAY,
                     PERMS, DEFAULT_PERM, PUBLIC_PERM)
 
 version = '1.7.0'
@@ -75,9 +88,7 @@ DEFAULT_CONFIG = {
     'SECRET_KEY': '',                                 # cookie signing key ('' = auto-generate)
     'MAX_SESSIONS': 7,                                # valid cookies kept per board
     'PREFER_SECURE_COOKIES': False,                   # set Secure flag on the session cookie
-    'TOTP_MAX_FAILURES': 5,                           # failed codes per IP before lockout
-    'TOTP_BOARD_MAX_FAILURES': 20,                    # failed codes per board (all IPs) before lockout
-    'TOTP_LOCKOUT_TIME': '5m',                        # lockout / failure window
+    'TOTP_BOARD_MAX_FAILURES': 10,                    # wrong codes per board in a day (try_code)
     'ACCESS_RATE_LIMIT': 30,                          # board-existence lookups per window per IP
     'ACCESS_RATE_WINDOW': '1m',                       # window for the above
     'TRUSTED_PROXY_HOPS': 0,                          # # of trusted reverse proxies (0 = none); enables X-Forwarded-For
@@ -121,45 +132,103 @@ def parse_duration(value):
             return _amount(float(s[:-1].strip()) * mult, value)
     return _amount(float(s), value)
 
+def _number(least, read=int):
+    def rule(value):
+        number = read(value)
+        if number < least:
+            raise ValueError(f'expected {least} or more, got {value!r}')
+        return number
+    return rule
+
+def _kind(kind, said):
+    def rule(value):
+        if not isinstance(value, kind):
+            raise ValueError(f'expected {said}')        # never the value: SECRET_KEY comes here too
+        return value
+    return rule
+
+_text, _switch = _kind(str, 'text in quotes'), _kind(bool, 'true or false, without quotes')
+# Every key and how its value is read; a ValueError or TypeError refuses it.
+CONFIG_RULES = {
+    'BASE_DIR': _text, 'INDEX_FILE': _text, 'BOARDS_DIR': _text, 'REGISTRY_FILE': _text, 'HOST': _text,
+    'SECRET_KEY': _text,
+    'DEBUG': _switch, 'PREFER_SECURE_COOKIES': _switch,
+    'RETENTION_TIME': parse_duration, 'INDEX_REWRITE_INTERVAL': parse_duration,
+    'ACCESS_RATE_WINDOW': parse_duration, 'MAX_CONTENT_LENGTH': _number(1, parse_size),
+    'MAX_SESSIONS': _number(1), 'TOTP_BOARD_MAX_FAILURES': _number(1),
+    'ACCESS_RATE_LIMIT': _number(1), 'TRUSTED_PROXY_HOPS': _number(0), 'PORT': _number(0),
+}
+
 def load_config():
+    '''The defaults, with the first config file found over them, each value as its rule reads it. A file that is there
+    but can't be loaded (a stray comma, a mode this account can't read), or that holds a value its key can't take, stops
+    the start: the defaults in its place would delete posts it meant to keep, and end every login. An error, not
+    sys.exit: gunicorn starts a worker that exits again without end.'''
     config = dict(DEFAULT_CONFIG)
+    source = 'the defaults'
     for path in CONFIG_SEARCH_PATHS:
-        if os.path.isfile(path):
+        if os.path.lexists(path):       # a link to nothing too (a disk that is not mounted): the open says so
             try:
                 with open(path) as f:
                     user_config = json.load(f)
-                unknown = set(user_config) - set(DEFAULT_CONFIG)
+                # A key that begins with `_` is a comment, as in the example file.
+                unknown = {key for key in user_config if not key.startswith('_')} - set(DEFAULT_CONFIG)
                 if unknown:
                     print(f"Ignoring unknown config keys in {path}: {sorted(unknown)}")
                 config.update({k: v for k, v in user_config.items() if k in DEFAULT_CONFIG})
                 print(f"Loaded config from {path}")
-            except (json.JSONDecodeError, OSError) as e:
-                print(f"Failed to load config from {path}: {e}")
+            except (ValueError, TypeError, AttributeError, OSError) as e:
+                raise RuntimeError(f"The config file {path} can't be loaded: {e}") from None
+            source = path
             break
+    for key, rule in CONFIG_RULES.items():
+        try:
+            config[key] = rule(config[key])
+        except (ValueError, TypeError, OverflowError) as e:
+            raise RuntimeError(f"{source}: {key}: {e}") from None
+    # Deleting a board removes its folder, a folder of BOARDS_DIR: the main board's must not be one of those, nor
+    # BOARDS_DIR itself. BOARDS_DIR inside BASE_DIR takes nothing with it.
+    folders = [os.path.realpath(config[key]) for key in ('BASE_DIR', 'BOARDS_DIR')]
+    if os.path.commonpath(folders) == folders[1]:
+        raise RuntimeError(f"{source}: BASE_DIR and BOARDS_DIR must be two folders, BASE_DIR not inside BOARDS_DIR")
     return config
 
 _config = load_config()
 BASE_DIR = _config['BASE_DIR']
 INDEX_FILE = _config['INDEX_FILE']
-INDEX_REWRITE_INTERVAL = int(_config['INDEX_REWRITE_INTERVAL'])
-RETENTION_TIME = parse_duration(_config['RETENTION_TIME'])  # purge entries older than this (0 = never)
-MAX_CONTENT_LENGTH = parse_size(_config['MAX_CONTENT_LENGTH'])
+INDEX_REWRITE_INTERVAL = _config['INDEX_REWRITE_INTERVAL']
+RETENTION_TIME = _config['RETENTION_TIME']      # purge entries older than this (0 = never)
+MAX_CONTENT_LENGTH = _config['MAX_CONTENT_LENGTH']
 BOARDS_DIR = _config['BOARDS_DIR']
 REGISTRY_FILE = _config['REGISTRY_FILE']
-MAX_SESSIONS = int(_config['MAX_SESSIONS'])
-PREFER_SECURE_COOKIES = bool(_config['PREFER_SECURE_COOKIES'])
-TOTP_MAX_FAILURES = int(_config['TOTP_MAX_FAILURES'])
-TOTP_BOARD_MAX_FAILURES = int(_config['TOTP_BOARD_MAX_FAILURES'])
-TOTP_LOCKOUT_WINDOW = parse_duration(_config['TOTP_LOCKOUT_TIME'])
-ACCESS_RATE_LIMIT = int(_config['ACCESS_RATE_LIMIT'])
-ACCESS_RATE_WINDOW = parse_duration(_config['ACCESS_RATE_WINDOW'])
-TRUSTED_PROXY_HOPS = int(_config['TRUSTED_PROXY_HOPS'])
+MAX_SESSIONS = _config['MAX_SESSIONS']
+PREFER_SECURE_COOKIES = _config['PREFER_SECURE_COOKIES']
+TOTP_BOARD_MAX_FAILURES = _config['TOTP_BOARD_MAX_FAILURES']
+ACCESS_RATE_LIMIT = _config['ACCESS_RATE_LIMIT']
+ACCESS_RATE_WINDOW = _config['ACCESS_RATE_WINDOW']
+TRUSTED_PROXY_HOPS = _config['TRUSTED_PROXY_HOPS']
+
+
+def cannot_write(path, e):
+    return RuntimeError(f"{os.path.abspath(path)} can't be written by the server's account ({e.strerror}): what it "
+                        f"holds would be gone at the next restart")
+
+
+def open_for_rows(path):
+    '''Make sure TSVZ can write a file, before it opens it: where it can't, it says so once and keeps the rows in
+    memory, and a restart forgets every board and every post. An empty file is as good to it as none.'''
+    try:
+        open(path, 'ab+').close()
+    except OSError as e:
+        raise cannot_write(path, e) from None
+    return path
 
 
 def _load_existing_secret(path):
     '''Return the stored cookie key, or None if absent/empty/unsafe. A key file
     readable or writable by group/other may already be exposed, so we refuse it
-    (and a fresh one is generated, invalidating existing sessions).'''
+    (and a fresh one is generated, invalidating existing sessions). One that is
+    there and can't be read stops the start.'''
     if not os.path.isfile(path):
         return None
     try:
@@ -174,8 +243,9 @@ def _load_existing_secret(path):
         with open(path) as f:
             data = f.read().strip()
         return data or None
-    except OSError:
-        return None
+    except OSError as e:
+        raise RuntimeError(f"{os.path.abspath(path)} can't be read by the server's account ({e.strerror}): a new key "
+                           f"in its place would end every login") from None
 
 def _persist_secret(path, sk):
     '''Atomically write the key with mode 0o600, replacing any existing file
@@ -197,7 +267,7 @@ def _persist_secret(path, sk):
 
 def resolve_secret_key(config):
     '''Use the configured SECRET_KEY, or persist a generated one to .wpaste_secret
-    so signed session cookies survive restarts.'''
+    so signed session cookies survive restarts; one that can't be written stops the start.'''
     sk = config.get('SECRET_KEY') or ''
     if sk:
         return sk
@@ -209,19 +279,16 @@ def resolve_secret_key(config):
     try:
         _persist_secret(secret_path, sk)
     except OSError as e:
-        print(f"Warning: could not persist SECRET_KEY to {secret_path}: {e}")
+        raise cannot_write(secret_path, e) from None
     return sk
 
 
 app = Flask(__name__)
-app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
-# A text message arrives as a form field, which Flask holds in memory and caps
-# at 500 KB by default — too small for a pasted log. Raise it, but keep a bound.
-app.config['MAX_FORM_MEMORY_SIZE'] = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
 # The most a text post may hold, in bytes of UTF-8: a pasted message or a `text` part over it is stored as a file (a
 # paste as <id>.txt), whole, which the page shows by its name with Open and Download. /messages carries every text post
-# in full on every change, so this bounds what one post adds to the list; the form limit above guards the request's
-# memory, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste command
+# in full on every change, so this bounds what one post adds to the list; PASTE_MAX (Request bodies) bounds what one
+# paste may send, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste
+# command
 # (its own repo) has TEXT_MAX, the same bound: it sends text over it as a file, named `stdin.txt` when it came from
 # stdin. Change both together.
 TEXT_POST_MAX = 64 * 1024
@@ -251,13 +318,29 @@ TERMINAL_UNSAFE = frozenset({'Cc', 'Cf', 'Cs', 'Zl', 'Zp'})
 TEXT_SHAPING = frozenset({'\u200c', '\u200d', '\u00ad'})
 
 
+@functools.lru_cache(maxsize=None)         # one for each `keep` this file uses: three
+def terminal_unsafe(keep):
+    '''The characters terminal_text replaces, as one compiled class of ranges: made on first use, by asking for every
+    code point's category once (0.1 s). The curl view runs it over every text of its board on every request, and a
+    class reads a million characters in 13 ms, where asking for each one's category took 140 (2026-12-24).'''
+    ranges, last = [], None
+    for code in range(sys.maxunicode + 1):
+        c = chr(code)
+        if unicodedata.category(c) in TERMINAL_UNSAFE and c not in TEXT_SHAPING and c not in keep:
+            if last == code - 1:
+                ranges[-1][1] = c
+            else:
+                ranges.append([c, c])
+            last = code
+    return re.compile('[' + ''.join(f'{re.escape(a)}-{re.escape(b)}' for a, b in ranges) + ']')
+
+
 def terminal_text(text, keep=''):
     '''Text for a terminal: each character of TERMINAL_UNSAFE made `_`, except
     those in `keep` and TEXT_SHAPING. The one rule for everything this server
     prints to a terminal (the curl view's names and text bodies, `admin list`);
     every call site uses it, so none can differ.'''
-    return ''.join(c if c in keep or c in TEXT_SHAPING or unicodedata.category(c) not in TERMINAL_UNSAFE else '_'
-                   for c in text)
+    return terminal_unsafe(keep).sub('_', text)
 
 
 def terminal_name(name):
@@ -265,6 +348,198 @@ def terminal_name(name):
     of terminal_text. safe_name, for a download header, only removes what
     gunicorn refuses: it keeps the name the user sent.'''
     return terminal_text(name)
+
+
+# ---------------------------------------------------------------------------
+# Request bodies
+#
+# What a client sends takes little memory whatever its size, its framing (a Content-Length or chunks) and its kind.
+# Every route but /message reads its body whole, and refuses one over SMALL_BODY_MAX, so only a /message writes to the
+# disk, and only one from a visitor who may post on that board (it is refused before its body is read). A /message is
+# read a piece at a time into one temp file (PostForm), the pasted text too. A body over its bound is a 413, never cut;
+# one that ends before its Content-Length, or before its last chunk, is a 400, never taken as whole.
+# ---------------------------------------------------------------------------
+# A form of any route but /message: a code, a secret, a setting, or, the largest, the value of a plugin's button, which
+# may be a text post's text (TEXT_POST_MAX). Twice that leaves room for the form around it. Werkzeug's reading of a form
+# can take 45 times its size in memory: 6 MB here.
+SMALL_BODY_MAX = 2 * TEXT_POST_MAX
+# The fields of such a form, of either kind: the widest of ours (setup) has three, and a plugin's page may send its own.
+# Each costs time as the form is read: a hundred take under 1 ms of CPU (2026-12-25).
+SMALL_FORM_FIELDS = 100
+# The most one pasted text may hold, and an urlencoded /message as a whole (`curl -d`): the 64 MiB it was before this
+# server read its forms itself. A pasted log is a few MB, and anything larger goes as a file.
+PASTE_MAX = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
+# A body is read this much at a time: Werkzeug's own step.
+BODY_PIECE = 64 * 1024
+# The header lines of one part of a form, parsed in memory at up to 45 times their size. A browser sends a field's name,
+# a file's name (255 characters are at most 1,020 bytes) and a type: under 2 KiB. (Lines that come within one piece of
+# the body pass up to 64 KiB more: the bound is on what the decoder keeps from one piece to the next.)
+PART_HEADERS_MAX = 16 * 1024
+# The parts of one form, of either kind. The most we know of at once is a folder of a thousand files, beside the page's
+# own fields; twice that leaves room. Each costs under 2 KB of memory until the request ends, and no file of its own.
+FORM_PARTS_MAX = 2000
+# A form stays in memory up to this size, then goes to the temp file: Werkzeug's own figure for one file of a form.
+SPOOL_MEMORY = 500 * 1024
+
+
+def body_is_left(environ):
+    '''Whether the request names a body that was not read to its end.'''
+    named = environ.get('CONTENT_LENGTH', '0') not in ('', '0') or 'HTTP_TRANSFER_ENCODING' in environ
+    return named and 'wpaste.body_read' not in environ
+
+
+def body_pieces(limit):
+    '''This request's body, up to BODY_PIECE bytes at a time. Its thread waits on the client meanwhile (Transfers).'''
+    environ = request.environ
+    length = get_content_length(environ)
+    if length is not None and length > limit:
+        raise RequestEntityTooLarge()
+    if length is None and 'wsgi.input_terminated' not in environ:
+        return          # no length, and a server that can't tell where the body ends: empty, as Werkzeug reads it
+    with waiting_on_client():
+        total = 0
+        while length is None or total < length:
+            try:
+                piece = environ['wsgi.input'].read(BODY_PIECE if length is None else min(BODY_PIECE, length - total))
+            except Exception:           # the connection broke, or the chunks are malformed or end too soon
+                raise ClientDisconnected() from None
+            if not piece:
+                if length is not None:
+                    raise ClientDisconnected()
+                break
+            total += len(piece)
+            if total > limit:
+                raise RequestEntityTooLarge()
+            yield piece
+    environ['wpaste.body_read'] = True
+
+
+class SmallBodyRequest(app.request_class):
+    '''A request whose body, whatever reads it (form, files, data, JSON), is at most SMALL_BODY_MAX and in memory whole
+    before any of it is used, and a form of at most SMALL_FORM_FIELDS. /message does not read its body through it
+    (PostForm).'''
+    max_form_parts = SMALL_FORM_FIELDS          # Werkzeug's bound for a multipart form; it has none for the other kind
+
+    @cached_property
+    def stream(self):
+        body = b''.join(body_pieces(SMALL_BODY_MAX))
+        if self.mimetype == 'application/x-www-form-urlencoded' and body.count(b'&') >= SMALL_FORM_FIELDS:
+            raise RequestEntityTooLarge()
+        return io.BytesIO(body)
+
+
+app.request_class = SmallBodyRequest
+
+
+class FormPart:
+    '''One part of a PostForm as a file to read: `size` bytes of the form's temp file, from `start`.'''
+    def __init__(self, spool, start, size):
+        self.spool, self.start, self.size, self.at = spool, start, size, 0
+
+    def read(self, size=-1):
+        left = self.size - self.at
+        self.spool.seek(self.start + self.at)
+        data = self.spool.read(left if size < 0 else min(size, left))
+        self.at += len(data)
+        return data
+
+    def seek(self, offset):
+        self.at = offset
+
+    def close(self):
+        pass            # the temp file goes when the last part does
+
+
+class PostForm:
+    '''The form of a /message, read off the connection into one temp file, so neither its size, nor how many parts it
+    has, nor what is in them costs memory or open files. `message` is the pasted text: a str, or a FormPart when it is
+    over TEXT_POST_MAX (it will be a file). `files` holds the uploads by field. Every other part is read past, not
+    kept. A form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds
+    nothing, so the post answers "nothing to post". `spool` is that temp file, the caller's, who closes it.'''
+    UPLOADS = ('text', 'image', 'video', 'file')
+
+    def __init__(self, spool):
+        self.message = ''
+        self.files = MultiDict()
+        self._pasted = False                    # the first `message` counts, any other is read past
+        self._held, self._browser = b'', 'Origin' in request.headers
+        self._spool = spool
+        kind, options = parse_options_header(request.headers.get('Content-Type'))
+        try:
+            if kind == 'multipart/form-data':
+                self._read_multipart(options.get('boundary', '').encode('ascii'))
+            elif kind == 'application/x-www-form-urlencoded':
+                self._read_urlencoded()
+        except ValueError:
+            self.message, self.files = '', MultiDict()
+
+    def _read_multipart(self, boundary):
+        decoder = MultipartDecoder(boundary, BODY_PIECE + PART_HEADERS_MAX, max_parts=FORM_PARTS_MAX)
+        for piece in itertools.chain(body_pieces(MAX_CONTENT_LENGTH), (None,)):
+            decoder.receive_data(piece)
+            if piece is not None and decoder.buffer.endswith(b'--' + boundary + b'-'):
+                # The form's end, cut between its last two dashes: Werkzeug (3.1.9) would now give the file before it a
+                # CR too many. The rest is a few bytes: wait for them.
+                continue
+            while not isinstance(event := decoder.next_event(), (NeedData, Epilogue)):
+                if isinstance(event, (Field, File)):
+                    start, done = self._spool.tell(), None      # done: takes the part once whole; None: it is read past
+                    paste = isinstance(event, Field) and event.name == 'message' and not self._pasted
+                    if paste:
+                        done = self._take_paste
+                    elif isinstance(event, File) and event.name in self.UPLOADS:
+                        done = functools.partial(self._take_file, event.name, clean_name(event.filename))
+                elif isinstance(event, Data) and done:
+                    if paste:
+                        self._write_paste(event.data, last=not event.more_data)
+                        if self._spool.tell() - start > PASTE_MAX:
+                            raise RequestEntityTooLarge()
+                    else:
+                        self._spool.write(event.data)
+                    if not event.more_data:
+                        done(FormPart(self._spool, start, self._spool.tell() - start))
+
+    def _read_urlencoded(self):
+        '''name=value&name=value..., `+` a space and %XX a byte. Only `message` means anything here.'''
+        name, ours, held = b'', None, b''       # ours: whether this pair is the paste; None until its `=` has come
+        pairs = 0
+        for piece in itertools.chain(body_pieces(PASTE_MAX), (b'&',)):
+            for i, run in enumerate(piece.split(b'&')):
+                if i:                           # an `&`: the pair before it is whole
+                    pairs += 1
+                    if pairs > FORM_PARTS_MAX:
+                        raise RequestEntityTooLarge()
+                    if ours:
+                        self._write_paste(unquote_to_bytes(held), last=True)
+                        self._take_paste(FormPart(self._spool, 0, self._spool.tell()))
+                    name, ours, held = b'', None, b''
+                if ours is None:
+                    before, equals, run = run.partition(b'=')
+                    name = (name + before)[:64]         # `message` with every letter as %XX is 21 bytes
+                    if not equals:
+                        continue
+                    ours = unquote_plus(name.decode('latin-1')) == 'message' and not self._pasted
+                if ours:
+                    held += run.replace(b'+', b' ')
+                    cut = held.find(b'%', max(0, len(held) - 2))        # an escape that the next piece finishes
+                    cut = len(held) if cut < 0 else cut
+                    self._write_paste(unquote_to_bytes(held[:cut]))
+                    held = held[cut:]
+
+    def _write_paste(self, data, last=False):
+        '''A browser sends every line end of a form's field as CR LF, whatever was typed: LF again, before the text is
+        measured or stored. (What curl and scripts send is what they mean.) A CR at the end waits for what follows it.'''
+        data = self._held + data
+        self._held = b'\r' if data.endswith(b'\r') and not last else b''
+        self._spool.write(data[:len(data) - len(self._held)].replace(b'\r\n', b'\n' if self._browser else b'\r\n'))
+
+    def _take_file(self, field, name, part):
+        self.files.add(field, FileStorage(part, name, field))
+
+    def _take_paste(self, part):
+        self._pasted = True
+        self.message = part if part.size > TEXT_POST_MAX else part.read().decode('utf-8', 'replace')
+
 
 # ---------------------------------------------------------------------------
 # Plugins: folders and the admin command
@@ -519,6 +794,7 @@ if TRUSTED_PROXY_HOPS > 0:
 
 if not os.path.exists(BASE_DIR):
     os.makedirs(BASE_DIR)
+os.makedirs(BOARDS_DIR, exist_ok=True)      # before the registry is opened below: it may lie in this folder
 
 
 def generate_random_id(index, length=8):
@@ -542,6 +818,19 @@ def validate_image(stream):
         return 'jxl'
     return None
 
+# The boxes an ISO media file (MP4, MOV, 3GP; `jP  ` is Motion JPEG 2000) may start with, in its bytes 4 to 8.
+ISO_MEDIA_BOXES = frozenset({b'ftyp', b'moov', b'mdat', b'wide', b'free', b'skip', b'jP  '})
+
+def looks_like_video(stream):
+    '''Whether an upload is a video or a sound by its first bytes: only one that starts as one is kept as a video.
+    filetype (1.2.0) misses much of what phones and recorders make: the 3GP, HEVC, AV1 and DASH brands of ISO media, a
+    MOV with no `ftyp`, and an MPEG transport stream (a sync byte `G` every 188 bytes, or every 192, four bytes in).'''
+    head = stream.read(512)
+    stream.seek(0)
+    kind = filetype.guess(head)
+    return bool(kind is not None and kind.mime.startswith(('video/', 'audio/')) or head[4:8] in ISO_MEDIA_BOXES or
+                head[:1] == head[188:189] == b'G' or head[4:5] == head[196:197] == b'G')
+
 def _is_utf8(data):
     try:
         data.decode('utf-8')
@@ -562,32 +851,45 @@ def delete_file_on_disk(index, message_id):
     '''Remove a message's file from disk. Delete (and retention expiry) means
     the content is gone and the space is back; there is no undo. The row is read once: the sweep, a list's build and
     a delete can each remove the same expired row, and a membership check followed by a read let the second one raise
-    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.'''
+    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.
+    True when the file is gone; False when it could not be removed, and the caller then keeps its row, so that nothing
+    is left on the disk that no board shows.'''
     row = index.get(message_id)
     if row is None:
-        print(f"Message {message_id} not found in index.")
-        return
+        return True
     file_path = row[2]
     try:
         os.remove(file_path)
     except FileNotFoundError:
         print(f"File not found: {file_path}")
     except OSError as e:
-        print(f"Could not delete {file_path}: {e}")
-    print(f"Message {message_id} deleted successfully.")
+        print(f"Could not delete {file_path}, so message {message_id} stays: {e}")
+        return False
+    return True
+
+def file_is_gone(path):
+    '''Whether a post's file is really not there. Any other error (a disk that fails for a moment) says nothing about
+    the file: os.path.exists takes it for "gone", which cost healthy posts their rows.'''
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
 
 
 # Default/root board: the original global, public, unowned board.
-mainIndex = TSVZ.TSVZed(INDEX_FILE, header=['id', 'unix_time', 'path', 'type', 'filename'],
+mainIndex = TSVZ.TSVZed(open_for_rows(INDEX_FILE), header=['id', 'unix_time', 'path', 'type', 'filename'],
                         rewrite_interval=INDEX_REWRITE_INTERVAL, verbose=False)
 # Every move of a board's clock queues its lists for a rebuild (BoardLists.changed); the name is looked up at the
 # call, as plugins' on_swap is, since board_lists is made further down (and tests put their own in its place).
 default_board = BoardState(None, mainIndex, BASE_DIR, on_bump=lambda state: board_lists.changed(state))
 
 rate_limiter = RateLimiter()
-boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
+boards = Boards(boards_dir=BOARDS_DIR, registry_file=open_for_rows(REGISTRY_FILE),
                 max_sessions=MAX_SESSIONS, index_rewrite_interval=INDEX_REWRITE_INTERVAL,
-                rate_limiter=rate_limiter, on_bump=lambda state: board_lists.changed(state))
+                on_bump=lambda state: board_lists.changed(state))
 
 
 # ---------------------------------------------------------------------------
@@ -861,23 +1163,22 @@ def get_client_ip():
     # spoofable and would let an attacker dodge per-IP rate limits/lockouts.
     return request.remote_addr or 'unknown'
 
-# TOTP lockout is keyed two ways: per IP (cheap, stops a single host) AND per
-# board across all IPs (so header/IP rotation cannot reset the counter). A
-# verification is locked out if EITHER ceiling is hit within the window.
-def _totp_locked(slug):
-    ip = get_client_ip()
-    return (rate_limiter.locked_out(f'totp:{slug}:{ip}', TOTP_MAX_FAILURES, TOTP_LOCKOUT_WINDOW) or
-            rate_limiter.locked_out(f'totp:{slug}', TOTP_BOARD_MAX_FAILURES, TOTP_LOCKOUT_WINDOW))
+def visitor_network():
+    '''What every limit counts this visitor by (client_network).'''
+    return client_network(get_client_ip())
 
-def _totp_record_failure(slug):
-    ip = get_client_ip()
-    rate_limiter.record_failure(f'totp:{slug}:{ip}')
-    rate_limiter.record_failure(f'totp:{slug}')
 
-def _totp_clear_failures(slug):
-    ip = get_client_ip()
-    rate_limiter.clear_failures(f'totp:{slug}:{ip}')
-    rate_limiter.clear_failures(f'totp:{slug}')
+@app.before_request
+def only_our_script_writes():
+    '''A POST acts with the visitor's logins and address, so in a browser it must come from this site's own script. One
+    that carries a cookie or an Origin comes from a browser, and there only a script of this site can add a header: a
+    form can't, nor anything a browser sends by itself, and another site's script is not allowed to (the browser asks
+    first, and this server doesn't say yes). curl and scripts send neither.'''
+    headers = request.headers
+    if request.method == 'POST' and ('Cookie' in headers or 'Origin' in headers) and 'X-Wpaste' not in headers:
+        return jsonify({"success": False,
+                        "error": "Refused: not sent by the board's own page. If it was, reload the page."}), 403
+
 
 def _set_session(slug, token):
     b = dict(session.get('b') or {})
@@ -898,24 +1199,18 @@ def session_authed(slug):
 
 def board_authed(slug):
     '''Cached per-request: is this request authenticated for `slug`?
-    True if it carries a valid session token OR a valid live TOTP code
+    True if it carries a valid session token OR a valid live TOTP code in X-TOTP
     (the stateless headless path, which does not consume a session slot).'''
     cache = g.setdefault('_authed', {})
     if slug in cache:
         return cache[slug]
     authed = session_authed(slug)
     if not authed:
-        # Header or query only — NOT request.values/form, which would parse the
-        # whole request body (up to MAX_CONTENT_LENGTH) just to auth, letting an
-        # unauthenticated POST to a non-postable board be buffered before the 401.
-        code = request.headers.get('X-TOTP') or request.args.get('totp')
+        # A code is read from the header or the form only, and here from the header alone: a POST is refused before its
+        # body is read.
+        code = request.headers.get('X-TOTP')
         if code:
-            if not _totp_locked(slug):
-                if boards.verify(slug, code):
-                    _totp_clear_failures(slug)
-                    authed = True
-                else:
-                    _totp_record_failure(slug)
+            authed = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
     cache[slug] = authed
     return authed
 
@@ -959,11 +1254,14 @@ def board_retention(slug):
         return RETENTION_TIME
 
 def _purge(state, message_id):
-    '''Internal delete used by retention cleanup (no permission check).'''
+    '''Delete one post, its file and then its row (no permission check). False when the file could not be removed: then
+    the row stays and no clock moves (each rebuild would purge, and move the clock, again).'''
     if message_id in state.index:
-        delete_file_on_disk(state.index, message_id)
+        if not delete_file_on_disk(state.index, message_id):
+            return False
         del state.index[message_id]
         state.bump()
+    return True
 
 def _stale(row, retention, now):
     '''True if a message row is due for purging: older than `retention`
@@ -988,7 +1286,7 @@ def live_rows(state):
         row = state.index.get(mid)
         if row is None:
             continue
-        if _stale(row, retention, now) or not os.path.exists(row[2]):
+        if _stale(row, retention, now) or file_is_gone(row[2]):
             stale.append(mid)
             continue
         rows.append((float(row[1]), mid, row))
@@ -1003,15 +1301,35 @@ def live_rows(state):
 # ---------------------------------------------------------------------------
 SWEEP_INTERVAL = 60   # seconds
 
+def remove_old_days(state):
+    '''Remove the folders of days whose every post has expired: what is left in one has no row (the server was killed in
+    the middle of an upload). A day more than the retention, as a post copied across midnight lies in the folder of the
+    day before. Decided by the folder's name alone: an index that can't be read must cost no file. BOARDS_DIR may lie in
+    the main board's folder: a folder that is it, or holds it, is no day's, whatever its name.'''
+    retention = board_retention(state.slug)
+    for day in os.listdir(state.base_dir) if retention else ():
+        with contextlib.suppress(ValueError):           # not a day's folder
+            if time.time() - datetime.strptime(day, '%Y-%m-%d').timestamp() > retention + 2 * DAY:
+                folder = os.path.join(os.path.realpath(state.base_dir), day)
+                if os.path.commonpath([folder, os.path.realpath(BOARDS_DIR)]) != folder:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+
 def sweep():
-    states = [default_board] + [boards.state(m['slug']) for m in boards.list_boards()]
-    for state in states:
-        if state is None:             # deleted since the listing
-            continue
+    '''Purge what has expired on every board. A board that nobody has opened since the start is loaded (for good: a
+    thread, and its index in memory) only when it may have something to purge: a retention, and a post's file in its
+    folder. So a board that was made and never used costs its row in the registry. Each board is on its own: one that
+    can't be loaded or read stops no other's retention.'''
+    for slug in [None] + [m['slug'] for m in boards.list_boards()]:
         try:
-            live_rows(state)
+            state = default_board if slug is None else boards.loaded_state(slug)
+            if state is None and board_retention(slug) and boards.holds_files(slug):
+                state = boards.state(slug)
+            if state is not None:           # None: nothing to purge, or deleted since the listing
+                live_rows(state)
+                remove_old_days(state)
         except Exception as e:
-            print(f"Sweep of board {state.slug or '(default)'} failed: {e}")
+            print(f"Sweep of board {slug or '(default)'} failed: {e}")
 
 def _sweep_loop():
     while True:
@@ -1025,8 +1343,9 @@ _background_started = threading.Lock()   # acquired once, by whoever starts the 
 
 @app.before_request
 def start_background():
-    # Started by the first request rather than at import, so only the serving process sweeps and rebuilds lists
-    # (never the debug reloader's parent or the admin CLI).
+    # Started with the server by gunicorn.conf.py's hook, so retention holds from the start on; under flask run and
+    # python app.py by the first request, so that only the serving process sweeps and rebuilds lists (never the debug
+    # reloader's parent or the admin CLI).
     if _background_started.acquire(blocking=False):
         threading.Thread(target=_sweep_loop, name='wpaste-sweep', daemon=True).start()
         threading.Thread(target=board_lists.run, name='wpaste-lists', daemon=True).start()
@@ -1134,8 +1453,6 @@ def index(slug):
         perm, authed = PUBLIC_PERM, False
     elif m:
         # Logged in by the session alone: the page's polls carry only its cookie, so that is what they will answer.
-        # (board_authed also takes a code in the URL, which the polls never send, and counts a wrong one against the
-        # board.)
         perm, authed = m['perm'], session_authed(cslug)
     else:
         # A board that doesn't exist is drawn as private and logged out, as scripts.js starts without a state, and
@@ -1225,6 +1542,7 @@ class BoardList:
     fresh_until: float            # time.time() past which a post in it may have expired (math.inf: none can)
     answer: dict                  # the whole answer, as it goes out as JSON
     body: bytes                   # the answer as JSON (list_json)
+    ends: tuple                   # ends[n]: where in body its first n posts end (list_body)
     gz: bytes | None              # body gzipped (gzip_body), or None under COMPRESS_MIN
     br: bytes | None              # body as brotli (BROTLI_QUALITY), or None under COMPRESS_MIN
 
@@ -1252,6 +1570,17 @@ def list_json(answer):
     that list: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return LONE_SURROGATE.sub(lambda m: f'\\u{ord(m.group()):04x}', text).encode('utf-8')
+
+
+def list_body(answer):
+    '''list_json(answer), made a post at a time, and where in it the first 0, 1, 2... posts end: a short list is cut
+    out of it (short_list_response).'''
+    # This key stands nowhere else in the text: inside a string, JSON writes a quote as \\".
+    head, key, tail = list_json({**answer, 'messages': []}).partition(b'"messages":[')
+    posts, ends = [list_json(post)[:-1] for post in answer['messages']], [len(head) + len(key)]
+    for i, post in enumerate(posts):
+        ends.append(ends[-1] + bool(i) + len(post))         # a comma before each but the first
+    return head + key + b','.join(posts) + tail, tuple(ends)
 
 
 def gzip_body(data):
@@ -1288,13 +1617,14 @@ def _build_list(state, clock, perm, authed):
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
-    messages, oldest = [], None
+    messages, oldest, unread = [], None, False
     for unix_time, id, row in live_rows(state):
         file_path, msg_type = row[2], row[3]
         if msg_type == 'text':
             try:
                 content = read_text(file_path)
-            except OSError:               # purged since live_rows() looked
+            except OSError:               # purged since live_rows() looked, or the disk fails for a moment
+                unread |= not file_is_gone(file_path)
                 continue
         elif msg_type in ('image', 'video', 'file'):
             content = f'{prefix}/{msg_type}/{id}'
@@ -1306,13 +1636,14 @@ def _build_list(state, clock, perm, authed):
                          "buttons": message_buttons(registry, state, row, post, can_post)})
         oldest = unix_time              # newest first: the last listed is the oldest
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
-    body = list_json(answer)
+    body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
-    # and live_rows purges (and bumps) as it always has.
+    # and live_rows purges (and bumps) as it always has. A list that lacks a post whose file is there but could not be
+    # read goes to its caller alone.
     retention = board_retention(state.slug)
-    fresh_until = oldest + retention if retention and oldest is not None else math.inf
+    fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     small = len(body) < COMPRESS_MIN
-    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body,
+    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
                      gz=None if small else gzip_body(body),
                      br=None if small else brotli.compress(body, quality=BROTLI_QUALITY))
 
@@ -1430,6 +1761,24 @@ def list_response(entry):
     return response
 
 
+# A short list over this is sent as it is, not gzipped: gzip takes 25 ms a megabyte and more, on every such request,
+# and anyone may ask for a public board's list with any limit. The page's (its newest 12 posts) is far under it.
+SHORT_LIST_GZIP_MAX = 1024 * 1024
+
+
+def short_list_response(entry, limit):
+    '''The newest `limit` posts of a kept list as the answer, with `truncated`: cut out of its finished body, so no post
+    is written as JSON again. compress_answer gzips it up to SHORT_LIST_GZIP_MAX, and leaves a longer one alone.'''
+    count = len(entry.ends) - 1
+    end = entry.ends[min(limit, count)]
+    tail = entry.body[entry.ends[-1]:-2] + (b',"truncated":true}\n' if limit < count else b',"truncated":false}\n')
+    response = app.response_class(entry.body[:end] + tail, mimetype='application/json')
+    if end + len(tail) > SHORT_LIST_GZIP_MAX:
+        response.direct_passthrough = True
+        response.vary.add('Accept-Encoding')
+    return response
+
+
 # ---------------------------------------------------------------------------
 # Routes — messages (default board: bare paths; named boards: /b/<slug>/...)
 # ---------------------------------------------------------------------------
@@ -1486,39 +1835,78 @@ def clean_name(name):
     return cut_utf8(stem, NAME_MAX_BYTES - len(ext)) + ext
 
 
+def store_post(state, msg_type, extension, name, save):
+    '''Store one post on a board and move its clock; its id. The one way anything is stored: `save(path)` writes its
+    file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None.
+    When the file can't be written (a full disk), or the board was deleted meanwhile, nothing of it stays.'''
+    folder = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
+    with state.rows:                    # against Boards.delete: a deleted board's folder is not made again
+        if state.deleted:
+            abort(404)
+        os.makedirs(folder, exist_ok=True)
+    file_id = generate_random_id(state.index)
+    path = os.path.join(folder, f"{file_id}{extension}")
+    try:
+        save(path)
+        with state.rows:                # and its row comes before the deletion, or not at all
+            if state.deleted:
+                abort(404)
+            state.index[file_id] = [str(datetime.now().timestamp()), path, msg_type, name or f"{file_id}{extension}"]
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        if state.deleted:
+            abort(404)
+        raise
+    state.bump()
+    return file_id
+
+
 def store_paste(state, text):
-    '''Store a pasted text on a board, as `<id>.txt` under today's folder, and move its clock. The one way a paste is
-    stored: /message and a plugin action's ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is
-    stored as a file post (still named `<id>.txt`), else as a text post. Returns the new post's id, or None (and stores
-    nothing) when the text is blank.'''
+    '''Store a pasted text on a board (store_post). The one way a paste is stored: /message and a plugin action's
+    ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is stored as a file post (named `<id>.txt`
+    too), else as a text post. /message gives one that long as the FormPart it came in, which is never in memory whole.
+    Returns the new post's id, or None (and stores nothing) when the text is blank.'''
+    if isinstance(text, FormPart):
+        if not any(piece.strip() for piece in iter(functools.partial(text.read, BODY_PIECE), b'')):
+            return None
+        text.seek(0)
+        return store_post(state, 'file', '.txt', None, FileStorage(text).save)
     if not text.strip():
         return None
     # Text is stored and read as UTF-8 whatever the server's locale, and measured in those bytes.
     data = text.encode('utf-8')
-    msg_type = 'text' if len(data) <= TEXT_POST_MAX else 'file'
-    dir_path = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
-    os.makedirs(dir_path, exist_ok=True)
-    file_id = generate_random_id(state.index)
-    file_path = os.path.join(dir_path, f"{file_id}.txt")
-    with open(file_path, 'wb') as file:
-        file.write(data)
-    state.index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, f"{file_id}.txt"]
-    state.bump()
-    return file_id
+    return store_post(state, 'text' if len(data) <= TEXT_POST_MAX else 'file', '.txt', None,
+                      FileStorage(io.BytesIO(data)).save)
+
+
+@app.errorhandler(OSError)
+def disk_is_full(e):
+    '''A post that doesn't fit on the disk is answered as that, so that the sender knows what would help; store_post has
+    removed what was written of it. Any other error is a 500 as before.'''
+    if e.errno not in (errno.ENOSPC, errno.EDQUOT):
+        raise e
+    print(f"The disk is full: {e}")
+    return jsonify({"success": False, "error": "The server's disk is full."}), 507
 
 
 @app.route('/message', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/message', methods=['POST'])
 def post_message(slug):
     state, perm, authed = resolve(slug, 'post')
-    index = state.index
-    today = datetime.now().strftime("%Y-%m-%d")
-    dir_path = os.path.join(state.base_dir, today)
-    if not os.path.exists(dir_path):
-        os.makedirs(dir_path, exist_ok=True)
+    # The form's temp file (it has no name) lies on the disk of the boards, which needs the room for the posts anyway,
+    # never in the system's temp folder. It is closed however the request ends: an error's traceback would keep it
+    # open, and its disk space used, until Python's cycle collector came by.
+    with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=BASE_DIR if slug is None else BOARDS_DIR) as spool:
+        form = PostForm(spool)
+        resolve(slug, 'post')   # the body may have taken hours: the board may have been closed or deleted meanwhile
+        return store_form(state, form)
 
+
+def store_form(state, form):
+    '''Store what a /message's form (PostForm) holds on the board, and answer.'''
     ids = []        # the new posts, in the order they are stored: a POST that stores nothing must not answer success
-    if pasted := store_paste(state, request.form.get('message', '')):
+    if pasted := store_paste(state, form.message):
         ids.append(pasted)
 
     # A text file sent as a `text` part keeps its name, so the page can show it
@@ -1526,30 +1914,24 @@ def post_message(slug):
     # one that isn't UTF-8 (a NUL byte is valid UTF-8, but means binary), or is
     # over TEXT_POST_MAX (64 KiB, a paste's bound too), is kept as a file
     # instead, never garbled.
-    for upload in request.files.getlist('text'):
+    for upload in form.files.getlist('text'):
         if upload.filename == '':
             continue
         data = upload.stream.read(TEXT_POST_MAX + 1)
         upload.stream.seek(0)
-        name = clean_name(upload.filename)
+        name = upload.filename          # PostForm has cut it (clean_name)
         extension = name_extension(name)
         is_text = len(data) <= TEXT_POST_MAX and b'\0' not in data and _is_utf8(data)
         msg_type = 'text' if is_text else 'file'
         if msg_type == 'text':
             extension = extension or '.txt'
-        file_id = generate_random_id(index)
-        file_path = os.path.join(dir_path, f"{file_id}{extension}")
-        upload.save(file_path)
-        print(f"{msg_type.capitalize()} saved to {file_path}")
-        index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
-        state.bump()
-        ids.append(file_id)
+        ids.append(store_post(state, msg_type, extension, name, upload.save))
 
     for field in ('image', 'video', 'file'):
-        for upload in request.files.getlist(field):
+        for upload in form.files.getlist(field):
             if upload.filename == '':
                 continue
-            name = clean_name(upload.filename)
+            name = upload.filename
             msg_type, extension = field, name_extension(name)
             if field == 'image':
                 # Keep what the sniffer can't confirm as an image (e.g. SVG) as
@@ -1559,18 +1941,14 @@ def post_message(slug):
                     extension = f".{image_extension}"
                 else:
                     msg_type = 'file'
-            file_id = generate_random_id(index)
-            file_path = os.path.join(dir_path, f"{file_id}{extension}")
-            upload.save(file_path)
-            print(f"{msg_type.capitalize()} saved to {file_path}")
-            index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
-            state.bump()
-            ids.append(file_id)
+            elif field == 'video' and not looks_like_video(upload.stream):
+                msg_type = 'file'
+            ids.append(store_post(state, msg_type, extension, name, upload.save))
 
     if not ids:
         return jsonify({"success": False, "error": "nothing to post"}), 400
     # What each was stored as, by its row (a post deleted meanwhile has none, and is left out).
-    rows = [(file_id, index.get(file_id)) for file_id in ids]
+    rows = [(file_id, state.index.get(file_id)) for file_id in ids]
     posts = [{"id": file_id, "type": row[3], "filename": row[4]} for file_id, row in rows if row]
     return jsonify({"success": True, "message": "Message saved successfully.", "posts": posts})
 
@@ -1604,9 +1982,14 @@ def get_last_update(slug):
 # bounds how late a plugin change reaches an open board (take() runs at the poll's entry), and the page's deadline for
 # a held poll (scripts.js).
 WAIT_MAX = 25
-# The threads every request shared before held polls (the example unit's --threads 8 then): kept for everything but
-# held polls, which take only the threads past these (serve_held_polls).
+# The most polls held at once, one for each visible tab of the site (serve_threads): what the server held when polls
+# were first held, and far more tabs than its boards have open.
+HELD_POLLS_MAX = 24
+# The threads every request shared before held polls (the example unit's --threads 8 then): kept for every request that
+# waits on nobody (serve_threads).
 PLAIN_THREADS = 8
+# The fewest threads worth splitting: what this server ran before transfers were counted.
+THREADS_MIN = 32
 
 
 def parse_wait(value):
@@ -1623,7 +2006,7 @@ def parse_wait(value):
 class HeldPolls:
     '''The server's held polls: at most `slots` at a time (a BoundedSemaphore, taken without waiting), one thread each
     for up to WAIT_MAX; past them a poll answers at once, as a plain poll, and the page polls at its 5 s tick. The slots
-    come from the threads gunicorn runs (serve_held_polls); with no gunicorn hook there are none, and every poll is
+    come from the threads gunicorn runs (serve_threads); with no gunicorn hook there are none, and every poll is
     plain. `stopping` is set by end(), at the server's stop.'''
     def __init__(self, slots):
         self.slots = slots
@@ -1650,10 +2033,9 @@ class HeldPolls:
         hold (the pool's threads are joined at exit), past the service manager's kill. Safe in a signal handler: Python
         runs it on the main thread, which in gunicorn's threaded worker runs only gunicorn's own loop, never app code,
         so it holds no board's condition when the signal lands (a re-entrant lock besides); and it takes no lock that a
-        request thread holds for long, which is why the boards come from loaded_states_now (no registry lock, held
-        across the load of a board's index) and not loaded_states.'''
+        request thread holds for long (Boards.loaded_states takes none).'''
         self.stopping = True
-        for state in [default_board, *boards.loaded_states_now()]:
+        for state in [default_board, *boards.loaded_states()]:
             with state.changed:
                 state.changed.notify_all()
 
@@ -1661,17 +2043,153 @@ class HeldPolls:
 held_polls = HeldPolls(0)       # none until gunicorn's hook tells the app its threads (flask run, python app.py: none)
 
 
-def serve_held_polls(threads):
-    '''Called by gunicorn.conf.py's post_worker_init with the worker's thread count: the threads past PLAIN_THREADS
-    hold polls. Logs one line, and returns the slot count.'''
-    global held_polls
-    held_polls = HeldPolls(max(0, threads - PLAIN_THREADS))
-    if held_polls.slots:
-        print(f'Held polls: {held_polls.slots} of {threads} threads ({PLAIN_THREADS} kept for every other request)')
+# ---------------------------------------------------------------------------
+# Transfers: the threads that wait on a client
+#
+# A thread that reads a request's body, or sends an answer that the socket doesn't take at once, goes at its client's
+# pace, and the reverse proxies in front (frp, Caddy) pass that pace on: a client that stops sending, or never reads,
+# holds the thread for good. So these threads are counted and bounded, and every other request has threads of its own.
+# ---------------------------------------------------------------------------
+# An answer up to this size takes no thread for longer than it takes to make: the socket's buffers take it at once (a
+# loopback socket took 2.6 MB from a sender whose other side read nothing, measured 2026-12-24; one of another
+# interface starts at 85 KB or more).
+SOCKET_TAKES = 64 * 1024
+# An answer made in memory (a list, the curl view) over this size goes out of a temp file with no name: whoever reads it
+# slowly then holds a place on the disk, and 96 of them no more than 96 MiB of memory. The largest live list is 716 KB.
+ANSWER_IN_MEMORY = 1024 * 1024
+# A client whose request is answered has this long, in s, to send more of its body, or to close a connection that ends:
+# gunicorn's own figure (util.close_graceful).
+CLIENT_RESTS = 2
+
+
+class Transfers:
+    '''The threads that wait on a client, at most `slots` at a time (0: no bound, with no gunicorn hook; `flask run`
+    makes a thread for every request). Nothing waits for a slot and nothing is refused for want of one: when all are
+    taken, one is ended: first those with no login, then those whose oldest board is the one made last (board_made), and
+    of equals the one that has moved no data for the longest. Anybody can make a board and log in to it, but none older
+    than the owner's: so whatever strangers open, they end each other's, and none of one who is logged in to an older
+    board, whichever board it goes to. (Neither an address nor how much a transfer moves tells the owner from a
+    stranger.)'''
+    def __init__(self, slots):
+        self.slots = slots
+        self._held = {}                 # socket -> (board_made() of its request, since when)
+        self._lock = threading.Lock()
+
+    def take(self, sock, made=math.inf):
+        if sock is None or not self.slots:
+            return
+        with self._lock:
+            if len(self._held) >= self.slots and sock not in self._held:
+                self._end(max(self._held, key=lambda s: (self._held[s][0], self._idle(s))))
+            self._held[sock] = (made, time.monotonic())
+
+    def release(self, sock):
+        with self._lock:
+            self._held.pop(sock, None)
+
+    def _idle(self, sock):
+        '''For how many seconds the connection has moved no data, either way, since the transfer began: Linux keeps it
+        for each TCP connection (struct tcp_info: tcpi_last_data_sent and tcpi_last_data_recv, in ms). Where the kernel
+        can't say (another system, a unix socket): how long the transfer has run.'''
+        held = time.monotonic() - self._held[sock][1]
+        try:
+            sent, received = struct.unpack_from('=I4xI', sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 56), 44)
+        except (OSError, AttributeError, struct.error):
+            return held
+        return min(held, sent / 1000, received / 1000)
+
+    def _end(self, sock):
+        '''Shut the connection down: its thread, wherever it waits (recv, send, sendfile), wakes with an error at once,
+        and goes the way it goes when a client hangs up.'''
+        del self._held[sock]
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+
+transfers = Transfers(0)        # no bound until gunicorn's hook tells the app its threads
+
+
+def board_made():
+    '''When the oldest of the boards this request is logged in to was made; math.inf with no login. Its logins: those of
+    its session cookie whose token still holds, on every board, and the board its X-TOTP code opened (board_authed). The
+    page sends the cookie with every request, so the owner's browser counts on the public board and on their newer
+    boards too. The cookie is read into a session of its own: a look at flask.session would put `Vary: Cookie` on the
+    answer, and no answer is to change by this.'''
+    cookie = app.session_interface.open_session(app, request)
+    slugs = [slug for slug, token in (cookie.get('b') or {}).items() if boards.valid_token(slug, token)]
+    slugs += [slug for slug, authed in g.get('_authed', {}).items() if authed]
+    made = [boards.meta(slug) for slug in slugs]
+    return min((float(meta['created']) for meta in made if meta), default=math.inf)
+
+
+@contextlib.contextmanager
+def waiting_on_client():
+    '''Around the reading of a request's body.'''
+    sock = request.environ.get('gunicorn.socket')
+    transfers.take(sock, board_made())
+    try:
+        yield
+    finally:
+        transfers.release(sock)
+
+
+@app.after_request
+def count_a_long_answer(response):
+    '''An answer over SOCKET_TAKES is a transfer from here until it is sent (finish_request), and one made in memory goes
+    out of a file over ANSWER_IN_MEMORY. Defined before every other after_request function, so that it runs last, on the
+    answer as it goes out. The answer to a HEAD and a 304 name a length that they don't send.'''
+    length = response.content_length
+    if request.method != 'HEAD' and response.status_code != 304 and (
+            response.is_streamed if length is None else length > SOCKET_TAKES):
+        if response.is_sequence and length > ANSWER_IN_MEMORY:
+            with contextlib.suppress(OSError):          # a full disk: out of memory, then
+                spool = tempfile.TemporaryFile(dir=BASE_DIR)
+                spool.writelines(response.iter_encoded())
+                spool.seek(0)
+                response.response, response.direct_passthrough = wrap_file(request.environ, spool), True
+        transfers.take(request.environ.get('gunicorn.socket'), board_made())
+    return response
+
+
+def finish_request(environ, answer):
+    '''Runs in a request's thread once its answer is sent, or the sending failed (gunicorn.conf.py's post_request): the
+    end of its transfer. Whatever is still to come from its client is waited for here, counted as a transfer: the rest of
+    a body that was refused, or that its route has no use for, which is thrown away; and where the connection ends with
+    this answer (gunicorn's Response says so), the client's own end of it. A client that rests for CLIENT_RESTS has had
+    its answer: the connection is shut.'''
+    sock = environ.get('gunicorn.socket')
+    try:
+        ends = sock is not None and answer.headers_sent and answer.should_close()
+        if ends or body_is_left(environ):
+            transfers.take(sock)
+            sock.settimeout(CLIENT_RESTS)
+            if ends:
+                sock.shutdown(socket.SHUT_WR)
+            while sock.recv(BODY_PIECE) if ends else environ['wsgi.input'].read(BODY_PIECE):
+                pass
+    except Exception:                   # it rests, or it is gone
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+    finally:
+        transfers.release(sock)
+
+
+def serve_threads(threads):
+    '''Called by gunicorn.conf.py's post_worker_init with the worker's thread count, which it splits: PLAIN_THREADS for
+    the requests that wait on nobody, a fifth of the rest for held polls, up to HELD_POLLS_MAX, and what is left for
+    transfers. Under THREADS_MIN there is nothing to split: no poll is held and no transfer counted. Logs one line, and
+    returns how many polls it holds.'''
+    global held_polls, transfers
+    polls = min(HELD_POLLS_MAX, (threads - PLAIN_THREADS) // 5) if threads >= THREADS_MIN else 0
+    held_polls, transfers = HeldPolls(polls), Transfers(threads - PLAIN_THREADS - polls if polls else 0)
+    if polls:
+        print(f'Held polls: {polls} of {threads} threads ({transfers.slots} for uploads and downloads, {PLAIN_THREADS} '
+              f'kept for every other request)')
     else:
-        print(f'Held polls: none ({threads} threads; held polls need more than {PLAIN_THREADS}, and a --threads on '
-              f"gunicorn's command line or in GUNICORN_CMD_ARGS wins over gunicorn.conf.py)")
-    return held_polls.slots
+        print(f'Held polls: none, and slow uploads can hold every thread ({threads} threads; it takes {THREADS_MIN} '
+              f"for both, and a --threads on gunicorn's command line or in GUNICORN_CMD_ARGS wins over "
+              f"gunicorn.conf.py)")
+    return polls
 
 
 ASCII_DIGITS = re.compile('[0-9]+')       # fullmatch: ASCII digits only (str.isdigit takes other scripts' digits)
@@ -1691,16 +2209,11 @@ def parse_limit(value):
 
 
 def board_clock(slug):
-    '''The clock of the board a request names, as of now; a 404 when there is no such board, as resolve answers. For
-    a request that must read the clock before resolve reads the permission and the login (get_messages). A board not
-    loaded yet is loaded here, before the permission check (the sweep loads every board anyway).'''
-    if slug is None:
-        return default_board.last_update
-    cslug = canonical_slug(slug)
-    state = boards.state(cslug) if cslug else None
-    if state is None:
-        abort(404)
-    return state.last_update
+    '''The clock of the board a request names, as of now, for a request that must read it before resolve reads the
+    permission and the login (get_messages). None for a board that is not loaded: only a request that may read it loads
+    it (resolve, which also answers for a board that doesn't exist).'''
+    state = default_board if slug is None else boards.loaded_state(canonical_slug(slug))
+    return state and state.last_update
 
 
 @app.route('/messages', methods=['GET'], defaults={'slug': None})
@@ -1708,14 +2221,19 @@ def board_clock(slug):
 def get_messages(slug):
     '''The board's list (build_list), served from the one kept until the board changes (BoardLists). The page takes
     its last_update as the clock of the list it draws, so its first list needs no /last-update first. With ?limit=N,
-    the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), made per
-    request from the kept answer (12 posts: 0.04 ms to make, 0.16 ms to gzip, measured 2026-12-12), never kept: a copy
-    per N would grow with every N anyone asks for. compress_answer gzips it; brotli is the whole list's alone.'''
+    the newest N posts of that same list, at its clock, with `truncated` (true when posts were left out), cut from the
+    kept list's body for each request (short_list_response), never kept: a copy per N would grow with every N anyone
+    asks for. compress_answer gzips it; brotli is the whole list's alone.'''
+    if request.headers.get('Sec-Fetch-Dest') not in (None, 'empty', 'document'):
+        abort(403)              # no list as a picture or a frame (browsers say which over https and on localhost only)
     # The clock first, before the permission and the login are read (resolve): a settings change or a logout that
     # lands after resolve read them has not moved the clock yet when it is read here, so this answer carries the
     # clock from before it and the page fetches again.
     clock = board_clock(slug)
     state, perm, authed = resolve(slug, 'read')
+    if clock is None:               # this request loaded the board, so it has a clock now: again, in the same order
+        clock = state.last_update
+        state, perm, authed = resolve(slug, 'read')
     limit = request.args.get('limit')
     if limit is not None:
         try:
@@ -1731,9 +2249,7 @@ def get_messages(slug):
     entry = board_lists.get(state, clock, perm, authed)
     if limit is None:
         return list_response(entry)
-    posts = entry.answer['messages']
-    return app.response_class(list_json({**entry.answer, 'messages': posts[:limit], 'truncated': limit < len(posts)}),
-                              mimetype='application/json')
+    return short_list_response(entry, limit)
 
 
 def live_row(state, message_id):
@@ -1868,11 +2384,18 @@ def get_file(slug, message_id):
 @app.route('/delete_all', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/delete_all', methods=['POST'])
 def delete_all_messages(slug):
+    '''Every post the board holds now; one that arrives meanwhile stays, whole.'''
     state, perm, authed = resolve(slug, 'delete')
+    left = 0
     for id in list(state.index):
-        delete_file_on_disk(state.index, id)
-    state.index.clear()
+        if delete_file_on_disk(state.index, id):
+            state.index.pop(id, None)
+        else:
+            left += 1
     state.bump()
+    if left:
+        return jsonify({"success": False,
+                        "message": f"{left} of the files could not be removed: these posts stay."}), 500
     return jsonify({"success": True, "message": "All messages have been deleted."})
 
 
@@ -1881,9 +2404,8 @@ def delete_all_messages(slug):
 def delete_message(slug, message_id):
     state, perm, authed = resolve(slug, 'delete')
     if message_id in state.index:
-        delete_file_on_disk(state.index, message_id)
-        del state.index[message_id]
-        state.bump()
+        if not _purge(state, message_id):
+            return jsonify({"success": False, "message": "The post's file could not be removed: the post stays."}), 500
         return jsonify({"success": True, "message": f"Message {message_id} deleted successfully."})
     return jsonify({"success": False, "message": "Message not found."})
 
@@ -2157,6 +2679,9 @@ def plugin_post(slug, name, message_id):
     nothing.'''
     in_action = request.method == 'POST'
     state, perm, authed = resolve(slug, 'post' if in_action else 'read')
+    if in_action:
+        request.stream              # the body is read here, whole (SmallBodyRequest), not inside the action
+        resolve(slug, 'post')       # it may have taken hours: the board may have been closed or deleted meanwhile
     registry = plugins.take()
     row = live_row(state, message_id)
     post = make_post(state, message_id, row) if row is not None else None
@@ -2293,7 +2818,7 @@ def cache_versioned_static(response):
 def board_access(slug):
     '''Tell the client what to do for `slug`: open / setup / login.
     Rate-limited per IP (this is also the board-enumeration oracle).'''
-    if not rate_limiter.allow(f'access:{get_client_ip()}', ACCESS_RATE_LIMIT, ACCESS_RATE_WINDOW):
+    if not rate_limiter.allow(f'access:{visitor_network()}', ACCESS_RATE_LIMIT, ACCESS_RATE_WINDOW):
         abort(429)
     cslug = canonical_slug(slug)
     if cslug is None:
@@ -2301,9 +2826,11 @@ def board_access(slug):
     if not boards.exists(cslug):
         candidate = new_secret()
         display = clean_display(request.args.get('display') or slug, cslug)    # what setup will store
-        return jsonify({"ok": True, "slug": cslug, "exists": False, "action": "setup",
-                        "display": display, "secret": candidate,
-                        "otpauth": provisioning_uri(candidate, display)})
+        response = jsonify({"ok": True, "slug": cslug, "exists": False, "action": "setup",
+                            "display": display, "secret": candidate,
+                            "otpauth": provisioning_uri(candidate, display)})
+        response.cache_control.no_store = True      # the board's secret, once it is set up with it
+        return response
     m = boards.meta(cslug)
     authed = board_authed(cslug)
     action = 'open' if (authed or can(m['perm'], 'read', False)) else 'login'
@@ -2318,19 +2845,12 @@ def board_setup(slug):
         return jsonify({"success": False, "message": "Invalid board name."}), 400
     if boards.exists(cslug):
         return jsonify({"success": False, "message": "Board already exists.", "exists": True}), 409
-    # Setup checks a client-supplied secret against a client-supplied code (no
-    # server secret to brute-force), so a per-IP limit on abuse is enough here.
-    key = f'setup:{cslug}:{get_client_ip()}'
-    if rate_limiter.locked_out(key, TOTP_MAX_FAILURES, TOTP_LOCKOUT_WINDOW):
-        return jsonify({"success": False, "message": "Too many attempts. Try again later."}), 429
     secret = (request.form.get('secret') or '').strip()
     code = (request.form.get('code') or '').strip()
     if not valid_secret_form(secret):       # the form new_secret() makes: 32 characters of A-Z and 2-7
         return jsonify({"success": False, "message": "Invalid secret: use 32 characters of A-Z and 2-7."}), 400
-    if not verify_code(secret, code):
-        rate_limiter.record_failure(key)
+    if not right_code(secret, code):        # a secret and a code of the client's own: nothing to guess here
         return jsonify({"success": False, "message": "Invalid code."}), 401
-    rate_limiter.clear_failures(key)
     # Atomic create: closes the check-then-create race where two concurrent
     # setups of the same new name would both succeed (the second resetting the
     # first's secret/session).
@@ -2346,16 +2866,16 @@ def board_setup(slug):
 def bump_sessions(cslug):
     '''A login, or the logout of a live session, moves the board's clock, so every page of it that still polls fetches
     /messages again on its next poll and draws who is logged in now: a browser's tabs share one cookie, and a login
-    may evict another session.'''
-    state = boards.state(cslug)
-    if state:                       # None when the board was deleted meanwhile
+    may evict another session. A board that is not loaded has no page that polls it.'''
+    state = boards.loaded_state(cslug)
+    if state:
         state.bump()
 
 
 def bump_loaded_boards():
     '''A plugin reload moves the clock of every loaded board, because the buttons in its list answer may have changed:
     a poll's clock moves whenever anything in the answer it guards changes. A board not loaded yet has no open page
-    polling it. loaded_states() copies the list under the registry's lock, so a board being loaded can't race it.'''
+    polling it. One that is being loaded builds its first list after this, with the new plugins.'''
     default_board.bump()
     for state in boards.loaded_states():
         state.bump()
@@ -2366,13 +2886,16 @@ def board_login(slug):
     cslug = canonical_slug(slug)
     if cslug is None or not boards.exists(cslug):
         return jsonify({"success": False, "message": "No such board."}), 404
-    if _totp_locked(cslug):
-        return jsonify({"success": False, "message": "Too many attempts. Try again later."}), 429
-    code = (request.form.get('code') or request.headers.get('X-TOTP') or '').strip()
-    if not boards.verify(cslug, code):
-        _totp_record_failure(cslug)
+    right, alone = boards.try_code(cslug, request.form.get('code') or request.headers.get('X-TOTP'),
+                                   TOTP_BOARD_MAX_FAILURES)
+    if right is None:
+        return jsonify({"success": False, "message": "A code is six digits."}), 401
+    if not right and not alone:         # the page keeps this code and sends the next two after it
+        return jsonify({"success": False, "next_code": True,
+                        "message": "Too many wrong codes were sent to this board today, so it asks for three in a row: "
+                                   "enter each new one as soon as your app shows it."}), 429
+    if not right:
         return jsonify({"success": False, "message": "Invalid code."}), 401
-    _totp_clear_failures(cslug)
     token = boards.issue_token(cslug)
     _set_session(cslug, token)
     bump_sessions(cslug)
@@ -2393,6 +2916,11 @@ def board_logout(slug):
     return jsonify({"success": True})
 
 
+# The longest retention a board may be given, as text. A century in seconds is 10 characters, and the page sends what
+# was typed; the registry keeps the text, and writes it again at every login.
+RETENTION_MAX_CHARS = 32
+
+
 @app.route('/b/<slug>/settings', methods=['POST'])
 def board_settings(slug):
     state, perm, authed = resolve(slug, 'admin')
@@ -2410,6 +2938,8 @@ def board_settings(slug):
         retention = request.form['retention'].strip()
         if retention != '':
             try:
+                if len(retention) > RETENTION_MAX_CHARS:
+                    raise ValueError
                 parse_duration(retention)
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Invalid retention — use e.g. 4h or 7d, or 0 for never."}), 400

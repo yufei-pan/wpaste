@@ -724,8 +724,9 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
     of the 420 ms to the first cards on the largest board). Nothing else in the page's script uses any of the calls
     and properties listed in LAYOUT_READS, which make the browser lay the page out when they are read, but on a page a
     link opened at a post (showLinked, after the frame's own layout and as the visitor scrolls: test_send_and_link.py)
-    and focus(), called twice more, neither inside the list's drawing: copyFormats gives the focus back after a copy, and
-    openModal puts it in the dialog's first control.'''
+    and focus(), called three times more, never inside the list's drawing: copyFormats gives the focus back after a copy,
+    openModal puts it in the dialog's first control, and the login dialog back in its field when the board asks for the
+    next code.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function pulseLive() {')
     assert scripts[start:start + 6] == [
@@ -736,7 +737,7 @@ def test_the_live_dot_restarts_its_pulse_across_a_frame(client):
                      "page.style.minHeight = at + innerHeight + 'px';",
                      'if (at === null || Math.abs(scrollY - at) <= 1) return;',
                      'if (previous && previous.focus) previous.focus({ preventScroll: true });',
-                     'if (focusable) focusable.focus();']
+                     'if (focusable) focusable.focus();', "input.value = ''; input.focus();"]
 
 
 # --- the page's static files under versioned URLs -----------------------------------------------------------------

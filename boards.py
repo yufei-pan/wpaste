@@ -21,12 +21,15 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
             [5]=created [6]=display
 '''
 import datetime
+import hmac
+import ipaddress
 import os
 import re
 import time
 import shutil
 import secrets
 import threading
+import unicodedata
 from collections import deque
 
 import TSVZ
@@ -73,8 +76,8 @@ RESERVED_SLUGS = {'default', 'main'}   # both name the default/root board
 _SLUG_SUB = re.compile(r'[^a-z0-9]+')
 
 # A board's display name is stored at most this long: canonical_slug's maxlen, because the page sends the slug as the
-# display name. Setup is the only place a name comes in, and anyone can call it: a form field may be 64 MiB, and the
-# row (name included) is written again on every login, so an uncapped name grew the registry by megabytes.
+# display name. Setup is the only place a name comes in, and anyone can call it: its form may be 128 KiB, and the row
+# (name included) is written again on every login, so an uncapped name would grow the registry.
 DISPLAY_MAX = 64
 
 def canonical_slug(raw, maxlen=64):
@@ -92,8 +95,10 @@ def canonical_slug(raw, maxlen=64):
 
 def clean_display(raw, fallback):
     '''A board's display name as stored: stripped and cut to DISPLAY_MAX characters the way canonical_slug cuts a slug,
-    or `fallback` (the slug) when nothing is left.'''
-    return (str(raw or '').strip()[:DISPLAY_MAX].strip()) or fallback
+    or `fallback` (the slug) when it doesn't fold to that slug: a name that leads to another board, or to none, would
+    let one board pass for another.'''
+    display = str(raw or '').strip()[:DISPLAY_MAX].strip()
+    return display if canonical_slug(display) == fallback else fallback
 
 
 # ---------------------------------------------------------------------------
@@ -114,49 +119,68 @@ def valid_secret_form(secret):
 def provisioning_uri(secret, display, issuer='wpaste'):
     return pyotp.TOTP(secret).provisioning_uri(name=display or 'board', issuer_name=issuer)
 
-def verify_code(secret, code, now=None):
-    '''True when `code` is the secret's TOTP code at `now` (an aware datetime,
-    default this moment) or one step either side. The time handed to pyotp is
-    always timezone-aware: given none, or a naive one, pyotp before 2.12 counts
-    from local time through time.mktime, which in the hour repeated when daylight
-    saving ends reads an hour early and refuses every valid code.'''
-    if not secret or not code:
-        return False
+# How many codes in a row a board asks for after its wrong ones of the day (Boards.try_code). Of the 10**(6 n) ways to
+# write n codes three are right at any moment, and a server kept fully busy looks at 3,400 a second (measured
+# 2026-12-25): in a year that finds two in a row with a chance of 27%, three in a row with one of 3 in ten million.
+CODES_IN_A_ROW = 3
+CODES = re.compile(r'(?:[0-9]{6}){1,%d}' % CODES_IN_A_ROW)
+# What is typed or sent as a code is read up to this many characters: eighteen digits with a space between any two are 35.
+TYPED_MAX = 64
+DAY = 86400
+
+def right_code(secret, typed, now=None):
+    '''How many of the secret's TOTP codes in a row end what somebody typed or sent, the last of them the one at `now`
+    (an aware datetime, default this moment) or one step either side: 0 for a wrong one, CODES_IN_A_ROW at most. None
+    for what can't be codes: anything but six, twelve or eighteen digits, once the spaces are out ("123 456") and every
+    script's digits are ASCII. The time handed to pyotp is always timezone-aware: given a naive one, it counts from
+    local time through time.mktime, which in the hour repeated when daylight saving ends reads an hour early.'''
+    typed = str(typed or '')
+    if len(typed) > TYPED_MAX:
+        return None
+    digits = ''.join(str(unicodedata.decimal(c, c)) for c in typed if not c.isspace())
+    if not CODES.fullmatch(digits):
+        return None
+    totp, now = pyotp.TOTP(secret), now or datetime.datetime.now(datetime.timezone.utc)
+    at = [totp.at(now, counter_offset=step) for step in range(-CODES_IN_A_ROW, 2)]
+    rows = [''.join(at[:end]) for end in (-2, -1, None)]        # each ends in one of the three that are right now
+    return max((codes for codes in range(1, CODES_IN_A_ROW + 1) for row in rows
+                if hmac.compare_digest(digits[-6 * codes:], row[-6 * codes:])), default=0)
+
+
+def client_network(address):
+    '''What the limits count a visitor by: an IPv4 address as it is, an IPv6 one by its /64, the least any line or phone
+    is given (RFC 6177), so its holder can't be 2**64 visitors. Anything else (a unix socket's empty address) is
+    itself.'''
     try:
-        return pyotp.TOTP(secret).verify(str(code).strip(), valid_window=1,
-                                         for_time=now or datetime.datetime.now(datetime.timezone.utc))
-    except Exception:
-        return False
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return str(address)
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((int(ip), 64), strict=False))
 
 
 # ---------------------------------------------------------------------------
 # Rate limiter — in-memory, single-process (wpaste runs one worker).
 # ---------------------------------------------------------------------------
 class RateLimiter:
-    '''Sliding-window event throttle plus failure-based lockout. Keys are
-    client-derived (IP, board slug), so they must not accumulate forever: each
-    op drops its key when its deque empties, and a periodic sweep reaps keys
-    that were touched once and abandoned.'''
-    def __init__(self, sweep_interval=600.0):
-        self._events = {}    # key -> deque[timestamps]
-        self._fails = {}     # key -> deque[timestamps]
+    '''A sliding-window event throttle. In memory: a restart forgets it.'''
+    def __init__(self, sweep_interval=60.0):        # the window of a board lookup, the key anybody can make most of
+        self._events = {}               # key (client-derived, so swept) -> deque: when its last events came
         self._lock = threading.Lock()
         self._max_window = 0.0          # widest window seen, for the sweep horizon
         self._sweep_interval = sweep_interval
         self._last_sweep = time.monotonic()
 
     def _sweep(self, now):
-        '''Drop keys whose newest timestamp is older than any live window.'''
+        '''Drop the keys whose newest event is older than any window.'''
         if now - self._last_sweep < self._sweep_interval:
             return
         self._last_sweep = now
-        for store in (self._events, self._fails):
-            for k in list(store):
-                dq = store[k]
-                while dq and now - dq[0] > self._max_window:
-                    dq.popleft()
-                if not dq:
-                    del store[k]
+        for key in [key for key, at in self._events.items() if now - at[-1] > self._max_window]:
+            del self._events[key]
 
     def allow(self, key, max_events, window):
         '''Record an event for `key`; return False if it exceeds `max_events`
@@ -165,38 +189,11 @@ class RateLimiter:
         with self._lock:
             self._max_window = max(self._max_window, window)
             self._sweep(now)
-            dq = self._events.setdefault(key, deque())
-            while dq and now - dq[0] > window:
-                dq.popleft()
-            if len(dq) >= max_events:
+            at = self._events.setdefault(key, deque(maxlen=max_events))
+            if len(at) == max_events and now - at[0] <= window:
                 return False
-            dq.append(now)
+            at.append(now)
             return True
-
-    def record_failure(self, key):
-        now = time.monotonic()
-        with self._lock:
-            self._sweep(now)
-            self._fails.setdefault(key, deque()).append(now)
-
-    def locked_out(self, key, max_fails, window):
-        '''True if `key` has at least `max_fails` failures in the trailing
-        `window` seconds.'''
-        now = time.monotonic()
-        with self._lock:
-            self._max_window = max(self._max_window, window)
-            self._sweep(now)
-            dq = self._fails.setdefault(key, deque())
-            while dq and now - dq[0] > window:
-                dq.popleft()
-            locked = len(dq) >= max_fails
-            if not dq:                  # don't leave an empty key behind
-                del self._fails[key]
-            return locked
-
-    def clear_failures(self, key):
-        with self._lock:
-            self._fails.pop(key, None)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +217,10 @@ class BoardState:
         # Notified at each move of the clock: a poll that names the clock it drew waits on it (app.py, HeldPolls). One
         # per board, so a change of one board wakes only the polls held on it.
         self.changed = threading.Condition()
+        # Set, under `rows`, when the board is deleted (Boards.delete). A post is stored under the same lock (app.py,
+        # store_post), so none gets a row in a board that is gone, and its folder is not made again.
+        self.deleted = False
+        self.rows = threading.Lock()
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one
@@ -241,17 +242,18 @@ REGISTRY_HEADER = ['slug', 'secret', 'perm', 'retention', 'tokens', 'created', '
 
 class Boards:
     def __init__(self, *, boards_dir, registry_file, max_sessions,
-                 index_rewrite_interval, rate_limiter, on_bump=None):
+                 index_rewrite_interval, on_bump=None, rate_limiter=None):
+        # rate_limiter: not used. The wpaste command's tests (another repo) pass one, to this version and older ones.
         self.boards_dir = boards_dir
         self.on_bump = on_bump        # given to every board state loaded (BoardState.bump)
         self.max_sessions = int(max_sessions)
         self.index_rewrite_interval = int(index_rewrite_interval)
-        self.rl = rate_limiter
         os.makedirs(boards_dir, exist_ok=True)
         self.registry = TSVZ.TSVZed(registry_file, header=REGISTRY_HEADER,
                                     rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
         self._states = {}             # slug -> BoardState
+        self._wrong = {}              # slug -> deque: when its last wrong codes came (try_code)
         # Reentrant: mutators hold it across a read-modify-write AND call the
         # readers below (which also take it).
         self._lock = threading.RLock()
@@ -295,7 +297,11 @@ class Boards:
             if st is None and slug in self.registry:
                 base_dir = os.path.join(self.boards_dir, slug)
                 os.makedirs(base_dir, exist_ok=True)
-                index = TSVZ.TSVZed(os.path.join(base_dir, 'index.tsv'),
+                index_file = os.path.join(base_dir, 'index.tsv')
+                # Opened here first: a file that can't be written raises, where TSVZ keeps its rows in memory only (a
+                # restart then loses them); and one that TSVZ makes it names in the log, a private board's name.
+                open(index_file, 'ab').close()
+                index = TSVZ.TSVZed(index_file,
                                     header=['id', 'unix_time', 'path', 'type', 'filename'],
                                     rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
@@ -304,15 +310,10 @@ class Boards:
             return st
 
     def loaded_states(self):
-        '''The boards loaded so far, copied under the lock (a board may be loading or deleted meanwhile).'''
-        with self._lock:
-            return list(self._states.values())
-
-    def loaded_states_now(self):
-        '''The boards loaded so far, copied with no lock taken: for the stop's signal handler (app.py, HeldPolls.end),
-        which must not wait for the registry's lock, held by a request thread across the load of a board's index from
-        disk. dict.copy() is one atomic call (the free-threaded build's too), so the copy is whole; a board loaded after
-        it holds no poll that began before the stop.'''
+        '''The boards loaded so far, copied with no lock: the stop's signal handler asks too (app.py, HeldPolls.end),
+        and must not wait for the registry's lock, which a request thread holds across the load of a board's index from
+        disk. dict.copy() is one atomic call (the free-threaded build's too), so the copy is whole. A board that is
+        loaded after it has no page yet that polls it.'''
         return list(self._states.copy().values())
 
     def loaded_state(self, slug):
@@ -326,11 +327,15 @@ class Boards:
         '''Atomically register a NEW board and return its TOTP secret, or None if
         a board with this slug already exists. No session yet. Pass `secret` to
         commit a secret already shown to the user as a QR. The display name is
-        stored through clean_display (at most DISPLAY_MAX characters).'''
+        stored through clean_display (at most DISPLAY_MAX characters). Files found under the name (a registry that
+        was lost, a removal that failed) are set aside first: a new board never shows what another one held.'''
         secret = secret or new_secret()
         with self._lock:
             if slug in self.registry:
                 return None
+            aside = self._set_aside(slug)
+            if aside:
+                print(f"Board '{slug}' is new, but {self.boards_dir} held a folder of that name: moved to {aside}")
             self._write_row(slug, secret=secret,
                             perm=perm if perm in PERMS else DEFAULT_PERM,
                             retention=retention, tokens=[],
@@ -379,18 +384,68 @@ class Boards:
             existed = slug in self.registry
             if existed:
                 del self.registry[slug]
+            self._wrong.pop(slug, None)
             st = self._states.pop(slug, None)
-        # Stop the per-board index's append thread before removing its file,
-        # or it errors flushing to a path that no longer exists.
-        if st is not None:
-            try:
-                st.index.close()
-            except Exception:
-                pass
-        board_dir = os.path.join(self.boards_dir, slug)
-        if os.path.isdir(board_dir):
-            shutil.rmtree(board_dir, ignore_errors=True)
+            if st is not None:
+                with st.rows:               # a post being stored has its row by now, or finds the board gone
+                    st.deleted = True
+                # Stop the per-board index's append thread before removing its file,
+                # or it errors flushing to a path that no longer exists.
+                try:
+                    st.index.close()
+                except Exception:
+                    pass
+            # Out of the name's way first: the name can be set up again at once, whatever becomes of the removal.
+            aside = self._set_aside(slug)
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
+            if os.path.exists(aside):
+                print(f"Board '{slug}' is deleted, but some of its files could not be removed: {aside}")
         return existed
+
+    def _set_aside(self, slug):
+        '''Move a board's folder to a name no board can have (a slug holds no `~`); its new path, or None when there
+        was none.'''
+        folder = os.path.join(self.boards_dir, slug)
+        if not os.path.isdir(folder):
+            return None
+        aside = f'{folder}~{time.time_ns()}'
+        os.rename(folder, aside)
+        return aside
+
+    def holds_files(self, slug):
+        '''Whether the board's folder holds a post's file (each is in a folder of its day). Read from the disk; the
+        board is not loaded.'''
+        try:
+            with os.scandir(os.path.join(self.boards_dir, slug)) as entries:
+                return any(os.listdir(day.path) for day in entries if day.is_dir())
+        except FileNotFoundError:           # never opened, so it has no folder yet (or deleted this moment)
+            return False
+
+    # --- codes ---------------------------------------------------------------
+    def try_code(self, slug, typed, most):
+        '''The one place a board's code is tried, for a login and for X-TOTP alike. Gives (right, alone): `right` is None
+        for what is no code, and `alone` whether one code is enough today. After `most` wrong ones within a day, from
+        anybody, it isn't, and only CODES_IN_A_ROW get in, from anywhere: so nobody is locked out, and nobody guesses.
+        (Three codes of a million are right at any moment: ten tries a day, every day for a year, find one with a chance
+        of 1.1%.) The count is read and raised in one step, so requests sent side by side get no more tries; nothing
+        takes one off, and what is no code is not counted. In memory: a restart forgets it.'''
+        meta = self.meta(slug)
+        codes = meta and right_code(meta['secret'], typed)
+        if codes is None:
+            return None, True
+        with self._lock:
+            if slug not in self.registry:           # deleted meanwhile, and its count with it
+                return None, True
+            wrong, now = self._wrong.setdefault(slug, deque(maxlen=most)), time.monotonic()
+            enough = lambda: len(wrong) < most or now - wrong[0] > DAY
+            alone = enough()
+            if alone and not codes:
+                wrong.append(now)
+                if not enough():
+                    print(f"Board '{slug}' was sent {most} wrong codes within a day: it now lets in only "
+                          f'{CODES_IN_A_ROW} codes in a row')
+            return codes >= (1 if alone else CODES_IN_A_ROW), alone
 
     # --- sessions / tokens -------------------------------------------------
     def _tokens(self, slug):
@@ -427,8 +482,3 @@ class Boards:
             self._write_row(slug, secret=m['secret'], perm=m['perm'],
                             retention=m['retention'], tokens=tokens,
                             created=m['created'], display=m['display'])
-
-    # --- totp --------------------------------------------------------------
-    def verify(self, slug, code):
-        m = self.meta(slug)
-        return bool(m) and verify_code(m['secret'], code)

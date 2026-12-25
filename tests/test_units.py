@@ -149,16 +149,6 @@ def test_rate_limiter_allows_up_to_the_limit():
     assert not rl.allow('k', 3, 60)
     assert rl.allow('other', 3, 60)
 
-def test_rate_limiter_lockout_and_clear():
-    rl = RateLimiter()
-    for _ in range(2):
-        assert not rl.locked_out('k', 3, 60)
-        rl.record_failure('k')
-    rl.record_failure('k')
-    assert rl.locked_out('k', 3, 60)
-    rl.clear_failures('k')
-    assert not rl.locked_out('k', 3, 60)
-
 
 # --- TOTP time ---------------------------------------------------------------
 def rfc6238(secret, at):
@@ -180,28 +170,28 @@ def pacific(monkeypatch):
     time.tzset()
 
 
-def test_verify_code_in_the_hour_daylight_saving_repeats(pacific):
+def test_right_code_in_the_hour_daylight_saving_repeats(pacific):
     '''pyotp before 2.12 counts a naive time from local time through time.mktime, which in the second 01:30 reads an
-    hour early: every valid code was refused, the phone's too. Both 01:30s take their own code. Only what verify_code
+    hour early: every valid code was refused, the phone's too. Both 01:30s take their own code. Only what right_code
     does with an aware time is tested, so that the test holds on every pyotp (what the naive path does varies with the
-    pyotp and with libc's own state in the process, which one earlier call can change); that verify_code hands pyotp an
+    pyotp and with libc's own state in the process, which one earlier call can change); that right_code hands pyotp an
     aware time is the next test.'''
     first, second = (datetime(2026, 11, 1, h, 30, tzinfo=timezone.utc) for h in (8, 9))   # 01:30 PDT, 01:30 PST
     secret = pyotp.random_base32()
     for at in (first, second):
-        assert boards.verify_code(secret, rfc6238(secret, at.timestamp()), now=at), at
-        assert not boards.verify_code(secret, rfc6238(secret, at.timestamp() - 3600), now=at), at
+        assert boards.right_code(secret, rfc6238(secret, at.timestamp()), now=at), at
+        assert not boards.right_code(secret, rfc6238(secret, at.timestamp() - 3600), now=at), at
 
 
-def test_verify_code_hands_pyotp_an_aware_time(monkeypatch):
-    '''The default path (now): pyotp is given this moment, timezone-aware, never a naive time or none.'''
+def test_right_code_hands_pyotp_an_aware_time(monkeypatch):
+    '''The default path (now): pyotp is given this moment, timezone-aware, never a naive time.'''
     seen = []
 
-    def verify(self, otp, for_time=None, valid_window=0):
+    def at(self, for_time, counter_offset=0):
         seen.append(for_time)
-        return True
-    monkeypatch.setattr(pyotp.TOTP, 'verify', verify)
-    assert boards.verify_code(pyotp.random_base32(), '123456')
-    [for_time] = seen
+        return '123456'
+    monkeypatch.setattr(pyotp.TOTP, 'at', at)
+    assert boards.right_code(pyotp.random_base32(), '123456')
+    [for_time] = set(seen)
     assert for_time.tzinfo is not None
     assert abs(for_time.timestamp() - time.time()) < 5

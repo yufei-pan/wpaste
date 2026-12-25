@@ -4,6 +4,8 @@ of these statements and rules are pinned here, whole (not the drop's handler).''
 import io
 import re
 
+import pytest
+
 import app as wpaste
 from conftest import LINKED_LINE, code_lines, messages, new_board
 from test_page_load import css_blocks
@@ -214,7 +216,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     assert [line for line in scripts if 'upload(formData' in line] == [
         'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 44) == [
+    assert block(scripts, 'function showUpload(state, said, percent) {', 46) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
@@ -242,7 +244,8 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         'const failed = {',
         "0: gone ? 'No answer came. It may have arrived: look at the list before you send it again.'",
         ": stopped ? 'Stopped' : 'Upload failed: the connection was lost, or a picked file has changed since (pick it again)',",
-        '400: \'Nothing to send. If you picked a file, pick it again.\', 401: \'Login required\', 413: \'Too large\', 507: "The server\'s disk is full",',
+        "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
+        '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed';",
         "showUpload('upload-failed', failed, 0);",
         'showToast(failed);',
@@ -252,13 +255,14 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         'resolve(xhr.status === 200);',
         '};',
         "xhr.open('POST', api('/message'));",
+        "xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);",
         'xhr.send(formData);',
         '});',
         '}',
         "function uploadField(file, picker = 'file') {",
         "if (MARKDOWN_NAME.test(file.name)) return 'text';",
-        'if (/\\.ts$/i.test(file.name)) return picker;',
         "return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;",
+        '}',
     ]
     rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
     assert rules['.upload-failed #progressContainer'] == 'display: none;'
@@ -374,6 +378,19 @@ def test_a_markdown_file_sent_as_the_page_sends_it_is_a_text_post_up_to_64_kib(c
     assert sorted((m['filename'], m['type']) for m in messages(client)) == [('a.md', 'text'), ('b.markdown', 'file')]
 
 
+# An MPEG transport stream: a sync byte `G` every 188 bytes.
+STREAM = (b'G' + bytes(187)) * 4
+
+
+@pytest.mark.parametrize('field', ['video', 'file', 'image'])
+def test_a_ts_file_is_a_video_only_when_its_bytes_are(client, field):
+    '''Browsers call a `.ts` a video (video/mp2t), and it is most often TypeScript. The page sends it as what it is called,
+    or, known by no type, under the picker it came from; the server keeps as a video only what starts as one.'''
+    client.post('/message', data={field: [(io.BytesIO(b'export const a = 1;\n' * 40), 'a.ts'), (io.BytesIO(STREAM), 'b.ts')]})
+    assert sorted((m['filename'], m['type']) for m in messages(client)) == [
+        ('a.ts', 'file'), ('b.ts', 'video' if field == 'video' else 'file')]
+
+
 # --- Copy on a picture ---------------------------------------------------------------------------------------------------
 def test_a_picture_is_copied_in_the_tap_itself(client):
     '''Safari lets a page write to the clipboard only in the tap (webkit.org/blog/10855), and the write used to come after
@@ -447,7 +464,7 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
     assert block(scripts, 'async function post(url, body) {', 11) == [
         'async function post(url, body) {',
         'try {',
-        "return await fetch(url, { method: 'POST', body: body });",
+        "return await fetch(url, { method: 'POST', headers: OURS, body: body });",
         '} catch (e) {',
         "const said = 'No answer from the server. Try again.';",
         "const line = document.getElementById('modalErr');",
@@ -469,7 +486,7 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
     ]
     assert [line for line in scripts if re.search(r'\bfetch\(', line)] == [
         "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
-        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
-        "return await fetch(url, { method: 'POST', body: body });",
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
+        "return await fetch(url, { method: 'POST', headers: OURS, body: body });",
         "r = await fetch('/b/' + slug + '/access');",
     ]

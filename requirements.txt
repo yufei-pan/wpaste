@@ -4,9 +4,14 @@
 Brotli>=1.2.1
 filetype
 Flask
-TSVZ>=3.39
+# 5.21: the version the tests run. 3.39 loses the first row of a file that was empty when it opened it, as the server
+# makes a missing index or registry before it does.
+TSVZ>=5.21
 # 27.0.0: idle keep-alive connections no longer hold up a graceful stop (with one open, a stop took 30 s on 26.0.0
 # and 2 s on 27.0.1, measured 2026-12-09; the example unit kills a stop after 5 s); 27.0.1: a stopping worker answers a
 # request on a kept-alive connection with Connection: close instead of dropping it.
 gunicorn>=27.0.1
 pyotp
+# 3.1.9: the first that reads the header lines of an upload's part in time linear in their length, which the server's
+# reading of a form counts on. Flask brings Werkzeug in, but takes older ones too.
+Werkzeug>=3.1.9

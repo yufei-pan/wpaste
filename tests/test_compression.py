@@ -104,14 +104,14 @@ def test_a_plugin_page_is_compressed_and_a_stream_is_not(plugin_dir, client):
 
 
 def test_auth_answers_and_post_bytes_are_never_compressed(client):
-    r = client.get('/b/b-newboard01/access?display=' + 'd' * 64, headers=GZ)
+    r = client.get(f"/b/{'d' * 64}/access?display={'d' * 64}", headers=GZ)
     assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
     # Setup and login answer with the display name, JSON-escaped to 6 bytes a character when it is CJK: over the floor
     # (a 64-character ASCII one gives replies under it), so only the route list keeps them plain.
     slug = 'b-gzsetup01'
     secret = pyotp.random_base32()
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(),
-                                              'display': '\u4e2d' * 64}, headers=GZ)
+                                              'display': slug + '\u4e2d' * 53}, headers=GZ)
     assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
     r = client.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}, headers=GZ)
     assert r.status_code == 200 and len(r.data) >= wpaste.COMPRESS_MIN and not gzipped(r)
