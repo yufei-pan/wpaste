@@ -993,6 +993,7 @@ RENDER_CODE = [
     ('const CJK = /[\\u1100-\\u11FF\\u2E80-\\uA4CF\\uA960-\\uA97F\\uAC00-\\uD7FF\\uF900-\\uFAFF\\uFE30-\\uFE6F'
      '\\uFF01-\\uFFEE\\u{1B000}-\\u{1B2FF}\\u{20000}-\\u{3FFFF}]/u;'),
     'const CLOSING = /[\\p{Pe}\\p{Pf},;:!?、，。；：！？…]/u;',
+    'const OPENING = /[\\p{Ps}\\p{Pi}]/u;',
     'function makeMarkdownRenderer(html, breaks) {',
     'const md = markdownit({ html: html, linkify: true, breaks: breaks });',
     "md.linkify.add('//', null);",
@@ -1004,7 +1005,7 @@ RENDER_CODE = [
     "const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';",
     'if (canSplitWord && run.length > 1 && (CJK.test(before) || CJK.test(after))) {',
     'run.can_open ||= /\\S/.test(after) && !CLOSING.test(after);',
-    'run.can_close = /\\S/.test(before);',
+    'run.can_close ||= /\\S/.test(before) && !OPENING.test(before);',
     '}',
     'return run;',
     '}',
@@ -1107,7 +1108,8 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
     PADDED_CELLS_MAX padded cells; where raw HTML is kept, what looks like a tag is one only where TAG matches, and shows
     as text elsewhere (below); a run of two or more `*` or `~` beside a Chinese, Japanese or Korean character opens
-    and closes wherever no blank, and for opening no closing mark, stops it; DOMPurify cleans what comes out. No line of scripts.js names marked."""
+    and closes wherever no blank stops it, nor a closing mark before which it would open, nor an opening one after which
+    it would close; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1248,9 +1250,9 @@ def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japan
 
 
 def test_a_run_of_stars_beside_chinese_opens_nothing_before_a_closing_mark(client):
-    """`王**、李**` and `好的~~，明天见~~` are masked names and drawn-out words, and their marks were gone: before a mark that
-    ends a word or a bracket no bold or struck text starts, unless CommonMark says so. An opening bracket or quote starts
-    one (`これは**「強調」**です`), and so does a full stop (`使用**.env**文件`)."""
+    """`王**、李**` and `好的~~，明天见~~` are masked names and drawn-out words, and their marks were gone. The marks before
+    which our rule opens nothing are CLOSING's, as the page writes them: those that end a word, or close a bracket or a
+    quote, and no opening one and no full stop (`これは**「強調」**です`, `使用**.env**文件`)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
     marks = re.search(r'^const CLOSING = /\[\\p\{Pe\}\\p\{Pf\}(.*)\]/u;$', render, re.M).group(1)
 
@@ -1259,6 +1261,21 @@ def test_a_run_of_stars_beside_chinese_opens_nothing_before_a_closing_mark(clien
 
     assert all(map(closing, '、，。；：！？…,;:!?）」』】》〉〕)]}”’'))
     assert not any(map(closing, '「『（【《〈“‘([{.结重한aA1*~`-/ '))
+
+
+def test_a_run_of_stars_beside_chinese_closes_nothing_after_an_opening_mark(client):
+    """`支持 **kwargs 参数（**必填**）` paired the stars before `kwargs` with those after `（`, and lost the bold word. The
+    marks after which our rule closes nothing are OPENING's, by their Unicode categories: opening brackets and quotes, and
+    no closing one, stop or letter."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    written = re.search(r'^const OPENING = /\[(.*)\]/u;$', render, re.M).group(1)
+    categories = set(re.findall(r'\\p\{(\w+)\}', written))
+
+    def opening(char):
+        return unicodedata.category(char) in categories
+
+    assert all(map(opening, '（「『【《〈〔“‘([{'))
+    assert not any(map(opening, '）」』】》〉〕”’)]}、。，,.!*~`-/ 结重aA1'))
 
 
 def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):

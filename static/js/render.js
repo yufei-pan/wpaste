@@ -93,11 +93,12 @@ function tagAt(text, at) {
 const ENDS_LINE = /[ \t]*$/my, BEGINS_LINE = /\n[ \t>]*<\/[^<]*$/;
 // Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
 // `**结论：**可以上线` closes nothing and all four stars show. A run of two or more `*` or `~` beside one of these characters
-// closes after anything but a blank, and opens before anything but a blank or a closing mark (CLOSING), before which
-// CommonMark's rule stands: `王**、李**` is two masked names. So does it for a single `*`: less than the published amendment
-// (docs/deps.md, markdown-it).
+// opens before anything but a blank or a closing mark (CLOSING), and closes after anything but a blank or an opening one
+// (OPENING); at those marks CommonMark's rule stands: `王**、李**` is two masked names, and `**kwargs 参数（**必填**）` is one
+// bold word. So does it for a single `*`: less than the published amendment (docs/deps.md, markdown-it).
 const CJK = /[\u1100-\u11FF\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFFEE\u{1B000}-\u{1B2FF}\u{20000}-\u{3FFFF}]/u;
 const CLOSING = /[\p{Pe}\p{Pf},;:!?、，。；：！？…]/u;
+const OPENING = /[\p{Ps}\p{Pi}]/u;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
 function makeMarkdownRenderer(html, breaks) {
@@ -111,7 +112,7 @@ function makeMarkdownRenderer(html, breaks) {
 			const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';
 			if (canSplitWord && run.length > 1 && (CJK.test(before) || CJK.test(after))) {
 				run.can_open ||= /\S/.test(after) && !CLOSING.test(after);
-				run.can_close = /\S/.test(before);
+				run.can_close ||= /\S/.test(before) && !OPENING.test(before);
 			}
 			return run;
 		}
