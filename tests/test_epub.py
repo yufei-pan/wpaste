@@ -1269,9 +1269,18 @@ def test_the_slow_test_book_has_a_slow_second_chapter():
 # (docs/deps.md, "Updating it").
 TAP_TURNS = ['if (at < 1 / 3) go(() => view.goLeft());',
              'else if (at > 2 / 3) go(() => view.goRight());']
-# Nothing moves while the book opens or a chapter loads: go(), and what sets the flag it reads.
-HELD = ['let loading = false;', 'const held = () => loading || !shown;']
-GO = ['function go(move) {', 'if (!held()) move();', '}']
+# Nothing moves while the book opens, a chapter loads or a fixed-layout book's last turn is under way: go(), and what
+# sets the flags it reads.
+HELD = ['let loading = false, turning = false;', 'const held = () => loading || turning || !shown;']
+GO = [
+    'function go(move) {',
+    'if (held()) return;',
+    'const turn = move();',
+    'if (!view.isFixedLayout) return;',
+    'turning = true;',
+    'turn.finally(() => { turning = false; });',
+    '}',
+]
 WATCH_LOADS = [
     'function watchLoads() {',
     'const { renderer } = view;',
@@ -1349,7 +1358,9 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
     which holds them until the first page shows and, in a reflowable book, from a section's load until a frame after its
     document has loaded (onLoad, pinned whole with the frame fill). A load that gives no file, or throws, gives the
     page that says this part of the book is damaged, so every load ends in a document (with no file the paginator showed
-    the chapter before again; its own catch loses its place in the book)."""
+    the chapter before again; its own catch loses its place in the book). The fixed-layout renderer has no lock: two
+    turns at once left the first one's pages up, behind the place the book was then at, so there a turn holds the next
+    until its promise is done."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     lines = code_lines(script)
     for line in HELD:

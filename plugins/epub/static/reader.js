@@ -361,11 +361,19 @@ function showTheme() {
 // beside one that is loading, and the second load takes away the frame the
 // first one waits on: a chapter skipped, or the lock held for good and no turn
 // until a reload.
-let loading = false;
-const held = () => loading || !shown;
+// A fixed-layout book's renderer has no lock at all: two turns at once each
+// showed their pages, and the later to load stayed, which could be the first
+// one's, behind the place the book was then at. So there nothing moves until the
+// turn before is done.
+let loading = false, turning = false;
+const held = () => loading || turning || !shown;
 
 function go(move) {
-	if (!held()) move();
+	if (held()) return;
+	const turn = move();
+	if (!view.isFixedLayout) return;
+	turning = true;
+	turn.finally(() => { turning = false; });
 }
 
 // A chapter is loading from the paginator's call of its section's load until a

@@ -447,6 +447,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   (WebKit and Firefox). With the guard, no two touches, keys, bar buttons or links locked it or skipped a chapter, at a
   chapter's end or start, with the next one loading as it is, held 1.5 s, or holding 600 pictures (Chromium by touch
   input; WebKit and Firefox by taps and keys; 2026-12-22).
+- **The fixed-layout renderer has no lock at all:** `fixed-layout.js` sets its index, then loads the pages and shows
+  them (`goToSpread`), so two turns at once each showed theirs, and the one whose pages came later stayed: with the
+  first turn's held back, pages 6 and 7 stood while the book was at page 10, and Next did nothing (2026-12-25, the three
+  engines, at ed9480a). So in a fixed-layout book `go()` also waits for the promise of the turn before (`turning`); a
+  reflowable book doesn't, as the paginator holds its lock 100 ms after a turn, in which the snap of a quick swipe must
+  still come through.
 - **A chapter, or a file a chapter uses, that the zip can't give** (a damaged entry) rejects its read, and with it the
   `load` of the chapter that needs it, which then showed the one before again; in the first chapter the book didn't open
   at all (the three engines, 2026-12-22). `onBookFile` gives foliate-js a line of text in the file's place, of the
@@ -679,6 +685,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      back opens the book (2026-12-25, the three engines; before, the line that a book can't be shown, or "Opening…" for
      ever). A file cut short by a connection closed as if whole is a broken book to Playwright's WebKit (Safari
      unchecked);
+   - in a fixed-layout book of ten pages, at 1000 x 700 and 390 x 760, with the next pages held back (each section's
+     `load` wrapped to wait 500 ms first), three Nexts within 120 ms turn once, to the page that `renderer.index` names,
+     and a Next after that turns once more; without `turning = true;` in `go`, the book shows pages 6 and 7 and stands
+     at page 10, and Next does nothing (2026-12-25, the three engines);
    - a chapter with a refresh (the hostile book's chapters 12 to 14: to another site, with no address, by a relative
      address) shows, and Next and Previous turn on past it and back: the reader takes the refresh out
      (`stripBookControls`); left in, Chromium puts its error page in the chapter and the buttons do nothing;
