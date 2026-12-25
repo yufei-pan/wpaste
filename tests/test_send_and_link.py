@@ -207,28 +207,36 @@ def test_no_field_is_smaller_than_16_px(client):
 # --- sending from the page ---------------------------------------------------------------------------------------------
 def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ended(client):
     '''`upload` is the only code that posts a message (the form and `postTransfer`, a paste's and a drop's way, call it): one
-    bar with its progress, then
-    how it ended. onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless
-    another upload has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that
-    doesn't come says nothing sure about the post (in Firefox a connection that breaks at once leaves no sign that a
-    small post went): the page says that it may have arrived, and looks (checkForUpdates), unless it was stopped while it
-    was still going.'''
+    bar with its progress, then how it ended. One byte of each file is read before anything goes: with a file that can't
+    be read (a folder; in Chromium and WebKit a file changed since it was picked) nothing is sent, and the page says so.
+    onloadend comes however it ended (a connection that broke: status 0). "Sent" goes after 1.5 s, unless another upload
+    has the bar by then; a failure stays, in place of the bar, and shows as a toast too. An answer that doesn't come, a
+    proxy's 502 to 504 too, says nothing sure about the post (in Firefox a connection that breaks at once leaves no sign
+    that a small post went): the page says that it may have arrived (NO_ANSWER), or "Stopped" when it was stopped while it
+    was still going, and looks at the list afresh either way (lookAfresh, pinned below).'''
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(' in line] == [
-        'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
-        'upload(formData);']
-    assert block(scripts, 'function showUpload(state, said, percent) {', 47) == [
+        'async function upload(formData, xhr = new XMLHttpRequest()) {',
+        'const sent = await upload(formData, sending.xhr);', 'upload(formData);']
+    assert block(scripts, 'function showUpload(state, said, percent) {', 51) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
         "document.getElementById('uploadProgress').textContent = said;",
         "document.getElementById('progressBar').style.width = percent + '%';",
         '}',
-        'function upload(formData, xhr = new XMLHttpRequest()) {',
+        'async function upload(formData, xhr = new XMLHttpRequest()) {',
         'leaveLinked();',
+        "showUpload('uploading', '0%', 0);",
+        "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
+        'try {',
+        "await Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));",
+        '} catch (e) {',
+        'fail("Nothing was sent: a file can\'t be read. Pick it again (a folder can\'t be sent).");',
+        'return false;',
+        '}',
         'return new Promise((resolve) => {',
         'let gone = false, stopped = false;',
-        "showUpload('uploading', '0%', 0);",
         'xhr.upload.onprogress = xhr.upload.onload = (e) => {',
         'gone = e.loaded === e.total;',
         'const percent = Math.round(100 * e.loaded / e.total);',
@@ -243,18 +251,15 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         "document.getElementById('progress').classList.remove('active');",
         '}',
         '}, 1500);',
+        'checkForUpdates();',
         '} else {',
-        'const failed = {',
-        "0: stopped && !gone ? 'Stopped'",
-        ": 'No answer. It may have arrived: check the list before you resend. Pick a changed file again.',",
+        "fail(stopped && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {",
         "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
         '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
-        "}[xhr.status] || 'Upload failed';",
-        "showUpload('upload-failed', failed, 0);",
-        'showToast(failed);',
+        "}[xhr.status] || 'Upload failed');",
         'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        'if (unanswered(xhr.status)) lookAfresh();',
         '}',
-        'if (xhr.status === 200 || !xhr.status) checkForUpdates();',
         'resolve(xhr.status === 200);',
         '};',
         "xhr.open('POST', api('/message'));",
@@ -460,12 +465,35 @@ def test_a_picture_the_browser_cannot_draw_is_its_files_link(client):
 
 
 # --- a request that gets no answer --------------------------------------------------------------------------------------
+def test_a_post_that_gets_no_answer_may_have_arrived_and_the_page_looks_at_once(client):
+    '''No answer (a connection that broke, or a proxy's 502 to 504) leaves open whether the server did what was asked. An
+    upload and a plugin's button say so in the same words, and every kind of POST has the page look at once: the held poll,
+    which may sit on the connection that broke, ends, and the dot, no longer "live", has the next poll go plainly. Not
+    once a 401 has stopped polling.'''
+    scripts = page_code(client)
+    said = "const NO_ANSWER = 'No answer. It may have arrived: check the list before you try again.';"
+    assert block(scripts, said, 8) == [
+        said,
+        'function unanswered(status) { return !status || (status >= 502 && status <= 504); }',
+        'function lookAfresh() {',
+        'if (!pollTimer) return;',
+        "setConnState('connecting');",
+        'endWait();',
+        'checkForUpdates();',
+        '}',
+    ]
+    # An upload, a plugin's button (test_app pins the rest of it), and `post`.
+    assert [line for line in scripts if 'lookAfresh()' in line] == [
+        'function lookAfresh() {', 'if (unanswered(xhr.status)) lookAfresh();',
+        ".catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })", 'lookAfresh();']
+
+
 def test_a_button_whose_request_gets_no_answer_says_so(client):
     '''Log in, Create, Save, Delete, Delete all, Delete board and Log out said nothing when the request itself failed. They
-    all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, and ends its
-    caller. The only other requests of the page say how they ended themselves.'''
+    all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, looks at the list
+    afresh, and ends its caller. The only other requests of the page say how they ended themselves.'''
     scripts = page_code(client)
-    assert block(scripts, 'async function post(url, body) {', 11) == [
+    assert block(scripts, 'async function post(url, body) {', 12) == [
         'async function post(url, body) {',
         'try {',
         "return await fetch(url, { method: 'POST', headers: OURS, body: body });",
@@ -473,6 +501,7 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
         "const said = 'No answer from the server. Try again.';",
         "const line = document.getElementById('modalErr');",
         'if (line) line.textContent = said; else showToast(said);',
+        'lookAfresh();',
         'throw e;',
         '}',
         '}',

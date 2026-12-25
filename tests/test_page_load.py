@@ -123,7 +123,7 @@ def test_the_two_lists_of_the_first_poll(client):
     assert [line for line in scripts if 'stopPolling()' in line] == [
         'function stopPolling() {', 'stopPolling();', 'stopPolling();']
     assert [line for line in scripts if 'pollTimer' in line] == [
-        'let pollTimer = null;', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }',
+        'let pollTimer = null;', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', 'if (!pollTimer) return;',
         '} while (pollAgain && pollTimer);', TICK,
         'if (!document.hidden && pollTimer) checkForUpdates();', ONLINE,
         "window.addEventListener('offline', function() {"
@@ -301,12 +301,12 @@ def test_a_change_a_held_poll_brought_is_followed_by_a_hold_at_once_the_first_in
 
 
 def test_the_page_ends_its_held_poll_by_its_own_signal(client):
-    '''On hide, show and online, and on a login in another tab, the page ends the held poll in flight by the reason it
-    hands its own controller (\'ended\'), and pollOnce tells that end by the signal it handed in, never by an error's
-    name: a hidden tab holds no poll, a shown one's may be dead (a frozen page), and one held at the clock before a
-    login is held on a list drawn logged out. The held poll's controller is the page's, handed to fetchFresh (whose idle
-    deadline aborts the same one), set only while a held poll is in flight. A check of whole statements, as the page's
-    scripts are not run here.'''
+    '''On hide, show and online, on a login in another tab, and after a POST that got no answer, the page ends the held
+    poll in flight by the reason it hands its own controller (\'ended\'), and pollOnce tells that end by the signal it
+    handed in, never by an error's name: a hidden tab holds no poll, a shown one's may be dead (a frozen page, a
+    connection that broke), and one held at the clock before a login is held on a list drawn logged out. The held poll's
+    controller is the page's, handed to fetchFresh (whose idle deadline aborts the same one), set only while a held poll
+    is in flight. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index('function endWait() {')
     assert scripts[start:start + 3] == ['function endWait() {', "if (waitCtrl) waitCtrl.abort('ended');", '}']
@@ -314,9 +314,10 @@ def test_the_page_ends_its_held_poll_by_its_own_signal(client):
         'let waitCtrl = null;', 'if (wait) waitCtrl = ctrl;', 'waitCtrl = null;']
     assert scripts[scripts.index('waitCtrl = null;') - 1] == '} finally {'
     assert 'async function fetchFresh(url, ms, ctrl = new AbortController()) {' in scripts
-    # Its callers: hide and show, online, and a login in another tab (the storage handler, pinned with the login's).
+    # Its callers: a POST that got no answer (lookAfresh, pinned in test_send_and_link), hide and show, online, and a
+    # login in another tab (the storage handler, pinned with the login's).
     assert [line for line in scripts if 'endWait()' in line] == [
-        'function endWait() {', 'endWait();', ONLINE, 'endWait();']
+        'function endWait() {', 'endWait();', 'endWait();', ONLINE, 'endWait();']
 
 
 def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draws_nothing(client):
@@ -1404,7 +1405,7 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
     copy = scripts.index("document.addEventListener('copy', function(e) {")
     assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
     assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
-        'function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
+        'async function upload(formData, xhr = new XMLHttpRequest()) {', 'const sent = await upload(formData, sending.xhr);',
         'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
         'postTransfer(e.dataTransfer);']
 

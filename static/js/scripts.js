@@ -224,6 +224,18 @@ function markFetchError(e) {
 	setConnState('offline', e && e.name === 'AbortError' ? 'timed out' : 'network error');
 }
 
+// No answer came to a POST: the connection broke, or a proxy says so in the server's place (502 to 504, which wpaste
+// itself never answers). Whether it was done is open, so the page says that and looks at once, with a plain poll: a held
+// one may sit on the connection that broke, and the dot would say "live" over an old list until its deadline.
+const NO_ANSWER = 'No answer. It may have arrived: check the list before you try again.';
+function unanswered(status) { return !status || (status >= 502 && status <= 504); }
+function lookAfresh() {
+	if (!pollTimer) return;
+	setConnState('connecting');
+	endWait();
+	checkForUpdates();
+}
+
 async function checkForUpdates() {
 	// Callers (post, delete, settings, timers) can overlap; coalesce them into
 	// one in-flight poll plus at most one follow-up.
@@ -281,7 +293,7 @@ async function pollOnce() {
 	try {
 		response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);
 	} catch (e) {
-		if (ctrl.signal.reason === 'ended') return;    // endWait: the page ended it (hidden, shown, online)
+		if (ctrl.signal.reason === 'ended') return;    // endWait: the page ended it itself
 		if (held()) { waitFailed = true; pollAgain = true; return; }
 		markFetchError(e);
 		return;
@@ -377,18 +389,26 @@ function showUpload(state, said, percent) {
 
 // The one way the page sends anything: the form, a paste, a drop. Resolves, however it ends, to whether it was sent.
 // "Sent" goes after a while; what went wrong stays until the next upload, and shows as a toast too, as the bar may be off
-// screen or show another upload that is still going. No answer (status 0) doesn't say whether the post was stored: the
-// page can't tell a connection lost after it was from one lost before (of a small post Firefox says nothing until about
-// 50 ms after it has gone, so one lost sooner leaves no sign that it went: Firefox 162, 2026-12-25), so it says one
-// thing that holds either way, and looks. Only a Stop while the post is still going (not `gone`, as far as the browser
-// has said) is "Stopped". No time limit: a slow link may take any time, and the form has its Stop (abort).
-function upload(formData, xhr = new XMLHttpRequest()) {
+// screen or show another upload that is still going. A file that can't be read (a folder; in Chromium and WebKit a file
+// changed since it was picked) would end as no answer, or in WebKit not at all, so one byte of each is read before
+// anything goes. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was
+// from one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner
+// leaves no sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as
+// the browser has said) is "Stopped". No time limit: a slow link may take any time, and the form has its Stop (abort).
+async function upload(formData, xhr = new XMLHttpRequest()) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	leaveLinked();
+	showUpload('uploading', '0%', 0);
+	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
+	try {
+		await Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || part.slice(0, 1).arrayBuffer()));
+	} catch (e) {
+		fail("Nothing was sent: a file can't be read. Pick it again (a folder can't be sent).");
+		return false;
+	}
 	return new Promise((resolve) => {
 		let gone = false, stopped = false;
-		showUpload('uploading', '0%', 0);
 		// Both: a small post makes no `progress` in some browsers, and Firefox's `load` comes only as the answer starts.
 		xhr.upload.onprogress = xhr.upload.onload = (e) => {
 			gone = e.loaded === e.total;
@@ -404,20 +424,16 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 						document.getElementById('progress').classList.remove('active');
 					}
 				}, 1500);
+				checkForUpdates();
 			} else {
-				// 0: no answer came, or a file could not be read (a folder dropped; a picked file edited since, in Chromium).
-				// 400: nothing was stored (an empty send; Firefox sends nothing of such a file).
-				const failed = {
-					0: stopped && !gone ? 'Stopped'
-						: 'No answer. It may have arrived: check the list before you resend. Pick a changed file again.',
+				// 400: nothing was stored (an empty send; Firefox sends nothing of a picked file that has changed since).
+				fail(stopped && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {
 					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
 					413: 'Too large, or too many files at once', 507: "The server's disk is full",
-				}[xhr.status] || 'Upload failed';
-				showUpload('upload-failed', failed, 0);
-				showToast(failed);
+				}[xhr.status] || 'Upload failed');
 				if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+				if (unanswered(xhr.status)) lookAfresh();
 			}
-			if (xhr.status === 200 || !xhr.status) checkForUpdates();
 			resolve(xhr.status === 200);
 		};
 		xhr.open('POST', api('/message'));
@@ -1175,9 +1191,9 @@ function drawPluginButtons(container, message) {
 // paste answers in a few ms, and the README asks writers to answer well within
 // 30 s. A tap still unanswered by then is a hung action or a POST lost with the
 // device's connection, which fetch sets no deadline for: the button would stay
-// disabled and the board undrawn. So it counts as failed: its hold ends and
-// the board redraws again (one that succeeds later still showed "Action
-// failed").
+// disabled and the board undrawn. So it counts as no answer (NO_ANSWER, which
+// holds for one that succeeds later too): its hold ends and the board redraws
+// again.
 const ACTION_HOLD_MS = 500;
 const ACTION_TIMEOUT = 30000;
 const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends
@@ -1198,9 +1214,10 @@ function runPluginAction(el, button, id) {
 		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+			else if (unanswered(response.status)) throw new Error('HTTP ' + response.status);
 			else showToast(response.ok ? 'Sent' : 'Action failed');       // what it posted may be off screen
 		})
-		.catch(error => { console.error('Error:', error); showToast('Action failed'); })
+		.catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })
 		.then(() => minimum);
 	actionHolds.add(hold);
 	hold.finally(() => {
@@ -1458,7 +1475,8 @@ document.body.addEventListener('drop', function(e) {
 });
 
 // A POST of the page's buttons and dialogs. When no answer comes (no network, the server down) it says so, in the open
-// dialog when that has a line for it, and throws: its caller ends there.
+// dialog when that has a line for it, looks whether it was done all the same (lookAfresh), and throws: its caller ends
+// there.
 async function post(url, body) {
 	try {
 		return await fetch(url, { method: 'POST', headers: OURS, body: body });
@@ -1466,6 +1484,7 @@ async function post(url, body) {
 		const said = 'No answer from the server. Try again.';
 		const line = document.getElementById('modalErr');
 		if (line) line.textContent = said; else showToast(said);
+		lookAfresh();
 		throw e;
 	}
 }

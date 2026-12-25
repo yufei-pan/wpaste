@@ -736,7 +736,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     ACTION_TIMEOUT waiting for the answer's headers, whose body is never read) and at least ACTION_HOLD_MS (500:
     Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
     takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
-    clock), unless a 401 has stopped polling (a login reloads the page). While any hold is open a poll fetches no list
+    clock), unless a 401 has stopped polling (a login reloads the page). No answer (none came, a proxy's 502 to 504, the
+    deadline) says that it may have arrived; "Action failed" is a refusal. While any hold is open a poll fetches no list
     (the refresh at its end does), and a list already on its way at the tap waits where it is handed over to be drawn
     (fetchMessages), after its answer has come and before anything of it is drawn, and each later chunk of a long list
     waits too (drawRest, before it draws), so no redraw puts another button under a second tap (a new reply card
@@ -747,7 +748,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
     start = scripts.index('const ACTION_HOLD_MS = 500;')
-    assert scripts[start:start + 28] == [
+    assert scripts[start:start + 29] == [
         'const ACTION_HOLD_MS = 500;',
         'const ACTION_TIMEOUT = 30000;',
         'const actionHolds = new Set();',
@@ -765,9 +766,10 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         '.finally(() => clearTimeout(deadline))',
         '.then(response => {',
         'if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        "else if (unanswered(response.status)) throw new Error('HTTP ' + response.status);",
         "else showToast(response.ok ? 'Sent' : 'Action failed');",
         '})',
-        ".catch(error => { console.error('Error:', error); showToast('Action failed'); })",
+        ".catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })",
         '.then(() => minimum);',
         'actionHolds.add(hold);',
         'hold.finally(() => {',

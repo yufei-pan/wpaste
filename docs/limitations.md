@@ -73,8 +73,8 @@ don't raise these again without new evidence.
   polls) it stays "live": the held poll fails at its deadline, 29 s, the tab then polls plainly, and its next poll,
   which finds the load under way, answers; for a list from 30 s on (a page's first list reads "connecting"
   until then), until its next poll answers (a request that finds a load under way goes on at once, with the plugins it
-  has); for a plugin's page, action or file, a request that does not answer (for an action, after 30 s a toast reads
-  "Action failed" and the button takes taps again). To take the plugin out, run
+  has); for a plugin's page, action or file, a request that does not answer (for an action, after 30 s a toast says that
+  no answer came and that it may have arrived, and the button takes taps again). To take the plugin out, run
   `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
   README tells plugin writers where their functions and their import run (the request threads, and `buttons` and
@@ -88,6 +88,7 @@ don't raise these again without new evidence.
   accepted 2026-12-13 by chief's decision C685 (undo words: "revert the page-load plugin load"). Corrected 2026-12-15 by
   chief's decision C870 (held polls: 32 threads, up to 24 held for at most 25 s each; the live dot of a tab that holds
   its polls); undo words: "leave the plugin-hang entry's facts as approved".
+  The words of an action's toast put right 2026-12-25.
 
 ### While somebody means to disturb the site, a long upload or download of a visitor who is logged in to no board can be cut
 - Kind: known limitation.
