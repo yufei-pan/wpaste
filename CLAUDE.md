@@ -129,7 +129,7 @@ There is no websocket/SSE. Each board has its own `BoardState.last_update` (ns),
 - Private-board keys: `BOARDS_DIR`, `REGISTRY_FILE`, `SECRET_KEY` (cookie signing; blank → generated to `.wpaste_secret` atomically at `0o600`; a too-permissive existing file is refused and regenerated), `MAX_SESSIONS` (7), `PREFER_SECURE_COOKIES` (also makes `index.html` hop plain-HTTP default-port visitors to HTTPS client-side — browsers drop a `Secure` cookie set over HTTP, so a login there never sticks), `ACCESS_RATE_LIMIT`/`ACCESS_RATE_WINDOW` (existence-lookup throttle).
 - `TOTP_BOARD_MAX_FAILURES` (10): how many wrong codes a board takes in a day before it asks for three in a row (Wrong codes, above).
 - `TRUSTED_PROXY_HOPS` (default 0): number of trusted reverse proxies. When >0 the app wraps `wsgi_app` in Werkzeug `ProxyFix(x_for=hops)` so `request.remote_addr` (which `get_client_ip()` returns) is the real client. Behind a proxy with hops left at 0, every client collapses to the proxy IP and shares one `/access` limit. Never hand-parse `X-Forwarded-For` (its client-facing end is spoofable).
-- Headless TOTP auth (`board_authed`) reads the code only from the `X-TOTP` header — **never** the form body, so a denied POST is refused with its body unread, and never the address.
+- Headless TOTP auth (`board_authed`) reads the code only from the `X-TOTP` header — **never** the form body, so who may post is judged without the body, and never the address. A denied `/message` is refused with its body unread; a change of settings reads its form before it asks who may (`board_settings`: the body can take any time to come, and the board be another one by then).
 - `version` string at module top is the canonical version.
 
 ### Deployment constraint
