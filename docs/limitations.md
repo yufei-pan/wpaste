@@ -330,9 +330,10 @@ don't raise these again without new evidence.
   to 2.4 and 1.1 to 2.3 s. One that is slow to read holds the tab about half a second and shows its source. Several such
   posts add up. The board's owner can delete one; if the page is too slow for that, `POST <the board's
   address>/delete/<post id>` does it without the page (README, for the code it needs).
-- Why: it is the browser's own layout of one long paragraph. No real file comes near: of 19,304 distinct Markdown files,
-  none has over 381 elements in a paragraph or a word over 3,701 characters. Ending it means not rendering strangers'
-  Markdown, or folding real posts.
+- Why: it is the browser's own layout of one long paragraph. Real files rarely come near it: of 22,427 distinct Markdown
+  files, the longer ones cut to 64 KiB, three have over 500 elements in a paragraph, at most 784, and show as source,
+  and none has a word over 3,701 characters (2026-12-25). Ending it means not rendering strangers' Markdown, or folding
+  real posts.
 - Revisit when: a real post meets it, such a post is seen on a board, or a new shape takes over three times as long as
   the nested lists in the same run.
 - Approved: 2026-12-22, chief's decision (C1012; undo words: "strangers' Markdown shows as source until a click").

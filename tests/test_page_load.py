@@ -918,11 +918,11 @@ def test_a_file_replaced_after_send_file_has_sized_the_answer_is_sent_with_its_o
 
 # --- the Markdown renderer --------------------------------------------------------------------------------------------
 MARKDOWN_IT = 'js/vendor/markdown-it.min.js'
-MARKDOWN_IT_SHA256 = '4e22618f13a4e5ed03233c744cc7f4fbf39fb37904af7afed1828cf4329e3cbc'
+MARKDOWN_IT_SHA256 = '159c396ab8f3058ee9b7a831c42e9baecf325af16c099de6a632c642ced1e77c'
 
 
-def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
-    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.2.0
+def test_the_markdown_renderer_is_markdown_it_15_2_1_as_npm_ships_it():
+    """static/js/vendor/markdown-it.min.js is dist/browser/markdown-it.umd.min.js of the npm tarball markdown-it 15.2.1
     byte for byte (its integrity and how to check it: docs/deps.md, markdown-it), marked is gone, and the licence file
     beside it carries every bundled package's notice, which the minified file does not. The file still reads
     `env.tableCellBudget`, which render.js sets: a later version that did not would fall back to its own limit in
@@ -934,7 +934,7 @@ def test_the_markdown_renderer_is_markdown_it_15_2_0_as_npm_ships_it():
     assert not os.path.exists(os.path.join(ROOT, 'static', 'js', 'vendor', 'marked.min.js'))
     with open(os.path.join(ROOT, 'static', MARKDOWN_IT + '.LICENSE'), encoding='utf-8') as f:
         heads = re.findall(r'^==== (\S+ \S+) \(', f.read(), re.M)
-    assert heads == ['markdown-it 15.2.0', 'linkify-it 6.1.2', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
+    assert heads == ['markdown-it 15.2.1', 'linkify-it 6.1.2', 'mdurl 2.1.0', 'uc.micro 3.0.0', 'entities 8.1.0',
                      'punycode.js 2.3.1']
 
 

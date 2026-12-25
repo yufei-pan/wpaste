@@ -51,8 +51,8 @@ DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
 });
 
 // Markdown is rendered by markdown-it, not marked, whose time grew faster than the text on shapes anyone can paste to a
-// public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). A stranger's post can still
-// make markdown-it's parse run for seconds, so the parse has a time limit (`inTime`, below). Its options: `html` keeps
+// public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). The shapes tried on markdown-it
+// say nothing of the ones that weren't, so its parse has a time limit too (`inTime`, below). Its options: `html` keeps
 // raw HTML for DOMPurify to clean, as marked did, or shows it as text (`rawHTML` below); `linkify` links bare
 // `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
 // (marked linked it); `breaks` makes a line break a <br>, as before. A `//host` address stays text, as on the board
@@ -71,7 +71,8 @@ const PADDED_CELLS_MAX = 8000;
 // The most elements (emphasis, links, code spans, pictures, line breaks) one paragraph may hold when a post is first
 // drawn. A browser lays a paragraph out as one piece, in time that can grow much faster than its elements: 32 KiB of
 // code spans in nested quotes held WebKit for 15.6 s, and short lines of right-to-left text in emphasis held Firefox
-// for over 15 s. No real Markdown file of 19,304 needs more than 381 (2026-12-22).
+// for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
+// most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.

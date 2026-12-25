@@ -3,10 +3,10 @@
 What wpaste ships that it didn't write, why, what it uses of it, and what to watch for (the engineering rules,
 "Dependencies"): one line for what is the industry norm, already on the target systems, or used only to develop; an
 entry of its own for anything else (Brotli, filetype, foliate-js), and for markdown-it, whose reason for being here
-(none of the check's shapes costs a tab more than four times a dense 64 KiB table, the check's gate; a stranger's post
-can still make the parse run for seconds, so the parse has a time limit) has to be checked again at every update. The
-versions the test suite runs on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, pyotp 2.12.0, filetype 1.2.0,
-pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
+(none of the check's shapes costs a tab more than four times a dense 64 KiB table, the check's gate; a list of shapes is
+no proof, so the parse has a time limit too) has to be checked again at every update. The versions the test suite runs
+on 2026-12-08: Flask 3.1.3, Werkzeug 3.1.9, gunicorn 27.0.1, pyotp 2.12.0, filetype 1.2.0, pytest 9.2.0; from 2026-12-12
+Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 ## One line each
 
@@ -723,13 +723,13 @@ pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    `test_the_hostile_book_is_pinned` (each of its files is pinned by its sha256): both send their writer here, to this
    check and the control runs above, before the pin is changed to the new lines or digest.
 
-## markdown-it 15.2.0 (2026-12-21)
+## markdown-it 15.2.1 (2026-12-23)
 
 - **Where:** `static/js/vendor/markdown-it.min.js` is `package/dist/browser/markdown-it.umd.min.js` of the npm tarball
-  `https://registry.npmjs.org/markdown-it/-/markdown-it-15.2.0.tgz`, byte for byte. The tarball's integrity, which the
+  `https://registry.npmjs.org/markdown-it/-/markdown-it-15.2.1.tgz`, byte for byte. The tarball's integrity, which the
   registry gives and a download must match, is
-  `sha512-VNZbudCJJe79woBxhGjMtsUuJ3tyh+G7hG0HQRv5QpXx0CgoprqUuGsgeFPF5SjDe1IREN5OchFqx9YWVLk3NQ==`; the file's sha256
-  is `4e22618f13a4e5ed03233c744cc7f4fbf39fb37904af7afed1828cf4329e3cbc` (104,554 bytes, 42,036 gzipped by `gzip -9 -n`),
+  `sha512-PCYTS+RkUhupN3irJZ6xM2abuE0cBdG+Ppyxf+UTOd6t5m4zCS+iBcy2tkOSPmSxcpYRR7VvdIKP1HIf23GbrQ==`; the file's sha256
+  is `159c396ab8f3058ee9b7a831c42e9baecf325af16c099de6a632c642ced1e77c` (105,488 bytes, 42,347 gzipped by `gzip -9 -n`),
   pinned by `tests/test_page_load.py`. Its last line names a source map, which npm's tarball holds and wpaste doesn't
   ship: a browser's developer tools ask for it and get a 404, and the bytes stay the npm file's. `index.html` loads it
   after DOMPurify, as the global `markdownit`.
@@ -744,12 +744,17 @@ pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   own parse, in a Markdown post and in an HTML post alike, is outside that: on a board anyone may post to a Markdown
   post's raw HTML is shown as text and an HTML post's source is parsed only when a visitor clicks Show Rendered; on the
   others it is a known limitation, `docs/limitations.md`).
-  Measured 2026-12-22 through the page's own `render.js` and `style.css` (`tests/markdown_shapes.js`, each post laid out
-  as the page draws it) in Playwright's WebKit 27.2, Chromium 160 and Firefox 162, under both renderers: `over` empty on
-  a busy host, where single runs of nested or flat lists were over RATIO (4) in WebKit, up to 7.1, and passed when run
-  again (the rerun decides). The slowest shapes are lines of nested lists, alone or before padded table cells: by the
-  median of five runs taken in turn with the dense table (`table rows`), 2.8 to 3.4 times it in WebKit (once 4.3, in
-  three such rounds), at most 2.6 in Chromium and Firefox.
+  Measured on 15.2.1 in the night to 2026-12-25 through the page's own `render.js` and `style.css`
+  (`tests/markdown_shapes.js`, each post laid out as the page draws it) in Playwright's WebKit 27.2, Chromium 160 and
+  Firefox 162, under both renderers: `over` empty on a very busy host, where single runs of nested or flat lists were
+  over RATIO (4) in WebKit, up to 13, and one of nested quotes in Firefox, 4.5, and passed when run again (the rerun
+  decides). The slowest shapes are lines of nested lists, alone or before padded table cells, and nested quotes: in four
+  or five rounds, each shape taken in turn with the dense table (`table rows`), the median of the rounds' ratios is at
+  most 3.0 in WebKit (the lists; nested quotes had two such rounds there, 1.7 and 5.7), 3.7 in Firefox and 2.9 in
+  Chromium. Images nested in each other's alt texts around nested brackets, which 15.2.1 mended, take 0.1 to 0.2 times
+  the table, where 15.2.0 took 3.8 to 9.7 times in the same rounds (6.8 to 9.4 s; timed outside the check, which leaves
+  a shape so slow at 16 KiB out at 64). Every listed shape gives the same HTML on both versions, so figures here dated
+  2026-12-21 and 2026-12-22, measured on 15.2.0, hold for what the browser does with it.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 7.3 s on `*` and `_` ladders at 64 KiB
   and threw on `> ` repeated; marked 18.4.1 grew faster than the text on a list item followed by a long paragraph and on
   nesting (2026-12-12).
@@ -780,22 +785,26 @@ pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   throws once the limit has passed, and the card shows the post's source with Show Rendered. It looks only between two
   such steps, so what runs in one piece is outside it: the inside of one regular expression, the linkify pass over the
   parsed text, and everything after the parse (markdown-it's rendering, DOMPurify, the layout and the paint). The
-  longest piece of markdown-it's among these seen was 81 ms (2026-12-21, generated posts of 64 KiB, in node, which has no
-  page: DOMPurify, layout and paint are not in it).
+  longest piece of markdown-it's among these seen was 90 ms, the linkify pass over a post of e-mail addresses (15.2.1,
+  2026-12-24, the listed shapes and 10,875 generated posts of up to 64 KiB, CPU time in node, which has no page:
+  DOMPurify, layout and paint are not in it).
   A browser lays a paragraph out as one piece, in time that can grow much faster than its elements, so under the same
   limit `parts_max` throws when one paragraph (a heading or a table's cell too) has more than `PARAGRAPH_PARTS_MAX`
   (500) elements, line breaks and the links of `linkify` counted, raw HTML's tags not: 32 KiB of code spans in nested
-  quotes, parsed in 0.2 s, held WebKit for 15.6 s. Text one letter wide is slow too, below that limit, so style.css
-  keeps list items and quotes inside others at least 8em wide; what then doesn't fit scrolls inside the card. That
-  starts to count 6 lists or 5 quotes deep at 320 px, 9 or 7 at 390.
-  An ordinary post is not touched: 19,304 distinct real Markdown files gave the same HTML with both limits as with none,
-  under both renderers, none of them cut; the most elements in a paragraph were 381, and none is nested deep enough for
-  the 8em to count at 320 px (2026-12-22).
+  quotes, parsed in 0.2 s, held WebKit for 15.6 s (2026-12-22). Text one letter wide is slow too, below that limit, so
+  style.css keeps list items and quotes inside others at least 8em wide; what then doesn't fit scrolls inside the card.
+  That starts to count 6 lists or 5 quotes deep at 320 px, 9 or 7 at 390.
+  An ordinary post is not touched: about 21,800 distinct real Markdown files of at most 64 KiB gave the same HTML with
+  both limits as with none, under both renderers, none of them cut; the most elements in a paragraph were 291 (15.2.1,
+  2026-12-25; 381 on 2026-12-22, among files cut to 64 KiB too, none of which was nested deep enough for the 8em to
+  count at 320 px). Of 643 longer files, which a post holds only in part, the first 64 KiB of three have a paragraph
+  over `PARAGRAPH_PARTS_MAX` (539, 539 and 784 elements), so a post of that text shows its source first. All 22,427
+  files read, the longer ones too, gave the same HTML on 15.2.1 as on 15.2.0.
   DOMPurify walks each element a post makes (5.4 microseconds, 83% of the dense table's 215 ms in Chromium, without the
-  layout), and the post's text bounds the elements (at most about one a character: 64,200 for blocks of 99 nested `>` at
-  64 KiB) but for two things that a post can make more of than it holds. The layout's time does not follow the count of
-  elements alone, so the check lays each shape out. markdown-it bounds those two things for a whole document, and what
-  is over a bound shows as text:
+  layout, 2026-12-12), and the post's text bounds the elements (at most about one a character: 64,200 for blocks of 99
+  nested `>` at 64 KiB) but for two things that a post can make more of than it holds. The layout's time does not
+  follow the count of elements alone, so the check lays each shape out. markdown-it bounds those two things for a whole
+  document, and what is over a bound shows as text:
   - *Padded cells:* every row of a table is filled up to the width of its header, so a header of 64 columns and 1,587
     rows of one cell, 5 KB, make 103,223 elements. markdown-it stops at 100,000 added cells, which is too many for a
     tab: with that limit alone such a table after nested lists or quotes took 3.2 to 5.1 times the dense table in the
@@ -803,14 +812,14 @@ pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     `renderHTML` passes a lower one, `PADDED_CELLS_MAX` (8,000), as `tableCellBudget` in the `env` of `render`, which
     markdown-it declares there for that ("Remaining number of cells that tables can autocomplete in this document") and
     sets itself only when it is not given: the same posts then take 1.5 to 2.4 and 0.6 to 0.8 times (2026-12-21, each
-    time taken in turn with the table's, medians of 5, all without the layout; with it the first takes up to 3.9 times
-    in WebKit and 2.1 in the others). 8,000 is far over what real posts use (at most 55, in
-    16,300 Markdown files of 2 to 64 KB found on this host), and 8,000 cells are an eighth of what the densest nesting
-    makes, which is a known limitation already (`docs/limitations.md`: nested lists).
+    time taken in turn with the table's, medians of 5, all without the layout; with it the first takes 2.6 to 3.7
+    times, 2026-12-25). 8,000 is far over what real posts use (at most 55, in the 22,427 files above), and 8,000 cells
+    are an eighth of what the densest nesting makes, which is a known limitation already (`docs/limitations.md`: nested
+    lists).
   - *Link definitions:* a definition's address and title are copied into every use of it. markdown-it stops at 100,000
     characters of them, which is few enough: the listed shapes that reach it take at most 0.4 times the dense table, and
-    a title of `&&&&&` used up to the limit up to 1.0. Real files stay far under it (a 28 KB package document uses
-    1,418).
+    a title of `&&&&&` used up to the limit up to 1.0 (2026-12-21). Real files stay far under it (at most 1,933, in the
+    same files).
 - **Quirks and pitfalls:**
   - No task lists: `- [ ] a` and `- [x] a` show `[ ]` and `[x]` as written (marked drew disabled checkboxes).
   - Strikethrough only as `~~a~~`, which is `<s>`; `~a~` shows as written.
@@ -842,15 +851,17 @@ pytest 9.2.0; from 2026-12-12 Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    each at the latest version markdown-it's `dependencies` range allows. Fetch and check each tarball as in step 1 and
    write the file again: its three lines of preface, then for each package `==== <name> <version> (<licence>),
    <file name> ====`, a blank line and its licence file whole. The test's list of headings follows.
-4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js`,
-   `render.js` and `style.css`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to
-   run one engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is
-   aborted by the tool while its browser keeps running): `over` empty under both renderers (it names each row by its
-   renderer) in WebKit, Chromium and Firefox (a shape whose 16 KiB run takes over a second is not run at 64 KiB, and
-   `over` names it: that fails too). A run on a busy host can meet a GC: run it again before calling a shape over.
-   A shape still over is the reason this library was taken, gone: don't ship that version. The suite fails when the
-   vendored file no longer holds `tableCellBudget`, which `renderHTML` sets: without it markdown-it's own limit, 100,000
-   cells, applies, so find what bounds the padding in that version first.
+4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js`, `render.js`
+   and `style.css`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to run one
+   engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is aborted
+   by the tool while its browser keeps running, and on a busy host a call of a minute or more can lose the tool's
+   connection the same way: then run a fifth of the shapes a call, each fifth with REF): `over` empty under both
+   renderers (it names each row by its renderer) in WebKit, Chromium and Firefox (a shape whose 16 KiB run takes over a
+   second is not run at 64 KiB, and `over` names it: that fails too). A run on a busy host can meet a GC: run it again
+   before calling a shape over, and when it still swings, time it in turn with the version before (the same HTML leaves
+   only the parse to differ). A shape still over is the reason this library was taken, gone: don't ship that version.
+   The suite fails when the vendored file no longer holds `tableCellBudget`, which `renderHTML` sets: without it
+   markdown-it's own limit, 100,000 cells, applies, so find what bounds the padding in that version first.
 5. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
    and the new version, each through DOMPurify as `sanitize` runs it, and read every difference: a quirk above that
    changed is written here and in the README.
