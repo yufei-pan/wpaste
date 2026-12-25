@@ -416,12 +416,12 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 	});
 }
 
-// The upload field for a file, by what the file is, however it came: a Markdown file goes as text, so it shows rendered
-// (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
+// The upload field for a file, by what the file is, however it came: a Markdown or HTML file goes as text, so it shows
+// by its name as the card does (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
 // browser knows no type of goes by the picker it came from; so does a `.ts`, which browsers call a video and which is
 // most often TypeScript.
 function uploadField(file, picker = 'file') {
-	if (MARKDOWN_NAME.test(file.name)) return 'text';
+	if (MARKDOWN_NAME.test(file.name) || HTML_NAME.test(file.name)) return 'text';
 	if (/\.ts$/i.test(file.name)) return picker;
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
@@ -661,7 +661,8 @@ function isPaste(message) {
 	return !message.filename || message.filename === `${message.id}.txt`;
 }
 
-const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text
+const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text, and an HTML file
+const HTML_NAME = /\.html?$/i;
 
 // A named text file is shown by its name, which the sender chose: a Markdown
 // file renders even when it holds only headings and paragraphs (a mode of its
@@ -680,7 +681,7 @@ const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a fil
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';
-		if (/\.html?$/i.test(message.filename)) return 'html';
+		if (HTML_NAME.test(message.filename)) return 'html';
 		return 'plain';
 	}
 	if (looksLikeMarkdown(content)) return 'markdown';

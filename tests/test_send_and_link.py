@@ -256,7 +256,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         '});',
         '}',
         "function uploadField(file, picker = 'file') {",
-        "if (MARKDOWN_NAME.test(file.name)) return 'text';",
+        "if (MARKDOWN_NAME.test(file.name) || HTML_NAME.test(file.name)) return 'text';",
         'if (/\\.ts$/i.test(file.name)) return picker;',
         "return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;",
     ]

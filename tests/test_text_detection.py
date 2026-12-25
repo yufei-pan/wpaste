@@ -396,12 +396,13 @@ def test_a_named_text_file_is_shown_by_its_name():
     rewrite that dropped `.markdown` or `.htm` would otherwise pass), with the statements that use them as the page
     writes them.'''
     assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
-    assert r'const MARKDOWN_NAME = /\.(md|markdown)$/i;' in SCRIPT
+    start = SCRIPT.index(r'const MARKDOWN_NAME = /\.(md|markdown)$/i;')
+    assert SCRIPT[start + 1] == r'const HTML_NAME = /\.html?$/i;'
     start = SCRIPT.index('function detectTextMode(content, message, open) {')
     assert SCRIPT[start:start + 10] == [
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
-        "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
+        "if (HTML_NAME.test(message.filename)) return 'html';", "return 'plain';", '}',
         "if (looksLikeMarkdown(content)) return 'markdown';",
         "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';", "return 'plain';", '}']
     for name, mode in FILE_NAMES.items():
