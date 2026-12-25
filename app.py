@@ -227,14 +227,11 @@ def resolve_secret_key(config):
 
 
 app = Flask(__name__)
-app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
-# A text message arrives as a form field, which Flask holds in memory and caps
-# at 500 KB by default — too small for a pasted log. Raise it, but keep a bound.
-app.config['MAX_FORM_MEMORY_SIZE'] = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
 # The most a text post may hold, in bytes of UTF-8: a pasted message or a `text` part over it is stored as a file (a
 # paste as <id>.txt), whole, which the page shows by its name with Open and Download. /messages carries every text post
-# in full on every change, so this bounds what one post adds to the list; the form limit above guards the request's
-# memory, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste command
+# in full on every change, so this bounds what one post adds to the list; PASTE_MAX (Request bodies) bounds what one
+# paste may send, a different job. 64 KiB is the user's pick (2026-12-07, "Lower it (~64 KiB)"). Its twin: the wpaste
+# command
 # (its own repo) has TEXT_MAX, the same bound: it sends text over it as a file, named `stdin.txt` when it came from
 # stdin. Change both together.
 TEXT_POST_MAX = 64 * 1024
@@ -278,6 +275,183 @@ def terminal_name(name):
     of terminal_text. safe_name, for a download header, only removes what
     gunicorn refuses: it keeps the name the user sent.'''
     return terminal_text(name)
+
+
+# ---------------------------------------------------------------------------
+# Request bodies
+#
+# What a client sends takes little memory whatever its size, its framing (a Content-Length or chunks) and its kind.
+# Every route but /message reads its body whole, and refuses one over SMALL_BODY_MAX, so only a /message writes to the
+# disk, and only one from a visitor who may post on that board (it is refused before its body is read). A /message is
+# read a piece at a time into one temp file (PostForm), the pasted text too. A body over its bound is a 413, never cut;
+# one that ends before its Content-Length, or before its last chunk, is a 400, never taken as whole.
+# ---------------------------------------------------------------------------
+# A form of any route but /message: a code, a secret, a setting, or, the largest, the value of a plugin's button, which
+# may be a text post's text (TEXT_POST_MAX). Twice that leaves room for the form around it. Werkzeug's reading of a form
+# can take 45 times its size in memory: 6 MB here.
+SMALL_BODY_MAX = 2 * TEXT_POST_MAX
+# The most one pasted text may hold, and an urlencoded /message as a whole (`curl -d`): the 64 MiB it was before this
+# server read its forms itself. A pasted log is a few MB, and anything larger goes as a file.
+PASTE_MAX = min(MAX_CONTENT_LENGTH, 64 * 1024**2)
+# A body is read this much at a time: Werkzeug's own step.
+BODY_PIECE = 64 * 1024
+# The header lines of one part of a form, parsed in memory at up to 45 times their size. A browser sends a field's name,
+# a file's name (255 characters are at most 1,020 bytes) and a type: under 2 KiB. (Lines that come within one piece of
+# the body pass up to 64 KiB more: the bound is on what the decoder keeps from one piece to the next.)
+PART_HEADERS_MAX = 16 * 1024
+# The parts of one form, of either kind. The most we know of at once is a folder of a thousand files, beside the page's
+# own fields; twice that leaves room. Each costs under 2 KB of memory until the request ends, and no file of its own.
+FORM_PARTS_MAX = 2000
+# A form stays in memory up to this size, then goes to the temp file: Werkzeug's own figure for one file of a form.
+SPOOL_MEMORY = 500 * 1024
+
+
+def body_pieces(limit):
+    '''This request's body, up to BODY_PIECE bytes at a time. Its thread waits on the client meanwhile (Transfers).'''
+    environ = request.environ
+    length = get_content_length(environ)
+    if length is not None and length > limit:
+        raise RequestEntityTooLarge()
+    if length is None and 'wsgi.input_terminated' not in environ:
+        return          # no length, and a server that can't tell where the body ends: empty, as Werkzeug reads it
+    with waiting_on_client():
+        total = 0
+        while length is None or total < length:
+            try:
+                piece = environ['wsgi.input'].read(BODY_PIECE if length is None else min(BODY_PIECE, length - total))
+            except Exception:           # the connection broke, or the chunks are malformed or end too soon
+                raise ClientDisconnected() from None
+            if not piece:
+                if length is not None:
+                    raise ClientDisconnected()
+                return
+            total += len(piece)
+            if total > limit:
+                raise RequestEntityTooLarge()
+            yield piece
+
+
+class SmallBodyRequest(app.request_class):
+    '''A request whose body, whatever reads it (form, files, data, JSON), is at most SMALL_BODY_MAX and in memory whole
+    before any of it is used. /message does not read its body through it (PostForm).'''
+    @cached_property
+    def stream(self):
+        return io.BytesIO(b''.join(body_pieces(SMALL_BODY_MAX)))
+
+
+app.request_class = SmallBodyRequest
+
+
+class FormPart:
+    '''One part of a PostForm as a file to read: `size` bytes of the form's temp file, from `start`.'''
+    def __init__(self, spool, start, size):
+        self.spool, self.start, self.size, self.at = spool, start, size, 0
+
+    def read(self, size=-1):
+        left = self.size - self.at
+        self.spool.seek(self.start + self.at)
+        data = self.spool.read(left if size < 0 else min(size, left))
+        self.at += len(data)
+        return data
+
+    def seek(self, offset):
+        self.at = offset
+
+    def close(self):
+        pass            # the temp file goes when the last part does
+
+
+class PostForm:
+    '''The form of a /message, read off the connection into one temp file, so neither its size, nor how many parts it
+    has, nor what is in them costs memory or open files. `message` is the pasted text: a str, or a FormPart when it is
+    over TEXT_POST_MAX (it will be a file). `files` holds the uploads by field. Every other part is read past, not
+    kept. A form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds
+    nothing, so the post answers "nothing to post". `folder` is where the temp file goes (it has no name there): on the
+    disk of the boards, which needs the room for the posts anyway, never the system's temp folder.'''
+    UPLOADS = ('text', 'image', 'video', 'file')
+
+    def __init__(self, folder):
+        self.message = ''
+        self.files = MultiDict()
+        self._pasted = False                    # the first `message` counts, any other is read past
+        self._held, self._browser = b'', 'Origin' in request.headers
+        self._spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=folder)
+        kind, options = parse_options_header(request.headers.get('Content-Type'))
+        try:
+            if kind == 'multipart/form-data':
+                self._read_multipart(options.get('boundary', '').encode('ascii'))
+            elif kind == 'application/x-www-form-urlencoded':
+                self._read_urlencoded()
+        except ValueError:
+            self.message, self.files = '', MultiDict()
+
+    def _read_multipart(self, boundary):
+        decoder = MultipartDecoder(boundary, BODY_PIECE + PART_HEADERS_MAX, max_parts=FORM_PARTS_MAX)
+        for piece in itertools.chain(body_pieces(MAX_CONTENT_LENGTH), (None,)):
+            decoder.receive_data(piece)
+            if piece is not None and decoder.buffer.endswith(b'--' + boundary + b'-'):
+                # The form's end, cut between its last two dashes: Werkzeug (3.1.9) would now give the file before it a
+                # CR too many. The rest is a few bytes: wait for them.
+                continue
+            while not isinstance(event := decoder.next_event(), (NeedData, Epilogue)):
+                if isinstance(event, (Field, File)):
+                    start, done = self._spool.tell(), None      # done: takes the part once whole; None: it is read past
+                    paste = isinstance(event, Field) and event.name == 'message' and not self._pasted
+                    if paste:
+                        done = self._take_paste
+                    elif isinstance(event, File) and event.name in self.UPLOADS:
+                        done = functools.partial(self._take_file, event.name, clean_name(event.filename))
+                elif isinstance(event, Data) and done:
+                    if paste:
+                        self._write_paste(event.data, last=not event.more_data)
+                        if self._spool.tell() - start > PASTE_MAX:
+                            raise RequestEntityTooLarge()
+                    else:
+                        self._spool.write(event.data)
+                    if not event.more_data:
+                        done(FormPart(self._spool, start, self._spool.tell() - start))
+
+    def _read_urlencoded(self):
+        '''name=value&name=value..., `+` a space and %XX a byte. Only `message` means anything here.'''
+        name, ours, held = b'', None, b''       # ours: whether this pair is the paste; None until its `=` has come
+        pairs = 0
+        for piece in itertools.chain(body_pieces(PASTE_MAX), (b'&',)):
+            for i, run in enumerate(piece.split(b'&')):
+                if i:                           # an `&`: the pair before it is whole
+                    pairs += 1
+                    if pairs > FORM_PARTS_MAX:
+                        raise RequestEntityTooLarge()
+                    if ours:
+                        self._write_paste(unquote_to_bytes(held), last=True)
+                        self._take_paste(FormPart(self._spool, 0, self._spool.tell()))
+                    name, ours, held = b'', None, b''
+                if ours is None:
+                    before, equals, run = run.partition(b'=')
+                    name = (name + before)[:64]         # `message` with every letter as %XX is 21 bytes
+                    if not equals:
+                        continue
+                    ours = unquote_plus(name.decode('latin-1')) == 'message' and not self._pasted
+                if ours:
+                    held += run.replace(b'+', b' ')
+                    cut = held.find(b'%', max(0, len(held) - 2))        # an escape that the next piece finishes
+                    cut = len(held) if cut < 0 else cut
+                    self._write_paste(unquote_to_bytes(held[:cut]))
+                    held = held[cut:]
+
+    def _write_paste(self, data, last=False):
+        '''A browser sends every line end of a form's field as CR LF, whatever was typed: LF again, before the text is
+        measured or stored. (What curl and scripts send is what they mean.) A CR at the end waits for what follows it.'''
+        data = self._held + data
+        self._held = b'\r' if data.endswith(b'\r') and not last else b''
+        self._spool.write(data[:len(data) - len(self._held)].replace(b'\r\n', b'\n' if self._browser else b'\r\n'))
+
+    def _take_file(self, field, name, part):
+        self.files.add(field, FileStorage(part, name, field))
+
+    def _take_paste(self, part):
+        self._pasted = True
+        self.message = part if part.size > TEXT_POST_MAX else part.read().decode('utf-8', 'replace')
+
 
 # ---------------------------------------------------------------------------
 # Plugins: folders and the admin command
@@ -554,6 +728,20 @@ def validate_image(stream):
     if header[:2] == b'\xff\x0a' or header[:12] == b'\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a':
         return 'jxl'
     return None
+
+# The boxes an ISO media file (MP4, MOV, 3GP; `jP  ` is Motion JPEG 2000) may start with, in its bytes 4 to 8.
+ISO_MEDIA_BOXES = frozenset({b'ftyp', b'moov', b'mdat', b'wide', b'free', b'skip', b'jP  '})
+
+def looks_like_video(stream):
+    '''Whether an upload is a video or a sound by its first bytes. A playlist is neither: a browser that is given one
+    as a video fetches from every host it names. filetype (1.2.0) misses much of what phones and recorders make: the
+    3GP, HEVC, AV1 and DASH brands of ISO media, a MOV with no `ftyp`, and an MPEG transport stream (a sync byte `G`
+    every 188 bytes, or every 192, four bytes in).'''
+    head = stream.read(512)
+    stream.seek(0)
+    kind = filetype.guess(head)
+    return bool(kind is not None and kind.mime.startswith(('video/', 'audio/')) or head[4:8] in ISO_MEDIA_BOXES or
+                head[:1] == head[188:189] == b'G' or head[4:5] == head[196:197] == b'G')
 
 def _is_utf8(data):
     try:
@@ -1505,39 +1693,73 @@ def clean_name(name):
     return cut_utf8(stem, NAME_MAX_BYTES - len(ext)) + ext
 
 
+def store_post(state, msg_type, extension, name, save):
+    '''Store one post on a board and move its clock; its id. The one way anything is stored: `save(path)` writes its
+    file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None.
+    When the file can't be written (a full disk), or the board was deleted meanwhile, nothing of it stays.'''
+    folder = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
+    with state.rows:                    # against Boards.delete: a deleted board's folder is not made again
+        if state.deleted:
+            abort(404)
+        os.makedirs(folder, exist_ok=True)
+    file_id = generate_random_id(state.index)
+    path = os.path.join(folder, f"{file_id}{extension}")
+    try:
+        save(path)
+        with state.rows:                # and its row comes before the deletion, or not at all
+            if state.deleted:
+                abort(404)
+            state.index[file_id] = [str(datetime.now().timestamp()), path, msg_type, name or f"{file_id}{extension}"]
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        if state.deleted:
+            abort(404)
+        raise
+    state.bump()
+    return file_id
+
+
 def store_paste(state, text):
-    '''Store a pasted text on a board, as `<id>.txt` under today's folder, and move its clock. The one way a paste is
-    stored: /message and a plugin action's ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is
-    stored as a file post (still named `<id>.txt`), else as a text post. Returns the new post's id, or None (and stores
-    nothing) when the text is blank.'''
+    '''Store a pasted text on a board (store_post). The one way a paste is stored: /message and a plugin action's
+    ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is stored as a file post (named `<id>.txt`
+    too), else as a text post. /message gives one that long as the FormPart it came in, which is never in memory whole.
+    Returns the new post's id, or None (and stores nothing) when the text is blank.'''
+    if isinstance(text, FormPart):
+        if not any(piece.strip() for piece in iter(functools.partial(text.read, BODY_PIECE), b'')):
+            return None
+        text.seek(0)
+        return store_post(state, 'file', '.txt', None, FileStorage(text).save)
     if not text.strip():
         return None
     # Text is stored and read as UTF-8 whatever the server's locale, and measured in those bytes.
     data = text.encode('utf-8')
-    msg_type = 'text' if len(data) <= TEXT_POST_MAX else 'file'
-    dir_path = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
-    os.makedirs(dir_path, exist_ok=True)
-    file_id = generate_random_id(state.index)
-    file_path = os.path.join(dir_path, f"{file_id}.txt")
-    with open(file_path, 'wb') as file:
-        file.write(data)
-    state.index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, f"{file_id}.txt"]
-    state.bump()
-    return file_id
+    return store_post(state, 'text' if len(data) <= TEXT_POST_MAX else 'file', '.txt', None,
+                      FileStorage(io.BytesIO(data)).save)
+
+
+@app.errorhandler(OSError)
+def disk_is_full(e):
+    '''A post that doesn't fit on the disk is answered as that, so that the sender knows what would help; store_post has
+    removed what was written of it. Any other error is a 500 as before.'''
+    if e.errno not in (errno.ENOSPC, errno.EDQUOT):
+        raise e
+    print(f"The disk is full: {e}")
+    return jsonify({"success": False, "error": "The server's disk is full."}), 507
 
 
 @app.route('/message', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/message', methods=['POST'])
 def post_message(slug):
     state, perm, authed = resolve(slug, 'post')
-    index = state.index
-    today = datetime.now().strftime("%Y-%m-%d")
-    dir_path = os.path.join(state.base_dir, today)
-    if not os.path.exists(dir_path):
-        os.makedirs(dir_path, exist_ok=True)
+    form = PostForm(BASE_DIR if slug is None else BOARDS_DIR)
+    if slug is not None:                # the body may have taken hours, and the board may have been closed meanwhile
+        perm = (boards.meta(state.slug) or abort(404))['perm']
+        if not can(perm, 'post', authed):
+            _deny(perm)
 
     stored = 0      # a POST that stores nothing must not answer success
-    if store_paste(state, request.form.get('message', '')):
+    if store_paste(state, form.message):
         stored += 1
 
     # A text file sent as a `text` part keeps its name, so the page can show it
@@ -1545,7 +1767,7 @@ def post_message(slug):
     # one that isn't UTF-8 (a NUL byte is valid UTF-8, but means binary), or is
     # over TEXT_POST_MAX (64 KiB, a paste's bound too), is kept as a file
     # instead, never garbled.
-    for upload in request.files.getlist('text'):
+    for upload in form.files.getlist('text'):
         if upload.filename == '':
             continue
         data = upload.stream.read(TEXT_POST_MAX + 1)
@@ -1556,16 +1778,11 @@ def post_message(slug):
         msg_type = 'text' if is_text else 'file'
         if msg_type == 'text':
             extension = extension or '.txt'
-        file_id = generate_random_id(index)
-        file_path = os.path.join(dir_path, f"{file_id}{extension}")
-        upload.save(file_path)
-        print(f"{msg_type.capitalize()} saved to {file_path}")
-        index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
-        state.bump()
+        store_post(state, msg_type, extension, name, upload.save)
         stored += 1
 
     for field in ('image', 'video', 'file'):
-        for upload in request.files.getlist(field):
+        for upload in form.files.getlist(field):
             if upload.filename == '':
                 continue
             name = clean_name(upload.filename)
@@ -1578,12 +1795,9 @@ def post_message(slug):
                     extension = f".{image_extension}"
                 else:
                     msg_type = 'file'
-            file_id = generate_random_id(index)
-            file_path = os.path.join(dir_path, f"{file_id}{extension}")
-            upload.save(file_path)
-            print(f"{msg_type.capitalize()} saved to {file_path}")
-            index[file_id] = [str(datetime.now().timestamp()), file_path, msg_type, name]
-            state.bump()
+            elif field == 'video' and not looks_like_video(upload.stream):
+                msg_type = 'file'
+            store_post(state, msg_type, extension, name, upload.save)
             stored += 1
 
     if not stored:

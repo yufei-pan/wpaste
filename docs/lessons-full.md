@@ -751,6 +751,21 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   at its next tick, usually seconds later, and a held poll answers the instant the clock moves, which can be before the
   browser has what the change gives the page.
 
+## 2026-12-24 A request body is bounded by its route, and read to the disk
+- Changed: every route but `/message` takes a body of at most 128 KiB, however it is framed; a larger one is a `413`. A
+  `/message` is read into one temp file, its pasted text too (still at most 64 MiB, and so is a whole urlencoded body),
+  with at most 2,000 parts (1,000 before). A body that ends before its Content-Length or its last chunk is a `400` and
+  stores nothing; before, a text sent urlencoded was stored as far as it had come. A paste from a browser, which
+  sends CR LF for each line end, is stored with LF (`/text/<id>` gave the CRs back). A long paste is else stored as the bytes
+  sent; before, bytes that aren't UTF-8 were replaced. An upload that finds the disk full is a `507` that says so.
+- Why we had to change: the only bound on most bodies was the one for the largest upload, 16 GB, and a form is held in
+  memory while it is read, some shapes of it at many times their size.
+- Original design was wrong because: one limit, set for files, stood for every route, and the framework's form reader
+  was taken to be bounded where it bounds one field at a time.
+- Lesson: a limit belongs to what a route needs, is checked on the bytes as they come (a length is only a claim), and
+  counts everything that is kept while they come, headers and the number of parts too; what may be large goes to the
+  disk from the first byte; and a body that ends early is refused, never taken as whole.
+
 ## 2026-12-24 The threads that wait on a client are counted
 - Changed: `gunicorn.conf.py` runs 128 threads (32 before): 96 for uploads and downloads, 24 for held polls, 8 for the
   rest; a `--threads` given to gunicorn is split the same way from 32 on, and under that no poll is held (before, from 9

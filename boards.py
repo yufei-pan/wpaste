@@ -236,6 +236,10 @@ class BoardState:
         # Notified at each move of the clock: a poll that names the clock it drew waits on it (app.py, HeldPolls). One
         # per board, so a change of one board wakes only the polls held on it.
         self.changed = threading.Condition()
+        # Set, under `rows`, when the board is deleted (Boards.delete). A post is stored under the same lock (app.py,
+        # store_post), so none gets a row in a board that is gone, and its folder is not made again.
+        self.deleted = False
+        self.rows = threading.Lock()
 
     def bump(self):
         '''Set the clock to the server's time. A page fetches the list whenever the clock it polls differs from the one
@@ -337,11 +341,15 @@ class Boards:
         '''Atomically register a NEW board and return its TOTP secret, or None if
         a board with this slug already exists. No session yet. Pass `secret` to
         commit a secret already shown to the user as a QR. The display name is
-        stored through clean_display (at most DISPLAY_MAX characters).'''
+        stored through clean_display (at most DISPLAY_MAX characters). Files found under the name (a registry that
+        was lost, a removal that failed) are set aside first: a new board never shows what another one held.'''
         secret = secret or new_secret()
         with self._lock:
             if slug in self.registry:
                 return None
+            aside = self._set_aside(slug)
+            if aside:
+                print(f"Board '{slug}' is new, but {self.boards_dir} held a folder of that name: moved to {aside}")
             self._write_row(slug, secret=secret,
                             perm=perm if perm in PERMS else DEFAULT_PERM,
                             retention=retention, tokens=[],
@@ -391,17 +399,32 @@ class Boards:
             if existed:
                 del self.registry[slug]
             st = self._states.pop(slug, None)
-        # Stop the per-board index's append thread before removing its file,
-        # or it errors flushing to a path that no longer exists.
-        if st is not None:
-            try:
-                st.index.close()
-            except Exception:
-                pass
-        board_dir = os.path.join(self.boards_dir, slug)
-        if os.path.isdir(board_dir):
-            shutil.rmtree(board_dir, ignore_errors=True)
+            if st is not None:
+                with st.rows:               # a post being stored has its row by now, or finds the board gone
+                    st.deleted = True
+                # Stop the per-board index's append thread before removing its file,
+                # or it errors flushing to a path that no longer exists.
+                try:
+                    st.index.close()
+                except Exception:
+                    pass
+            # Out of the name's way first: the name can be set up again at once, whatever becomes of the removal.
+            aside = self._set_aside(slug)
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
+            if os.path.exists(aside):
+                print(f"Board '{slug}' is deleted, but some of its files could not be removed: {aside}")
         return existed
+
+    def _set_aside(self, slug):
+        '''Move a board's folder to a name no board can have (a slug holds no `~`); its new path, or None when there
+        was none.'''
+        folder = os.path.join(self.boards_dir, slug)
+        if not os.path.isdir(folder):
+            return None
+        aside = f'{folder}~{time.time_ns()}'
+        os.rename(folder, aside)
+        return aside
 
     # --- sessions / tokens -------------------------------------------------
     def _tokens(self, slug):

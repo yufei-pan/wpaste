@@ -268,3 +268,429 @@ def test_the_lookups_count_an_ipv6_visitor_by_network(client):
     ask = lambda address: client.get('/b/some-board/access', environ_overrides={'REMOTE_ADDR': address}).status_code
     assert [ask(f'2001:db8::{i:x}') for i in range(31)] == [200] * 30 + [429]
     assert ask('2001:db8:0:1::1') == 200
+
+
+# --- request bodies, and what is stored of them -----------------------------------------------------------------------
+@pytest.mark.parametrize('chunked', [False, True])
+def test_a_route_without_uploads_reads_a_small_body_only(client, plugin_dir, chunked):
+    plugin_dir.write('t', """
+        import flask
+        def action(post, ctx):
+            return {'got': len(flask.request.form.get('value', ''))}
+    """)
+    slug, secret = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    mid = messages(client, f'/b/{slug}')[0]['id']
+    most = wpaste.SMALL_BODY_MAX
+    for path, field in ((f'/b/{slug}x/setup', 'secret'), (f'/b/{slug}/login', 'code'), (f'/b/{slug}/settings', 'perm'),
+                        (f'/b/{slug}/p/t/{mid}', 'value')):
+        start = f'{field}='.encode()
+        fits = send(client, path, start + b'x' * (most - len(start)), chunked=chunked)
+        assert fits.status_code != 413, path
+        if field == 'value':
+            assert fits.get_json() == {'got': most - len(start)}
+        assert send(client, path, start + b'x' * (most + 1 - len(start)), chunked=chunked).status_code == 413, path
+        assert send(client, path, *multipart(('x', 'f', b'x' * most)), chunked=chunked).status_code == 413, path
+
+
+def test_a_body_whose_length_is_over_the_bound_is_refused_unread(client):
+    class Unread(io.RawIOBase):
+        def read(self, size=-1):
+            raise AssertionError('the body was read')
+    slug, _ = new_board(client)
+    assert send(client, f'/b/{slug}/login', Unread(), CONTENT_LENGTH=str(wpaste.SMALL_BODY_MAX + 1)).status_code == 413
+    assert send(client, '/message', Unread(), CONTENT_LENGTH=str(wpaste.PASTE_MAX + 1)).status_code == 413
+
+
+@pytest.mark.parametrize('path', ['login', 'message'])
+@pytest.mark.parametrize('kind', ['short', 'broken'])
+def test_a_body_cut_on_the_way_is_refused_not_stored(client, path, kind):
+    '''One shorter than its Content-Length, and one whose reading fails (gunicorn: chunks that end too soon, a
+    connection that broke).'''
+    class Breaks(io.BytesIO):
+        def read(self, size=-1):
+            data = super().read(size)
+            if not data:
+                raise ValueError('NoMoreData')
+            return data
+    slug, _ = new_board(client)
+    for body, content_type in ((b'message=half a sen', URLENCODED),
+                               (multipart(('message', None, b'half a sentence'))[0][:-20], multipart()[1])):
+        if kind == 'short':
+            r = send(client, f'/b/{slug}/{path}', body, content_type, CONTENT_LENGTH=str(len(body) + 9))
+        else:
+            r = send(client, f'/b/{slug}/{path}', Breaks(body), content_type, chunked=True)
+        assert r.status_code == 400
+    assert messages(client, f'/b/{slug}') == []
+
+
+def test_a_body_of_unknown_length_that_the_server_does_not_end_is_read_as_empty(client):
+    asked = []
+
+    class Endless(io.RawIOBase):
+        def read(self, size=-1):
+            asked.append(size)
+            return b''
+    r = client.open('/message', method='POST', environ_overrides={
+        'wsgi.input': Endless(), 'CONTENT_TYPE': URLENCODED, 'HTTP_TRANSFER_ENCODING': 'chunked'})
+    assert r.status_code == 400 and asked == []
+
+
+def test_an_urlencoded_paste_is_read_as_a_form_whatever_piece_an_escape_falls_in(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'BODY_PIECE', 5)
+    rnd = random.Random(1)
+    escape_all = lambda s: ''.join(f'%{b:02x}' for b in s.encode())
+    for _ in range(300):
+        text = 'x' + ''.join(rnd.choice('ab +%&=\u00e9\u4e2d0A') for _ in range(rnd.randrange(20)))
+        encode = rnd.choice([quote_plus, quote, escape_all])
+        pairs = [('a', '1'), ('messages', 'no'), ('message', text), ('message', 'a second one')]
+        body = '&'.join(f'{encode(k)}={encode(v)}' for k, v in pairs) + rnd.choice(['', '&', '&message', '&=&'])
+        with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
+                'wsgi.input': io.BytesIO(body.encode()), 'CONTENT_TYPE': URLENCODED, 'CONTENT_LENGTH': str(len(body))}):
+            assert wpaste.PostForm(None).message == text, body
+    assert send(client, '/message', b'message&other=x&' + b'n' * 300 + b'=y').status_code == 400      # no paste in it
+
+
+def test_a_long_paste_is_stored_whole_and_a_blank_one_not(client):
+    text = ('line \u4e2d\n' * 30_000).encode()
+    for body, content_type in ((b'message=' + quote_plus(text).encode(), URLENCODED),
+                               multipart(('message', None, text), ('message', None, b'another'))):
+        assert send(client, '/message', body, content_type, chunked=True).status_code == 200
+        [m] = messages(client)
+        assert (m['type'], m['filename']) == ('file', f"{m['id']}.txt") and client.get(m['content']).data == text
+        client.post('/delete_all')
+        blank = b' \n' * wpaste.TEXT_POST_MAX
+        body = b'message=' + blank if content_type == URLENCODED else multipart(('message', None, blank))[0]
+        assert send(client, '/message', body, content_type).status_code == 400
+
+
+def test_a_paste_over_its_bound_is_refused_whatever_its_framing(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'PASTE_MAX', 300_000)
+    for chunked in (False, True):
+        assert send(client, '/message', b'message=' + b'x' * 300_000, chunked=chunked).status_code == 413
+        assert send(client, '/message', *multipart(('message', None, b'x' * 300_001)), chunked=chunked).status_code == 413
+        assert send(client, '/message', *multipart(('message', None, b'x' * 300_000)), chunked=chunked).status_code == 200
+    # the bound is the paste's, not a file's
+    assert send(client, '/message', *multipart(('file', 'big.bin', b'x' * 300_001))).status_code == 200
+
+
+@pytest.mark.parametrize('kind', ['urlencoded', 'multipart'])
+@pytest.mark.parametrize('step', [1, 3, 64 * 1024])
+def test_a_paste_keeps_the_line_ends_that_were_typed(client, monkeypatch, kind, step):
+    '''A browser sends CR LF for every line end of a form's field.'''
+    typed = 'one\ntwo\n\nthree\rfour \u4e2d\n'
+    sent = typed.replace('\n', '\r\n')
+    body, content_type = ((f'message={quote_plus(sent)}'.encode(), URLENCODED) if kind == 'urlencoded' else
+                          multipart(('message', None, sent.encode())))
+    monkeypatch.setattr(wpaste, 'BODY_PIECE', step)
+    monkeypatch.setattr(wpaste, 'PART_HEADERS_MAX', 64 * 1024)
+    browser = {'HTTP_ORIGIN': 'https://b.example'}
+    assert send(client, '/message', body, content_type, **browser).status_code == 200
+    assert client.get(f"/text/{messages(client)[0]['id']}").data == typed.encode()
+    # curl and the wpaste command send no Origin, and what they send is what they mean.
+    assert send(client, '/message', body, content_type).status_code == 200
+    assert client.get(f"/text/{messages(client)[0]['id']}").data == sent.encode()
+    # Measured without the CRs: 64 KiB of short lines is still a text.
+    monkeypatch.undo()
+    lines = b'a\r\n' * (wpaste.TEXT_POST_MAX // 2)
+    assert send(client, '/message', *multipart(('message', None, lines)), **browser).status_code == 200
+    assert messages(client)[0]['type'] == 'text'
+    # A file is stored as it was sent, whatever its field.
+    assert send(client, '/message', *multipart(('text', 'dos.txt', b'a\r\nb')), **browser).status_code == 200
+    assert client.get(f"/text/{messages(client)[0]['id']}").data == b'a\r\nb'
+    assert send(client, '/message', b'message=ends+in%0D', **browser).status_code == 200
+    assert client.get(f"/text/{messages(client)[0]['id']}").data == b'ends in\r'
+
+
+def test_an_upload_over_the_servers_bound_is_refused(client, monkeypatch):
+    monkeypatch.setattr(wpaste, 'MAX_CONTENT_LENGTH', 200_000)
+    for chunked in (False, True):
+        assert send(client, '/message', *multipart(('file', 'big.bin', b'x' * 200_000)), chunked=chunked).status_code == 413
+    assert messages(client) == []
+
+
+def memory_of(work):
+    tracemalloc.start()
+    try:
+        r = work()
+        return r, tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+MIB = 1024 * 1024
+HEADERS = b'Content-Disposition: form-data; name="file"; filename="a"\r\n'
+
+
+@pytest.mark.parametrize('name, body, content_type, status', [
+    ('one long text', b'message=' + b'x' * 20 * MIB, URLENCODED, 200),
+    ('many short names', b'a&' * 10 * MIB, URLENCODED, 413),
+    ('one long text part', *multipart(('message', None, b'x' * 20 * MIB)), 200),
+    ('many files that a spool each would hold', *multipart(*[('file', 'a', b'x' * 100_000)] * 200), 200),
+    ('long file names', *multipart(*[('file', 'n' * 9_000, b'x')] * 1_500), 200),
+    ('one part with many header lines', *multipart(HEADERS + b'A:\r\n' * 4 * MIB + b'\r\nx'), 413),
+    ('a part that is never named', b'x' * 20 * MIB, multipart()[1], 413),
+    ('bytes past the end', multipart(('file', 'a', b'x'))[0] + b'x' * 20 * MIB, multipart()[1], 413),
+])
+def test_no_form_takes_more_than_a_few_megabytes_of_memory(client, name, body, content_type, status):
+    '''Only the reading of the form is measured, which is what a stranger may repeat.'''
+    def read():
+        with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
+                'wsgi.input': io.BytesIO(body), 'CONTENT_TYPE': content_type, **CHUNKED}):
+            try:
+                form = wpaste.PostForm(None)
+            except wpaste.RequestEntityTooLarge:
+                return 413
+            return 200 if form.message or len(form.files) else 400
+    got, peak = memory_of(read)
+    assert got == status and peak < 4 * MIB, f'{name}: {got}, {peak / MIB:.1f} MiB'
+
+
+def test_a_form_of_many_files_is_one_temp_file(client, monkeypatch):
+    '''A thousand small files in one post, and the page's own fields beside them; past FORM_PARTS_MAX it is a 413.'''
+    made, real = [], tempfile.SpooledTemporaryFile
+    monkeypatch.setattr(wpaste.tempfile, 'SpooledTemporaryFile', lambda **k: made.append(k['dir']) or real(**k))
+    names = [f'{i:04}.bin' for i in range(1000)]
+    body, content_type = multipart(('image', '', b''), *[('file', n, n.encode() * 100) for n in names], ('message', None, b''))
+    assert send(client, '/message', body, content_type).status_code == 200 and made == [wpaste.BASE_DIR]
+    listed = messages(client)
+    assert sorted(m['filename'] for m in listed) == names
+    for m in listed[::97]:
+        assert client.get(m['content']).data == m['filename'].encode() * 100
+    client.post('/delete_all')
+    most = wpaste.FORM_PARTS_MAX
+    assert send(client, '/message', *multipart(*[('file', 'a', b'x')] * (most + 1))).status_code == 413
+    assert send(client, '/message', b'a=1&' * (most - 1) + b'message=hi').status_code == 200
+    assert send(client, '/message', b'a=1&' * most + b'message=hi').status_code == 413
+
+
+def test_a_file_is_the_bytes_that_were_sent_wherever_a_piece_of_the_form_ends(monkeypatch):
+    '''Every cut of a form in two, and pieces of every small size. Werkzeug's decoder gives the last file a CR too many
+    when a piece ends between the form's two last dashes.'''
+    files = [('file', 'a', b'one\r\n--X\r'), ('file', 'b', b''), ('file', 'c', b'-\r\n--')]
+    body, content_type = multipart(('message', None, b'typed\r\n'), *files)
+
+    class Cut(io.BytesIO):
+        def read(self, size=-1):
+            return super().read(cut if self.tell() == 0 and cut else size)
+
+    monkeypatch.setattr(wpaste, 'PART_HEADERS_MAX', 4096)
+    for step, cut in [(64 * 1024, cut) for cut in range(1, len(body))] + [(step, 0) for step in range(1, 40)]:
+        monkeypatch.setattr(wpaste, 'BODY_PIECE', step)
+        with wpaste.app.test_request_context('/message', method='POST', environ_overrides={
+                'wsgi.input': Cut(body), 'CONTENT_TYPE': content_type, 'CONTENT_LENGTH': str(len(body)),
+                'HTTP_ORIGIN': 'https://b.example'}):
+            form = wpaste.PostForm(None)
+            assert form.message == 'typed\n', (step, cut)
+            assert [(k, f.filename, f.stream.read()) for k, f in form.files.items(multi=True)] == files, (step, cut)
+
+
+def test_a_named_boards_form_goes_to_the_disk_of_the_boards(client, monkeypatch):
+    made, real = [], tempfile.SpooledTemporaryFile
+    monkeypatch.setattr(wpaste.tempfile, 'SpooledTemporaryFile', lambda **k: made.append(k['dir']) or real(**k))
+    slug, _ = new_board(client)
+    before = sorted(os.listdir('boards'))
+    assert upload(client, 'file', b'x' * wpaste.SPOOL_MEMORY * 2, 'big.bin', f'/b/{slug}').status_code == 200
+    assert made == ['boards/'] and set(os.listdir('boards')) - set(before) <= {slug}
+
+
+def test_a_form_that_breaks_off_or_is_none_stores_nothing(client, monkeypatch):
+    '''Whatever came whole before the break.'''
+    monkeypatch.setattr(wpaste, 'BODY_PIECE', 64)               # the first file is whole before the form breaks off
+    whole, content_type = multipart(('file', 'a.bin', b'1'), ('file', 'b.bin', b'2'))
+    assert send(client, '/message', whole, content_type.split(';')[0]).status_code == 400          # no boundary named
+    for cut in (whole[:-3], whole[:-4], whole[:-12]):           # between the last two dashes, before them, in a file
+        assert send(client, '/message', cut, content_type, chunked=True).status_code == 400
+    bad = b'Content-Disposition: form-data; name="file"; filename="\xff"\r\n\r\n2'
+    assert send(client, '/message', *multipart(('file', 'a.bin', b'1'), bad)).status_code == 400
+    assert send(client, '/message', b'message=hi', 'text/plain').status_code == 400
+    assert messages(client) == []
+
+
+def test_a_body_is_never_asked_for_past_its_end(client):
+    '''A server that hands on the bare connection (flask run) would wait there for ever.'''
+    body, asked = b'message=hi', []
+
+    class Connection(io.BytesIO):
+        def read(self, size=-1):
+            asked.append(self.tell() + size)
+            return super().read(size)
+    assert send(client, '/message', Connection(body), CONTENT_LENGTH=str(len(body))).status_code == 200
+    assert asked and max(asked) == len(body)
+
+
+def test_a_part_is_read_a_piece_at_a_time():
+    spool = io.BytesIO(b'before' + b'the part' + b'after')
+    part = wpaste.FormPart(spool, 6, 8)
+    assert [part.read(3), part.read(0), part.read(100), part.read(1)] == [b'the', b'', b' part', b'']
+    part.seek(4)
+    assert part.read() == b'part'
+
+
+def test_a_part_that_is_not_the_boards_is_read_past(client):
+    body = multipart(('other', 'a.bin', b'1'), ('text', None, b'2'), ('message', 'paste.txt', b'3'), ('file', 'b.bin', b'4'))
+    assert send(client, '/message', *body).status_code == 200
+    [m] = messages(client)
+    assert m['filename'] == 'b.bin' and client.get(m['content']).data == b'4'
+    with wpaste.app.test_request_context('/message', method='POST', data=body[0], content_type=body[1]):
+        form = wpaste.PostForm(None)
+        assert list(form.files) == ['file'] and form._spool.tell() == 1         # and takes no room
+
+
+def test_reading_a_body_holds_a_transfer_until_the_body_ends(client, conns, monkeypatch):
+    transfers, sock = wpaste.Transfers(4), conns.new()
+    monkeypatch.setattr(wpaste, 'transfers', transfers)
+    seen = []
+
+    class Body(io.BytesIO):
+        def read(self, size=-1):
+            seen.append({s: held_by for s, (held_by, _) in transfers._held.items()})
+            return super().read(size)
+    real = wpaste.store_post
+    monkeypatch.setattr(wpaste, 'store_post', lambda *a: seen.append(dict(transfers._held)) or real(*a))
+    environ = {'gunicorn.socket': sock, 'REMOTE_ADDR': '2001:db8:1:2:3::4'}
+    body = b'message=hi'
+    assert send(client, '/message', Body(body), CONTENT_LENGTH=str(len(body)), **environ).status_code == 200
+    assert seen == [{sock: '2001:db8:1:2::/64'}, {}]
+    slug, _ = new_board(client)
+    assert send(client, f'/b/{slug}/login', Body(b'code=1'), CONTENT_LENGTH='99', **environ).status_code == 400
+    assert transfers._held == {}
+
+
+def raw(server, data):
+    s = socket.create_connection(('127.0.0.1', server.port))
+    s.sendall(data)
+    return s
+
+
+def slowest_get(server, times=10):
+    '''The longest of some plain page loads, in s.'''
+    took = []
+    for _ in range(times):
+        start = time.monotonic()
+        assert server.get('/', timeout=20)[0] == 200
+        took.append(time.monotonic() - start)
+    return max(took)
+
+
+def test_stalled_uploads_and_unread_downloads_stop_nothing(server):
+    '''Each held every thread for good. The owner's own slow upload goes on through all of it: it comes from the address
+    that holds the fewest (the test's strangers use 127.0.0.1, the owner 127.0.0.2).'''
+    body, content_type = multipart(('file', 'big.bin', b'z' * 9_000_000))
+    head = b'POST /message HTTP/1.1\r\nHost: x\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n'
+    ask = socket.create_connection(('127.0.0.1', server.port))
+    ask.sendall(head % (content_type.encode(), len(body)) + body)
+    assert b' 200 ' in ask.recv(100)
+    ask.close()
+    link = server.get('/messages')[1].split('"content":"')[1].split('"')[0]
+
+    mine = socket.create_connection(('127.0.0.1', server.port), source_address=('127.0.0.2', 0))
+    body, content_type = multipart(('file', 'mine.bin', b'm' * 100_000))
+    mine.sendall(head % (content_type.encode(), len(body)))
+    sent, held = 0, []
+    try:
+        for kind in ('stalled', 'unread'):
+            for _ in range(200):
+                if kind == 'stalled':
+                    held.append(raw(server, head % ((content_type if len(held) % 2 else URLENCODED).encode(), 100) + b'mess'))
+                else:
+                    held.append(raw(server, f'GET {link} HTTP/1.1\r\nHost: x\r\n\r\n'.encode()))
+            mine.sendall(body[sent:sent + 1000])
+            sent += 1000
+            assert slowest_get(server) < 5, kind
+        mine.sendall(body[sent:])
+        mine.settimeout(20)
+        assert b' 200 ' in mine.recv(100)
+        assert '"mine.bin"' in server.get('/messages')[1]
+    finally:
+        for s in [*held, mine]:
+            s.close()
+
+
+@pytest.mark.parametrize('body', [{'message': 'x' * 10}, {'message': 'x' * 100_000}, 'text', 'file'])
+def test_a_save_that_fails_leaves_nothing(client, monkeypatch, capsys, body):
+    before = files_on_disk()
+
+    def full(path):
+        with open(path, 'wb') as f:
+            f.write(b'part of it')
+        raise OSError(errno.ENOSPC, 'No space left on device')
+    real = wpaste.store_post
+    monkeypatch.setattr(wpaste, 'store_post', lambda *args: real(*args[:-1], full))
+    data = {body: (io.BytesIO(b'hello'), 'a.txt')} if isinstance(body, str) else body
+    r = client.post('/message', data=data, content_type='multipart/form-data')
+    assert r.status_code == 507 and 'full' in r.get_json()['error'] and 'The disk is full' in capsys.readouterr().out
+    assert files_on_disk() == before and messages(client) == []
+
+
+def test_any_other_error_of_the_disk_is_a_500(client, monkeypatch):
+    monkeypatch.setitem(wpaste.app.config, 'PROPAGATE_EXCEPTIONS', False)
+    def fails(*args):
+        raise OSError(errno.EIO, 'I/O error')
+    monkeypatch.setattr(wpaste, 'store_post', fails)
+    assert client.post('/message', data={'message': 'x'}).status_code == 500
+
+
+@pytest.mark.parametrize('when', ['before', 'before its file', 'after its file'])
+def test_a_paste_that_races_its_boards_deletion_leaves_no_folder(client, monkeypatch, when):
+    slug, _ = new_board(client)
+    client.get(f'/b/{slug}/messages')
+    state, real = wpaste.boards.state(slug), wpaste.store_post
+
+    def store(*args):
+        def save(path):
+            if when == 'before its file':           # the day's folder is gone: the file can't be made
+                wpaste.boards.delete(slug)
+            args[-1](path)
+            if when == 'after its file':
+                wpaste.boards.delete(slug)
+        return real(*args[:-1], save)
+    monkeypatch.setattr(wpaste, 'store_post', store)
+    if when == 'before':
+        monkeypatch.setattr(wpaste, 'PostForm', lambda folder, form=wpaste.PostForm: wpaste.boards.delete(slug) and form(folder))
+    r = client.post(f'/b/{slug}/message', data={'message': 'late'})
+    assert r.status_code == 404 and glob.glob(f'boards/{slug}*') == [] and state.deleted
+    with pytest.raises(NotFound):                   # as a plugin's action that runs on
+        wpaste.store_paste(state, 'later still')
+    assert glob.glob(f'boards/{slug}*') == []
+
+
+@pytest.mark.parametrize('level, status', [('append', 200), ('read', 401), ('private', 401), (None, 404)])
+def test_a_post_lands_only_on_a_board_that_is_still_open_to_its_sender(client, monkeypatch, level, status):
+    '''The body of an upload may take hours; its owner closes the board (or deletes it) before the last byte.'''
+    slug, _ = new_board(client, 'public')
+    real, anon = wpaste.PostForm, wpaste.app.test_client()
+
+    def slow(folder):
+        form = real(folder)
+        wpaste.boards.set_perm(slug, level) if level else wpaste.boards.delete(slug)
+        return form
+    monkeypatch.setattr(wpaste, 'PostForm', slow)
+    r = anon.post(f'/b/{slug}/message', data={'message': 'late'})
+    assert r.status_code == status and (status != 401 or r.get_json()['auth_required'] is True)
+    if level:
+        assert client.post(f'/b/{slug}/message', data={'message': 'the owner'}).status_code == 200
+        assert len(messages(client, f'/b/{slug}')) == (2 if status == 200 else 1)
+
+
+def ftyp(brand):
+    return b'\0\0\0\x14ftyp' + brand + b'\0\0\2\0' + brand
+
+
+@pytest.mark.parametrize('name, start, kind', [
+    ('phone.mov', ftyp(b'qt  '), 'video'), ('old.mov', b'\0\0\0\x08wide\0\0\1\0mdat', 'video'),
+    ('moov.mov', b'\0\0\1\0moov\0\0\0\x6cmvhd', 'video'), ('hevc.mp4', ftyp(b'hvc1'), 'video'),
+    ('a.3gp', ftyp(b'3gp5'), 'video'), ('dash.mp4', ftyp(b'iso6'), 'video'), ('av1.mp4', ftyp(b'av01'), 'video'),
+    ('rec.ts', (b'G\x40\0\x10' + b'\xff' * 184) * 4, 'video'), ('rec.m2ts', (b'\0\0\0\0G\x40\0\x10' + b'\xff' * 184) * 4, 'video'),
+    ('a.webm', b'\x1aE\xdf\xa3\x9fB\x86\x81\x01B\xf7\x81\x01B\xf2\x81\x04B\xf3\x81\x08B\x82\x84webm', 'video'),
+    ('a.ogg', b'OggS' + b'\0' * 40, 'video'), ('a.mj2', b'\0\0\0\x0cjP  \r\n\x87\n\0\0\0\x14ftypmjp2', 'video'),
+    ('list.m3u8', b'#EXTM3U\n#EXT-X-VERSION:3\nhttps://other.example/a.ts\n', 'file'),
+    ('list.mpd', b'<?xml version="1.0"?><MPD><BaseURL>https://other.example/</BaseURL></MPD>', 'file'),
+    ('empty.mp4', b'', 'file'), ('picture.mp4', b'\x89PNG\r\n\x1a\n' + b'0' * 300, 'file'),
+    ('G.mp4', b'Good evening, this is a text.', 'file')])
+def test_a_video_is_what_starts_as_one(client, name, start, kind):
+    '''A playlist sent as a video would have every visitor's browser fetch from the hosts it names.'''
+    data = start + b'\0' * 600 if kind == 'video' else start
+    upload(client, 'video', data, name)
+    [m] = messages(client)
+    assert (m['type'], m['filename']) == (kind, name) and client.get(m['content']).data == data

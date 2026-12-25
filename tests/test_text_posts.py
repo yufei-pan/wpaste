@@ -234,7 +234,7 @@ def paste(client, text, prefix=''):
 
 def test_text_post_max_is_64k_and_the_form_still_takes_64m():
     assert wpaste.TEXT_POST_MAX == 65536
-    assert wpaste.app.config['MAX_FORM_MEMORY_SIZE'] == min(wpaste.MAX_CONTENT_LENGTH, 64 * 1024**2)
+    assert wpaste.PASTE_MAX == min(wpaste.MAX_CONTENT_LENGTH, 64 * 1024**2)
 
 
 def test_a_paste_up_to_64k_is_text_and_one_byte_more_is_a_file(client):
@@ -258,8 +258,7 @@ def test_a_text_part_up_to_64k_is_text_and_one_byte_more_is_a_file(client):
 
 
 def test_a_megabyte_paste_is_stored_not_refused(client):
-    '''Sent as the page sends it, multipart: Flask holds a form field in memory only up to MAX_FORM_MEMORY_SIZE (500 KB
-    by default, raised in app.py), so a megabyte is refused if that limit is lost.'''
+    '''Sent as the page sends it, multipart: Flask's own reading of a form refuses a field over 500 KB.'''
     r = client.post('/message', data={'message': 'z' * 1024**2}, content_type='multipart/form-data')
     assert r.status_code == 200
     [m] = messages(client)
@@ -334,7 +333,7 @@ def test_a_long_name_is_stored_cut_with_its_extension(client, field):
     m = post_named(client, field, 'r' * 8000 + '.md')
     assert m['filename'] == 'r' * 252 + '.md'
     assert len(m['filename'].encode()) == wpaste.NAME_MAX_BYTES == 255
-    assert m['type'] == {'image': 'file'}.get(field, field)     # not a picture: kept as a file
+    assert m['type'] == {'image': 'file', 'video': 'file'}.get(field, field)    # no picture, no video: kept as a file
     r = client.get(f"/{m['type']}/{m['id']}")
     assert r.status_code == 200 and 'r' * 252 + '.md' in r.headers['Content-Disposition']
 

@@ -1197,8 +1197,8 @@ def test_setup_stores_a_display_name_of_at_most_64_characters(client):
     cut), and the reply, /access and the registry all hold that value. The page sends the slug as the name, so nothing it
     sends is cut.'''
     secret = pyotp.random_base32()
-    huge = 'x' * (20 * 1024**2)
-    slug = 'cap-' + uuid.uuid4().hex[:12]
+    huge = 'x' * 100_000
+    slug = 'x' * 64
     r = client.post(f'/b/{slug}/setup', data={'secret': secret, 'code': pyotp.TOTP(secret).now(), 'display': huge})
     assert r.status_code == 200, r.get_json()
     assert r.get_json()['display'] == 'x' * 64

@@ -10,3 +10,6 @@ TSVZ>=3.39
 # request on a kept-alive connection with Connection: close instead of dropping it.
 gunicorn>=27.0.1
 pyotp
+# 3.1.9: reads the header lines of an upload's part in time linear in their length (3.1.8 took 8 s of CPU for one of
+# 1 MiB). Flask brings Werkzeug in, but takes older ones too.
+Werkzeug>=3.1.9
