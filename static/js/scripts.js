@@ -1489,12 +1489,14 @@ document.body.addEventListener('drop', function(e) {
 	postTransfer(e.dataTransfer);
 });
 
-// A POST of the page's buttons and dialogs. When no answer comes (no network, the server down) it says so, in the open
-// dialog when that has a line for it, looks whether it was done all the same (lookAfresh), and throws: its caller ends
-// there.
+// A POST of the page's buttons and dialogs. When no answer comes (no network, the server down, a proxy's 502 to 504) it
+// says so, in the open dialog when that has a line for it, looks whether it was done all the same (lookAfresh), and
+// throws: its caller ends there.
 async function post(url, body) {
 	try {
-		return await fetch(url, { method: 'POST', headers: OURS, body: body });
+		const response = await fetch(url, { method: 'POST', headers: OURS, body: body });
+		if (unanswered(response.status)) throw new Error('HTTP ' + response.status);
+		return response;
 	} catch (e) {
 		const said = 'No answer from the server. Try again.';
 		const line = document.getElementById('modalErr');

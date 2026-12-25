@@ -517,13 +517,15 @@ def test_delete_board_tried_again_after_a_lost_answer_goes_on_as_after_a_success
 
 def test_a_button_whose_request_gets_no_answer_says_so(client):
     '''Log in, Create, Save, Delete, Delete all, Delete board and Log out said nothing when the request itself failed. They
-    all go through `post`, which says it in the open dialog when that has a line for it, else as a toast, looks at the list
-    afresh, and ends its caller. The only other requests of the page say how they ended themselves.'''
+    all go through `post`, which says it, a proxy's 502 to 504 too (that is no answer either), in the open dialog when that
+    has a line for it, else as a toast, looks at the list afresh, and ends its caller. The only other requests of the page say how they ended themselves.'''
     scripts = page_code(client)
-    assert block(scripts, 'async function post(url, body) {', 12) == [
+    assert block(scripts, 'async function post(url, body) {', 14) == [
         'async function post(url, body) {',
         'try {',
-        "return await fetch(url, { method: 'POST', headers: OURS, body: body });",
+        "const response = await fetch(url, { method: 'POST', headers: OURS, body: body });",
+        "if (unanswered(response.status)) throw new Error('HTTP ' + response.status);",
+        'return response;',
         '} catch (e) {',
         "const said = 'No answer from the server. Try again.';",
         "const line = document.getElementById('modalErr');",
@@ -547,6 +549,6 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
     assert [line for line in scripts if re.search(r'\bfetch\(', line)] == [
         "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
         "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
-        "return await fetch(url, { method: 'POST', headers: OURS, body: body });",
+        "const response = await fetch(url, { method: 'POST', headers: OURS, body: body });",
         "r = await fetch('/b/' + slug + '/access');",
     ]
