@@ -50,7 +50,7 @@ import jinja2
 import filetype
 
 from boards import (Boards, BoardState, RateLimiter, canonical_slug, clean_display, can,
-                    new_secret, valid_secret_form, verify_code, client_network, provisioning_uri,
+                    new_secret, valid_secret_form, right_code, client_network, provisioning_uri,
                     PERMS, DEFAULT_PERM, PUBLIC_PERM)
 
 version = '1.7.0'
@@ -88,9 +88,7 @@ DEFAULT_CONFIG = {
     'SECRET_KEY': '',                                 # cookie signing key ('' = auto-generate)
     'MAX_SESSIONS': 7,                                # valid cookies kept per board
     'PREFER_SECURE_COOKIES': False,                   # set Secure flag on the session cookie
-    'TOTP_MAX_FAILURES': 5,                           # failed codes per IP before lockout
-    'TOTP_BOARD_MAX_FAILURES': 20,                    # failed codes per board (all IPs) before lockout
-    'TOTP_LOCKOUT_TIME': '5m',                        # lockout / failure window
+    'TOTP_BOARD_MAX_FAILURES': 10,                    # wrong codes per board in a day (try_code)
     'ACCESS_RATE_LIMIT': 30,                          # board-existence lookups per window per IP
     'ACCESS_RATE_WINDOW': '1m',                       # window for the above
     'TRUSTED_PROXY_HOPS': 0,                          # # of trusted reverse proxies (0 = none); enables X-Forwarded-For
@@ -161,9 +159,7 @@ BOARDS_DIR = _config['BOARDS_DIR']
 REGISTRY_FILE = _config['REGISTRY_FILE']
 MAX_SESSIONS = int(_config['MAX_SESSIONS'])
 PREFER_SECURE_COOKIES = bool(_config['PREFER_SECURE_COOKIES'])
-TOTP_MAX_FAILURES = int(_config['TOTP_MAX_FAILURES'])
 TOTP_BOARD_MAX_FAILURES = int(_config['TOTP_BOARD_MAX_FAILURES'])
-TOTP_LOCKOUT_WINDOW = parse_duration(_config['TOTP_LOCKOUT_TIME'])
 ACCESS_RATE_LIMIT = int(_config['ACCESS_RATE_LIMIT'])
 ACCESS_RATE_WINDOW = parse_duration(_config['ACCESS_RATE_WINDOW'])
 TRUSTED_PROXY_HOPS = int(_config['TRUSTED_PROXY_HOPS'])
@@ -1067,23 +1063,33 @@ def visitor_network():
     return client_network(get_client_ip())
 
 
-# TOTP lockout is keyed two ways: per IP (cheap, stops a single host) AND per
-# board across all IPs (so header/IP rotation cannot reset the counter). A
-# verification is locked out if EITHER ceiling is hit within the window.
-def _totp_locked(slug):
-    ip = get_client_ip()
-    return (rate_limiter.locked_out(f'totp:{slug}:{ip}', TOTP_MAX_FAILURES, TOTP_LOCKOUT_WINDOW) or
-            rate_limiter.locked_out(f'totp:{slug}', TOTP_BOARD_MAX_FAILURES, TOTP_LOCKOUT_WINDOW))
+DAY = 86400
 
-def _totp_record_failure(slug):
-    ip = get_client_ip()
-    rate_limiter.record_failure(f'totp:{slug}:{ip}')
-    rate_limiter.record_failure(f'totp:{slug}')
 
-def _totp_clear_failures(slug):
-    ip = get_client_ip()
-    rate_limiter.clear_failures(f'totp:{slug}:{ip}')
-    rate_limiter.clear_failures(f'totp:{slug}')
+def try_code(slug, typed):
+    '''The one place a board's code is tried, for a login and for X-TOTP alike. Gives (right, alone): `right` as
+    right_code says it, and `alone`: whether six digits are enough today. After TOTP_BOARD_MAX_FAILURES (10) wrong ones
+    within a day, from anybody, they aren't, and only two codes in a row get in, from anywhere: so nobody is locked out,
+    and nobody guesses. Three codes of a million are right at any moment, so ten tries a day, every day for a year,
+    find one with a chance of 1.1%; of the 10**12 pairs three are right, which takes any number of tries.'''
+    meta = boards.meta(slug)
+    if meta is None:
+        return None, True
+    return rate_limiter.attempt(slug, TOTP_BOARD_MAX_FAILURES, DAY,
+                                lambda alone: right_code(meta['secret'], typed, alone))
+
+
+@app.before_request
+def only_our_script_writes():
+    '''A POST acts with the visitor's logins and address, so in a browser it must come from this site's own script. One
+    that carries a cookie or an Origin comes from a browser, and there only a script of this site can add a header: a
+    form can't, nor anything a browser sends by itself, and another site's script is not allowed to (the browser asks
+    first, and this server doesn't say yes). curl and scripts send neither.'''
+    headers = request.headers
+    if request.method == 'POST' and ('Cookie' in headers or 'Origin' in headers) and 'X-Wpaste' not in headers:
+        return jsonify({"success": False,
+                        "error": "Refused: not sent by the board's own page. If it was, reload the page."}), 403
+
 
 def _set_session(slug, token):
     b = dict(session.get('b') or {})
@@ -1104,24 +1110,18 @@ def session_authed(slug):
 
 def board_authed(slug):
     '''Cached per-request: is this request authenticated for `slug`?
-    True if it carries a valid session token OR a valid live TOTP code
+    True if it carries a valid session token OR a valid live TOTP code in X-TOTP
     (the stateless headless path, which does not consume a session slot).'''
     cache = g.setdefault('_authed', {})
     if slug in cache:
         return cache[slug]
     authed = session_authed(slug)
     if not authed:
-        # Header or query only — NOT request.values/form, which would parse the
-        # whole request body (up to MAX_CONTENT_LENGTH) just to auth, letting an
-        # unauthenticated POST to a non-postable board be buffered before the 401.
-        code = request.headers.get('X-TOTP') or request.args.get('totp')
+        # The header only. Never the form: a POST is refused before its body is read. Never the address: a picture in a
+        # post, or a link, would have whoever sees it send wrong codes from their own address.
+        code = request.headers.get('X-TOTP')
         if code:
-            if not _totp_locked(slug):
-                if boards.verify(slug, code):
-                    _totp_clear_failures(slug)
-                    authed = True
-                else:
-                    _totp_record_failure(slug)
+            authed = try_code(slug, code)[0] is True
     cache[slug] = authed
     return authed
 
@@ -2609,9 +2609,11 @@ def board_access(slug):
     if not boards.exists(cslug):
         candidate = new_secret()
         display = clean_display(request.args.get('display') or slug, cslug)    # what setup will store
-        return jsonify({"ok": True, "slug": cslug, "exists": False, "action": "setup",
-                        "display": display, "secret": candidate,
-                        "otpauth": provisioning_uri(candidate, display)})
+        response = jsonify({"ok": True, "slug": cslug, "exists": False, "action": "setup",
+                            "display": display, "secret": candidate,
+                            "otpauth": provisioning_uri(candidate, display)})
+        response.cache_control.no_store = True      # the board's secret, once it is set up with it
+        return response
     m = boards.meta(cslug)
     authed = board_authed(cslug)
     action = 'open' if (authed or can(m['perm'], 'read', False)) else 'login'
@@ -2626,19 +2628,12 @@ def board_setup(slug):
         return jsonify({"success": False, "message": "Invalid board name."}), 400
     if boards.exists(cslug):
         return jsonify({"success": False, "message": "Board already exists.", "exists": True}), 409
-    # Setup checks a client-supplied secret against a client-supplied code (no
-    # server secret to brute-force), so a per-IP limit on abuse is enough here.
-    key = f'setup:{cslug}:{get_client_ip()}'
-    if rate_limiter.locked_out(key, TOTP_MAX_FAILURES, TOTP_LOCKOUT_WINDOW):
-        return jsonify({"success": False, "message": "Too many attempts. Try again later."}), 429
     secret = (request.form.get('secret') or '').strip()
     code = (request.form.get('code') or '').strip()
     if not valid_secret_form(secret):       # the form new_secret() makes: 32 characters of A-Z and 2-7
         return jsonify({"success": False, "message": "Invalid secret: use 32 characters of A-Z and 2-7."}), 400
-    if not verify_code(secret, code):
-        rate_limiter.record_failure(key)
+    if not right_code(secret, code):        # a secret and a code of the client's own: nothing to guess here
         return jsonify({"success": False, "message": "Invalid code."}), 401
-    rate_limiter.clear_failures(key)
     # Atomic create: closes the check-then-create race where two concurrent
     # setups of the same new name would both succeed (the second resetting the
     # first's secret/session).
@@ -2674,13 +2669,15 @@ def board_login(slug):
     cslug = canonical_slug(slug)
     if cslug is None or not boards.exists(cslug):
         return jsonify({"success": False, "message": "No such board."}), 404
-    if _totp_locked(cslug):
-        return jsonify({"success": False, "message": "Too many attempts. Try again later."}), 429
-    code = (request.form.get('code') or request.headers.get('X-TOTP') or '').strip()
-    if not boards.verify(cslug, code):
-        _totp_record_failure(cslug)
+    right, alone = try_code(cslug, request.form.get('code') or request.headers.get('X-TOTP'))
+    if right is None:
+        return jsonify({"success": False, "message": "A code is six digits."}), 401
+    if not right and not alone:         # the page keeps this code and sends the next one after it
+        return jsonify({"success": False, "next_code": True,
+                        "message": "Too many wrong codes were sent to this board today, so it asks for two in a row: "
+                                   "enter the next one as soon as your app shows it."}), 429
+    if not right:
         return jsonify({"success": False, "message": "Invalid code."}), 401
-    _totp_clear_failures(cslug)
     token = boards.issue_token(cslug)
     _set_session(cslug, token)
     bump_sessions(cslug)

@@ -766,6 +766,38 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   counts everything that is kept while they come, headers and the number of parts too; what may be large goes to the
   disk from the first byte; and a body that ends early is refused, never taken as whole.
 
+## 2026-12-24 After ten wrong codes a board asks for two in a row
+- Changed: `TOTP_BOARD_MAX_FAILURES` (10; was 20 in five minutes) counts a board's wrong codes over a day, from
+  everybody. Past it a code alone no longer gets in, and the code before it with the code (twelve digits) does, from
+  anywhere, for `/login` and `X-TOTP` alike; twelve digits are taken on any day. A `/login` past the count answers `429`
+  with `next_code: true`, and the page keeps the code and asks for the next one. A right code takes nothing off the
+  count. A text that is no code (an empty field) is refused and not counted; "123 456" and other scripts' digits are
+  read. `TOTP_MAX_FAILURES` and `TOTP_LOCKOUT_TIME` are gone, and so is the limit on wrong codes at setup, where the
+  secret is the visitor's own.
+- Why we had to change: twenty wrong codes from anywhere refused the right one to everybody for five minutes, for as
+  long as somebody went on; and a right code cleared the count, so a board in daily use allowed far more guesses than
+  the bound said.
+- Original design was wrong because: it answered too many wrong codes by refusing right ones, so the bound on guessing
+  was also a way to shut the owner out. Telling the owner from a stranger instead, by address, cookie or host, needs
+  memory, a rule and an exception for each, and still shuts out a new phone.
+- Lesson: a bound on guessing is worked out from the chance it leaves over a year, and nothing resets it; past the bound
+  the server asks for more proof instead of refusing, or whoever uses it up shuts out the owner; and the count is read,
+  the guess checked and the count raised in one step.
+
+## 2026-12-24 In a browser only the page's own script writes
+- Changed: a POST that carries a `Cookie` or an `Origin` header, as every browser's does, is a `403` on every route
+  unless it carries `X-Wpaste` too, which the page's script now sends. A script that logs in and keeps the cookie must
+  send it. A page from before the update must be reloaded. A board's list asked for as a picture or a frame is a `403`.
+  `?totp=` in an address is no longer read (it was never documented); the code goes in `X-TOTP`.
+- Why we had to change: a page of a stranger's, or a post, could have a visitor's browser act with the visitor's logins
+  and address: end their session, or send wrong codes to a board.
+- Original design was wrong because: a cookie's SameSite was taken to cover it, but a login needs no cookie to do harm,
+  and a post is the same site. (What browsers say a request is for is no substitute: they say it over HTTPS
+  only, and not of every request.)
+- Lesson: whatever writes needs a header that only a script of the same site can add, one check before every route,
+  rather than a list of the ways a browser can be made to send something, which grows; and a credential is never read
+  from an address, which anybody can have somebody else open.
+
 ## 2026-12-24 The threads that wait on a client are counted
 - Changed: `gunicorn.conf.py` runs 128 threads (32 before): 96 for uploads and downloads, 24 for held polls, 8 for the
   rest; a `--threads` given to gunicorn is split the same way from 32 on, and under that no poll is held (before, from 9

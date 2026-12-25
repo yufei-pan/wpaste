@@ -150,10 +150,10 @@ def test_oldest_session_is_evicted(client):
     assert client.get(f'/b/{slug}/messages').status_code == 401
     assert c.get(f'/b/{slug}/messages').status_code == 200
 
-def test_wrong_codes_lock_out_even_the_right_code(client):
+def test_after_ten_wrong_codes_one_right_code_is_not_enough(client):
     slug, secret = new_board(client)
     other = wpaste.app.test_client()
-    for _ in range(wpaste.TOTP_MAX_FAILURES):
+    for _ in range(wpaste.TOTP_BOARD_MAX_FAILURES):
         assert other.post(f'/b/{slug}/login', data={'code': '000000'}).status_code == 401
     assert other.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 429
 
@@ -747,7 +747,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         "if (button.value != null) body.append('value', button.value);",
         'const ctrl = new AbortController();',
         'const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);',
-        "const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })",
+        "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
         '.finally(() => clearTimeout(deadline))',
         '.then(response => {',
         'if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
@@ -960,7 +960,7 @@ def test_page_is_drawn_logged_in_by_its_session_alone(client):
     slug, secret = new_board(client, 'read')
     anon = wpaste.app.test_client()
     assert page_body(anon, f'/b/{slug}', query_string={'totp': pyotp.TOTP(secret).now()})[1]['authed'] is False
-    for _ in range(wpaste.TOTP_MAX_FAILURES + 1):
+    for _ in range(wpaste.TOTP_BOARD_MAX_FAILURES + 1):
         assert page_body(anon, f'/b/{slug}', query_string={'totp': '000000'})[1]['authed'] is False
     assert anon.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
     assert page_body(anon, f'/b/{slug}')[1]['authed'] is True

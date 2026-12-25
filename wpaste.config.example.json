@@ -20,10 +20,8 @@
   "MAX_SESSIONS": 7,
   "PREFER_SECURE_COOKIES": false,
 
-  "_comment_security": "TOTP brute-force throttle: TOTP_MAX_FAILURES is the per-IP ceiling, TOTP_BOARD_MAX_FAILURES the per-board (all IPs) ceiling within TOTP_LOCKOUT_TIME — the latter stops IP/header rotation. TRUSTED_PROXY_HOPS is the number of reverse proxies in front of wpaste (0 = none): set it to the real count so per-IP limits see the true client. If you run behind a proxy and leave it 0, every client looks like the proxy and shares one rate-limit bucket.",
-  "TOTP_MAX_FAILURES": 5,
-  "TOTP_BOARD_MAX_FAILURES": 20,
-  "TOTP_LOCKOUT_TIME": "5m",
+  "_comment_security": "TOTP_BOARD_MAX_FAILURES is how many wrong codes a board takes in a day, from everybody together; after that it asks for two codes in a row, so nobody is locked out. ACCESS_RATE_LIMIT is how many board names one address may look up in ACCESS_RATE_WINDOW. TRUSTED_PROXY_HOPS is the number of reverse proxies that add X-Forwarded-For (0 = none): set it to the real count, so that the server sees who its visitors are; behind a proxy with 0, all of them count as one.",
+  "TOTP_BOARD_MAX_FAILURES": 10,
   "ACCESS_RATE_LIMIT": 30,
   "ACCESS_RATE_WINDOW": "1m",
   "TRUSTED_PROXY_HOPS": 0

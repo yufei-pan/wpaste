@@ -694,3 +694,207 @@ def test_a_video_is_what_starts_as_one(client, name, start, kind):
     upload(client, 'video', data, name)
     [m] = messages(client)
     assert (m['type'], m['filename']) == (kind, name) and client.get(m['content']).data == data
+
+
+# --- codes ------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def clock(monkeypatch):
+    '''The limiter's clock, moved by the test (the codes go by the real time).'''
+    fake = types.SimpleNamespace(monotonic=lambda: fake.now, time=time.time, time_ns=time.time_ns, now=1_000_000.0)
+    monkeypatch.setattr(boards, 'time', fake)
+    monkeypatch.setattr(wpaste, 'rate_limiter', boards.RateLimiter())
+    return fake
+
+
+def code(secret, steps=0):
+    return pyotp.TOTP(secret).at(time.time() + 30 * steps)
+
+
+def pair(secret, steps=0):
+    return code(secret, steps - 1) + code(secret, steps)
+
+
+def wrong_code(secret):
+    near = {code(secret, step) for step in range(-4, 5)}
+    return next(c for c in (f'{n:06}' for n in itertools.count()) if c not in near)
+
+
+def login(slug, typed, address='198.51.100.1', client=None):
+    return (client or wpaste.app.test_client()).post(f'/b/{slug}/login', data={'code': typed},
+                                                     environ_overrides={'REMOTE_ADDR': address}).status_code
+
+
+def headless(slug, typed, address='198.51.100.1'):
+    return wpaste.app.test_client().get(f'/b/{slug}/last-update', headers={'X-TOTP': typed},
+                                        environ_overrides={'REMOTE_ADDR': address}).status_code
+
+
+def test_ten_wrong_codes_a_day_from_anywhere_and_then_only_two_in_a_row_get_in(client, clock):
+    slug, secret = new_board(client)
+    other, other_secret = new_board(wpaste.app.test_client())
+    assert login(slug, code(secret)) == 200 and headless(slug, code(secret)) == 200
+    tried = [ask(slug, wrong_code(secret), f'198.51.100.{i}') for i in range(1, 11) for ask in (login, headless)]
+    assert tried == [401] * 10 + [429, 401] * 5
+    for address in ('198.51.100.1', '192.0.2.9', '127.0.0.1', '::1'):       # one code no more, wherever it comes from
+        assert login(slug, code(secret), address) == 429 and headless(slug, code(secret), address) == 401
+        assert login(slug, pair(secret), address) == 200 and headless(slug, pair(secret), address) == 200
+    assert client.get(f'/b/{slug}/last-update').status_code == 200          # a login that lasts needs no code
+    assert login(other, code(other_secret)) == 200                          # and another board has a count of its own
+    clock.now += wpaste.DAY - 1
+    assert login(slug, wrong_code(secret) * 2) == 429 and login(slug, code(secret)) == 429
+    clock.now += 2                          # a day after the ten: what came since wasn't looked at as a code alone
+    assert login(slug, code(secret)) == 200
+
+
+def test_a_board_deleted_meanwhile_takes_no_code():
+    assert wpaste.try_code('no-such-board', '123456') == (None, True)
+
+
+def test_a_login_takes_its_code_from_the_header_too(client):
+    slug, secret = new_board(client)
+    ask = lambda typed: wpaste.app.test_client().post(f'/b/{slug}/login', headers={'X-TOTP': typed}).status_code
+    assert ask(code(secret)) == 200 and ask(wrong_code(secret)) == 401
+
+
+def test_a_right_code_takes_nothing_off_the_count(client, clock):
+    slug, secret = new_board(client)
+    for _ in range(9):
+        assert login(slug, wrong_code(secret)) == 401 and login(slug, code(secret)) == 200
+    assert login(slug, wrong_code(secret)) == 401 and login(slug, code(secret)) == 429
+
+
+def test_which_pairs_are_two_codes_in_a_row(client):
+    secret = pyotp.random_base32()
+    for alone in (True, False):
+        # The code of the step before and of the step after are right too: a slow typist, a clock that is off.
+        assert [boards.right_code(secret, pair(secret, step), alone) for step in (-1, 0, 1)] == [True] * 3
+    now, before, wrong = code(secret), code(secret, -1), wrong_code(secret)
+    for typed in (now, now + before, now + now, wrong + now, before + wrong, code(secret, -2) + now):
+        assert boards.right_code(secret, typed, alone=False) is False, typed
+    assert boards.right_code(secret, wrong + now) is True                   # on a quiet day the last one is enough
+    assert boards.right_code(secret, pair(secret, 3)) is False
+
+
+def test_the_count_is_read_the_code_checked_and_the_try_counted_in_one_step(client, monkeypatch):
+    slug, secret = new_board(client)
+    looked_at = []
+
+    def slow_check(secret, typed, alone):
+        time.sleep(0.01)
+        looked_at.append(alone)
+        return False
+    monkeypatch.setattr(wpaste, 'right_code', slow_check)
+    threads = [threading.Thread(target=login, args=(slug, '000000')) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert sorted(looked_at) == [False] * 30 + [True] * 10
+
+
+def test_the_locked_answer_asks_for_the_next_code(client, clock):
+    slug, secret = new_board(client)
+    ask = lambda typed: wpaste.app.test_client().post(f'/b/{slug}/login', data={'code': typed})
+    assert 'next_code' not in ask(wrong_code(secret)).get_json()
+    for _ in range(9):
+        login(slug, wrong_code(secret))
+    for typed in (code(secret), wrong_code(secret)):                # the answer doesn't tell a right one from a wrong
+        r = ask(typed)
+        assert r.status_code == 429 and r.get_json()['next_code'] is True and 'two in a row' in r.get_json()['message']
+    r = ask('12345')
+    assert r.status_code == 401 and 'next_code' not in r.get_json()
+
+
+def test_spaces_and_other_scripts_digits_are_read_and_what_is_no_code_is_not_counted(client, clock):
+    slug, secret = new_board(client)
+    now = code(secret)
+    scripts = [''.join(chr(zero + int(d)) for d in now) for zero in (0xff10, 0x660, 0x966)]     # wide, Arabic, Devanagari
+    for typed in (now, f' {now[:3]} {now[3:]}\n', f'{now[:3]}\u00a0{now[3:]}', *scripts, f'{code(secret, -1)} {now}'):
+        assert boards.right_code(secret, typed) is True, typed
+        assert login(slug, typed) == 200, typed
+    assert headless(slug, f'{now[:3]} {now[3:]}') == 200
+    for typed in ('', '   ', None, '12345', '1234567', '12345a', '123-456', '\u2460' * 6, now + now + now, '1' * 100_000):
+        assert boards.right_code(secret, typed) is None, typed
+        assert [login(slug, typed or '') for _ in range(3)] == [401] * 3
+    assert login(slug, now) == 200
+
+
+def test_setup_checks_its_code_and_counts_nothing(client):
+    secret = pyotp.random_base32()
+    setup = lambda typed: client.post('/b/never-set-up/setup', data={'secret': secret, 'code': typed}).status_code
+    assert [setup(wrong_code(secret)) for _ in range(12)] == [401] * 12 and setup('12') == 401
+    assert setup(f'{code(secret)[:3]} {code(secret)[3:]}') == 200
+    client.post('/b/never-set-up/delete_board')
+
+
+def test_the_lookup_throttle_slides_and_forgets_its_visitors(clock):
+    rl = boards.RateLimiter(sweep_interval=10)
+    assert [rl.allow('a', 2, 60) for _ in range(3)] == [True, True, False]
+    clock.now += 60
+    assert not rl.allow('a', 2, 60)                 # still within the window, and the refused one was not counted
+    clock.now += 1
+    assert rl.allow('a', 2, 60)
+    rl.allow('gone', 2, 60)
+    clock.now += 61
+    rl.allow('b', 2, 60)
+    assert list(rl._events) == ['b']
+
+
+def test_a_code_in_the_address_is_no_code(client, clock):
+    '''A picture in a post, or a link, would have whoever sees it send wrong codes.'''
+    slug, secret = new_board(client)
+    anon = wpaste.app.test_client()
+    for typed in (code(secret), *[wrong_code(secret)] * 11):
+        assert anon.get(f'/b/{slug}/last-update?totp={typed}').status_code == 401
+    assert headless(slug, code(secret)) == 200
+
+
+# --- requests other pages make ----------------------------------------------------------------------------------------
+@pytest.mark.parametrize('headers, passes', [
+    ({}, True),                                                                 # curl, the wpaste command
+    ({'X-Wpaste': '1', 'Origin': 'https://b.example', 'Cookie': 'session=x'}, True),        # the page
+    ({'X-Wpaste': '1', 'Origin': 'http://board.lan'}, True),                    # behind a proxy that hides the name
+    ({'Origin': 'https://b.example', 'Cookie': 'session=x'}, False),            # a form in a post
+    ({'Origin': 'https://b.example'}, False),
+    ({'Origin': 'null', 'Cookie': 'session=x'}, False),
+    ({'Origin': 'https://evil.example'}, False),
+    ({'Cookie': 'session=x'}, False),
+])
+def test_a_browsers_post_is_taken_only_from_the_pages_own_script(client, headers, passes):
+    slug, secret = new_board(client)
+    sends = {'/message': {'message': 'x'}, f'/b/{slug}/login': {'code': code(secret)}, f'/b/{slug}/settings': {'perm': 'read'},
+             f'/b/{slug}/logout': {}, '/delete_all': {}, '/p/t/abc': {}, f'/b/{slug}x/setup': {'code': '1'}}
+    for path, data in sends.items():
+        r = FlaskClient(wpaste.app, wpaste.app.response_class, use_cookies=False).post(path, data=data, headers=headers)
+        assert (r.status_code != 403) is passes, path
+        if not passes:
+            assert r.get_json()['success'] is False and 'Set-Cookie' not in r.headers
+
+
+def test_a_browser_reads_without_the_header(client):
+    browser = FlaskClient(wpaste.app, wpaste.app.response_class, use_cookies=False)
+    for method, path in (('GET', '/'), ('GET', '/messages'), ('HEAD', '/')):
+        assert browser.open(path, method=method, headers={'Cookie': 'session=x'}).status_code == 200
+
+
+def test_another_sites_script_is_not_allowed_the_pages_header(client):
+    '''Before it sends one, the browser asks; an answer that allows no header is a no.'''
+    r = client.options('/message', headers={'Origin': 'https://evil.example', 'Access-Control-Request-Method': 'POST',
+                                            'Access-Control-Request-Headers': 'x-wpaste'})
+    assert not [name for name in r.headers.keys() if name.lower().startswith('access-control')]
+
+
+def test_every_post_of_the_page_carries_its_header(client):
+    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    posts = [line for line in lines if "'POST'" in line]
+    assert len(posts) == 10 and [line for line in posts if 'headers: OURS' not in line] == [
+        "xhr.open('POST', api('/message'), true);"]
+    assert lines[lines.index(posts[0]) + 1] == "xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);"
+    assert "const OURS = { 'X-Wpaste': '1' };" in lines
+
+
+def test_the_login_dialog_sends_the_code_before_in_front_of_the_next(client):
+    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    at = lines.index("fd.append('code', typed.length > 6 ? typed : before + typed);")
+    assert "let before = '';" in lines[at - 6:at]
+    assert "if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }" in lines[at:at + 6]

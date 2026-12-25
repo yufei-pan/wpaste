@@ -40,6 +40,9 @@ function api(suffix) {
 	return BOARD ? ('/b/' + BOARD + suffix) : suffix;
 }
 
+// Goes with every POST: the server takes none from a browser without it (app.py, only_our_script_writes).
+const OURS = { 'X-Wpaste': '1' };
+
 // Mirror of canonical_slug() in boards.py — keep the two in sync.
 function canonicalizeSlug(raw) {
 	if (!raw) return '';
@@ -371,6 +374,7 @@ document.getElementById('messageForm').addEventListener('submit', async function
 
 	const xhr = new XMLHttpRequest();
 	xhr.open('POST', api('/message'), true);
+	xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);
 
 	const progress = document.getElementById('progress');
 	progress.classList.add('active');
@@ -1072,7 +1076,7 @@ function runPluginAction(el, button, id) {
 	if (button.value != null) body.append('value', button.value);
 	const ctrl = new AbortController();
 	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
-	const hold = fetch(pluginUrl(button, id), { method: 'POST', body: body, signal: ctrl.signal })
+	const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
 		.finally(() => clearTimeout(deadline))
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
@@ -1284,7 +1288,7 @@ function showToast(message) {
 // Paste / drag-drop (respect post permission; prompt login when blocked)
 // ===========================================================================
 function postFormData(formData) {
-	fetch(api('/message'), { method: 'POST', body: formData })
+	fetch(api('/message'), { method: 'POST', headers: OURS, body: formData })
 		.then(response => {
 			if (response.status === 401) {
 				openLoginModal(BOARD, BOARD_DISPLAY);
@@ -1363,14 +1367,14 @@ document.body.addEventListener('drop', function(e) {
 });
 
 async function deleteMessage(messageIndex) {
-	const r = await fetch(api(`/delete/${messageIndex}`), { method: 'POST' });
+	const r = await fetch(api(`/delete/${messageIndex}`), { method: 'POST', headers: OURS });
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 	checkForUpdates();
 }
 
 async function deleteAllMessages() {
 	if (!confirm('Delete all messages on this board?')) return;
-	const r = await fetch(api('/delete_all'), { method: 'POST' });
+	const r = await fetch(api('/delete_all'), { method: 'POST', headers: OURS });
 	if (r.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
 	checkForUpdates();
 }
@@ -1498,7 +1502,7 @@ function openSetupModal(slug, display, secret, otpauth) {
 		fd.append('secret', secret);
 		fd.append('code', code);
 		fd.append('display', display);
-		const r = await fetch('/b/' + slug + '/setup', { method: 'POST', body: fd });
+		const r = await fetch('/b/' + slug + '/setup', { method: 'POST', headers: OURS, body: fd });
 		if (r.ok) { window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Setup failed.';
@@ -1523,14 +1527,16 @@ function openLoginModal(slug, display) {
 		</form>
 		<div class="modal-err" id="modalErr"></div>`;
 	openModal(node);
+	let before = '';	// the code typed before this one, once the board has asked for two in a row
 	document.getElementById('codeForm').onsubmit = async function(e) {
 		e.preventDefault();
-		const code = document.getElementById('codeInput').value.trim();
+		const input = document.getElementById('codeInput'), typed = input.value.replace(/\s/g, '');
 		const fd = new FormData();
-		fd.append('code', code);
-		const r = await fetch('/b/' + slug + '/login', { method: 'POST', body: fd });
+		fd.append('code', typed.length > 6 ? typed : before + typed);
+		const r = await fetch('/b/' + slug + '/login', { method: 'POST', headers: OURS, body: fd });
 		if (r.ok) { announceLogin(slug); window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
+		if (j.next_code) { before = typed.slice(-6); input.value = ''; input.focus(); }
 		document.getElementById('modalErr').textContent = j.message || 'Login failed.';
 	};
 }
@@ -1572,7 +1578,7 @@ function openSettingsModal() {
 		const fd = new FormData();
 		fd.append('perm', perm);
 		fd.append('retention', retention);
-		const r = await fetch(api('/settings'), { method: 'POST', body: fd });
+		const r = await fetch(api('/settings'), { method: 'POST', headers: OURS, body: fd });
 		if (r.ok) { closeModal(); checkForUpdates(); showToast('Settings saved'); return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Could not save.';
@@ -1580,13 +1586,13 @@ function openSettingsModal() {
 	document.getElementById('logoutBtn').onclick = doLogout;
 	document.getElementById('deleteBoardBtn').onclick = async function() {
 		if (!confirm('Delete this board and everything in it? This cannot be undone.')) return;
-		const r = await fetch(api('/delete_board'), { method: 'POST' });
+		const r = await fetch(api('/delete_board'), { method: 'POST', headers: OURS });
 		if (r.ok) { window.location = '/'; }
 	};
 }
 
 async function doLogout() {
-	await fetch(api('/logout'), { method: 'POST' });
+	await fetch(api('/logout'), { method: 'POST', headers: OURS });
 	window.location = '/b/' + BOARD;
 }
 

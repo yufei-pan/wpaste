@@ -21,6 +21,7 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
             [5]=created [6]=display
 '''
 import datetime
+import hmac
 import ipaddress
 import os
 import re
@@ -28,6 +29,7 @@ import time
 import shutil
 import secrets
 import threading
+import unicodedata
 from collections import deque
 
 import TSVZ
@@ -115,19 +117,22 @@ def valid_secret_form(secret):
 def provisioning_uri(secret, display, issuer='wpaste'):
     return pyotp.TOTP(secret).provisioning_uri(name=display or 'board', issuer_name=issuer)
 
-def verify_code(secret, code, now=None):
-    '''True when `code` is the secret's TOTP code at `now` (an aware datetime,
-    default this moment) or one step either side. The time handed to pyotp is
-    always timezone-aware: given none, or a naive one, pyotp before 2.12 counts
-    from local time through time.mktime, which in the hour repeated when daylight
-    saving ends reads an hour early and refuses every valid code.'''
-    if not secret or not code:
-        return False
-    try:
-        return pyotp.TOTP(secret).verify(str(code).strip(), valid_window=1,
-                                         for_time=now or datetime.datetime.now(datetime.timezone.utc))
-    except Exception:
-        return False
+CODES = re.compile(r'([0-9]{6})?([0-9]{6})')
+
+def right_code(secret, typed, alone=True, now=None):
+    '''Whether what somebody typed or sent is the secret's TOTP code at `now` (an aware datetime, default this moment)
+    or one step either side, and, unless one code is enough `alone`, the code before that one in front of it. None for
+    what can't be a code: anything but six digits, or twelve, once the spaces are out ("123 456") and every script's
+    digits are ASCII. The time handed to pyotp is always timezone-aware: given a naive one, it counts from local time
+    through time.mktime, which in the hour repeated when daylight saving ends reads an hour early.'''
+    digits = ''.join(str(unicodedata.decimal(c, c)) for c in str(typed or '') if not c.isspace())
+    typed = CODES.fullmatch(digits)
+    if typed is None:
+        return None
+    totp, now = pyotp.TOTP(secret), now or datetime.datetime.now(datetime.timezone.utc)
+    return any(hmac.compare_digest(typed[2], totp.at(now, counter_offset=step)) and
+               (alone or hmac.compare_digest(typed[1] or '', totp.at(now, counter_offset=step - 1)))
+               for step in (-1, 0, 1))
 
 
 def client_network(address):
@@ -149,30 +154,23 @@ def client_network(address):
 # Rate limiter — in-memory, single-process (wpaste runs one worker).
 # ---------------------------------------------------------------------------
 class RateLimiter:
-    '''Sliding-window event throttle plus failure-based lockout. Keys are
-    client-derived (IP, board slug), so they must not accumulate forever: each
-    op drops its key when its deque empties, and a periodic sweep reaps keys
-    that were touched once and abandoned.'''
-    def __init__(self, sweep_interval=600.0):
-        self._events = {}    # key -> deque[timestamps]
-        self._fails = {}     # key -> deque[timestamps]
+    '''A sliding-window event throttle (`allow`) and the count of each board's wrong codes (`attempt`). In memory: a
+    restart forgets both.'''
+    def __init__(self, sweep_interval=60.0):        # the window of a board lookup, the key anybody can make most of
+        self._events = {}               # key (client-derived, so swept) -> deque: when its last events came
+        self._wrong = {}                # board -> deque: when its last wrong codes came
         self._lock = threading.Lock()
         self._max_window = 0.0          # widest window seen, for the sweep horizon
         self._sweep_interval = sweep_interval
         self._last_sweep = time.monotonic()
 
     def _sweep(self, now):
-        '''Drop keys whose newest timestamp is older than any live window.'''
+        '''Drop the keys whose newest event is older than any window.'''
         if now - self._last_sweep < self._sweep_interval:
             return
         self._last_sweep = now
-        for store in (self._events, self._fails):
-            for k in list(store):
-                dq = store[k]
-                while dq and now - dq[0] > self._max_window:
-                    dq.popleft()
-                if not dq:
-                    del store[k]
+        for key in [key for key, at in self._events.items() if now - at[-1] > self._max_window]:
+            del self._events[key]
 
     def allow(self, key, max_events, window):
         '''Record an event for `key`; return False if it exceeds `max_events`
@@ -181,38 +179,24 @@ class RateLimiter:
         with self._lock:
             self._max_window = max(self._max_window, window)
             self._sweep(now)
-            dq = self._events.setdefault(key, deque())
-            while dq and now - dq[0] > window:
-                dq.popleft()
-            if len(dq) >= max_events:
+            at = self._events.setdefault(key, deque(maxlen=max_events))
+            if len(at) == max_events and now - at[0] <= window:
                 return False
-            dq.append(now)
+            at.append(now)
             return True
 
-    def record_failure(self, key):
+    def attempt(self, board, most, window, check):
+        '''(check(alone), alone): `alone` is whether fewer than `most` wrong codes were counted for the board in the
+        last `window` seconds, and then a False is counted; None (no code at all) never is. Read, checked and counted
+        under one lock, so requests sent side by side get no more tries. Nothing takes one off.'''
         now = time.monotonic()
         with self._lock:
-            self._sweep(now)
-            self._fails.setdefault(key, deque()).append(now)
-
-    def locked_out(self, key, max_fails, window):
-        '''True if `key` has at least `max_fails` failures in the trailing
-        `window` seconds.'''
-        now = time.monotonic()
-        with self._lock:
-            self._max_window = max(self._max_window, window)
-            self._sweep(now)
-            dq = self._fails.setdefault(key, deque())
-            while dq and now - dq[0] > window:
-                dq.popleft()
-            locked = len(dq) >= max_fails
-            if not dq:                  # don't leave an empty key behind
-                del self._fails[key]
-            return locked
-
-    def clear_failures(self, key):
-        with self._lock:
-            self._fails.pop(key, None)
+            wrong = self._wrong.setdefault(board, deque(maxlen=most))
+            alone = len(wrong) < most or now - wrong[0] > window
+            right = check(alone)
+            if alone and right is False:
+                wrong.append(now)
+            return right, alone
 
 
 # ---------------------------------------------------------------------------
@@ -461,8 +445,3 @@ class Boards:
             self._write_row(slug, secret=m['secret'], perm=m['perm'],
                             retention=m['retention'], tokens=tokens,
                             created=m['created'], display=m['display'])
-
-    # --- totp --------------------------------------------------------------
-    def verify(self, slug, code):
-        m = self.meta(slug)
-        return bool(m) and verify_code(m['secret'], code)

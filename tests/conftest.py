@@ -43,8 +43,20 @@ os.chdir(WORKDIR)
 with open('wpaste.config.json', 'w') as f:
     json.dump({'DEBUG': False}, f)
 
+from flask.testing import FlaskClient  # noqa: E402
+
 import app as wpaste  # noqa: E402  (must follow the chdir above)
 from boards import RateLimiter  # noqa: E402
+
+
+class PageClient(FlaskClient):
+    '''Sends the header the page's own script sends with each POST; a plain FlaskClient is a form's, or curl.'''
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.environ_base['HTTP_X_WPASTE'] = '1'
+
+
+wpaste.app.test_client_class = PageClient
 
 # Tests call wpaste.sweep() and wpaste.board_lists.run_pending() themselves; keep the background threads (the sweep and
 # the lists' rebuild) from starting on the first request and racing them.
