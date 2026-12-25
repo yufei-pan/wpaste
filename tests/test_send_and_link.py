@@ -146,3 +146,52 @@ def test_the_linked_card_is_ringed_for_two_seconds_and_stands_off_the_windows_ed
     assert 'scroll-margin-top: 1rem;' in card
     assert (1, '*, *::before, *::after',
             'animation-duration: 0.01ms !important; transition-duration: 0.01ms !important;') in css
+
+
+# --- one column: the first post on a phone's first screen --------------------------------------------------------------
+def css_rules(css):
+    return {selector: ' '.join(body.split()) for depth, selector, body in css_blocks(css) if depth == 0}
+
+
+ONE_COLUMN = {
+    '.container': 'padding-top: 0.75rem;',
+    '.topbar, .board-context': 'margin-bottom: 0.75rem;',
+    '.layout': 'display: flex; flex-direction: column;',
+    '.sidebar': 'display: contents;',
+    '.help': 'order: 1; margin-bottom: 0;',
+    '.compose': 'padding: 0.75rem; margin-bottom: 1rem;',
+    '.uploads, .form-buttons, .progress': 'margin-top: 0.6rem;',
+    '.file-upload': 'padding: 0.5em 0.7em;',
+    '.file-name': 'min-height: 0;',
+    '.messages-heading': 'margin-bottom: 0.5rem;',
+    'textarea#message': 'height: calc(3.25em + 2px); min-height: 0; transition: min-height 0s 0.5s;',
+    'textarea#message:focus, textarea#message:not(:placeholder-shown)':
+        'min-height: calc(7.9em + 2px); transition: none;',
+    'textarea#message:placeholder-shown': 'white-space: nowrap;',
+    'textarea#message::placeholder': 'overflow: hidden; text-overflow: ellipsis;'}
+
+
+def test_below_900_px_the_posts_start_as_high_as_the_compose_box_lets_them(client):
+    '''The pickers side by side, the text box one line until it has the focus or text, the help after the list. An empty
+    text box folds half a second after it lost the focus, not at once: a tap on a picker takes the focus from it first,
+    and would miss the picker that had moved.'''
+    rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
+    narrow = css_rules(rules['@media (max-width: 899px)'])
+    assert {selector: narrow.get(selector) for selector in ONE_COLUMN} == ONE_COLUMN
+    assert 'grid-template-columns: repeat(3, 1fr);' in rules['.uploads']
+    phone = css_rules(rules['@media (max-width: 600px)'])
+    assert '.uploads' not in phone      # one column of pickers took three rows of a phone's first screen
+    assert phone['.container'] == 'padding: 0.75rem 0.9rem 3rem;'
+    assert phone['.board-context'] == 'row-gap: 0.35rem;'
+
+
+def test_no_field_is_smaller_than_16_px(client):
+    '''iPhone Safari zooms the page into a field under 16 px that takes the focus. Each field takes its size from around
+    it (`font: inherit`), which is the page's 16 px but in a settings row, whose field says its own.'''
+    rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
+    for field in ('textarea#message', '.board-input', '.code-form input', '.field input'):
+        assert 'font: inherit;' in rules[field]
+    assert 'font-size: 0.88rem;' in rules['.field'] and 'font-size: 1rem;' in rules['.field input']
+    for selector in ('textarea#message', '.board-input', '.code-form input', '.compose', '.board-switch', '.code-form',
+                     '.modal-card', 'body'):
+        assert 'font-size' not in rules[selector], selector

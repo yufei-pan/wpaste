@@ -720,8 +720,8 @@ const renderedMessages = new Map();
 // 12: the shortest card measured is 164 px tall with a 16 px gap (2026-12-09,
 // a board shaped like the largest live one, at 390 and 1280 px), so 12 cards
 // fill a screen 2,160 px tall (a 4K screen at 100%) even when every one is that
-// short; at 390 px the list starts 697 px down, so the first screen of a
-// 390 x 844 phone shows the top of one card. At the median card's cost
+// short; at 390 px the list starts 431 px down (a private board, 2026-12-25), so
+// a phone's first screen shows a card or two. At the median card's cost
 // (0.4 ms in Chromium at 3x CPU) the 12 take about 5 ms; the first task as a
 // whole, which also parses the list and lays the page out, took 61 to 90 ms at
 // 3x CPU (Chromium, 6 runs).

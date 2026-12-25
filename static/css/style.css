@@ -720,9 +720,8 @@ textarea#message::placeholder { color: var(--muted); }
     margin-left: auto;
 }
 .board-input {
-    font: inherit;
-    font-size: 0.9rem;
-    padding: 0.5em 0.8em;
+    font: inherit;               /* 16px: iPhone Safari zooms the page into a smaller field that takes the focus */
+    padding: 0.4em 0.7em;
     width: clamp(150px, 22vw, 240px);
     border: 1px solid var(--border-strong);
     border-right: none;
@@ -924,7 +923,8 @@ textarea#message::placeholder { color: var(--muted); }
 .field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.88rem; margin-bottom: 1rem; }
 .field input {
     font: inherit;
-    padding: 0.55em 0.75em;
+    font-size: 1rem;             /* 16px, as .board-input */
+    padding: 0.5em 0.7em;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--surface);
@@ -955,6 +955,32 @@ textarea#message::placeholder { color: var(--muted); }
     .board-switch { order: 3; flex: 1; margin-left: 0; }
     .theme-toggle { order: 4; }
     .board-input { width: 100%; }
+
+    /* One column: the posts start as high as the compose box lets them, on a phone's first screen, and the help comes
+       after them. */
+    .container { padding-top: 0.75rem; }
+    .topbar, .board-context { margin-bottom: 0.75rem; }
+    .layout { display: flex; flex-direction: column; }
+    .sidebar { display: contents; }
+    .help { order: 1; margin-bottom: 0; }
+    .compose { padding: 0.75rem; margin-bottom: 1rem; }
+    .uploads, .form-buttons, .progress { margin-top: 0.6rem; }
+    .file-upload { padding: 0.5em 0.7em; }
+    .file-name { min-height: 0; }
+    .messages-heading { margin-bottom: 0.5rem; }
+
+    /* The text box is one line (1.55em, its padding and borders) until it has the focus or holds text, then four. An
+       empty one folds half a second after it lost the focus: a tap on a picker or a button takes the focus from it
+       first, and would miss what had moved. */
+    textarea#message {
+        height: calc(3.25em + 2px);
+        min-height: 0;
+        transition: min-height 0s 0.5s;
+    }
+    textarea#message:focus,
+    textarea#message:not(:placeholder-shown) { min-height: calc(7.9em + 2px); transition: none; }
+    textarea#message:placeholder-shown { white-space: nowrap; }      /* the hint's second line would show cut in half */
+    textarea#message::placeholder { overflow: hidden; text-overflow: ellipsis; }        /* its end: "…" in WebKit alone */
 }
 
 /* Phones: the status shows as its dot alone. On a touch screen only the dot's
@@ -966,8 +992,8 @@ textarea#message::placeholder { color: var(--muted); }
    width the bar keeps its height as the state changes: where the word shows,
    it is as wide as "connecting". */
 @media (max-width: 600px) {
-    .container { padding: 1.25rem 0.9rem 3rem; }
-    .uploads { grid-template-columns: 1fr; }
+    .container { padding: 0.75rem 0.9rem 3rem; }
+    .board-context { row-gap: 0.35rem; }
     .board-actions { margin-left: 0; width: 100%; }
     .live-label {
         position: absolute;
