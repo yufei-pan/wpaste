@@ -304,8 +304,8 @@ One that stores something answers `200` with `{"success": true, "message": "..."
 "filename": "..."}, ...]}`: `posts` holds the new posts as they were stored, in that order (the pasted `message`, then
 the `text`, `image`, `video` and `file` parts, each in the order sent). `https://host/b/<board>#message-<id>`
 (`https://host/#message-<id>` on the public board) opens the page at that post and marks it for a moment; a login on the
-way keeps it, the first scroll takes the post out of the address (so a reload stays on the board), and the address of a
-post that is gone opens the board as usual.
+way keeps it, the first scroll or send takes the post out of the address (so a reload stays on the board), and the
+address of a post that is gone opens the board as usual.
 
 The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be
