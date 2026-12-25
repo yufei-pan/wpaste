@@ -1,6 +1,9 @@
 # systemd unit for wpaste. Copy to /etc/systemd/system/wpaste.service, replace
 # /opt/wpaste with your checkout and the wpaste user/group with the account
-# that should own messages/ and boards/, then:
+# the board runs as. That account must own the board's data and be able to make
+# files in /opt/wpaste: mainIndex.tsv, boards.nsv, .wpaste_secret,
+# plugins.disabled, wpaste.config.json, messages/ and boards/ (also what a
+# backup must hold). Then:
 #     systemctl daemon-reload && systemctl enable --now wpaste.service
 #
 # Keep --workers 1: wpaste's state is per-process (see gunicorn.conf.py).

@@ -601,17 +601,16 @@ def test_resolve_secret_key_keeps_one_key_and_replaces_a_loose_one(tmp_path, mon
     assert stat.S_IMODE(os.stat('.wpaste_secret').st_mode) == 0o600 and open('.wpaste_secret').read() == fresh
 
 
-def test_resolve_secret_key_still_gives_a_key_when_it_cannot_write_one(tmp_path, monkeypatch, capsys):
-    """A key that can't be written (a read-only working folder) still signs this run's logins, with a warning: they
-    end at the next restart."""
+def test_a_cookie_key_that_cannot_be_written_stops_the_start(tmp_path, monkeypatch):
+    """A read-only working folder: every login would end at the next restart."""
     monkeypatch.chdir(tmp_path)
 
     def refused(path, key):
         raise PermissionError(13, 'Permission denied', path)
     monkeypatch.setattr(wpaste, '_persist_secret', refused)
-    key = wpaste.resolve_secret_key({})
-    assert key and not os.path.exists('.wpaste_secret')
-    assert 'could not persist SECRET_KEY to .wpaste_secret' in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match=re.escape(str(tmp_path / '.wpaste_secret'))):
+        wpaste.resolve_secret_key({})
+    assert wpaste.resolve_secret_key({'SECRET_KEY': 'from the config'}) == 'from the config'
 
 
 # --- page ----------------------------------------------------------------------

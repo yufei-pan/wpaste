@@ -5,7 +5,7 @@
   "INDEX_FILE": "mainIndex.tsv",
   "INDEX_REWRITE_INTERVAL": 72000,
 
-  "_comment_retention": "RETENTION_TIME: delete messages older than this (0 = never). Deleted messages are removed from disk at once.",
+  "_comment_retention": "RETENTION_TIME: delete messages older than this, on every board whose Settings say nothing else (0 = never). Deleted messages are removed from disk at once.",
   "RETENTION_TIME": "4h",
   "MAX_CONTENT_LENGTH": "16GB",
 

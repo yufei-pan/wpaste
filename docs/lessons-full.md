@@ -824,6 +824,18 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   which a failure in between leaves the thing visible; and a name one visitor picks is shown to others only as far as
   it can't pass for another's.
 
+## 2026-12-24 The server starts on a config and files it can use, or not at all
+- Changed: a config file that is there but can't be loaded, a value its key can't take, `BASE_DIR` and `BOARDS_DIR` in
+  one another, and a `mainIndex.tsv`, `boards.nsv` or `.wpaste_secret` that can't be written stop the start with an
+  error that names the file and the key. Before, the first and the last were a line in the log.
+- Why we had to change: a stray comma in the config ran the server on the defaults, whose retention of 4 hours deletes
+  what the config meant to keep; and a registry that couldn't be written lived in memory until the restart that forgot
+  every board.
+- Original design was wrong because: going on was taken for the friendlier answer, but the loss came later, where nobody
+  connects it with that line.
+- Lesson: a server that can't have what it was told to use says so at the start and stops, when going on would lose data
+  or act on other settings than its operator's; an absent config is a choice, an unreadable one is not.
+
 ## 2026-12-25 A post can't act as the page
 - Changed: `sanitize` (render.js) keeps no `<form>` in a post (what it holds stays), no `popover` and no `command`, and
   gives each id and name in a post, and what refers to one (a `#place` link, a label's `for`, an image map, an SVG's

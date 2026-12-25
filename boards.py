@@ -247,12 +247,12 @@ REGISTRY_HEADER = ['slug', 'secret', 'perm', 'retention', 'tokens', 'created', '
 
 class Boards:
     def __init__(self, *, boards_dir, registry_file, max_sessions,
-                 index_rewrite_interval, rate_limiter, on_bump=None):
+                 index_rewrite_interval, on_bump=None, rate_limiter=None):
+        # rate_limiter: not used. The wpaste command's tests (another repo) pass one, to this version and older ones.
         self.boards_dir = boards_dir
         self.on_bump = on_bump        # given to every board state loaded (BoardState.bump)
         self.max_sessions = int(max_sessions)
         self.index_rewrite_interval = int(index_rewrite_interval)
-        self.rl = rate_limiter
         os.makedirs(boards_dir, exist_ok=True)
         self.registry = TSVZ.TSVZed(registry_file, header=REGISTRY_HEADER,
                                     rewrite_interval=self.index_rewrite_interval,

@@ -1195,3 +1195,95 @@ def test_a_list_is_no_picture(client, dest, loads):
     for path in ('/messages', '/messages?limit=1'):
         assert client.get(path, headers=headers).status_code == (200 if loads else 403), path
     assert client.get('/last-update', headers=headers).status_code == 200
+
+
+# --- what the server starts on ----------------------------------------------------------------------------------------
+@pytest.mark.parametrize('text, mode', [('{"RETENTION_TIME": "30d",}', 0o600), ('{"RETENTION_TIME": "30d"}', 0),
+                                        ('\u00ff'.encode('latin-1'), 0o600)])
+def test_a_config_file_that_cannot_be_loaded_stops_the_start(tmp_path, monkeypatch, text, mode):
+    path = tmp_path / 'wpaste.config.json'
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    path.chmod(mode)
+    monkeypatch.setattr(wpaste, 'CONFIG_SEARCH_PATHS', [str(tmp_path / 'missing.json'), str(path)])
+    if mode == 0 and os.access(path, os.R_OK):
+        pytest.skip('this account reads any file (root)')
+    with pytest.raises(RuntimeError, match=str(path)):
+        wpaste.load_config()
+    path.chmod(0o600)
+    path.write_text('{"RETENTION_TIME": "30d"}')
+    assert wpaste.load_config()['RETENTION_TIME'] == 30 * wpaste.DAY
+    path.unlink()
+    assert wpaste.load_config()['RETENTION_TIME'] == 4 * 3600
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch):
+    path = tmp_path / 'c.json'
+    monkeypatch.setattr(wpaste, 'CONFIG_SEARCH_PATHS', [str(path)])
+
+    def load(**keys):
+        path.write_text(json.dumps(keys))
+        return wpaste.load_config()
+    return load
+
+
+@pytest.mark.parametrize('key, value', [
+    ('MAX_SESSIONS', 0), ('MAX_SESSIONS', 'many'), ('MAX_SESSIONS', None),
+    ('TOTP_BOARD_MAX_FAILURES', 0), ('ACCESS_RATE_LIMIT', 0), ('TRUSTED_PROXY_HOPS', -1), ('PORT', 'http'),
+    ('MAX_CONTENT_LENGTH', 0), ('MAX_CONTENT_LENGTH', '16 gigs'), ('DEBUG', 'false'), ('PREFER_SECURE_COOKIES', 1),
+    ('RETENTION_TIME', '-1h'), ('RETENTION_TIME', '4 hours'), ('RETENTION_TIME', 1e999), ('RETENTION_TIME', ''),
+    ('ACCESS_RATE_WINDOW', []), ('INDEX_REWRITE_INTERVAL', 'daily'), ('BASE_DIR', 5), ('INDEX_FILE', None), ('HOST', 0),
+    ('SECRET_KEY', 1234567)])
+def test_a_value_that_a_key_cannot_take_stops_the_start_and_names_the_key(config, key, value):
+    with pytest.raises(RuntimeError, match=rf'c\.json: {key}: ') as e:
+        config(**{key: value})
+    assert '1234567' not in str(e.value)
+
+
+def test_a_config_is_read_key_by_key(config, capsys):
+    assert set(wpaste.CONFIG_RULES) == set(wpaste.DEFAULT_CONFIG)
+    read = config(_comment='text', _comment_boards='text', RETENTION_TIMES='4h', INDEX_REWRITE_INTERVAL='20h', RETENTION_TIME=0,
+                  MAX_CONTENT_LENGTH='1GB', MAX_SESSIONS='3', DEBUG=False)
+    assert (read['INDEX_REWRITE_INTERVAL'], read['RETENTION_TIME'], read['MAX_CONTENT_LENGTH'], read['MAX_SESSIONS'],
+            read['DEBUG']) == (72000, 0, 1024 ** 3, 3, False)
+    assert "Ignoring unknown config keys" in (out := capsys.readouterr().out) and "['RETENTION_TIMES']" in out
+    with open(os.path.join(ROOT, 'wpaste.config.example.json')) as f:
+        assert config(**json.load(f)) == {**wpaste.load_config(), 'SECRET_KEY': ''}
+    assert 'Ignoring' not in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="can't be loaded"):
+        with open(wpaste.CONFIG_SEARCH_PATHS[0], 'w') as f:
+            f.write('["a list"]')
+        wpaste.load_config()
+
+
+@pytest.mark.parametrize('base, boards_dir, stops', [
+    ('data', 'data', True), ('data/', './data', True), ('data', 'data/boards', True), ('data/main', 'data', True),
+    ('.', 'boards', True), ('data', 'data-boards', False), ('messages/', 'boards/', False)])
+def test_the_main_boards_folder_and_the_boards_folder_stay_apart(config, base, boards_dir, stops):
+    if stops:
+        with pytest.raises(RuntimeError, match='BASE_DIR and BOARDS_DIR'):
+            config(BASE_DIR=base, BOARDS_DIR=boards_dir)
+    else:
+        assert config(BASE_DIR=base, BOARDS_DIR=boards_dir)['BASE_DIR'] == base
+
+
+def test_the_defaults_are_checked_too(monkeypatch, tmp_path):
+    '''With no config file: `boards/` may be a link to `messages/`.'''
+    monkeypatch.setattr(wpaste, 'CONFIG_SEARCH_PATHS', [])
+    monkeypatch.chdir(tmp_path)
+    os.mkdir('messages')
+    os.symlink('messages', 'boards')
+    with pytest.raises(RuntimeError, match='the defaults: BASE_DIR and BOARDS_DIR'):
+        wpaste.load_config()
+
+
+def test_a_file_that_cannot_be_written_stops_the_start(tmp_path):
+    '''TSVZ would say so once and keep the rows in memory: the next restart forgets every board.'''
+    path = tmp_path / 'boards.nsv'
+    assert wpaste.open_for_rows(str(path)) == str(path) and path.read_bytes() == b''
+    path.write_bytes(b'rows')
+    wpaste.open_for_rows(str(path))
+    assert path.read_bytes() == b'rows'
+    for refused in (str(tmp_path), str(tmp_path / 'no-folder' / 'boards.nsv')):
+        with pytest.raises(RuntimeError, match=refused):
+            wpaste.open_for_rows(refused)

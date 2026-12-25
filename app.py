@@ -132,37 +132,95 @@ def parse_duration(value):
             return _amount(float(s[:-1].strip()) * mult, value)
     return _amount(float(s), value)
 
+def _number(least, read=int):
+    def rule(value):
+        number = read(value)
+        if number < least:
+            raise ValueError(f'expected {least} or more, got {value!r}')
+        return number
+    return rule
+
+def _kind(kind, said):
+    def rule(value):
+        if not isinstance(value, kind):
+            raise ValueError(f'expected {said}')        # never the value: SECRET_KEY comes here too
+        return value
+    return rule
+
+_text, _switch = _kind(str, 'text in quotes'), _kind(bool, 'true or false, without quotes')
+# Every key and how its value is read; a ValueError or TypeError refuses it.
+CONFIG_RULES = {
+    'BASE_DIR': _text, 'INDEX_FILE': _text, 'BOARDS_DIR': _text, 'REGISTRY_FILE': _text, 'HOST': _text,
+    'SECRET_KEY': _text,
+    'DEBUG': _switch, 'PREFER_SECURE_COOKIES': _switch,
+    'RETENTION_TIME': parse_duration, 'INDEX_REWRITE_INTERVAL': parse_duration,
+    'ACCESS_RATE_WINDOW': parse_duration, 'MAX_CONTENT_LENGTH': _number(1, parse_size),
+    'MAX_SESSIONS': _number(1), 'TOTP_BOARD_MAX_FAILURES': _number(1),
+    'ACCESS_RATE_LIMIT': _number(1), 'TRUSTED_PROXY_HOPS': _number(0), 'PORT': _number(0),
+}
+
 def load_config():
+    '''The defaults, with the first config file found over them, each value as its rule reads it. A file that is there
+    but can't be loaded (a stray comma, a mode this account can't read), or that holds a value its key can't take, stops
+    the start: the defaults in its place would delete posts it meant to keep, and end every login. An error, not
+    sys.exit: gunicorn starts a worker that exits again without end.'''
     config = dict(DEFAULT_CONFIG)
+    source = 'the defaults'
     for path in CONFIG_SEARCH_PATHS:
         if os.path.isfile(path):
             try:
                 with open(path) as f:
                     user_config = json.load(f)
-                unknown = set(user_config) - set(DEFAULT_CONFIG)
+                # A key that begins with `_` is a comment, as in the example file.
+                unknown = {key for key in user_config if not key.startswith('_')} - set(DEFAULT_CONFIG)
                 if unknown:
                     print(f"Ignoring unknown config keys in {path}: {sorted(unknown)}")
                 config.update({k: v for k, v in user_config.items() if k in DEFAULT_CONFIG})
                 print(f"Loaded config from {path}")
-            except (json.JSONDecodeError, OSError) as e:
-                print(f"Failed to load config from {path}: {e}")
+            except (ValueError, TypeError, AttributeError, OSError) as e:
+                raise RuntimeError(f"The config file {path} can't be loaded: {e}") from None
+            source = path
             break
+    for key, rule in CONFIG_RULES.items():
+        try:
+            config[key] = rule(config[key])
+        except (ValueError, TypeError, OverflowError) as e:
+            raise RuntimeError(f"{source}: {key}: {e}") from None
+    # Deleting a board removes its folder: one named as the main board's folder would take that with it.
+    folders = [os.path.realpath(config[key]) for key in ('BASE_DIR', 'BOARDS_DIR')]
+    if os.path.commonpath(folders) in folders:
+        raise RuntimeError(f"{source}: BASE_DIR and BOARDS_DIR must be two folders, neither inside the other")
     return config
 
 _config = load_config()
 BASE_DIR = _config['BASE_DIR']
 INDEX_FILE = _config['INDEX_FILE']
-INDEX_REWRITE_INTERVAL = int(_config['INDEX_REWRITE_INTERVAL'])
-RETENTION_TIME = parse_duration(_config['RETENTION_TIME'])  # purge entries older than this (0 = never)
-MAX_CONTENT_LENGTH = parse_size(_config['MAX_CONTENT_LENGTH'])
+INDEX_REWRITE_INTERVAL = _config['INDEX_REWRITE_INTERVAL']
+RETENTION_TIME = _config['RETENTION_TIME']      # purge entries older than this (0 = never)
+MAX_CONTENT_LENGTH = _config['MAX_CONTENT_LENGTH']
 BOARDS_DIR = _config['BOARDS_DIR']
 REGISTRY_FILE = _config['REGISTRY_FILE']
-MAX_SESSIONS = int(_config['MAX_SESSIONS'])
-PREFER_SECURE_COOKIES = bool(_config['PREFER_SECURE_COOKIES'])
-TOTP_BOARD_MAX_FAILURES = int(_config['TOTP_BOARD_MAX_FAILURES'])
-ACCESS_RATE_LIMIT = int(_config['ACCESS_RATE_LIMIT'])
-ACCESS_RATE_WINDOW = parse_duration(_config['ACCESS_RATE_WINDOW'])
-TRUSTED_PROXY_HOPS = int(_config['TRUSTED_PROXY_HOPS'])
+MAX_SESSIONS = _config['MAX_SESSIONS']
+PREFER_SECURE_COOKIES = _config['PREFER_SECURE_COOKIES']
+TOTP_BOARD_MAX_FAILURES = _config['TOTP_BOARD_MAX_FAILURES']
+ACCESS_RATE_LIMIT = _config['ACCESS_RATE_LIMIT']
+ACCESS_RATE_WINDOW = _config['ACCESS_RATE_WINDOW']
+TRUSTED_PROXY_HOPS = _config['TRUSTED_PROXY_HOPS']
+
+
+def cannot_write(path, e):
+    return RuntimeError(f"{os.path.abspath(path)} can't be written by the server's account ({e.strerror}): what it "
+                        f"holds would be gone at the next restart")
+
+
+def open_for_rows(path):
+    '''Make sure TSVZ can write a file, before it opens it: where it can't, it says so once and keeps the rows in
+    memory, and a restart forgets every board and every post. An empty file is as good to it as none.'''
+    try:
+        open(path, 'ab+').close()
+    except OSError as e:
+        raise cannot_write(path, e) from None
+    return path
 
 
 def _load_existing_secret(path):
@@ -206,7 +264,7 @@ def _persist_secret(path, sk):
 
 def resolve_secret_key(config):
     '''Use the configured SECRET_KEY, or persist a generated one to .wpaste_secret
-    so signed session cookies survive restarts.'''
+    so signed session cookies survive restarts; one that can't be written stops the start.'''
     sk = config.get('SECRET_KEY') or ''
     if sk:
         return sk
@@ -218,7 +276,7 @@ def resolve_secret_key(config):
     try:
         _persist_secret(secret_path, sk)
     except OSError as e:
-        print(f"Warning: could not persist SECRET_KEY to {secret_path}: {e}")
+        raise cannot_write(secret_path, e) from None
     return sk
 
 
@@ -804,16 +862,16 @@ def file_is_gone(path):
 
 
 # Default/root board: the original global, public, unowned board.
-mainIndex = TSVZ.TSVZed(INDEX_FILE, header=['id', 'unix_time', 'path', 'type', 'filename'],
+mainIndex = TSVZ.TSVZed(open_for_rows(INDEX_FILE), header=['id', 'unix_time', 'path', 'type', 'filename'],
                         rewrite_interval=INDEX_REWRITE_INTERVAL, verbose=False)
 # Every move of a board's clock queues its lists for a rebuild (BoardLists.changed); the name is looked up at the
 # call, as plugins' on_swap is, since board_lists is made further down (and tests put their own in its place).
 default_board = BoardState(None, mainIndex, BASE_DIR, on_bump=lambda state: board_lists.changed(state))
 
 rate_limiter = RateLimiter()
-boards = Boards(boards_dir=BOARDS_DIR, registry_file=REGISTRY_FILE,
+boards = Boards(boards_dir=BOARDS_DIR, registry_file=open_for_rows(REGISTRY_FILE),
                 max_sessions=MAX_SESSIONS, index_rewrite_interval=INDEX_REWRITE_INTERVAL,
-                rate_limiter=rate_limiter, on_bump=lambda state: board_lists.changed(state))
+                on_bump=lambda state: board_lists.changed(state))
 
 
 # ---------------------------------------------------------------------------
