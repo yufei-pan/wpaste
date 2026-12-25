@@ -7,8 +7,6 @@
 // origin, whose own document the reader fills (fillFrame, below: no chapter's
 // frame goes to a blob: address), under the page's policy and its own
 // (BOOK_POLICY, below), in which no script runs.
-import './foliate/view.js';
-import { collapse } from './foliate/epubcfi.js';
 
 const { book, key } = document.body.dataset;
 const view = document.createElement('foliate-view');
@@ -16,6 +14,7 @@ const placeText = document.getElementById('place');
 const turnButtons = [document.getElementById('prev'), document.getElementById('next')];
 const errorLine = document.getElementById('error');
 const encryptedLine = document.getElementById('encrypted');
+const unloadedLine = document.getElementById('unloaded');
 
 // --- What a file of the book is at its own address. foliate-js makes every
 // file of the book it shows (a chapter, a picture, a style sheet, a font) a
@@ -581,8 +580,8 @@ function onRelocate({ detail }) {
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 
-// A book that can't be read (a zip that isn't a book, a broken one, a chapter
-// foliate can't load): one line, below the bar, whose Download stays.
+// A book that can't be read (a zip that isn't a book, a broken one), or didn't
+// load: one line, below the bar, whose Download stays.
 function fail(error, line = errorLine) {
 	console.warn('wpaste epub: this book could not be shown', error);
 	document.getElementById('book').hidden = true;
@@ -624,10 +623,32 @@ async function encrypted(epub) {
 // is, noise: no browser takes it, and the text shows in the next font.
 crypto.subtle ??= { digest: async () => new ArrayBuffer(20) };
 
+// All that comes over the network comes first: the book, and every module of
+// foliate-js the reader uses (view.js would ask for four of them later). So a
+// lost connection is told from a book that can't be read, and a reload helps.
+let collapse;
+
+async function load() {
+	const [answer, cfi] = await Promise.all([
+		fetch(book), import('./foliate/epubcfi.js'), import('./foliate/view.js'), import('./foliate/vendor/zip.js'),
+		import('./foliate/epub.js'), import('./foliate/paginator.js'), import('./foliate/fixed-layout.js'),
+	]);
+	if (!answer.ok) throw new Error(`the book's address answered ${answer.status}`);
+	collapse = cfi.collapse;
+	return new File([await answer.blob()], 'book.epub');
+}
+
 async function start() {
 	document.getElementById('book').append(view);
+	let file;
 	try {
-		await view.open(book);
+		file = await load();
+	} catch (error) {
+		fail(error, unloadedLine);
+		return;
+	}
+	try {
+		await view.open(file);
 		// Every file of the book carries its policy (onBookFile): a foliate-js
 		// without the hook would make files that carry none, so no book opens.
 		if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');

@@ -311,7 +311,8 @@ whose content is encrypted (DRM), with a line saying so. Any other file is not o
 A chapter, or a file a chapter uses, that can't be read (a damaged entry of the zip, or one the zip lacks) doesn't stop
 the book: a picture shows broken, and in place of a damaged or missing chapter a page says that this part of the book is
 damaged (in a fixed-layout book a missing page is blank, or passed over). When a file that describes the book is damaged
-(its `container.xml`, `.opf`, `encryption.xml` or a display options file), the book can't be shown.
+(its `container.xml`, `.opf`, `encryption.xml` or a display options file), the book can't be shown. A book that doesn't
+load, over a connection that is lost, says so, and a reload tries again.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,

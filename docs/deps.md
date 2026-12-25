@@ -149,25 +149,24 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `tests/test_epub.py` pins each shipped file's sha256, checks that every module a shipped one names (import,
   export-from, `import()`) is shipped, and lists the dynamic ones left out (and that every shipped module is named by
   another, but `view.js`).
-- **What we use** (in `plugins/epub/static/reader.js`): `import './foliate/view.js'` and `epubcfi.js`'s `collapse`
-  (`collapse(cfi, true)`: the end of a range's CFI), then the `foliate-view`
-  element: `open(url)` (fetches the book with the page's cookies, then reads it as a zip: `makeBook`),
-  `init({ lastLocation })`, `goTo(target)` (a section's index: the start, the first chapter in the reading order, by
-  `book.sections[].linear`; or a resolved href: a link the reader follows), `goLeft()`, `goRight()`, `prev()`,
-  `next()`, `isFixedLayout`, `renderer`; of the book, `transformTarget` (its `data` event: every file of the book on
-  its way into a `blob:` URL, `detail.data` and `detail.type`, which the reader may replace by promises, and
-  `detail.name`, the file's path in the book), `sections[].id` (a page's path), `loadText(path)` and
-  `resources.manifest` (META-INF/encryption.xml, and the type of each file it names, by its path, decoded),
-  `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
+- **What we use** (in `plugins/epub/static/reader.js`): `view.js`, `epubcfi.js`'s `collapse` (`collapse(cfi, true)`: the
+  end of a range's CFI) and the four modules `view.js` would `import()` for an EPUB, all by `import()` beside the book's
+  own download (`load`), so that a lost connection is told from a book that can't be read; then the `foliate-view`
+  element: `open(file)` (reads the `File` as a zip: `makeBook`), `init({ lastLocation })`, `goTo(target)` (a section's
+  index: the start, the first chapter in the reading order, by `book.sections[].linear`; or a resolved href: a link the
+  reader follows), `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `renderer`; of the book,
+  `transformTarget` (its `data` event: every file of the book on its way into its URL, `detail.data` and `detail.type`,
+  which the reader may replace by promises, and `detail.name`, the file's path in the book), `sections[].id` (a page's
+  path), `loadText(path)` and `resources.manifest` (META-INF/encryption.xml, and the type of each file it names, by its
+  path, decoded), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the links); its events `relocate`
   (`detail.cfi`, `detail.fraction`, and `detail.range`, the range of the page shown, which the reader may move: below,
   "A saved place that doesn't resolve"), `load` (`detail.doc` and `detail.index`, a chapter's document and its section),
   `link` (cancelable, `detail.href`, resolved: the reader goes there itself) and `external-link` (cancelable,
   `detail.href_`, the link's own `href`, which view.js itself would open: lines 360-361); and
-  `renderer.setStyles([before, after])` (the reflowable renderer only); and, of a reflowable book, `renderer.snap`
-  and each `sections[].load`, both replaced by the reader's own around them (below, "Only `next()` and `prev()` take the
-  lock"). The renderers' two changed lines call
-  `globalThis.wpasteFillFrame(this.#iframe, src)` and `globalThis.wpasteFillFrame(iframe, src)`, which reader.js
-  defines (its `fillFrame`).
+  `renderer.setStyles([before, after])` (the reflowable renderer only); and, of a reflowable book, `renderer.snap` and
+  each `sections[].load`, both replaced by the reader's own around them (below, "Only `next()` and `prev()` take the
+  lock"). The renderers' two changed lines call `globalThis.wpasteFillFrame(this.#iframe, src)` and
+  `globalThis.wpasteFillFrame(iframe, src)`, which reader.js defines (its `fillFrame`).
 
 ### Quirks and pitfalls
 
@@ -674,6 +673,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and over
      plain HTTP at another address too, its digits drawn as digits (without the reader's `crypto.subtle` it shows the
      error line there; 2026-12-25, the three engines);
+   - a book that doesn't load says so: with the book's address refused, answered with an error status or reset in the
+     middle of the file, or with a module of foliate-js refused (`view.js`, `epubcfi.js`, `epub.js`, `paginator.js`),
+     the reader shows "This book couldn't be loaded. Reload the page to try again.", and a reload with the connection
+     back opens the book (2026-12-25, the three engines; before, the line that a book can't be shown, or "Opening…" for
+     ever). A file cut short by a connection closed as if whole is a broken book to Playwright's WebKit (Safari
+     unchecked);
    - a chapter with a refresh (the hostile book's chapters 12 to 14: to another site, with no address, by a relative
      address) shows, and Next and Previous turn on past it and back: the reader takes the refresh out
      (`stripBookControls`); left in, Chromium puts its error page in the chapter and the buttons do nothing;

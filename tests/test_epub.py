@@ -373,7 +373,7 @@ INERT_ITEMS = ['image/[a-z0-9.-]+', '(?:audio|video)/(?!.*mpegurl)[a-z0-9.-]+', 
                'text/plain']
 # Right after the book is opened, before any file of it becomes a blob: URL (the first chapter loads later).
 HOOK_ATTACHED = [
-    'await view.open(book);',
+    'await view.open(file);',
     "if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');",
     "view.book.transformTarget.addEventListener('data', onBookFile);",
 ]
@@ -863,18 +863,57 @@ def test_the_nonce_comes_from_secrets(shipped, client, monkeypatch):
 def test_the_reader_page_holds_what_its_script_takes(shipped, client):
     """Every element reader.js takes by its id is on the page, and the page keeps its shape: the doctype (standards
     mode), the phone's viewport, the board's style sheet (the palette), the body's class (the reader's layout), and
-    its two lines for a book that can't be shown, hidden until the script shows one."""
+    its three lines for a book that can't be shown or didn't load, hidden until the script shows one."""
     m = file_post(client, plain_book(), 'book.epub')
     _, page = reader(client, f'/p/preview/{m["id"]}')
     taken = set(re.findall(r"getElementById\('([^']+)'\)", client.get('/p/epub/static/reader.js').get_data(as_text=True)))
-    assert taken == {'book', 'place', 'prev', 'next', 'error', 'encrypted'}
+    assert taken == {'book', 'place', 'prev', 'next', 'error', 'unloaded', 'encrypted'}
     for element in taken:
         assert len(re.findall(f' id="{element}"', page)) == 1, element
     assert page.startswith('<!DOCTYPE html>\n')
     assert '<meta name="viewport" content="width=device-width, initial-scale=1.0">' in page
     assert '<link rel="stylesheet" href="/static/css/style.css">' in page
     assert re.search(r'<body class="reader" data-', page)
-    assert re.findall(r'<p class="reader-error" id="([a-z]+)" hidden>', page) == ['error', 'encrypted']
+    assert re.findall(r'<p class="reader-error" id="([a-z]+)" hidden>', page) == ['error', 'unloaded', 'encrypted']
+
+
+# What comes over the network before the book is read (load, whole), and start's use of it.
+LOAD = [
+    'async function load() {',
+    'const [answer, cfi] = await Promise.all([',
+    "fetch(book), import('./foliate/epubcfi.js'), import('./foliate/view.js'), import('./foliate/vendor/zip.js'),",
+    "import('./foliate/epub.js'), import('./foliate/paginator.js'), import('./foliate/fixed-layout.js'),",
+    ']);',
+    "if (!answer.ok) throw new Error(`the book's address answered ${answer.status}`);",
+    'collapse = cfi.collapse;',
+    "return new File([await answer.blob()], 'book.epub');",
+    '}',
+]
+LOADED = ['let file;', 'try {', 'file = await load();', '} catch (error) {', 'fail(error, unloadedLine);', 'return;',
+          '}', 'try {', 'await view.open(file);']
+UNLOADED_LINE = "const unloadedLine = document.getElementById('unloaded');"
+UNLOADED = 'id="unloaded" hidden>This book couldn\'t be loaded. Reload the page to try again.</p>'
+
+
+def test_a_book_that_did_not_load_says_so(shipped, client):
+    """A lost connection is told from a book that can't be read: the reader fetches the book itself, and names every
+    module of foliate-js a book needs, before foliate-js opens it, and what fails there shows the line that says to
+    reload. So no module is imported on its own (one that failed left "Opening…" for ever), and the ones named are all
+    the shipped ones that another names by import() (view.js would ask for them later) and the two the reader uses."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    lines = code_lines(script)
+    assert code_lines(top_level_function(script, 'load')) == LOAD and lines.count('let collapse;') == 1
+    start = code_lines(top_level_function(script, 'start'))
+    at = start.index(LOADED[0])
+    assert start[at:at + len(LOADED)] == LOADED and lines.count(UNLOADED_LINE) == 1
+    assert [line for line in lines if re.search(r'\bimport\b', line)] == LOAD[2:4]
+    named = set(re.findall(r"'\./foliate/([^']+)'", '\n'.join(LOAD)))
+    later = {os.path.normpath(os.path.join(os.path.dirname(name), m))
+             for name in FOLIATE_SHA256 if name.endswith('.js')
+             for m in re.findall(r"import\(\s*'([^']+)'", '\n'.join(code_lines(foliate_source(name))))}
+    assert named == (later & set(FOLIATE_SHA256)) | {'view.js', 'epubcfi.js'}
+    _, page = reader(client, f'/p/preview/{file_post(client, plain_book(), "book.epub")["id"]}')
+    assert UNLOADED in page
 
 
 def test_the_book_is_served_as_the_board_serves_it(shipped, client):
@@ -1325,7 +1364,7 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
     start = code_lines(top_level_function(script, 'start'))
     assert lines.count(WATCH_CALL) == 1
     first_chapter = [i for i, line in enumerate(start) if re.search(r'\bview\.(?:init|goTo)\(', line)]
-    assert start.index('await view.open(book);') < start.index(WATCH_CALL) < first_chapter[0]
+    assert start.index('await view.open(file);') < start.index(WATCH_CALL) < first_chapter[0]
 
 
 def test_a_players_touch_is_the_players(shipped, client):
@@ -1359,7 +1398,6 @@ def test_a_place_with_no_box_is_kept(shipped, client):
     screen), and a page with nothing in view keeps the place before, in both. The empty text each player gets first,
     for a player whose first child is its <source>, is onLoad's, pinned whole with the frame fill."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    assert "import { collapse } from './foliate/epubcfi.js';" in code_lines(script)
     assert code_lines(script).count('let seen = null;') == 1
     assert code_lines(top_level_function(script, 'onRelocate')) == ON_RELOCATE
 
@@ -1412,7 +1450,7 @@ def test_reader_script_keeps_its_rules(shipped, client):
     storage = [line for line in lines if 'localStorage' in line]
     assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
     opened = [line for line in lines
-              if re.search(r'\bopen\(', line) and line not in ('await view.open(book);', 'doc.open();')]
+              if re.search(r'\bopen\(', line) and line not in ('await view.open(file);', 'doc.open();')]
     assert opened == [OPEN_OUTSIDE]
     assert "view.addEventListener('external-link', onExternalLink);" in lines
     assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
