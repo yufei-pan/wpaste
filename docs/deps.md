@@ -483,9 +483,16 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   opened the chapter's start: `onLoad` puts an empty text first in each player, which is no step of a CFI. A page on
   which the paginator sees nothing (no element wholly in view, and no text in an element it looks into: the middle of a
   tall empty box, or the text that runs past a box of a fixed height) gives the chapter's body, which opens at the
-  chapter's start: `onRelocate` then leaves the kept place as it was. A turn of the screen on such a page still goes to
-  the chapter's start, as the paginator holds that range (`docs/limitations.md`, "Turning the screen can send an EPUB
-  chapter back to its first page").
+  chapter's start: `onRelocate` then leaves the kept place as it was, and sets the range the paginator holds to the last
+  one with something on it, in the same chapter: left alone, a turn of the screen, or anything else that lays the
+  chapter out again (a change of theme does: `setStyles` ends in `expand`), went to the chapter's start, and the kept
+  place with it.
+- **A place is as long as the book's ids:** a CFI holds the id of each element on its way, the package's spine included,
+  whole. An `id` of 5,242,816 characters on the spine gave a place of 5,242,848 in WebKit and Firefox and 5,242,854 in
+  Chromium, which filled the site's `localStorage` (5,242,880 characters): no other place was kept from then on, nor the
+  board's theme (2026-12-25, the three engines). So `keepPlace` keeps none over `PLACE_MAX`, 4,000 characters; the
+  longest that the ids of 70 public books (IDPF's samples and 25 of Project Gutenberg's) allow is 439 (2026-12-24, an
+  upper bound from each page's tree).
 - **The reflowable renderer can lay out a chapter that has no body yet:** its `ResizeObserver` lays out the chapter
   it holds, and one still loading has no `<body>`, so `paginator.js` throws an uncaught `TypeError` ("Cannot
   destructure property 'style' of 'el' as it is null"). It reaches the console only: the chapter's own load lays it
@@ -627,7 +634,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
        the reload opens the chapter's start, and without `range.collapse(false)` the turn loses the player (Firefox lays
        the chapter out so that both pass anyway);
      - two pages on, the middle of the tall empty box, a reload opens the sound's page; without `!nothing` in
-       `onRelocate`, Chromium and WebKit open the chapter's start;
+       `onRelocate`, Chromium and WebKit open the chapter's start. There a turn of the screen (760 x 390) shows the
+       sound's page too, and so does a change of theme; without the two lines that move the range there
+       (`range.setStart`, `range.setEnd`), each shows the chapter's start (2026-12-25, Chromium 160 and WebKit 27.2;
+       Firefox 162 goes to the sound's page either way);
      - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
        `BOOK_CONTROLS`, Firefox never shows it;
    - in Chromium at 390 x 760, the Players chapter's second page, reached by Next from its first, shows the sound's

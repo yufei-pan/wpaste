@@ -1254,6 +1254,13 @@ ON_PLAYER_TOUCH = [
     "if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();",
     '}',
 ]
+PLACE_MAX = 'const PLACE_MAX = 4000;'
+KEEP_PLACE = [
+    'function keepPlace(cfi) {',
+    'if (cfi.length > PLACE_MAX) return;',
+    "try { localStorage.setItem(key, cfi); } catch (e) { /* blocked or full: the place isn't kept */ }",
+    '}',
+]
 ON_RELOCATE = [
     'function onRelocate({ detail }) {',
     'shown = true;',
@@ -1261,7 +1268,13 @@ ON_RELOCATE = [
     'const noBox = range?.getClientRects().length === 0;',
     "const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';",
     'if (noBox) range.collapse(false);',
-    'if (cfi && !nothing) keepPlace(noBox ? collapse(cfi, true) : cfi);',
+    'if (!nothing) {',
+    'seen = range;',
+    'if (cfi) keepPlace(noBox ? collapse(cfi, true) : cfi);',
+    '} else if (seen?.startContainer.ownerDocument === range.startContainer.ownerDocument) {',
+    'range.setStart(seen.startContainer, seen.startOffset);',
+    'range.setEnd(seen.endContainer, seen.endOffset);',
+    '}',
     "placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';",
     '}',
 ]
@@ -1320,11 +1333,20 @@ def test_the_page_hides_no_overflow(shipped, client):
 
 def test_a_place_with_no_box_is_kept(shipped, client):
     """A range with no box is kept by its end, in storage and in the range foliate-js holds (for a turn of the
-    screen), and a page with nothing in view keeps the place before. The empty text each player gets first, for a
-    player whose first child is its <source>, is onLoad's, pinned whole with the frame fill."""
+    screen), and a page with nothing in view keeps the place before, in both. The empty text each player gets first,
+    for a player whose first child is its <source>, is onLoad's, pinned whole with the frame fill."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
     assert "import { collapse } from './foliate/epubcfi.js';" in code_lines(script)
+    assert code_lines(script).count('let seen = null;') == 1
     assert code_lines(top_level_function(script, 'onRelocate')) == ON_RELOCATE
+
+
+def test_a_place_no_real_book_has_is_not_kept(shipped, client):
+    """A place carries ids of the book's whole, so its length is the book's to choose: one over PLACE_MAX isn't kept
+    (one of millions of characters filled the site's storage for every other book, and for the theme)."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    assert code_lines(script).count(PLACE_MAX) == 1
+    assert code_lines(top_level_function(script, 'keepPlace')) == KEEP_PLACE
 
 
 def test_the_paginator_does_what_the_reader_rests_on():

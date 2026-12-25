@@ -304,7 +304,13 @@ function savedPlace() {
 	try { return localStorage.getItem(key); } catch (e) { return null; }
 }
 
+// A place holds the ids of the elements on its way, as long as the book makes them: one of 5,242,816 characters filled
+// the site's storage, and from then on no other book's place was kept, nor the theme. The longest place 70 public books
+// can give is 439 characters (2026-12-24), so a longer one than this is no real book's, and isn't kept.
+const PLACE_MAX = 4000;
+
 function keepPlace(cfi) {
+	if (cfi.length > PLACE_MAX) return;
 	try { localStorage.setItem(key, cfi); } catch (e) { /* blocked or full: the place isn't kept */ }
 }
 
@@ -546,6 +552,7 @@ function onLoad({ detail: { doc, index } }) {
 // shows, which takes a while for a big book on a phone's link, or a long
 // chapter, and then how far in the page is.
 let shown = false;      // a page of the book has been shown (its first relocate)
+let seen = null;        // the range of the last page that had something on it
 
 function onRelocate({ detail }) {
 	shown = true;
@@ -554,12 +561,18 @@ function onRelocate({ detail }) {
 	// and in the range itself, which foliate-js holds after a turn within a chapter and goes back to when the screen is
 	// turned. A range with boxes is kept whole: its end may be on a later page at another width. A page on which
 	// foliate-js sees nothing (no element wholly in view, no text) gives the chapter's body, which opens at the start:
-	// the place kept before it stays.
+	// the place kept before it stays, and the range goes back to that place too (in the same chapter).
 	const { cfi, range } = detail;
 	const noBox = range?.getClientRects().length === 0;
 	const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';
 	if (noBox) range.collapse(false);
-	if (cfi && !nothing) keepPlace(noBox ? collapse(cfi, true) : cfi);
+	if (!nothing) {
+		seen = range;
+		if (cfi) keepPlace(noBox ? collapse(cfi, true) : cfi);
+	} else if (seen?.startContainer.ownerDocument === range.startContainer.ownerDocument) {
+		range.setStart(seen.startContainer, seen.startOffset);
+		range.setEnd(seen.endContainer, seen.endOffset);
+	}
 	placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';
 }
 
