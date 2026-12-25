@@ -415,9 +415,9 @@ book runs, nor any of wpaste's that a book names: the page runs only its own two
 which carry a nonce made fresh for each answer (`epub_csp` in `plugins/epub/plugin.py`), and each chapter is under a
 policy of its own too, which lets it run no script and send no fetch or form to the board or anywhere else. What no
 policy stops the reader takes out of each chapter: frames, `<link>` elements that name anything but a file of the book
-(hints to the browser among them), pings, every `<meta http-equiv>` (a refresh among them) and the chapter's own choice
-of referrer (a ping to the board would do nothing anyway: it can't carry `X-Wpaste`). So a book asks nothing of any site, nor learns your address or when you read it, until you follow a link in
-it. No file of a book is a page of wpaste's when it is opened on its own (its address pasted into a tab): an XHTML or
+(hints to the browser among them), pings (one to the board would do nothing anyway: it can't carry `X-Wpaste`), every
+`<meta http-equiv>` (a refresh among them) and the chapter's own choice of referrer. So a book asks nothing of any site,
+nor learns your address or when you read it, until you follow a link in it. No file of a book is a page of wpaste's when it is opened on its own (its address pasted into a tab): an XHTML or
 HTML chapter shows as text, and an SVG file, a picture or a page, is a page of no site, with no login of yours. Any
 other file keeps its type when no script can run from a file of that type (a picture, sound, video, font, style sheet or
 plain text); else it goes as plain text, and so does a playlist.
@@ -730,7 +730,7 @@ def preview(post, ctx):
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
 - Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
-- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended, *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again, which clears it in Chromium and WebKit; Firefox keeps it)
+- Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended (when no answer comes, the post may still have arrived, and the page says to look before sending again), *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (a login, asked for when the session has ended, loads the page again, which clears it in Chromium and WebKit; Firefox keeps it)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
 - Live updates across every open browser
