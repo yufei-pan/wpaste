@@ -38,6 +38,8 @@ def fill(client, prefix='', n=6):
 
 
 def test_the_list_the_page_and_the_curl_view_are_compressed(client):
+    # The first request that asks for the plugins loads them, which moves the clock: not between two answers here.
+    wpaste.plugins.take()
     slug, _ = new_board(client)
     fill(client)
     fill(client, f'/b/{slug}')
