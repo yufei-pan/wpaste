@@ -760,6 +760,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   the three engines (2026-12-25), but for `**重。` repeated, now emphasis, which takes 40 to 60 ms, where it was 7 to 16
   ms of stars; `<int>` repeated takes 13 to 17 ms, where it was 284 to 401 of elements that showed nothing. A block that reads from the right is slower to nest in WebKit: 64 KiB of quotes 99 deep of one Hebrew
   letter each took 1.0 to 1.2 s with `dir` and 0.65 to 0.7 without; text that runs in both directions took the same.
+  Code that goes line by line (`unicode-bidi: plaintext`, style.css) is slower in WebKit where a fence holds many short
+  right-to-left lines: 21,000 lines of one Hebrew letter took ten times as long as before, as long as the same lines as
+  a plain post and as a dense table; Chromium and Firefox, and the other shapes of code tried, took the same
+  (2026-12-25).
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 7.3 s on `*` and `_` ladders at 64 KiB
   and threw on `> ` repeated; marked 18.4.1 grew faster than the text on a list item followed by a long paragraph and on
   nesting (2026-12-12).
