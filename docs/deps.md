@@ -755,6 +755,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   the table, where 15.2.0 took 3.8 to 9.7 times in the same rounds (6.8 to 9.4 s; timed outside the check, which leaves
   a shape so slow at 16 KiB out at 64). Every listed shape gives the same HTML on both versions, so figures here dated
   2026-12-21 and 2026-12-22, measured on 15.2.0, hold for what the browser does with it.
+  What render.js adds to it (emphasis beside Chinese, tags that are text, below) made none of the 114 shapes slower:
+  each shape three to nine times on the page before and after in turn, a paste with raw HTML kept and with it as text, in
+  the three engines (2026-12-25), but for `**重。` repeated, now emphasis, which takes 40 to 60 ms, where it was 7 to 16
+  ms of stars; `<int>` repeated takes 13 to 17 ms, where it was 284 to 401 of elements that showed nothing. A block that reads from the right is slower to nest in WebKit: 64 KiB of quotes 99 deep of one Hebrew
+  letter each took 1.0 to 1.2 s with `dir` and 0.65 to 0.7 without; text that runs in both directions took the same.
   marked 12.0.2, which it replaced, took over 1 s at 16 KiB on `**a ` repeated, 7.3 s on `*` and `_` ladders at 64 KiB
   and threw on `> ` repeated; marked 18.4.1 grew faster than the text on a list item followed by a long paragraph and on
   nesting (2026-12-12).

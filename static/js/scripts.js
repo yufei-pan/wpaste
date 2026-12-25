@@ -487,8 +487,8 @@ for (const id of PICKERS) {
 // parts of a text post (its units, below) that hold a character of RTL_CAPABLE get the class `break-anywhere`
 // (style.css: `line-break: anywhere`, which wraps after any character, mid-word) when those parts come to more than a
 // bound. The text itself is untouched: Copy gives it as it was posted. The same parts, however short, take their
-// direction from their own text (`dir="auto"`), but an HTML post's, whose HTML says it. This comment is the one place that states the
-// rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
+// direction from their own text (`dir="auto"`), but an HTML post's, whose HTML says it. This comment is the one place
+// that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
 // statements below it (the class literal, the bounds, buildTextElement) and checks RTL_CAPABLE against
 // Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
 // operator sees.
