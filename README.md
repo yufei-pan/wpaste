@@ -222,7 +222,7 @@ it holds, and a whole page (`<!doctype` or `<html` first) is HTML. On a private 
 starts with `<`, ends with `>` and holds only elements of HTML's, such as a log in a `<pre>`. A hostile post's Show
 Rendered can then take up to 85 s to draw, or crash that one tab, in Chromium: the
 click is the visitor's. On a private or Read-only board raw HTML renders; in a Markdown post there a tag that is no
-element of HTML's, or that would hide what follows it (`<int>`, `<branch>`, `<script>`), shows as the text it is; an
+element of HTML's, or that would hide what follows it (`<int>`, `<branch>`, `<script>`), shows as the text it is, as does a bare `<source>` or `<input>`; an
 element left open, such as `<details>` or `<s>`, still does what it does. A post of
 formatting tags that the browser rebuilds in every block can take tens of seconds to
 draw, or crash the tab, in Chromium (a known limitation, `docs/limitations.md`). A

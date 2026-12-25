@@ -79,9 +79,9 @@ const PARAGRAPH_PARTS_MAX = 500;
 // Where raw HTML is kept (`rawHTML` below), what looks like a tag is one only when its name is among SHOWN, HTML's
 // elements that show what is written in them, or among CLOSED, from an opening one to its closing one. Anything else
 // shows as the text it is, as every tag does where raw HTML is not kept, and so does a bare `<area>`, `<img>`,
-// `<input>`, `<source>` or `<track>`, which would show nothing: such a tag is most often a word of the text (`<int>`,
-// `wpaste get <post-id>`, `cp <source> <dest>`, "the <script> tag"), and as a tag it took itself out of its line, or
-// with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays hidden. An element of SHOWN left open
+// `<input>`, `<source>` or `<track>`, with no attribute to say what it holds: such a tag is most often a word of the
+// text (`<int>`, `wpaste get <post-id>`, `cp <source> <dest>`, "the <script> tag"), and as a tag it took itself out of
+// its line, or with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays hidden. An element of SHOWN left open
 // does what it does, as on GitHub (`<details>` hides what follows, `<s>` strikes it).
 const SHOWN = /^(?:a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr)$/i;
 // These hide the text in them, hold tags of their own, or are oftener a word of the text (`cd <dir>`), so they are tags
