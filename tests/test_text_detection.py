@@ -84,7 +84,7 @@ HOSTILE = {
 TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is longer, in characters, than its UTF-8 bytes
 TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http://', '[a](https://', '[a](#', '[a](./',
           '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
-          '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
+          '**a', '\u2E80**a', '\uFFEF**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x',
           '<!doctype', '<html', 'diff -', 'commit 0123456789abcdef', 'commit 0123456 (', 'commit 0123456 (a)\nauthor: ',
           'commit 0123456\nmerge: ', 'from 0123456789',
@@ -110,8 +110,8 @@ LETTERS = 'acdefghiklmnoprstuwy'  # the letters of the words the patterns write 
 
 def written(bodies):
     '''Every character the patterns' text writes (rule 1).'''
-    return {ESCAPES.get(escaped, escaped) if escaped else plain
-            for body in bodies for escaped, plain in re.findall(r'\\(.)|(.)', body, re.S)
+    return {chr(int(code, 16)) if code else ESCAPES.get(escaped, escaped) if escaped else plain
+            for body in bodies for code, escaped, plain in re.findall(r'\\u([0-9A-F]{4})|\\(.)|(.)', body, re.S)
             if not escaped or escaped not in CLASSES}
 
 
@@ -370,6 +370,19 @@ def test_a_diff_and_json_are_no_markdown(name):
 @pytest.mark.parametrize('name', REPORTS)
 def test_a_report_that_quotes_a_diff_or_starts_nearly_like_one_is_markdown_as_before(name):
     assert before(REPORTS[name]) and now(REPORTS[name])
+
+
+# Bold inside a line of Chinese, Japanese or Korean, which puts no space before it, is a sign as in English; two stars
+# inside a Latin word or a formula are none.
+BOLD_IN_A_LINE = {
+    '这个方案**非常重要**，请注意。': True, 'これは**重要**です。': True, '이것은**중요**합니다': True, '注意：**不要删除**这个文件。': True,
+    '「**重要**」': True, '（**重要**）请看': True, 'This plan is **very important**, take care.': True,
+    'x**2 + y**2': False, 'π**2 + r**2': False, 'a**b**c': False, 'é**b**': False, '价格是 5*3*2 元': False, '重要** 不是**粗体': False}
+
+
+@pytest.mark.parametrize('text', BOLD_IN_A_LINE)
+def test_bold_inside_a_line_of_chinese_or_japanese_is_a_sign(text):
+    assert now(text) is BOLD_IN_A_LINE[text]
 
 
 # A named text file is shown by its name (detectTextMode), in any case, whatever its content.

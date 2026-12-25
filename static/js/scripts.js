@@ -585,7 +585,7 @@ const MARKDOWN_STRONG = [
 	/```[\s\S]*?```/,                                       // fenced code block
 	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)(?:(?!\]\()[^)\s])*\)/,  // [link](url)
 	/^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+(?:\|[ \t]*)?$/m,   // table separator row
-	/(^|[\s(])\*\*\S(?:[^*\n]*\S)?\*\*/m,                   // **bold**
+	/(^|[\s(\u2E80-\uFFEF])\*\*\S(?:[^*\n]*\S)?\*\*/m,      // **bold**, after a Chinese or Japanese character too: no space there
 ];
 // Signs that code and configs share ('# comment', '- item'): two are needed,
 // and none of the code hints below.
