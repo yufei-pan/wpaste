@@ -19,11 +19,13 @@ gunicorn app:app
 > multiple workers would not see each other's messages and could corrupt the
 > index. The bundled `gunicorn.conf.py` (auto-loaded when you run `gunicorn
 > app:app` from this directory) pins `workers = 1` and uses threads for
-> concurrency: 32 threads, 8 kept for every request that is not a held poll and
-> up to 24 board polls held open (the `wait` parameter of `/last-update`). A
+> concurrency: 128 threads, up to 96 of them for uploads and downloads, which go
+> at their client's pace, up to 24 for board polls held open (the `wait`
+> parameter of `/last-update`), and 8 kept for every other request. A
 > `--threads` on gunicorn's command line, or in `GUNICORN_CMD_ARGS`, wins over
-> the file, and with 8 or fewer the server holds no polls (pages poll every
-> 5 s, as before); `flask run` holds none either. The
+> the file and is split the same way; under 32 the server holds no polls (pages
+> poll every 5 s) and slow uploads can hold every thread. `flask run` holds no
+> polls either. The
 > example systemd unit (`wpaste.service.example`) also sets
 > `CPUWeight=1000`, ten times the default weight (100): when the CPU is
 > contended, wpaste gets ten times the share of a sibling at the default (the
@@ -49,19 +51,35 @@ Defaults work out of the box. To override them, copy
 /etc/wpaste.config.json
 ```
 
+A file that is there but can't be loaded (a stray comma, a mode the server's account can't read), or that holds a value
+its key can't take, stops the start, and the log names the file and the key; with no file at all the server runs on the
+defaults. An unknown key is ignored and logged, one that begins with `_` is a comment.
+
+**The server's data** is `mainIndex.tsv`, `boards.nsv` (every board's secret), `.wpaste_secret` (what signs the logins),
+`plugins.disabled`, `wpaste.config.json`, `messages/` and `boards/`, all in the folder it runs in unless the config says
+otherwise. The account it runs as must own them and be able to make files in that folder (the server doesn't start when
+it can't write the first three), and a backup needs all of them.
+
 Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `RETENTION_TIME`, `MAX_CONTENT_LENGTH`, `HOST`, `PORT`, `DEBUG`, plus the private-board keys `BOARDS_DIR`, `REGISTRY_FILE`,
-`SECRET_KEY`, `MAX_SESSIONS`, `PREFER_SECURE_COOKIES`, `TOTP_MAX_FAILURES`,
-`TOTP_BOARD_MAX_FAILURES`, `TOTP_LOCKOUT_TIME`, `ACCESS_RATE_LIMIT`,
+`SECRET_KEY`, `MAX_SESSIONS`, `PREFER_SECURE_COOKIES`,
+`TOTP_BOARD_MAX_FAILURES`, `ACCESS_RATE_LIMIT`,
 `ACCESS_RATE_WINDOW`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
-(neither can be negative — `0`, not `-1`, means "never"). The
+(neither can be negative). `BASE_DIR` and `BOARDS_DIR` must be two folders, neither inside the other; when you move one,
+leave a link to it at the old path, as the posts stored before keep that path. `HOST`, `PORT` and `DEBUG` count only for
+`python app.py`: gunicorn has its own. The
 default upload limit (`MAX_CONTENT_LENGTH`) is 16GB; a single pasted message can
-be up to 64 MiB. A text over 64 KiB (a paste, or a text file sent as text) is kept
+be up to 64 MiB (so can a whole `curl -d` body), one POST can hold 2,000 files, and every other
+request's body (a login, a setting, a plugin's action) up to 128 KiB; a larger one is a `413`. An upload is
+written to a temp file in `BASE_DIR` or `BOARDS_DIR` first, then copied to its post, so that disk needs twice its size
+for a moment; one that breaks off on the way is refused (`400`), and one that finds the disk full is a `507` and leaves
+nothing behind. A text over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Download and, when the text viewer reads its start
 (UTF-8, or UTF-16 with a byte-order mark; see Plugins), Open (which shows it as plain
-text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. Set `RETENTION_TIME` to `0` to disable
-auto-deletion of messages. Retention is enforced by a background sweep every minute, so it also
+text), so the board's list no longer carries a new huge text; texts stored before keep showing whole. **Messages
+are deleted after 4 hours** (`RETENTION_TIME`), on private boards too, until the config or the board's own Settings say otherwise; there `0` means
+never. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens.
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the board's
@@ -77,7 +95,15 @@ WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15):
 of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts
 whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the text.
 
-**Upgrading?** Four things change. Brotli is a new requirement: install it into the Python the server runs in before the
+**Upgrading?** Install the requirements again (Werkzeug 3.1.9 or later is a new one) and take `--threads` out of a unit
+that has one (below). The server now stops at a config value it can't use, so look at its log after the restart. A page
+of the board that is still open from before must be reloaded once: until then its posts are refused. `TOTP_MAX_FAILURES`
+and `TOTP_LOCKOUT_TIME` are gone (ignored, with a log line), and `TOTP_BOARD_MAX_FAILURES` counts a day, not five
+minutes: a config copied from an earlier example says 20, twice the default (Private boards). A code in the address
+(`?totp=`) is no longer read: send it in the `X-TOTP` header.
+
+**Upgrading from a version before 2026-12-13?** Four things change. Brotli is a new requirement: install
+it into the Python the server runs in before the
 restart, under the example unit `/opt/wpaste/venv/bin/python3 -m pip install -r requirements.txt` (a virtual environment
 made without pip takes `uv pip install --python /opt/wpaste/venv/bin/python3 -r requirements.txt`); without it the
 server does not start (`No module named 'brotli'` in its log) and the site is down until it is installed. A plugin's
@@ -89,15 +115,17 @@ use `ctx.url()` and `ctx.static_url()` for addresses. A hook that decided from t
 shows what it decided when its list was last built: at the board's last change, or when its oldest post expired
 (Plugins, Writing one). A unit copied from an earlier example keeps its old lines: to have `CPUWeight=1000`, add it
 under `[Service]` (a drop-in file does: `systemctl edit wpaste`), then `systemctl daemon-reload` and restart. And such a
-unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 32 and leaves the server no thread to
-hold a poll, so open boards keep polling every 5 s. To change that: pull this version first (a `gunicorn.conf.py` from
-before commit 43d5c95, which set `threads = 32`, says 4 threads, so `--threads 8` taken out under old code leaves 4, not
+unit has `--threads 8` on its command line, which wins over `gunicorn.conf.py`'s 128 and leaves the server no thread to
+hold a poll, so open boards keep polling every 5 s, and slow uploads can hold every thread. To change that: pull this
+version first (a `gunicorn.conf.py` from
+before commit 43d5c95, which first set more, says 4 threads, so `--threads 8` taken out under old code leaves 4, not
 8); then take `--threads 8` out of `ExecStart` in the unit file itself (`/etc/systemd/system/wpaste.service`), because
 a drop-in cannot remove one word of a line, and a drop-in that sets `ExecStart=` must put an empty `ExecStart=` line
 before it, or systemd refuses the unit (two `ExecStart=` lines); then `systemctl daemon-reload` and restart. The
-server's log says `Held polls: 24 of 32 threads (8 kept for every other request)` at its start; `Held polls: none ...`
-there means 8 threads or fewer: a `--threads` of 8 or fewer, on the command line or in `GUNICORN_CMD_ARGS`, still wins,
-or `gunicorn.conf.py` itself says 8 or fewer. (A `gunicorn.conf.py` from before 43d5c95 says 4 and has no hook, so the
+server's log says `Held polls: 24 of 128 threads (96 for uploads and downloads, 8 kept for every other request)` at its
+start; `Held polls: none ...` there means fewer than 32 threads: a `--threads` on the command line or in
+`GUNICORN_CMD_ARGS` wins over the file, or the file itself says fewer. (A `gunicorn.conf.py` from before 43d5c95 says 4
+and has no hook, so the
 server logs no `Held polls` line at all.)
 
 The board page names each file of `static/` it loads by its content (`?v=` and the start of its SHA-256), and such a
@@ -109,8 +137,20 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 `static/` files.
 
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
-> in front of wpaste (e.g. `1` for a single nginx). Otherwise every visitor
-> looks like the proxy's IP and shares one rate-limit/lockout bucket.
+> that add `X-Forwarded-For` to a request (e.g. `1` for a single nginx). Otherwise every visitor
+> looks like the proxy's IP, and all of them share one limit on board lookups and
+> count as one when uploads are many. Only a proxy, or this machine itself, should
+> reach gunicorn's port: a proxy passes on requests with their heads whole, and
+> gunicorn itself waits for the rest of one that a client begins.
+
+**When strangers can reach it.** Uploads and downloads go at their client's pace, and a proxy that passes them on
+as they come (frp, Caddy) can't shield the server from a client that stops: so they have 96 threads of their own, and when all
+are taken, the transfer that has moved nothing for the longest is ended (first one of an address that holds over a
+quarter of them). An upload that moves, however slowly, goes on. In a browser, only the board's own page can write: a
+POST that carries a cookie or an `Origin` header, as every browser's does, needs the header `X-Wpaste` too (any value),
+which the page's script sends and nothing else in a browser can: not a form in a post, a page of another site, or a PDF.
+`curl` and scripts send neither and need no such header, except a script that logs in and keeps the cookie: `curl -b jar
+-H 'X-Wpaste: 1' ...`.
 
 ## Private boards
 
@@ -122,7 +162,8 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   you're in. **Save the secret — it is the only backup.** Lose it and the board
   is gone forever. The secret is the 32 upper-case base32 characters the page
   offers (32 characters of A-Z and 2-7); setup refuses any other form with a 400.
-  A board's display name is stored at most 64 characters long (a longer one is cut).
+  A board's display name is stored at most 64 characters long (a longer one is cut), and only when it leads to that
+  board typed in the box (`My Board` for `my-board`); any other name is stored as the board's address name.
 - **Existing board** → if it's private you're asked for a code; if it allows
   public reading you just see it.
 - A board owner (anyone holding the code) can set the board's **permission**
@@ -140,11 +181,19 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   last page load, so a tab left open that long without a reload must log in again
   (see `docs/limitations.md`).
 
+**Wrong codes.** A board takes 10 wrong codes in a day (`TOTP_BOARD_MAX_FAILURES`), from everybody together. After that
+a code alone no longer gets in, from anywhere, and the board asks for two in a row: the login dialog keeps the one you
+typed and waits for the next, which your app shows within 30 seconds. So a stranger who sends wrong codes costs you that
+half minute, never the board; a login that still lasts needs no code at all. Three codes of a million are right at any
+moment, so ten tries a day, every day for a year, find one with a chance of about 1%, and no number of tries finds two
+in a row. The count is in memory: a restart forgets it.
+
 ### curl / headless
 
 The front page renders as plain text for `curl`/`wget`. Scripts authenticate by
 passing a live code in an `X-TOTP` header (stateless — it does not consume a
-session slot):
+session slot), or the code before it and the live one together (twelve digits),
+which gets in on every day, also after ten wrong codes (above):
 
 ```bash
 curl https://host/                                   # public board, plain text
@@ -168,7 +217,7 @@ is the whole list's.
 of the board moves. With `?wait=<clock>`, the value it last gave as ASCII digits, the server may hold the answer until
 the clock differs, at most 25 s, then answers the same way. A JSON reader that holds the clock as a double, as
 JavaScript does, may send its own digits for it: the two are compared as doubles. The server holds a poll only while it
-has a slot free (under gunicorn with more than 8 threads: `gunicorn.conf.py`'s 32 give 24), else it answers at once;
+has a slot free (under gunicorn with 32 threads or more: `gunicorn.conf.py`'s 128 give 24), else it answers at once;
 any other `wait` is the same as none, never an error. Two known limitations of held polls are in `docs/limitations.md`:
 a stranger can hold every slot, and every open board then polls every 5 s as before; and over plain HTTP a seventh
 visible tab of the site waits up to 25 s to load.
@@ -223,9 +272,11 @@ long to draw as a dense table of the same 64 KiB (a known limitation,
 `docs/limitations.md`). A
 file that isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is kept as a file
 instead: a download, with
-Open when the text viewer reads it. Pasted text (`message`) is shown by what it
+Open when the text viewer reads it. Pasted text (`message`) is stored with the line ends that were typed
+(a browser sends each as CR LF; what `curl` sends, and a `text` file, is stored as it is) and shown by what it
 looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other upload
-parts are `image`, `video` and `file`. A file's name is stored at most 255 bytes of UTF-8 (what ext4, XFS and btrfs
+parts are `image`, `video` and `file`; a picture or a video that doesn't start as one is kept as a file (an SVG, a
+playlist). A file's name is stored at most 255 bytes of UTF-8 (what ext4, XFS and btrfs
 allow one name, so a download saves under it); a longer one is cut, keeping its extension (`report-….md` still
 shows as Markdown, `….tar.gz` still unpacks). A file name must be sent in UTF-8, as browsers do: a part whose
 name isn't makes the whole POST store nothing (a known limitation, `docs/limitations.md`). A POST that stores nothing (a blank
@@ -236,8 +287,8 @@ The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be
 opened after the upgrade.
 
-Only wrong codes and `/access` lookups are rate-limited: successful setups and
-logins are not yet (see `docs/limitations.md`).
+Only wrong codes and `/access` lookups are counted: successful setups and
+logins are not limited (see `docs/limitations.md`).
 
 ### Admin (server operator)
 
@@ -252,7 +303,7 @@ wpaste's packages: under the example unit (`wpaste.service.example`) that is
 ```bash
 python app.py admin list                  # list boards (names shown as the curl view shows them, see above)
 python app.py admin remove-board <name>   # delete a board and its data
-python app.py admin regen-totp <name>     # new secret (logs everyone out); prints QR/secret
+python app.py admin regen-totp <name>     # new secret (logs everyone out); prints it and its otpauth:// address
 ```
 
 `regen-totp` is the only recovery path for a lost secret — and means a server
@@ -261,7 +312,9 @@ operator can take over any board (they can already read every file on disk).
 ### A note on deletion / disk usage
 
 Deleting a message, by hand or by retention, removes its file from disk. There
-is no undo.
+is no undo. A message whose file can't be removed stays (Delete answers `500`), so nothing is left on the disk that no
+board shows. When a new board is given a name whose folder is still there (a removal that failed, a lost registry), the
+folder is moved aside, to `<name>~<time>` in `BOARDS_DIR`, and the log names it.
 
 **Upgrading from an older version?** Older versions renamed deleted files to
 `<name>.deleted` and kept them (forever, or for `DELETED_RETENTION_TIME`).
@@ -544,7 +597,8 @@ abort`):
   board isn't redrawn (but for a board that turns out closed to the visitor, which shows its locked panel at once), so
   a double tap runs your action once. An answer that takes longer than 30 seconds to come counts as failed: the page
   shows "Action failed" and the button takes taps again, even if your action finishes later, and a tap then runs it
-  again, so answer well within that.
+  again, so answer well within that. A page of your own that posts
+  (to its own action, say) does it by a script's fetch with the header `X-Wpaste`: the server takes no form's POST.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,

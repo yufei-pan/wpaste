@@ -5,27 +5,27 @@ don't raise these again without new evidence.
 
 ### Successful setups and logins are not throttled
 - Kind: known limitation.
-- What the operator sees: the throttles cover `/access` lookups and wrong codes (a lockout per IP and per board). A
-  client can make successful setups (each adds a board that stays until its owner or the operator deletes it, and
-  writes its registry row twice) and successful logins to a board it owns (each appends the row with one more session
-  token) as fast as the server answers. The registry file then grows by a few hundred bytes per request: at the worst
-  (a 64-character board name, and a display name of 64 NUL characters, which TSVZ stores as its 5-byte `<sep>` each)
-  a login appends 614 bytes and a setup 904, measured 2026-11-19 on wpaste's own `Boards` class (64 four-byte characters
-  give 550 for a login). So about 27,000 logins or 18,000 setups reach 16 MiB, twice that with plain ASCII names, far
-  more than the few KB a real registry holds, until TSVZ's periodic rewrite compacts the file (after
-  `INDEX_REWRITE_INTERVAL`, 20 h by default, with no append). A tool that reads the whole registry at once can then
-  refuse to read it. The display name is capped at 64 characters (2026-11-18), which removed the
-  megabytes-per-request case.
-- Why: a successful setup or login needs a code that matches a secret the client holds, so it was never counted as
-  abuse; the failure throttles exist to stop guessing. A per-IP throttle on these needs a measured limit (every number
-  has a reason) and is only as good as the client IP: with `TRUSTED_PROXY_HOPS` wrong, every visitor shares one
-  bucket, and a throttle would then lock out the owner too. Reaching the sizes above takes a deliberate flood, and
-  nothing fails silently: a reader that refuses says why, the page keeps working, and `admin remove-board` clears the
-  junk boards. The fix, if needed: throttle successful setups and logins per IP the way `/access` is (same
-  `RateLimiter`, a sliding window), sized from a measurement of real use.
-- Revisit when: a registry past a few MB is seen, a flood of setups or logins is seen, or the next change to the
-  throttles.
-- Approved: 2026-11-19, the owner picked "Known limitation (Recommended)".
+- What the operator sees: anyone may make boards, as many and as fast as the server answers; each stays until its owner
+  or the operator deletes it. A board that was made and never opened costs its row in the registry: 400 of them took no
+  thread, no memory and no CPU that could be measured. One that somebody opens is loaded, and costs a thread and a file
+  that is watched until the next restart; one that holds posts under a retention is loaded again within seconds of each
+  start. 400 loaded boards took 400 threads and two thirds to four fifths of a CPU core (about an eighth once they had
+  been idle for ten minutes), and the slowest of 20 page loads 50 to 470 ms against 5 to 10 (2026-12-25, in a container
+  on a busy host). So a flood of boards that are in use slows every page of every board down, the more the more there
+  are; thousands of them reach what the service may start (systemd's `TasksMax`) or hold in memory, and the server then
+  answers slowly or not at all. A restart doesn't help while they are there. Boards and logins made by the thousand
+  also grow the registry file, which a tool that reads it whole may then refuse, until TSVZ compacts it (after
+  `INDEX_REWRITE_INTERVAL`, 20 h by default, with no change to it). What the operator does: stop the service,
+  `admin list`, `admin remove-board` for each board that isn't theirs, start.
+- Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
+  may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
+  good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner
+  too. The fix, if needed: a cap on the number of boards, no new boards from strangers, or a throttle per address like
+  `/access`'s, sized from real use.
+- Revisit when: boards that nobody knows show up in `admin list`, or the registry grows past a few MB.
+- Approved: 2026-11-19, the owner picked "Known limitation (Recommended)". Put right 2026-12-24 (what a flood does to
+  the pages), when the owner chose "Leave it", with the words "warn me if people seem to be exploiting it. so far all
+  good".
 
 ### The curl view shows the flags of England, Scotland and Wales with `_`
 - Kind: known limitation.
@@ -61,8 +61,8 @@ don't raise these again without new evidence.
   rebuilds every board's list after a change; so a `buttons` or `can_preview` that hangs holds the build of that board's
   list: when the background thread was building it, nothing is rebuilt in the background any more, for any board, and
   each later request for that list (that board, that kind of viewer) waits for the build, holding one of the server's
-  threads (32 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them, each for at
-  most 25 s); when a request holds that list's build hung, the
+  threads (128 by `gunicorn.conf.py`, which the example unit uses; held board polls take up to 24 of them, each for at
+  most 25 s, and uploads and downloads up to 96); when a request holds that list's build hung, the
   background thread stops the same way as its round reaches that list (both wait on the list's build lock); a hook of a
   plugin's own page or action holds the thread of the request that runs it. With all of them held, the whole site stops
   answering until a restart, as before the lists were kept. A plugin whose import never returns holds the one request
@@ -94,13 +94,14 @@ don't raise these again without new evidence.
 ### A stranger can take every held-poll slot, and every open board then polls every 5 s
 - Kind: known limitation.
 - What the operator sees: anyone who may read a board (on the public default board, anyone) can hold every held-poll
-  slot (24 with gunicorn.conf.py's 32 threads) by sending that many `GET /last-update?wait=<clock>` requests and sending
-  them again every 25 s; each connection may be closed at once, since the server sees a client leave only when its hold
-  ends. Meanwhile every visible tab on every board of that server, private boards too, polls every 5 s as before held
-  polls, so a post shows up to 5 s late; nothing stops: the other 8 threads stay free. Measured 2026-12-15 on a real
-  gunicorn of this branch: 24 bare requests sent in 1.3 ms held all 24 slots for 25.1 s; a tab's `?wait=` then answered
-  at once (1 ms), and plain polls beside the 24 answered in a median of 0.38 ms. A tab hidden or closed during a hold
-  keeps its slot the same way, until the hold ends (at most 25 s).
+  slot (24 with gunicorn.conf.py's 128 threads) by sending that many `GET /last-update?wait=<clock>` requests and
+  sending them again every 25 s; each connection may be closed at once, since the server sees a client leave only when
+  its hold ends. Meanwhile every visible tab on every board of that server, private boards too, polls every 5 s as
+  before held polls, so a post shows up to 5 s late; nothing stops: the other threads stay free (8 for every request
+  that waits on nobody, 96 for uploads and downloads). Measured 2026-12-15 on a real gunicorn of that version, with 32
+  threads: 24 bare requests sent in 1.3 ms held all 24 slots for 25.1 s; a tab's `?wait=` then answered at once (1 ms),
+  and plain polls beside the 24 answered in a median of 0.38 ms. A tab hidden or closed during a hold keeps its slot the
+  same way, until the hold ends (at most 25 s).
 - Why: the worst case is the polling every board had before held polls; a fix adds parts (a share of the slots kept for
   logged-in viewers, or a cap per client address, which needs `TRUSTED_PROXY_HOPS` right on every install).
 - Revisit when: it is seen, or a board's owner needs held polls while someone floods the slots.

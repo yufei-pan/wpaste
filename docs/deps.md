@@ -11,14 +11,22 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 ## One line each
 
 - **Flask** (`requirements.txt`): the web framework, the industry norm for a small Python web app; Werkzeug and
-  itsdangerous (the session cookie's signing) come with it.
+  itsdangerous (the session cookie's signing) come with it. `/message` reads its form with Werkzeug's own decoder
+  (`werkzeug.sansio.multipart.MultipartDecoder`, which turns bytes into parts) and wpaste's own storing of the parts
+  (`PostForm`), because Werkzeug's `FormDataParser` holds each text field, and each file up to 500 KB, in memory.
+  `requirements.txt` asks for Werkzeug 3.1.9, the first that reads a part's header lines in linear time. The pitfall:
+  given a piece that ends between the two dashes that close a form, the decoder (3.1.9) hands the last part one CR too
+  many, so an upload whose size put that place at the end of a 64 KiB piece was stored one byte too long, every time;
+  `PostForm` waits for the rest of the line there (a test cuts a form at every byte). Not reported upstream yet.
 - **gunicorn** (`requirements.txt`): the WSGI server of the example unit, the industry norm; wpaste runs one worker
   (`gunicorn.conf.py`: its state is per process). We also use its `post_worker_init` hook: it reads the worker's thread
   count (`worker.cfg.threads`) for the app's held polls, and chains the worker's SIGTERM, SIGINT and SIGQUIT handlers
   (the worker installs them before it calls the hook, read in 27.0.1's `workers/base.py`, `init_process`) so a stop
-  first ends every held poll. The pitfall: gunicorn takes a setting from `gunicorn.conf.py`, then `GUNICORN_CMD_ARGS`,
-  then its command line, each winning over the one before, so a `--threads` on the command line or in that variable
-  wins over the file (and turns held polls off at 8 or fewer).
+  first ends every held poll; its `post_request` hook, which it calls whatever became of the answer, ends a download's
+  transfer (`Transfers`); and `environ['gunicorn.socket']`, the connection. The pitfall: gunicorn takes a setting from
+  `gunicorn.conf.py`, then `GUNICORN_CMD_ARGS`, then its command line, each winning over the one before, so a
+  `--threads` on the command line or in that variable wins over the file (and under 32 turns held polls and the count of
+  transfers off).
 - **TSVZ** (`requirements.txt`, 3.39 or later): our own tool (same author): the TSV-backed indexes and the board
   registry. The pitfall: before 3.39 a single-key delete came back after a reload, and the tombstones those versions
   wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion").
