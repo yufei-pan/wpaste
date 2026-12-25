@@ -810,6 +810,19 @@ def test_the_curl_view_is_printed_from_the_kept_list(client, builds, monkeypatch
     assert r.get_data(as_text=True) == view('https://two.example') and len(builds) == built
 
 
+def test_a_named_boards_curl_view_names_its_permission_the_code_and_its_own_address(client):
+    '''The line it prints for sending a post is copied as it is: without the board in it the post of a private board's
+    owner would go to the public one.'''
+    slug, secret = new_board(client)
+    upload(client, 'file', b'x', 'a.bin', prefix=f'/b/{slug}')
+    mid = messages(client, f'/b/{slug}')[0]['id']
+    view = wpaste.app.test_client().get(f'/b/{slug}', headers={**CURL, 'X-TOTP': pyotp.TOTP(secret).now()},
+                                        base_url='http://h.example').get_data(as_text=True)
+    assert view.startswith(f"wpaste — board '{slug}' (private)\n")
+    assert f' {mid} file  http://h.example/b/{slug}/file/{mid}  (a.bin)\n' in view
+    assert view.endswith(f"\npost: curl -d \"message=hello\"  -H 'X-TOTP: <code>' http://h.example/b/{slug}/message\n")
+
+
 def test_the_curl_view_says_empty_only_of_a_board_with_no_posts(client, monkeypatch):
     assert '\n(empty)\n\npost: ' in client.get('/', headers=CURL).get_data(as_text=True)
     client.post('/message', data={'message': 'there all the time'})
@@ -1161,18 +1174,17 @@ def test_a_kept_list_is_compressed_once_for_all_its_hits(client, monkeypatch):
         client.post('/message', data={'message': 'a change'})
 
 
-def test_requests_that_ask_for_the_gzip_at_once_share_it(client, monkeypatch):
+@pytest.mark.parametrize('made, by', [('gz', 'gzip_body'), ('plain', 'terminal_text')])
+def test_requests_that_ask_for_the_gzip_or_the_curl_view_at_once_share_it(client, monkeypatch, made, by):
     fill(client)
-    entry, real, calls, making, go, got = listed(wpaste.default_board), wpaste.gzip_body, [], threading.Event(), \
-        threading.Event(), []
+    entry, real, making, go, got = listed(wpaste.default_board), getattr(wpaste, by), threading.Event(), threading.Event(), []
 
-    def held(data):
-        calls.append(1)
+    def held(*args, **kwargs):
         making.set()
         assert go.wait(10)
-        return real(data)
-    monkeypatch.setattr(wpaste, 'gzip_body', held)
-    asking = [threading.Thread(target=lambda: got.append(entry.gz())) for _ in range(3)]
+        return real(*args, **kwargs)
+    monkeypatch.setattr(wpaste, by, held)
+    asking = [threading.Thread(target=lambda: got.append(getattr(entry, made)())) for _ in range(3)]
     asking[0].start()
     try:
         assert making.wait(10)
@@ -1183,7 +1195,8 @@ def test_requests_that_ask_for_the_gzip_at_once_share_it(client, monkeypatch):
     finally:
         go.set()
         join_started(*asking)
-    assert len(calls) == 1 and got == [got[0]] * 3 and gzip.decompress(got[0]) == entry.body
+    assert got[0] is got[1] is got[2]
+    assert made == 'plain' or gzip.decompress(got[0]) == entry.body
 
 
 def test_the_example_unit_sets_cpuweight_1000():
