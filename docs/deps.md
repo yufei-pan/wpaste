@@ -796,11 +796,16 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     symbols (the won sign), and a mark followed by a variation selector.
   - *Tags that are text:* where raw HTML is kept, markdown-it's own `html_inline` and `html_block` rules are asked only
     where `tagsIn` found a tag (each taken from an instance of its own, by `enableOnly` and `getRules`, and put back by
-    `at`), and the block rule escapes the others inside the block it made, by the tags of the whole post. A tag that is
-    text no longer holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the
-    script; DOMPurify cleans it all the same. With both changes 426 of 8,111 real Markdown files came out other than before: words in
-    angle brackets that had vanished, bold beside Chinese (11 files), and in 15 the lines around such a tag, which are
-    paragraphs now (2026-12-25).
+    `at`), and the block rule escapes the others inside the block it made, by the tags of the whole post. `tagsIn` steps
+    over a code span on one line, so that a tag named there pairs with nothing. A paragraph is judged by its own text, so
+    the block rule notes in `env.opened` the elements of `CLOSED` it kept open: their closing tags are tags in a
+    paragraph too, and one alone on its line ends the paragraph, as the browser ignores `</video>` inside a `<p>` (after
+    other words on its line, or in a list item, it still does, and the video takes what follows). A tag that is text no
+    longer holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of the script;
+    DOMPurify cleans it all the same. With both changes 95 of 4,229 real Markdown files (the documentation of the
+    packages on one machine) came out other than before, words in angle brackets that had vanished showing now, and in
+    13 of them the lines around such a tag are paragraphs; the 7 with `**` or `~~` beside a Chinese, Japanese or Korean
+    character came out the same (2026-12-25).
   Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens
@@ -897,6 +902,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - `the <script> tag is removed.` then a paragraph, `reads <int> as a tag`, `cp <path> x`, `cp <source> <dest>`: each
      shows whole, and `<code>cat<<EOF</code>` closes. An SVG with a blank line in it, on its own and inside a `<div>`, an
      `<svg>` inside an `<svg>` and a `<details>` with a list in it are drawn (as source where strangers may post).
+   - The paragraph after each of these shows: `<video controls>`, a `<source>`, a blank line, a line of text,
+     `</video>`; `<dialog open>`, a blank line, `Some **text** </dialog>`; ``Use <dialog> (closed by `</dialog>`) for
+     modals.``; ``Wrap `<svg>` with <int> and close with `</svg>`.``, where `<int>` shows too.
    - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
      `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*` and `**/*.md` are as CommonMark has them.
    - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown; a log
@@ -904,7 +912,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      owner posts to.
    - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
      five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
-     have no `dir`.
+     have no `dir`. After `<hr>مرحبا` and a blank line, an English paragraph and a list read from the left.
    - Code in a Hebrew post reads as written: a list item that holds a fence of `rm -rf ./build/`, `cd ..` and
      `$ make -j8` shows the three from the left; `--force` in a Hebrew sentence keeps its hyphens in front; a fence of a
      Hebrew comment over `foo(1, 2);` starts the comment on the right and the call on the left.

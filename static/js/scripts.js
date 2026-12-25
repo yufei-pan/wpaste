@@ -486,8 +486,9 @@ for (const id of PICKERS) {
 // cube of its length, or faster (bug 336117), and no rule we know tells the slow texts from the fast ones. So the
 // parts of a text post (its units, below) that hold a character of RTL_CAPABLE get the class `break-anywhere`
 // (style.css: `line-break: anywhere`, which wraps after any character, mid-word) when those parts come to more than a
-// bound. The text itself is untouched: Copy gives it as it was posted. The same parts, however short, take their
-// direction from their own text (`dir="auto"`), but an HTML post's, whose HTML says it. This comment is the one place
+// bound. The text itself is untouched: Copy gives it as it was posted. Each block of a Markdown post that holds such a
+// character, however short, takes its direction from its own text (`dir="auto"`): the blocks alone, so that text outside
+// every block turns none of them, and in an HTML post the HTML says it. This comment is the one place
 // that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
 // statements below it (the class literal, the bounds, buildTextElement) and checks RTL_CAPABLE against
 // Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
@@ -644,14 +645,14 @@ function buildTextElement(content, mode, rawHTML, id, ms) {
 	}
 	div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
-	// The units and the bounds they are counted against: the comment above RTL_CAPABLE.
+	// Each block's direction, and the units and the bounds they are counted against: the comment above RTL_CAPABLE.
+	if (mode !== 'html') {
+		for (const block of div.children) if (RTL_CAPABLE.test(block.textContent)) block.dir ||= 'auto';    // raw HTML may say its own
+	}
 	const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && RTL_CAPABLE.test(node.data));
 	const units = (mode !== 'html' && !strayText ? Array.from(div.children) : [div]).filter((unit) => RTL_CAPABLE.test(unit.textContent));
 	const long = units.reduce((sum, unit) => sum + unit.textContent.length, 0) > MIXED_MAX_RENDERED;
-	for (const unit of units) {
-		if (mode !== 'html') unit.dir ||= 'auto';       // an HTML post says its direction itself, and so may raw HTML
-		if (long) unit.classList.add('break-anywhere');
-	}
+	if (long) for (const unit of units) unit.classList.add('break-anywhere');
 	return div;
 }
 

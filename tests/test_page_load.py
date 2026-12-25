@@ -987,8 +987,9 @@ RENDER_CODE = [
     rf'const CLOSED = /^(?:{CLOSED_NAMES})$/i;',
     'function tagsIn(text) {',
     'const tags = new Set(), waiting = [], open = new Map();',
-    ('for (const { index, 1: end, 2: name } of '
-     'text.matchAll(/<(?:!--|(?!(?:area|img|input|source|track)>)(\\/?)([a-z][^\\s\\/<>]*))/gi)) {'),
+    ('for (const { 0: found, index, 1: end, 2: name } of '
+     'text.matchAll(/``.*?``|`[^`\\n]*`|<(?:!--|(?!(?:area|img|input|source|track)>)(\\/?)([a-z][^\\s\\/<>]*))/gi)) {'),
+    "if (found[0] === '`') continue;",
     'if (!name || SHOWN.test(name)) { tags.add(index); continue; }',
     'waiting.push(index);',
     'if (!CLOSED.test(name)) continue;',
@@ -1034,15 +1035,25 @@ RENDER_CODE = [
     '};',
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
     "const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);",
-    "md.inline.ruler.at('html_inline', (state, silent) => starts(state, state.pos) && inlineTag(state, silent));",
+    'const closing = /<\\/([a-z][^\\s\\/<>]*)/iy;',
+    'const closesOpened = (state, at) => {',
+    'closing.lastIndex = at;',
+    'return state.env.opened?.has(closing.exec(state.src)?.[1].toLowerCase());',
+    '};',
+    "md.inline.ruler.at('html_inline', (state, silent) =>",
+    '(starts(state, state.pos) || closesOpened(state, state.pos)) && inlineTag(state, silent));',
     "md.block.ruler.at('html_block', (state, line, end, silent) => {",
     'let at = state.bMarks[line] + state.tShift[line];',
+    ('if (silent && closesOpened(state, at) && /^<\\/[a-z]+\\s*>\\s*$/i.test(state.src.slice(at, '
+     'state.eMarks[line]))) return true;'),
     'if (!starts(state, at) || !blockOfTags(state, line, end, silent)) return false;',
     'if (!silent) {',
     'const block = state.tokens.at(-1);',
-    'block.content = block.content.replace(/</g, () => {',
+    'block.content = block.content.replace(/<([a-z]*)/gi, (found, name) => {',
     "at = state.src.indexOf('<', at);",
-    "return state.tags.has(at++) ? '<' : '&lt;';",
+    "if (!state.tags.has(at++)) return '&lt;' + name;",
+    'if (CLOSED.test(name)) (state.env.opened ??= new Set()).add(name.toLowerCase());',
+    'return found;',
     '});',
     '}',
     'return true;',
@@ -1122,6 +1133,23 @@ def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(cli
     kept = {name for names in tags for name in names}
     names = set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'))
     assert names <= kept and set(CLOSED_NAMES.split('|')) <= kept and not names & set(CLOSED_NAMES.split('|'))
+
+
+def test_a_tag_named_in_a_code_span_pairs_with_nothing(client):
+    """`Use <dialog> (closed by `</dialog>`)` made a tag of the word, and the dialog took all that followed: what a code
+    span on one line holds is stepped over, so it opens and closes nothing. Read here by the page's own pattern; the pairs
+    it then makes, and what the browsers draw, are checked by hand (docs/deps.md, markdown-it)."""
+    render = client.get('/static/js/render.js').get_data(as_text=True)
+    pattern = re.search(r'text\.matchAll\(/(.*)/gi\)', render).group(1)
+
+    def tags(text):
+        return [found.group(0) for found in re.finditer(pattern, text, re.I) if not found.group(0).startswith('`')]
+
+    assert tags('Use <dialog> (closed by `</dialog>`) for modals.') == ['<dialog']
+    assert tags('Wrap `<svg>` with <int> and close with `</svg>`.') == ['<int']
+    assert tags('`` ` `` then <svg></svg> and `x`') == ['<svg', '</svg']      # a backtick of its own, in two
+    assert tags('a ` alone <svg>\nand ` one </svg>') == ['<svg', '</svg']     # no span crosses a line
+    assert tags('<video controls></video> <input> <source src="a"> cat<<EOF') == ['<video', '</video', '<source', '<EOF']
 
 
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):
@@ -1561,15 +1589,15 @@ BUILD_TEXT_ELEMENT = [
     '}',
     'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',
     "if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');",
+    "if (mode !== 'html') {",
+    "for (const block of div.children) if (RTL_CAPABLE.test(block.textContent)) block.dir ||= 'auto';",
+    '}',
     ('const strayText = Array.from(div.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && '
      'RTL_CAPABLE.test(node.data));'),
     ("const units = (mode !== 'html' && !strayText ? Array.from(div.children) : [div])"
      '.filter((unit) => RTL_CAPABLE.test(unit.textContent));'),
     'const long = units.reduce((sum, unit) => sum + unit.textContent.length, 0) > MIXED_MAX_RENDERED;',
-    'for (const unit of units) {',
-    "if (mode !== 'html') unit.dir ||= 'auto';",
-    "if (long) unit.classList.add('break-anywhere');",
-    '}',
+    "if (long) for (const unit of units) unit.classList.add('break-anywhere');",
     'return div;',
     '}']
 RTL_CLASS = re.compile(r'^const RTL_CAPABLE = /(\[[^\]/]*\])/;$', re.M)
