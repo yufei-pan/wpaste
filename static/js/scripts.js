@@ -387,9 +387,9 @@ function showUpload(state, said, percent) {
 	document.getElementById('progressBar').style.width = percent + '%';
 }
 
-// The last byte of a file is there to be read, or this throws (upload): it does for a folder, one the system gives 0 bytes
-// too (read whole, as an empty file is), and for a file that has become shorter since it was picked, which Firefox reads
-// short with no error.
+// Reads a file's last byte, and throws when it can't have it (upload): for a folder, one the system gives 0 bytes too
+// (read whole, as an empty file is), and for a file that has become shorter since it was picked, which Firefox reads short
+// with no error.
 async function readLastByte(file) {
 	const end = await (file.size ? file.slice(-1) : file).arrayBuffer();
 	if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');
@@ -437,7 +437,7 @@ async function upload(formData, stop = new AbortController()) {
 				}, 1500);
 				checkForUpdates();
 			} else {
-				// 400: nothing was stored (an empty send; Firefox sends nothing of a picked file that has changed since).
+				// 400: nothing was stored (an empty send; Firefox sends nothing of a picked file that has grown since).
 				fail(stop.signal.aborted && !gone ? 'Stopped' : unanswered(xhr.status) ? NO_ANSWER : {
 					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
 					413: 'Too large, or too many files at once', 507: "The server's disk is full",
