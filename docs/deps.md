@@ -76,11 +76,10 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 - **Where and what we use:** `requirements.txt` (PyPI `Brotli`); `app.py` calls `brotli.compress(body,
   quality=BROTLI_QUALITY)` once per build of a board's list (`_build_list`: at most once per change of the board for
-  each kind of visitor that may read it, and once more for a request that finds its list missing or out of date and
-  builds it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window (`lgwin` 22) and mode (generic:
-  text mode gave the same sizes on the list), and no shared `Compressor` (`compress` makes one per call).
-  `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list (`?limit`), the page,
-  static files and plugin answers stay gzip.
+  each kind of visitor that may read it), beside its gzip, from `COMPRESS_MIN` bytes: quality 9, the default window
+  (`lgwin` 22) and mode (generic: text mode gave the same sizes on the list), and no shared `Compressor` (`compress`
+  makes one per call). `list_response` sends it to a request that accepts `br`. Nothing else is brotli: the short list
+  (`?limit`), the page, static files and plugin answers stay gzip.
 - **Why:** brotli is the standard encoder browsers ask for beside gzip, and the list's bytes are what a far-away visitor
   waits for. It is Google's Python binding of its own C library, which implements RFC 7932 (MIT), with no Python
   dependencies and wheels for CPython 3.13 on Linux (glibc and musl), macOS and Windows. Measured 2026-12-12 on a copy

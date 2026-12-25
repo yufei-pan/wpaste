@@ -1,7 +1,10 @@
 '''The board's list, kept until it changes (BoardLists): a list is built at most once per change of its board for each
 kind of viewer that may read it (logged in or not), kept while the board's clock reads the same and none of its posts
 has expired, and sent with the compressed copies made with it; every change moves the clock, so it brings a new list.
-The clock is read first, before the permission, the login and everything else a list is built from.'''
+The clock is read first, before the permission and everything else a list is built from; one build serves every request
+that came before it began, and each is answered by what it may see once it has its list.'''
+import contextvars
+import errno
 import gzip
 import json
 import os
@@ -71,9 +74,8 @@ class SignalWhenHeld:
         self.inner.release()
 
 
-def listed(state, perm, authed):
-    '''The board's list as BoardLists gives it to a caller that reads the clock now, then has perm and authed.'''
-    return wpaste.board_lists.get(state, state.last_update, perm, authed)
+def listed(state, authed=False):
+    return wpaste.board_lists.get(state, authed)
 
 
 def right_after_resolve(monkeypatch, lands):
@@ -81,11 +83,11 @@ def right_after_resolve(monkeypatch, lands):
     change must land to meet a request that read the old ones, before anything the request reads after resolve.'''
     real, fired = wpaste.resolve, []
 
-    def resolve(slug, action):
-        out = real(slug, action)
+    def resolve(*args, **kwargs):
+        out = real(*args, **kwargs)
         if not fired:
             fired.append(1)
-            lands()
+            contextvars.Context().run(lands)        # a request inside a request would share its flask.g
         return out
     monkeypatch.setattr(wpaste, 'resolve', resolve)
     return fired
@@ -111,7 +113,7 @@ def test_the_list_is_utf8_json_with_jsonifys_value(client):
     client.post('/message', data={'message': 'ünïcode 漢字'})
     r = client.get('/messages')
     assert 'ünïcode 漢字'.encode() in r.data and b'\\u' not in r.data
-    assert json.loads(r.data) == listed(wpaste.default_board, 'public', False).answer
+    assert json.loads(r.data) == listed(wpaste.default_board).answer
     assert r.headers['Content-Type'] == 'application/json'
 
 
@@ -481,12 +483,11 @@ def test_viewers_get_their_own_list(plugin_dir, client, builds):
             {'plugin': 't', 'label': 'Act', 'kind': 'action', 'value': None}]
 
 
-def test_a_settings_change_after_the_permission_was_read_leaves_the_old_clock(client, monkeypatch):
-    '''The clock is read before the permission (resolve). A settings change lands after resolve read 'read' (the perm
-    is written, then the clock moves, as board_settings does): the answer still says 'read', and carries the clock
-    from before the change, so the page's next poll reads another clock and fetches the list again, with 'append'.
-    (Read after, the answer said 'read' under the new clock, and the page kept the old permission's controls until
-    the board's next change.)'''
+def test_a_settings_change_after_the_permission_was_read_is_in_the_list(client, monkeypatch):
+    '''A settings change lands after resolve read 'read' (the perm is written, then the clock moves, as board_settings
+    does): the list is built after it, from the permission as it is, so the answer says 'append' under the change's
+    clock. (An answer that says 'read' under that clock would leave the page the old permission's controls until the
+    board's next change.)'''
     slug, _ = new_board(client, 'read')
     prefix = f'/b/{slug}'
     state = wpaste.boards.state(slug)
@@ -498,23 +499,16 @@ def test_a_settings_change_after_the_permission_was_read_leaves_the_old_clock(cl
         assert wpaste.boards.set_perm(slug, 'append')
         state.bump()
     fired = right_after_resolve(monkeypatch, the_owner_makes_it_append)
-    racing_answer = anon.get(f'{prefix}/messages')
-    assert racing_answer.status_code == 200
-    racing = racing_answer.get_json()
-    assert fired and racing['perm'] == 'read' and racing['last_update'] == before['last_update']
-    poll = anon.get(f'{prefix}/last-update').get_json()['last_update']
-    assert poll != racing['last_update']                    # so the page fetches again
-    after = anon.get(f'{prefix}/messages').get_json()
-    assert after['perm'] == 'append' and after['last_update'] == poll
+    racing = anon.get(f'{prefix}/messages').get_json()
+    assert fired and racing['perm'] == 'append' and racing['last_update'] == state.last_update != before['last_update']
 
 
 @pytest.mark.parametrize('rebuilt_first', [False, True])
-def test_a_logout_after_the_login_was_read_leaves_the_old_clock(client, monkeypatch, rebuilt_first):
-    '''The clock is read before the login (resolve). The session is logged out after resolve read it as live (the
-    token is revoked, then the clock moves, as board_logout does): the answer still says logged in, and carries the
-    clock from before the logout, so the page's next poll fetches the list again, logged out. Also when the background
-    rebuild has kept the logged-in list at the new clock before the request looks (rebuilt_first): that list is
-    another session's to have, not this request's, which read its login before the logout.'''
+def test_a_logout_after_the_login_was_read_is_in_the_answer(client, monkeypatch, rebuilt_first):
+    '''The session is logged out after resolve read it as live (the token is revoked, then the clock moves, as
+    board_logout does): the answer says logged out, under the logout's clock, though the request asked for the list of
+    those who are logged in. Also when the background rebuild has made that list before the request looks
+    (rebuilt_first): it is another session's to have.'''
     slug, _ = new_board(client, 'append')
     prefix = f'/b/{slug}'
     state = wpaste.boards.state(slug)
@@ -528,42 +522,38 @@ def test_a_logout_after_the_login_was_read_leaves_the_old_clock(client, monkeypa
             wpaste.board_lists.run_pending()
             assert state.lists[True].clock == state.last_update
     fired = right_after_resolve(monkeypatch, the_session_is_logged_out)
-    racing_answer = client.get(f'{prefix}/messages')
-    assert racing_answer.status_code == 200
-    racing = racing_answer.get_json()
-    assert fired and racing['authed'] is True and racing['last_update'] == before['last_update']
-    poll = client.get(f'{prefix}/last-update').get_json()['last_update']
-    assert poll != racing['last_update']
-    after = client.get(f'{prefix}/messages').get_json()
-    assert after['authed'] is False and after['last_update'] == poll
+    racing = client.get(f'{prefix}/messages').get_json()
+    assert before['authed'] is True and fired and racing['authed'] is False
+    assert racing['last_update'] == state.last_update != before['last_update']
 
 
-def test_a_list_asked_for_under_the_old_perm_never_takes_the_place_of_the_new_one(client, builds):
-    '''A request that read the clock and the perm before a settings change builds its list after the background
-    rebuild has kept the new perm's lists: its list is its own (old clock, old perm), is not kept, and both viewers'
-    lists stay as the rebuild made them, so the next fetch of either builds nothing.'''
+def test_a_request_that_read_the_old_perm_takes_the_new_perms_list(client, builds, monkeypatch):
+    '''A request read the perm before a settings change, whose background rebuild has kept both viewers' lists: nothing
+    of what the request read goes into a list, so it takes the visitors' one as the rebuild made it.'''
     slug, _ = new_board(client, 'read')
     state = wpaste.boards.state(slug)
     client.post(f'/b/{slug}/message', data={'message': 'hi'})
-    old_clock = state.last_update
-    client.post(f'/b/{slug}/settings', data={'perm': 'append'})
-    wpaste.board_lists.run_pending()
-    made = dict(state.lists)
+    wpaste.plugins.take()
+
+    def the_change_and_its_round():
+        client.post(f'/b/{slug}/settings', data={'perm': 'append'})
+        wpaste.board_lists.run_pending()
+        made.update(state.lists)
+        builds.clear()
+    made = {}
+    fired = right_after_resolve(monkeypatch, the_change_and_its_round)
+    answer = wpaste.app.test_client().get(f'/b/{slug}/messages')
+    assert fired and answer.data == made[False].body and answer.get_json()['perm'] == 'append'
     assert {a: e.answer['perm'] for a, e in made.items()} == {True: 'append', False: 'append'}
-    late = wpaste.board_lists.get(state, old_clock, 'read', False)
-    assert late.answer['perm'] == 'read' and late.clock == old_clock
-    assert state.lists == made
-    builds.clear()
-    assert listed(state, 'append', True) is made[True] and listed(state, 'append', False) is made[False]
-    assert builds == []
+    assert builds == [] and state.lists == made
 
 
 # --- the clock and the build -----------------------------------------------------------------------------------------
 def test_the_lists_clock_is_read_before_the_plugins_are_read(client, monkeypatch):
     '''A reload's bump follows its swap: a clock read before the registry is read names a list at least as new as it.
     Read after, another thread's reload between the two would stamp a list built with the old plugins with the new
-    clock, which every visitor would then be served until the next change. A request reads the clock before it
-    resolves, the rebuild as its round starts: both before the build reads the registry.'''
+    clock, which every visitor would then be served until the next change. A request's build and the rebuild's are the
+    same.'''
     client.post('/message', data={'message': 'hi'})
     real, landed = wpaste.plugins.current, []
 
@@ -579,17 +569,17 @@ def test_the_lists_clock_is_read_before_the_plugins_are_read(client, monkeypatch
     monkeypatch.setattr(wpaste.plugins, 'current', a_reload_lands)
     answer = client.get('/messages').get_json()
     assert answer['last_update'] == before and state.last_update != before
-    assert state.lists[False] is None                       # not kept: out of date as it was made
+    assert not wpaste.list_is_current(state.lists[False], state)            # out of date as it was made
     before = state.last_update
     wpaste.board_lists._pending.clear()
     wpaste.board_lists._refresh(state)                      # the rebuild's round: the second reload lands in it
-    assert len(landed) == 2 and state.last_update != before and state.lists[False] is None
+    assert len(landed) == 2 and state.lists[False].clock == before != state.last_update
 
 
-def test_a_list_built_across_a_change_is_not_kept(client, builds, monkeypatch):
+def test_a_list_built_across_a_change_goes_to_nobody_who_comes_later(client, builds, monkeypatch):
     '''A change lands while a list is built: it is out of date as it is made (its clock is the one before the change),
-    so it goes to the request that built it alone and the page fetches again. It is not kept: the change has queued
-    the board, and the next request (or the rebuild) builds the list anew.'''
+    so the page that gets it fetches again, and the next request (or the rebuild: the change has queued the board)
+    builds the list anew.'''
     client.post('/message', data={'message': 'before'})
     counting = wpaste.live_rows          # the builds fixture's wrapper
     landed = []
@@ -604,7 +594,7 @@ def test_a_list_built_across_a_change_is_not_kept(client, builds, monkeypatch):
     monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
     first = client.get('/messages').get_json()
     assert [m['content'] for m in first['messages']] == ['before']
-    assert first['last_update'] != wpaste.default_board.last_update and wpaste.default_board.lists[False] is None
+    assert first['last_update'] != wpaste.default_board.last_update
     second = client.get('/messages').get_json()
     assert len(builds) == 2
     assert [m['content'] for m in second['messages']] == ['landed meanwhile', 'before']
@@ -648,30 +638,237 @@ def test_requests_that_miss_together_wait_for_one_build(client, monkeypatch):
     assert calls == [None]
 
 
-def test_a_request_waiting_on_the_build_lock_does_not_take_a_list_of_a_later_clock(client, monkeypatch):
-    '''A request read the clock T1 and misses; while it waits for the build lock a change lands (T2) and its list is
-    built and kept. The second look under the lock finds that list current, but it is not the clock this request read:
-    the request builds its own at T1 and answers with that, as every answer carries the clock its own reads preceded
-    (the kept T2 list stays).'''
-    client.post('/message', data={'message': 'one'})
-    state = wpaste.default_board
-    clock = state.last_update
-    held, waiting, answers = state.build_locks[False], threading.Event(), {}
-    monkeypatch.setitem(state.build_locks, False, SignalWhenHeld(held, waiting, 'request'))
-    request = threading.Thread(name='request', target=lambda: answers.update(
-        entry=wpaste.board_lists.get(state, clock, 'public', False)))
-    held.acquire()                                      # a build of this list is under way
+class CountsWaiting:
+    '''A lock that works as a Lock does, and counts in `waiting` each thread that finds it held, before it waits.'''
+    def __init__(self):
+        self.inner, self.waiting = threading.Lock(), threading.Semaphore(0)
+
+    def __enter__(self):
+        if not self.inner.acquire(blocking=False):
+            self.waiting.release()
+            self.inner.acquire()
+
+    def __exit__(self, *exc):
+        self.inner.release()
+
+
+@pytest.mark.parametrize('outdated_by', ['a post', 'an expiry'])
+def test_requests_that_wait_while_the_board_changes_share_the_next_build(client, monkeypatch, outdated_by):
+    '''A build is under way, and eight requests come, one after the other, each after another post. The build in flight
+    was begun before any of them and serves none; the next one was begun after the last came, so it serves them all,
+    though it too is out of date as it is made: by a post that lands in it, or by its oldest post, which expires.'''
+    now, shift = time.time, [0]
+    monkeypatch.setattr(wpaste.time, 'time', lambda: now() + shift[0])
+    if outdated_by == 'an expiry':
+        monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    client.post('/message', data={'message': 'before'})
+    state, real_rows = wpaste.default_board, wpaste.live_rows
+    lock, first_in, release, calls = CountsWaiting(), threading.Event(), threading.Event(), []
+    monkeypatch.setitem(state.build_locks, False, lock)
+
+    def changing(st):
+        rows = real_rows(st)
+        calls.append(1)
+        if len(calls) == 1:
+            first_in.set()
+            assert release.wait(10)
+        elif outdated_by == 'a post':
+            wpaste.store_paste(st, 'lands in a build')
+        else:
+            shift[0] += 3601
+        return rows
+    monkeypatch.setattr(wpaste, 'live_rows', changing)
+    answers = {}
+
+    def get(i):
+        answers[i] = client.application.test_client().get('/messages').get_json()
+    first = threading.Thread(target=get, args=('first',))
+    waiting = [threading.Thread(target=get, args=(i,)) for i in range(8)]
+    first.start()
     try:
-        request.start()
-        assert waiting.wait(10)
-        wpaste.store_paste(state, 'two')                # the change, and the build of its list, kept
-        newer = wpaste.build_list(state, state.last_update, 'public', False)
-        state.lists[False] = newer
+        assert first_in.wait(10)
+        for i, thread in enumerate(waiting):
+            wpaste.store_paste(state, f'post {i}')
+            thread.start()
+            assert lock.waiting.acquire(timeout=10)
     finally:
-        held.release()
-        join_started(request)
-    assert answers['entry'] is not newer and answers['entry'].clock == clock != newer.clock
-    assert state.lists[False] is newer          # its own list was not kept over the newer one
+        release.set()
+        join_started(first, *waiting)
+    assert len(calls) == 2 and not wpaste.list_is_current(state.lists[False], state)
+    assert [m['content'] for m in answers['first']['messages']] == ['before']
+    everything = [f'post {i}' for i in reversed(range(8))] + ['before']
+    for i in range(8):
+        assert [m['content'] for m in answers[i]['messages']] == everything
+        assert answers[i]['last_update'] == state.lists[False].clock
+
+
+def test_a_request_takes_no_list_that_was_begun_before_it_came(client, monkeypatch):
+    '''The build in flight has read the posts when another lands and the request comes: that list lacks the post, so the
+    request, whose visitor may have sent it, waits and gets the next one.'''
+    client.post('/message', data={'message': 'one'})
+    state, lock, answers = wpaste.default_board, CountsWaiting(), {}
+    monkeypatch.setitem(state.build_locks, False, lock)
+    request = threading.Thread(target=lambda: answers.update(entry=listed(state)))
+    with lock:                                          # a build of this list is under way
+        in_flight = wpaste.build_list(state, False)
+        wpaste.store_paste(state, 'two')
+        request.start()
+        assert lock.waiting.acquire(timeout=10)
+        state.lists[False] = in_flight
+    join_started(request)
+    assert [m['content'] for m in answers['entry'].answer['messages']] == ['two', 'one']
+    assert state.lists[False] is answers['entry']
+
+
+def test_a_list_that_lacks_a_post_goes_to_nobody_who_waited(client, monkeypatch):
+    '''The disk fails as one request's build reads a post: the next one, which waited for that build, makes its own.'''
+    client.post('/message', data={'message': 'there all the time'})
+    state, lock, answers, real = wpaste.default_board, CountsWaiting(), [], wpaste.read_text
+    monkeypatch.setitem(state.build_locks, False, lock)
+
+    def fails_once(path):
+        monkeypatch.setattr(wpaste, 'read_text', real)
+        raise OSError(errno.EIO, 'Input/output error')
+    monkeypatch.setattr(wpaste, 'read_text', fails_once)
+    waiting = [threading.Thread(target=lambda: answers.append(len(listed(state).answer['messages']))) for _ in range(2)]
+    with lock:
+        for thread in waiting:
+            thread.start()
+            assert lock.waiting.acquire(timeout=10)
+    join_started(*waiting)
+    assert sorted(answers) == [0, 1] and len(state.lists[False].answer['messages']) == 1
+
+
+# --- what lands while a request waits for its list --------------------------------------------------------------------
+def lands_at(monkeypatch, point, change):
+    '''Makes `change` once, at one point of the next list request: 'before the wait' (resolve has read who asks),
+    'during the build' (it has read the board) or 'before the answer' (the request has its list).'''
+    where, name = {'before the wait': (wpaste, 'resolve'), 'during the build': (wpaste, 'live_rows'),
+                   'before the answer': (wpaste.board_lists, 'get')}[point]
+    real, landed = getattr(where, name), []
+
+    def then_the_change(*args, **kwargs):
+        out = real(*args, **kwargs)
+        if not landed:
+            landed.append(1)
+            contextvars.Context().run(change)       # a request inside a request would share its flask.g
+        return out
+    monkeypatch.setattr(where, name, then_the_change)
+    return landed
+
+
+POINTS = ['before the wait', 'during the build', 'before the answer']
+
+
+@pytest.mark.parametrize('point', POINTS)
+@pytest.mark.parametrize('level, status', [('append', 200), ('private', 401)])
+def test_a_logout_while_a_request_waits_is_in_its_answer(plugin_dir, client, monkeypatch, point, level, status):
+    '''Whoever is logged out by the time the answer is made gets what a visitor gets.'''
+    plugin_dir.write('t', ACTION_BUTTON)
+    slug, secret = new_board(client, level)
+    prefix = f'/b/{slug}'
+    client.post(f'{prefix}/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    other = client.application.test_client()
+    assert other.post(f'{prefix}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
+    same_session = client.application.test_client()
+    same_session.set_cookie('session', other.get_cookie('session').value)
+    landed = lands_at(monkeypatch, point, lambda: other.post(f'{prefix}/logout'))
+    r = same_session.get(f'{prefix}/messages')
+    assert landed and r.status_code == status
+    if status == 200:
+        assert r.get_json()['authed'] is False and r.get_json()['last_update'] == wpaste.boards.state(slug).last_update
+
+
+@pytest.mark.parametrize('point', POINTS)
+@pytest.mark.parametrize('limit', ['', '?limit=1'])
+def test_a_board_closed_while_a_request_waits_shows_a_visitor_nothing(client, monkeypatch, point, limit):
+    slug, _ = new_board(client, 'read')
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    landed = lands_at(monkeypatch, point, lambda: client.post(f'/b/{slug}/settings', data={'perm': 'private'}))
+    r = client.application.test_client().get(f'/b/{slug}/messages{limit}')
+    assert landed and r.status_code == 401 and r.get_json()['auth_required'] is True
+    wpaste.board_lists.run_pending()
+    state = wpaste.boards.state(slug)
+    assert state.lists[False] is None and wpaste.list_is_current(state.lists[True], state)
+
+
+def test_a_board_closed_and_opened_again_while_a_request_waits_gives_its_list(client, monkeypatch):
+    '''The build finds the board closed to visitors and makes no list; by the time the request asks again who may read,
+    the board is open: it gets the list, built then.'''
+    slug, _ = new_board(client, 'read')
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    wpaste.plugins.take()
+    real, made = wpaste.build_list, []
+
+    def then_opened(*args):
+        made.append(real(*args))
+        if len(made) == 1:
+            contextvars.Context().run(client.post, f'/b/{slug}/settings', data={'perm': 'read'})
+        return made[-1]
+    monkeypatch.setattr(wpaste, 'build_list', then_opened)
+    lands_at(monkeypatch, 'before the wait', lambda: client.post(f'/b/{slug}/settings', data={'perm': 'private'}))
+    assert [m['content'] for m in messages(client.application.test_client(), f'/b/{slug}')] == ['hi']
+    assert len(made) == 2 and made[0] is None
+
+
+@pytest.mark.parametrize('point', POINTS)
+def test_a_post_deleted_while_a_request_waits_is_gone_or_the_clock_is_the_one_before(client, monkeypatch, point):
+    '''So a page that drew it fetches the list again.'''
+    client.post('/message', data={'message': 'stays'})
+    client.post('/message', data={'message': 'goes'})
+    mid, state = messages(client)[0]['id'], wpaste.default_board
+    state.bump()                            # the next request builds
+    before = state.last_update
+    landed = lands_at(monkeypatch, point, lambda: client.post(f'/delete/{mid}'))
+    answer = client.get('/messages').get_json()
+    assert landed and state.last_update != before
+    assert answer['last_update'] == (state.last_update if point == 'before the wait' else before)
+    listed_there = [m['content'] for m in answer['messages']]
+    assert listed_there == (['goes', 'stays'] if point == 'before the answer' else ['stays'])
+
+
+@pytest.mark.parametrize('point', POINTS)
+@pytest.mark.parametrize('again', [None, 'private', 'public'])
+@pytest.mark.parametrize('by', ['session', 'code', 'nobody'])
+def test_a_board_deleted_while_a_request_waits_is_not_answered_for(client, monkeypatch, point, again, by):
+    '''Deleted, or deleted and set up again under its name: neither the old board's list nor the new one's, whoever
+    asked: a login to the board before is none to the new one.'''
+    slug, secret = new_board(client, 'public')
+    client.post(f'/b/{slug}/message', data={'message': 'of the board before'})
+    wpaste.plugins.take()
+
+    def replaced():
+        state = wpaste.boards.state(slug)
+        wpaste.boards.delete(slug)
+        state.bump()
+        if again:
+            wpaste.boards.create(slug, slug, again)
+            wpaste.store_paste(wpaste.boards.state(slug), 'of the new board')
+    landed = lands_at(monkeypatch, point, replaced)
+    who = client if by == 'session' else client.application.test_client()
+    r = who.get(f'/b/{slug}/messages', headers={'X-TOTP': pyotp.TOTP(secret).now()} if by == 'code' else {})
+    assert landed and r.status_code == (401 if again == 'private' and by != 'code' else 404)
+    assert b'of the' not in r.data
+
+
+def test_a_code_is_tried_once_however_often_a_request_asks_who_it_is(client, monkeypatch):
+    '''A list request asks again once it has its list: a wrong code counts once, and a right one that runs out while the
+    request waits is not wrong by then.'''
+    slug, secret = new_board(client, 'read')
+    client.post(f'/b/{slug}/message', data={'message': 'hi'})
+    anon, tried, real = client.application.test_client(), [], wpaste.boards.try_code
+
+    def once(*args):
+        tried.append(real(*args))
+        return tried[-1]
+    monkeypatch.setattr(wpaste.boards, 'try_code', once)
+    right = pyotp.TOTP(secret).now()
+    for code, authed in ((right, True), ('000000' if right != '000000' else '000001', False)):
+        tried.clear()
+        r = anon.get(f'/b/{slug}/messages', headers={'X-TOTP': code})
+        assert r.status_code == 200 and r.get_json()['authed'] is authed and tried == [(authed, True)]
 
 
 def test_a_request_waits_only_for_a_build_of_its_own_list(client, monkeypatch):
@@ -685,11 +882,11 @@ def test_a_request_waits_only_for_a_build_of_its_own_list(client, monkeypatch):
     entered, release = threading.Event(), threading.Event()
     real = wpaste.build_list
 
-    def held(state, clock, perm, authed):
+    def held(state, authed):
         if not authed:
             entered.set()
             assert release.wait(10)
-        return real(state, clock, perm, authed)
+        return real(state, authed)
 
     monkeypatch.setattr(wpaste, 'build_list', held)
     answers = {}
@@ -771,7 +968,7 @@ def test_buttons_never_see_a_request(plugin_dir, client, capsys):
 def test_a_request_gets_the_kept_lists_gzip_or_its_plain_body(client):
     for i in range(6):
         client.post('/message', data={'message': f'post {i}: ' + 'some text ' * 10})
-    entry = listed(wpaste.default_board, 'public', False)
+    entry = listed(wpaste.default_board)
     assert entry.gz is not None and len(entry.body) >= wpaste.COMPRESS_MIN
     r = client.get('/messages', headers=GZ)
     assert r.data == entry.gz and r.headers['Content-Encoding'] == 'gzip'
@@ -782,7 +979,7 @@ def test_a_request_gets_the_kept_lists_gzip_or_its_plain_body(client):
         assert 'Accept-Encoding' in r.headers['Vary']
     wpaste.default_board.index.clear()
     wpaste.default_board.bump()
-    entry = listed(wpaste.default_board, 'public', False)
+    entry = listed(wpaste.default_board)
     assert len(entry.body) < wpaste.COMPRESS_MIN and entry.gz is None
     r = client.get('/messages', headers=GZ)
     assert r.data == entry.body and 'Content-Encoding' not in r.headers
@@ -797,7 +994,7 @@ def test_a_kept_list_is_served_br_at_once_to_a_request_that_accepts_it(client):
     '''The brotli copy is made with the list, in the same build: the first fetch after a change can get it.'''
     fill(client)
     r = client.get('/messages', headers={'Accept-Encoding': 'br, gzip'})
-    entry = listed(wpaste.default_board, 'public', False)
+    entry = listed(wpaste.default_board)
     assert r.headers['Content-Encoding'] == 'br' and r.data == entry.br
     assert brotli.decompress(r.data) == entry.body
     assert 'Accept-Encoding' in r.headers['Vary'] and int(r.headers['Content-Length']) == len(r.data)
@@ -814,14 +1011,14 @@ def test_each_request_gets_a_coding_it_accepts(client, header, coding):
     highest weight among the acceptable codings of the same purpose; it is not weighed here (browsers send none), so
     'gzip;q=1, br;q=0.1' gets br. What counts as accepted is Werkzeug's reading, pinned.'''
     fill(client)
-    entry = listed(wpaste.default_board, 'public', False)
+    entry = listed(wpaste.default_board)
     r = client.get('/messages', headers={} if header is None else {'Accept-Encoding': header})
     assert r.headers.get('Content-Encoding') == coding
     assert r.data == {'br': entry.br, 'gzip': entry.gz, None: entry.body}[coding]
 
 
 def test_no_brotli_under_compress_min(client):
-    entry = listed(wpaste.default_board, 'public', False)      # an empty board
+    entry = listed(wpaste.default_board)      # an empty board
     assert len(entry.body) < wpaste.COMPRESS_MIN and entry.br is None and entry.gz is None
     r = client.get('/messages', headers={'Accept-Encoding': 'br, gzip'})
     assert 'Content-Encoding' not in r.headers and r.data == entry.body
@@ -1163,14 +1360,14 @@ def test_the_logged_in_list_is_rebuilt_first(client, monkeypatch):
     wpaste.app.test_client().get(f'{prefix}/messages')
     order, real = [], wpaste.build_list
     monkeypatch.setattr(wpaste, 'build_list',
-                        lambda state, clock, perm, authed: order.append(authed) or real(state, clock, perm, authed))
+                        lambda state, authed: order.append(authed) or real(state, authed))
     client.post(f'{prefix}/message', data={'message': 'a change'})
     wpaste.board_lists.run_pending()
     assert order == [True, False]
 
 
 def test_a_viewer_is_still_rebuilt_after_a_change_lands_during_its_build(client, monkeypatch):
-    '''A change that lands while the owner's list is rebuilt leaves that list out of date (not kept), and queues the
+    '''A change that lands while the owner's list is rebuilt leaves that list out of date, and queues the
     board again: the next round rebuilds the owner's list and finds the anonymous one current, and the owner's fetch
     after the worker has run builds nothing.'''
     slug, _ = new_board(client, 'read')
@@ -1180,9 +1377,9 @@ def test_a_viewer_is_still_rebuilt_after_a_change_lands_during_its_build(client,
     real_build = wpaste.build_list
     landed, built = [], []
 
-    def a_change_lands_while_the_owner_is_built(st, clock, perm, authed):
+    def a_change_lands_while_the_owner_is_built(st, authed):
         built.append(authed)
-        entry = real_build(st, clock, perm, authed)
+        entry = real_build(st, authed)
         if authed and not landed:
             landed.append(1)
             st.bump()                   # change 2, while the owner's list (change 1's clock) is built
@@ -1194,13 +1391,13 @@ def test_a_viewer_is_still_rebuilt_after_a_change_lands_during_its_build(client,
     assert built == [True, False, True]
     assert all(wpaste.list_is_current(e, state) for e in state.lists.values())
     del built[:]
-    listed(state, 'read', True)         # the owner's fetch after the worker has run
-    listed(state, 'read', False)
+    listed(state, True)                 # the owner's fetch after the worker has run
+    listed(state, False)
     assert built == []
 
 
 def test_a_change_during_a_boards_first_build_is_rebuilt_with_no_later_change(client, builds, monkeypatch):
-    '''The first list of a board is built across a change: it is out of date and not kept, and that change itself has
+    '''The first list of a board is built across a change: it is out of date as it is made, and that change itself has
     queued the board (every change does), so the worker builds the list and the next fetch finds it kept. (When a
     change queued only a board that held lists, this one queued nothing, and the next fetch built.)'''
     client.post('/message', data={'message': 'before'})
@@ -1217,7 +1414,7 @@ def test_a_change_during_a_boards_first_build_is_rebuilt_with_no_later_change(cl
     wpaste.default_board.lists[False] = None
     monkeypatch.setattr(wpaste, 'live_rows', a_post_lands_meanwhile)
     client.get('/messages')
-    assert wpaste.default_board.lists[False] is None
+    assert not wpaste.list_is_current(wpaste.default_board.lists[False], wpaste.default_board)
     builds.clear()
     wpaste.board_lists.run_pending()
     assert builds == [None]
@@ -1227,10 +1424,10 @@ def test_a_change_during_a_boards_first_build_is_rebuilt_with_no_later_change(cl
 
 
 def test_the_round_reads_the_clock_before_the_perm(client, monkeypatch):
-    '''The rebuild reads the clock, then the perm, as a request does. A settings change lands right after the round
-    read the perm ('read'): its list carries the clock from before the change, is not kept, and the round the change
-    queued builds the lists under 'append'. (The perm read first, the list would say 'read' under the new clock and
-    be kept and served to every visitor until the board's next change.)'''
+    '''A build reads the clock, then the perm. A settings change lands right after the round read the perm ('read'):
+    its list carries the clock from before the change, and the round the change queued builds the lists under 'append'.
+    (The perm read first, the list would say 'read' under the new clock and be served to every visitor until the board's
+    next change.)'''
     slug, _ = new_board(client, 'read')
     state = wpaste.boards.state(slug)
     client.post(f'/b/{slug}/message', data={'message': 'seed'})
@@ -1251,7 +1448,7 @@ def test_the_round_reads_the_clock_before_the_perm(client, monkeypatch):
 
 def test_a_list_built_by_a_request_while_the_round_runs_is_current_after_it(client, monkeypatch):
     '''A visitor's list is built by a request across a change, whose round starts inside that build: the round builds
-    the owner's list, waits for the request's build of the visitor's (not kept: out of date), then builds the
+    the owner's list, waits for the request's build of the visitor's (begun before the change), then builds the
     visitor's itself, asked or not, so the next fetch builds nothing. (When the round built only the viewers that
     had a key, it left this one out.)'''
     slug, _ = new_board(client, 'read')
@@ -1263,9 +1460,9 @@ def test_a_list_built_by_a_request_while_the_round_runs_is_current_after_it(clie
     real_build, built, rounds, round_waiting = wpaste.build_list, [], [], threading.Event()
     monkeypatch.setitem(state.build_locks, False, SignalWhenHeld(state.build_locks[False], round_waiting, 'round'))
 
-    def a_change_and_its_round_land(st, clock, perm, authed):
+    def a_change_and_its_round_land(st, authed):
         built.append(authed)
-        entry = real_build(st, clock, perm, authed)
+        entry = real_build(st, authed)
         if built == [False]:
             st.bump()
             rounds.append(threading.Thread(target=wpaste.board_lists.run_pending, name='round'))
@@ -1476,11 +1673,11 @@ def test_an_empty_board_with_a_limit(client):
     assert answer['messages'] == [] and answer['truncated'] is False
 
 
-# --- the clock first: the residuals of the keyed lists, each closed ---------------------------------------------------
+# --- a request and the round side by side -----------------------------------------------------------------------------
 def counted_builds(monkeypatch):
     built, real = [], wpaste.build_list
     monkeypatch.setattr(wpaste, 'build_list',
-                        lambda st, clock, perm, authed: built.append((perm, authed)) or real(st, clock, perm, authed))
+                        lambda st, authed: built.append(authed) or real(st, authed))
     return built
 
 
@@ -1504,9 +1701,9 @@ def test_a_new_perm_fetch_before_the_round_costs_the_owner_nothing(client, monke
 
 
 def test_an_old_perm_fetch_that_ends_after_the_round_costs_nobody_anything(client, monkeypatch):
-    '''A visitor's fetch read the clock and 'read' and is building when the owner makes the board 'append': the round
-    builds the owner's list, waits for the visitor's build (out of date, not kept, in no list's place), then builds
-    the visitor's list under 'append' itself. After a later post and its round neither the owner's fetch nor a
+    '''A visitor's fetch has read the clock and 'read' and is building when the owner makes the board 'append': the
+    round builds the owner's list, waits for the visitor's build (out of date as it is made), then builds the visitor's
+    list under 'append' itself. After a later post and its round neither the owner's fetch nor a
     visitor's builds.'''
     slug, _ = new_board(client, 'read')
     state = wpaste.boards.state(slug)
@@ -1549,25 +1746,21 @@ def test_an_old_perm_fetch_that_ends_after_the_round_costs_nobody_anything(clien
     assert built == []
 
 
-def test_a_request_never_gets_a_kept_list_of_a_clock_it_did_not_read(client, monkeypatch):
-    '''A change and its round land between a request's read of the clock and its look at the lists: the kept list is
-    newer than the request's own reads may be, so the request builds its own, at the clock it read, and the kept one
-    stays.'''
+def test_a_request_takes_the_list_of_a_change_that_landed_after_it_came(client, builds, monkeypatch):
+    '''A change and its round land between a request's resolve and its look at the lists: the kept list is newer than
+    the request, and nothing of what the request read goes into it, so the request takes it and builds none.'''
     client.post('/message', data={'message': 'one'})
     state = wpaste.default_board
     wpaste.board_lists.run_pending()
-    first = client.get('/messages').get_json()
 
     def a_change_and_its_round():
         wpaste.store_paste(state, 'two')
         wpaste.board_lists.run_pending()
+        builds.clear()
     fired = right_after_resolve(monkeypatch, a_change_and_its_round)
-    racing_answer = client.get('/messages')
-    assert racing_answer.status_code == 200
-    racing = racing_answer.get_json()
-    assert fired and racing['last_update'] == first['last_update'] != state.last_update
-    assert wpaste.list_is_current(state.lists[False], state)
-    assert [m['content'] for m in client.get('/messages').get_json()['messages']] == ['two', 'one']
+    racing = client.get('/messages').get_json()
+    assert fired and builds == [] and racing['last_update'] == state.last_update
+    assert [m['content'] for m in racing['messages']] == ['two', 'one']
 
 
 def test_the_lists_have_one_place_for_each_kind_of_viewer(client):

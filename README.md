@@ -91,12 +91,12 @@ Accept-Encoding` and, where the answer had a strong ETag (a static file), a weak
 (a range is sent as plain bytes). Never compressed: a post's own bytes (`/image`, `/video`, `/file`, `/text`, a viewer's
 Open of them), the board's `/access`, `/setup` and `/login` answers, and `/last-update`. The board's whole list is also
 made as brotli (quality 9), with its gzip, at most once per change of the board for each kind of visitor (logged in or
-not) that may read it (changes made before the background rebuild runs are one build, and a request that finds its list
-missing or out of date builds and keeps one itself), and once more, not kept, for each request that read the board's
-clock before a change and builds after it; it is sent to a browser that accepts `br` (Chromium 160 and Playwright's
-WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15): smaller than its gzip by 16% on a copy
-of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5% on a seeded board of 538 posts
-whose text is drawn at random from CJK characters and English words (2026-12-13), so the saving depends on the text.
+not) that may read it (changes made before the background rebuild runs are one build; a request that finds its list
+missing or out of date builds it, for every other that waits for it too); it is sent to a browser that accepts `br`
+(Chromium 160 and Playwright's WebKit 27.2 ask for it over HTTPS and not over plain HTTP, measured 2026-12-15): smaller
+than its gzip by 16% on a copy of the largest live board's list (716 KB of UTF-8 JSON, measured 2026-12-12) and by 5%
+on a seeded board of 538 posts whose text is drawn at random from CJK characters and English words (2026-12-13), so the
+saving depends on the text.
 
 **Upgrading?** Install the requirements again (Werkzeug 3.1.9 and TSVZ 5.21 or later are new ones) and take `--threads`
 out of a unit that has one (below). Where TSVZ 3.39 is left in place, the first row of a file that was empty when TSVZ
@@ -588,12 +588,12 @@ abort`):
   board has changed (a post, a delete, a setting, a login, the logout of a live session, a plugin reload, an action,
   an expired post's purge), for each kind of visitor that may read the board (logged in or not), and kept until the next
   change, with no request: so `buttons` runs at most once per change for each kind of visitor that may read the board
-  (changes made before the rebuild runs are one, and a request that finds its list missing or out of date builds it
-  itself), and decides from the post, your plugin's files and what your actions on that board store, never from who
-  asks, the time of day or an outside service (a list keeps its answer until the board changes or its oldest post
-  expires). `flask.request`, `flask.session` and `url_for` are not there (each raises, which costs your buttons,
-  logged): use `ctx.url()` and `ctx.static_url()` for addresses. Action buttons go only to a visitor who may post,
-  whatever you return. A plugin keeps no data in its own folder: a write there (a `buttons` hook's too) changes the
+  (changes made before the rebuild runs are one, and a request that finds its list missing or out of date builds it for
+  every other that waits), and decides from the post, your plugin's files and what your actions on that board store,
+  never from who asks, the time of day or an outside service (a list keeps its answer until the board changes or its
+  oldest post expires). `flask.request`, `flask.session` and `url_for` are not there (each raises, which costs your
+  buttons, logged): use `ctx.url()` and `ctx.static_url()` for addresses. Action buttons go only to a visitor who may
+  post, whatever you return. A plugin keeps no data in its own folder: a write there (a `buttons` hook's too) changes the
   plugin, which reloads at the next poll, so a hook that writes there reloads the plugins at every poll. A malformed
   button is dropped; an exception costs your buttons on that post and is logged once per reload.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what

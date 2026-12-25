@@ -1196,32 +1196,35 @@ def session_authed(slug):
     token = (session.get('b') or {}).get(slug)
     return bool(token and boards.valid_token(slug, token))
 
-def board_authed(slug):
+def board_authed(slug, anew=False):
     '''Cached per-request: is this request authenticated for `slug`?
     True if it carries a valid session token OR a valid live TOTP code in X-TOTP
-    (the stateless headless path, which does not consume a session slot).'''
-    cache = g.setdefault('_authed', {})
-    if slug in cache:
-        return cache[slug]
-    authed = session_authed(slug)
-    if not authed:
+    (the stateless headless path, which does not consume a session slot).
+    With `anew` the session is looked at again: it may have ended since. A code is tried once a request, whoever asks: a
+    second try would count a wrong one twice, and one that has run out since as wrong.'''
+    cache, codes = g.setdefault('_authed', {}), g.setdefault('_codes', {})
+    if anew or slug not in cache:
+        authed = session_authed(slug)
         # A code is read from the header or the form only, and here from the header alone: who may post is judged without
         # the body.
         code = request.headers.get('X-TOTP')
-        if code:
-            authed = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
-    cache[slug] = authed
-    return authed
+        if not authed and code:
+            if slug not in codes:
+                codes[slug] = boards.try_code(slug, code, TOTP_BOARD_MAX_FAILURES)[0] is True
+            authed = codes[slug]
+        cache[slug] = authed
+    return cache[slug]
 
 def _deny(perm):
     '''Abort with a machine-readable 401 so the client knows to prompt for TOTP.'''
     abort(make_response(jsonify({'success': False, 'auth_required': True, 'perm': perm}), 401))
 
-def resolve(slug, action):
+def resolve(slug, action, anew=False):
     '''Resolve a board and enforce `action` permission. Returns
     (BoardState, perm, authed). Aborts 404/401 on failure.
 
     slug is None for the default/root board (public, unowned, no admin actions).
+    `anew`: the session is looked at again (board_authed), for a request that has waited since it was.
     '''
     if slug is None:
         if action == 'admin':
@@ -1232,7 +1235,7 @@ def resolve(slug, action):
     if m is None:
         abort(404)
     perm = m['perm']
-    authed = board_authed(cslug)
+    authed = board_authed(cslug, anew)
     if not can(perm, action, authed):
         _deny(perm)
     state = boards.state(cslug)
@@ -1515,28 +1518,34 @@ def version_static_urls(endpoint, values):
 # The board's list, kept until it changes
 #
 # A board's /messages answer is built after a change of the board (changes made before the rebuild runs are one build; a
-# request that finds its list missing or out of date builds its own) and kept, with its compressed copies, in
-# state.lists, one for each kind of viewer the board has (logged in or not): beside the board, the answer depends only
-# on the viewer's login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post',
+# request that finds its list missing or out of date builds it) and kept, with its compressed copies, in state.lists,
+# one for each kind of viewer the board has (logged in or not): beside the board, the answer depends only on the
+# viewer's login and on the board's permission and retention (board_fields; action buttons by can(perm, 'post',
 # authed)), and those are the board's, which the clock covers (a settings change moves it).
 #
-# One rule holds a list together: the clock is read first. Whoever asks for a list (a request, the background rebuild)
-# reads the board's clock, then everything the list depends on: the permission and, a request, its login (resolve),
-# the plugins, the posts. Every change writes first and moves the clock after (a post, a delete, settings, a login or
-# the logout of a live session, a plugin reload, a plugin action, a purge). So a list never carries a clock newer than
-# anything in it: one that holds something from before a change carries a clock from before it too, and a page that
-# draws it fetches again at its next poll. A kept list is served while its clock is the board's and the one the
-# request read, and none of its posts has expired (fresh_until); a list is kept when its clock is still the board's
-# as its build ends. Nothing is ever invalidated by hand, and nothing remembers who asked: every change rebuilds the
-# list of every kind of viewer that may read the board (BoardLists). One build of a list at a time (the build lock of
-# its place, state.build_locks): a request that misses waits for the build of its own list in flight and looks again,
-# never for another viewer's. A list is built with an app context and no request, wherever it is built, so a
-# plugin's buttons can't depend on who asked (README, the plugin contract), and it is built with the plugins in place:
-# a request has taken them just before (get_messages), the background rebuild never reloads them.
+# One rule holds a list together: the clock is read first. A build reads the board's clock, then everything the list
+# depends on: the permission, the plugins, the posts (build_list). Every change writes first and moves the clock after
+# (a post, a delete, settings, a login or the logout of a live session, a plugin reload, a plugin action, a purge). So a
+# list never carries a clock newer than anything in it: one that holds something from before a change carries a clock
+# from before it too, and a page that draws it fetches again at its next poll. A kept list is current while its clock is
+# the board's and none of its posts has expired (list_is_current). Nothing is ever invalidated by hand, and nothing
+# remembers who asked: every change rebuilds the list of every kind of viewer that may read the board (BoardLists).
+#
+# One build serves everyone who waits for it. A build takes nothing from who asked: it is made for its place, whoever
+# makes it, one at a time (the build lock of its place, state.build_locks). So a request that finds its list out of date
+# takes any that was begun after it came, whatever has changed since: it holds all that a list of the request's own
+# would. The request waits for the build in flight and for at most one more, however many wait and however often the
+# board changes; and never for another viewer's list. What a request may see can change while it waits, so it asks
+# resolve again once it has its list, and its answer is what that allows (get_messages).
+#
+# A list is built with an app context and no request, wherever it is built, so a plugin's buttons can't depend on who
+# asked (README, the plugin contract), and it is built with the plugins in place: a request has taken them just before
+# (get_messages), the background rebuild never reloads them.
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class BoardList:
     '''One finished /messages answer of a board, for one kind of viewer, as built: never changed.'''
+    begun: float                  # time.monotonic() before anything it was built from was read, its clock too
     clock: int                    # the board's clock, read before anything the list was built from (its last_update)
     fresh_until: float            # time.time() past which a post in it may have expired (math.inf: none can)
     answer: dict                  # the whole answer, as it goes out as JSON
@@ -1593,25 +1602,31 @@ def accepts_gzip():
     return request.accept_encodings.quality('gzip') > 0
 
 
-def build_list(state, clock, perm, authed):
-    '''The board's list for a viewer of (perm, authed), built now, for a caller that read the board's clock as `clock`
-    before it read perm and authed. In a context of its own with an app context and no request, the same in a
-    request's thread and in the background: a plugin hook that reads flask.request fails (no buttons, logged once per
-    load) whoever built the list, and never gives buttons that depend on who asked.'''
+def build_list(state, authed):
+    '''The board's list for its viewers who are logged in (`authed`), or not, built now. None when they may not read the
+    board, or it is deleted (its name may be another board's by now). In a context of its own with an app context and no
+    request, the same in a request's thread and in the background: a plugin hook that reads flask.request fails (no
+    buttons, logged once per load) whoever built the list, and never gives buttons that depend on who asked.'''
     def build():
         with app.app_context():
-            return _build_list(state, clock, perm, authed)
+            return _build_list(state, authed)
     return contextvars.Context().run(build)
 
 
-def _build_list(state, clock, perm, authed):
-    # `clock` is the board's clock as of this list, read by the caller before anything the list is built from: its
-    # perm and authed, and here the plugins, the posts and the board's other fields. A change made after that read
-    # moves the clock off this one (each bump sets it to the server's time in nanoseconds), so the list is not kept
-    # and the page's next poll fetches it again; the page takes it as the clock of the list it draws. Read after any
-    # of them (the registry: a reload's bump follows its swap; the permission or the login: a settings change's or a
-    # logout's bump follows its write), a change landing between the two would stamp a list built from the old with
-    # the new clock, which the page would keep until the next change.
+def _build_list(state, authed):
+    # The clock before anything the list is built from: the permission, the plugins, the posts and the board's other
+    # fields. A change made after that read moves the clock off this one (each bump sets it to the server's time in
+    # nanoseconds), so the list is out of date as it is made and the page's next poll fetches it again; the page takes
+    # it as the clock of the list it draws. Read after any of them (the registry: a reload's bump follows its swap; the
+    # permission: a settings change's bump follows its write), a change landing between the two would stamp a list built
+    # from the old with the new clock, which the page would keep until the next change.
+    begun, clock = time.monotonic(), state.last_update
+    perm = PUBLIC_PERM
+    if state.slug is not None:
+        meta = boards.meta(state.slug) if boards.loaded_state(state.slug) is state else None
+        perm = meta and meta['perm']
+    if perm is None or not can(perm, 'read', authed):
+        return None
     registry = plugins.current()    # once: the whole list is built with one version of the plugins
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
@@ -1637,49 +1652,48 @@ def _build_list(state, clock, perm, authed):
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
     body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
-    # and live_rows purges (and bumps) as it always has. A list that lacks a post whose file is there but could not be
-    # read goes to its caller alone.
+    # and live_rows purges (and bumps) as it always has. 0 for a list that lacks a post whose file is there but could
+    # not be read: it is never current, and goes to its caller alone (BoardLists.get).
     retention = board_retention(state.slug)
     fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     small = len(body) < COMPRESS_MIN
-    return BoardList(clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
+    return BoardList(begun=begun, clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
                      gz=None if small else gzip_body(body),
                      br=None if small else brotli.compress(body, quality=BROTLI_QUALITY))
 
 
 def list_is_current(entry, state):
-    '''Whether a kept list may be served: no change of its board since it was built, and none of its posts expired.'''
+    '''Whether a kept list is the board's as of now: no change since it was begun, and none of its posts expired.'''
     return entry is not None and entry.clock == state.last_update and time.time() <= entry.fresh_until
 
 
 class BoardLists:
     '''Serves each board's kept lists, building one when it is missing or out of date, and rebuilds a changed board's
     lists in the background (one thread, wpaste-lists, started with the sweep): every open page fetches the list on
-    each change, and a fetch that comes after the rebuild has run finds its list kept (one that comes sooner builds it
-    itself, or waits for the build of its own list in flight). Every change queues its board, and a round builds the
-    list of every kind of viewer that may read it, whether or not anyone has asked: no memory of who asked that a
-    race could lose, at the price of a list nobody may come for (at most one build per change, kept).'''
+    each change, and a fetch that comes after the rebuild has run finds its list kept (one that comes sooner builds it,
+    or waits for the build in flight). Every change queues its board, and a round builds the list of every kind of
+    viewer that may read it, whether or not anyone has asked: no memory of who asked that a race could lose, at the
+    price of a list nobody may come for (at most one build per change, kept).'''
     def __init__(self):
         self._pending = {}                      # boards queued for a rebuild, in order (a dict as an ordered set)
         self._wake = threading.Condition()
 
-    def get(self, state, clock, perm, authed):
-        '''The board's list for a viewer of (perm, authed), for a caller that read the board's clock as `clock` and
-        then perm and authed (the section's rule): the kept one when it is current and carries that clock (no change
-        of the board since the caller read the clock), else one built now, at that clock.'''
+    def get(self, state, authed):
+        '''The board's list for a viewer who is logged in (`authed`), or not: the kept one when it is current, or when
+        it was begun after this call (it holds all that one built now would, so those who wait share one build), else
+        one built now. None when that viewer may not read the board, or it is deleted (build_list).'''
         entry = state.lists[authed]
-        if list_is_current(entry, state) and entry.clock == clock:
+        if list_is_current(entry, state):
             return entry
+        came = time.monotonic()
         with state.build_locks[authed]:     # one build of this list at a time: wait for the one in flight, look again
             entry = state.lists[authed]
-            if list_is_current(entry, state) and entry.clock == clock:
-                return entry
-            entry = build_list(state, clock, perm, authed)
-            # Kept when its clock is still the board's. One that is out of date as it is made (a change landed after
-            # the caller read the clock) goes to this caller alone: the change has queued the board, and its round
-            # builds this viewer's list. Under the build lock, so the lists kept in one place carry rising clocks.
-            if clock == state.last_update:
-                state.lists[authed] = entry
+            if entry is None or not (entry.begun > came or list_is_current(entry, state)):
+                entry = build_list(state, authed)
+                # Kept though a change may have landed during its build: for those who came before it was begun. The
+                # change has queued the board, and its round builds this list anew.
+                if entry is None or entry.fresh_until:
+                    state.lists[authed] = entry
             return entry
 
     def changed(self, state):
@@ -1704,26 +1718,12 @@ class BoardLists:
                 print(f"List rebuild of board {state.slug or '(default)'} failed: {e}")
 
     def _refresh(self, state):
-        '''Rebuild the board's list for each kind of viewer that may read it now, and drop the list of one that may
-        not (a board made private keeps no list for visitors). For each list the clock first, then the perm, as a
-        request reads them. A board deleted, or deleted and set up again under its name (another state), is left: a
-        build would make its folder again, or answer for the new board.'''
-        if state.slug is not None and boards.loaded_state(state.slug) is not state:
-            return
+        '''Rebuild the board's list for each kind of viewer that may read it now, unless it is current. One that may not
+        keeps none (a board made private keeps no list for visitors), and a deleted board is left (build_list).'''
         # Logged in first: the owner, who may post on any board, is the likelier poster, and their page's fetch right
         # after their own post then waits for one build, not for the anonymous list's too.
         for authed in sorted(state.lists, reverse=True):
-            # Read for each list, so one built after a change that landed during the other's build is not out of
-            # date as it is made.
-            clock = state.last_update
-            perm = PUBLIC_PERM if state.slug is None else (boards.meta(state.slug) or {}).get('perm')
-            if perm is None:
-                return
-            if can(perm, 'read', authed):
-                self.get(state, clock, perm, authed)        # builds and keeps it, unless it is current
-            else:
-                with state.build_locks[authed]:             # after a build in flight has stored, not under it
-                    state.lists[authed] = None
+            self.get(state, authed)
 
     def run(self):
         '''The wpaste-lists thread: waits for a queued board, then rebuilds. No interval and no debounce: a change
@@ -1960,9 +1960,8 @@ def get_last_update(slug):
     plugins.take()          # an open page polls only this: a plugin change must reach it here, and moves the clock
     # resolve and take() run once, at entry, never again after a hold: every end of a login moves the board's clock
     # (a logout of a live session, a login that evicts one, a permission change), so a poll held across it answers at
-    # once and the page's next request, its list, meets the 401; a check again here would count a headless code
-    # (X-TOTP) gone stale during the hold as a failed attempt against the board (board_authed). A plugin change
-    # reaches an open board within one hold (WAIT_MAX).
+    # once and the page's next request, its list, meets the 401. A plugin change reaches an open board within one hold
+    # (WAIT_MAX).
     seen = parse_wait(request.args.get('wait'))
     if seen is not None:
         held_polls.hold(state, seen)
@@ -2206,14 +2205,6 @@ def parse_limit(value):
     return n
 
 
-def board_clock(slug):
-    '''The clock of the board a request names, as of now, for a request that must read it before resolve reads the
-    permission and the login (get_messages). None for a board that is not loaded: only a request that may read it loads
-    it (resolve, which also answers for a board that doesn't exist).'''
-    state = default_board if slug is None else boards.loaded_state(canonical_slug(slug))
-    return state and state.last_update
-
-
 @app.route('/messages', methods=['GET'], defaults={'slug': None})
 @app.route('/b/<slug>/messages', methods=['GET'])
 def get_messages(slug):
@@ -2224,14 +2215,7 @@ def get_messages(slug):
     asks for. compress_answer gzips it; brotli is the whole list's alone.'''
     if request.headers.get('Sec-Fetch-Dest') not in (None, 'empty', 'document'):
         abort(403)              # no list as a picture or a frame (browsers say which over https and on localhost only)
-    # The clock first, before the permission and the login are read (resolve): a settings change or a logout that
-    # lands after resolve read them has not moved the clock yet when it is read here, so this answer carries the
-    # clock from before it and the page fetches again.
-    clock = board_clock(slug)
     state, perm, authed = resolve(slug, 'read')
-    if clock is None:               # this request loaded the board, so it has a clock now: again, in the same order
-        clock = state.last_update
-        state, perm, authed = resolve(slug, 'read')
     limit = request.args.get('limit')
     if limit is not None:
         try:
@@ -2239,12 +2223,23 @@ def get_messages(slug):
         except ValueError:
             return jsonify({"success": False, "error": BAD_LIMIT}), 400
     # A plugin change reaches a list asked for on its own (a page's first list, the wpaste command) as it reaches a
-    # poll: the check reloads and moves the clock, so the kept list is out of date and this request builds its own,
-    # with the new plugins and the clock it read before (the page fetches once more). On a hit this is all the
-    # plugin work a list costs (/last-update pays the same on every poll). After resolve: a refused request does no
-    # plugin work.
+    # poll: the check reloads and moves the clock, so the kept list is out of date and a new one is built, with the new
+    # plugins. On a hit this is all the plugin work a list costs (/last-update pays the same on every poll). After
+    # resolve: a refused request does no plugin work.
     plugins.take()
-    entry = board_lists.get(state, clock, perm, authed)
+    # While this request waited for its list its login may have ended, or the board been closed or deleted: resolve says
+    # again who asks, after the list's clock was read, so the list never goes to one who may not see it now, and an
+    # answer that says logged in never carries the clock of a logout. Ends: a session that has ended doesn't come back,
+    # so `authed` changes once; no list, with the board open to this visitor again, takes an owner who closed it and
+    # opened it within the round, for every round.
+    while True:
+        entry = board_lists.get(state, authed)
+        now, perm, still = resolve(slug, 'read', anew=True)
+        if now is not state:            # deleted, and set up again: another board
+            abort(404)
+        if entry is not None and still == authed:
+            break
+        authed = still
     if limit is None:
         return list_response(entry)
     return short_list_response(entry, limit)
@@ -2946,7 +2941,7 @@ def board_delete(slug):
     cslug = state.slug
     boards.delete(cslug)
     # The deleted board's clock moves, so a poll held on it answers now (and its page's next request meets the 404);
-    # its rebuild skips a deleted board (_refresh).
+    # its rebuild skips a deleted board (build_list).
     state.bump()
     _clear_session(cslug)
     return jsonify({"success": True})
