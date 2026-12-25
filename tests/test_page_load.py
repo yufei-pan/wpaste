@@ -1738,6 +1738,19 @@ def test_a_markdown_posts_lists_and_quotes_are_never_a_letter_wide(client):
     assert sides == [] and sum('inline-start' in body for _, selector, body in css if '.markdown-body' in selector) == 2
 
 
+def test_code_in_a_markdown_post_reads_from_the_left_also_inside_right_to_left_text(client):
+    """A Hebrew list item that holds `rm -rf ./build/` showed `/rm -rf ./build`, and `--force` in a Hebrew sentence
+    `force--`: a block that reads from the right took its code with it. Code is left to right and isolated. Each line of
+    a code block takes its direction from its own first letter, and its side with it, which has to be said: a list item
+    hands its own side down to what it holds in WebKit and Firefox. What the browsers draw is checked by hand
+    (docs/deps.md, markdown-it)."""
+    css = css_blocks(client.get('/static/css/style.css').get_data(as_text=True))
+    assert [(depth, selector, part.strip()) for depth, selector, body in css if '.markdown-body' in selector
+            for part in body.split(';') if re.match(r'\s*(direction|unicode-bidi|text-align)\s*:', part)] == [
+        (0, '.markdown-body code', 'direction: ltr'), (0, '.markdown-body code', 'unicode-bidi: isolate'),
+        (0, '.markdown-body pre code', 'unicode-bidi: plaintext'), (0, '.markdown-body pre code', 'text-align: start')]
+
+
 def test_the_stylesheet_parser_reads_comments_strings_and_urls_as_a_browser_does():
     """css_blocks is the one parse behind the stylesheet tests: a comment hides what is in it, a quoted string or an
     unquoted url(...) holds a `/*` or a `;` without a comment or a declaration, a brace in one of them or a comment

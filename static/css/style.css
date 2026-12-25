@@ -675,7 +675,11 @@ textarea#message::placeholder { color: var(--muted); }
 /* Deep in lists and quotes the text would be a letter wide, which is slow to lay out: the card scrolls sideways there.
    Only for one inside another, so that a raw HTML table of its own, with a list in a cell, keeps its columns narrow. */
 .markdown-body :is(li, blockquote) :is(li, blockquote) { min-width: 8em; }
+/* Code, commands and paths read from the left, also inside right-to-left text, and each line of a block by its own first
+   letter, as a plain post's lines do (a Hebrew comment from the right). */
 .markdown-body code {
+    direction: ltr;
+    unicode-bidi: isolate;
     background: var(--surface-sunken);
     padding: 0.15em 0.35em;
     border-radius: 5px;
@@ -684,6 +688,8 @@ textarea#message::placeholder { color: var(--muted); }
 }
 .markdown-body pre { margin: 0.6em 0; }
 .markdown-body pre code {
+    unicode-bidi: plaintext;
+    text-align: start;          /* a list item hands its own side down in WebKit and Firefox */
     display: block;
     padding: 1em;
     overflow-x: auto;

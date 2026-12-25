@@ -905,6 +905,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
      five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
      have no `dir`.
+   - Code in a Hebrew post reads as written: a list item that holds a fence of `rm -rf ./build/`, `cd ..` and
+     `$ make -j8` shows the three from the left; `--force` in a Hebrew sentence keeps its hyphens in front; a fence of a
+     Hebrew comment over `foo(1, 2);` starts the comment on the right and the call on the left.
 6. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
    and the new version, each through DOMPurify as `sanitize` runs it, and read every difference: a quirk above that
    changed is written here and in the README.
