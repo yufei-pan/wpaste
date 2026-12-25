@@ -532,6 +532,7 @@ CARD_MODE = [
 
 HTML_SINK = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|DOMParser'
              r'|document\.write|srcdoc|\'template\'')
+PRIVATE_HTML = "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return 'html';"
 OPEN_HTML = "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';"
 # What writes or parses markup in scripts.js, by the parser's own entry points (innerHTML, DOMParser and the like;
 # Copy's text/html goes through renderHTML on a click and is pinned by its own lines; most here take no post text: see
@@ -566,9 +567,10 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     - `openBoard` is the visitor's post permission (`can()` in boards.py, logged out: append and public), and canPost
       is it or a login, so the two can't disagree; the board's permission, never the login (the owner of an append
       board sees what strangers posted there too); the two lines that set `BOARD_PERM` are the page's whole view of it.
-    - detectTextMode asks first whether a paste looks like Markdown (then it is, drawn with its raw HTML as text), and
-      takes any other that starts with `<` for HTML without isHTML's parse on such a board (the slow part), and isHTML,
-      the one DOMParser, is called nowhere else; every line of the page that hands text to an HTML parser is listed.
+    - on such a board detectTextMode asks first whether a paste looks like Markdown (then it is, drawn with its raw
+      HTML as text), and takes any other that starts with `<` for HTML without isHTML's parse (the slow part); isHTML,
+      the one DOMParser, is asked first only where `open` is false, and is called nowhere else; every line of the page
+      that hands text to an HTML parser is listed.
     - The card's first view of an HTML post is its source (plain), with a Show Rendered button, and every rendering
       (the first, the toggle's, Copy's text/html: the Copy button and Ctrl+C) carries the card's `rawHTML`, which is
       false there: Markdown's raw HTML is text, on the toggle too; renderHTML keeps it only for `true` (render.js,
@@ -590,8 +592,9 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
     # The detection: found by its text, not by its place.
     start = scripts.index('function detectTextMode(content, message, open) {')
     at = scripts.index(OPEN_HTML, start)
-    assert scripts[at - 1:at + 3] == ["if (looksLikeMarkdown(content)) return 'markdown';", OPEN_HTML, "return 'plain';", '}']
-    assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == ['function isHTML(str) {', OPEN_HTML]
+    assert scripts[at - 2:at + 3] == [
+        PRIVATE_HTML, "if (looksLikeMarkdown(content)) return 'markdown';", OPEN_HTML, "return 'plain';", '}']
+    assert [line for line in scripts if re.search(r'\bisHTML\(', line)] == ['function isHTML(str) {', PRIVATE_HTML, OPEN_HTML]
     start = scripts.index('function isHTML(str) {')
     assert scripts[start:start + len(IS_HTML)] == IS_HTML
     assert [line for line in scripts if 'detectTextMode(' in line] == [
@@ -984,15 +987,18 @@ RENDER_CODE = [
     rf'const CLOSED = /^(?:{CLOSED_NAMES})$/i;',
     'function tagsIn(text) {',
     'const tags = new Set(), waiting = [], open = new Map();',
-    'for (const { index, 1: end, 2: name } of text.matchAll(/<(?:!--|(\\/?)([a-z][^\\s\\/>]*))/gi)) {',
+    ('for (const { index, 1: end, 2: name } of '
+     'text.matchAll(/<(?:!--|(?!(?:area|img|input|source|track)>)(\\/?)([a-z][^\\s\\/<>]*))/gi)) {'),
     'if (!name || SHOWN.test(name)) { tags.add(index); continue; }',
     'waiting.push(index);',
-    'const key = name.toLowerCase();',
     'if (!CLOSED.test(name)) continue;',
-    'if (!end && !open.has(key)) open.set(key, waiting.length - 1);',
-    'if (!end || !open.has(key)) continue;',
-    'for (const at of waiting.splice(open.get(key))) tags.add(at);',
-    'for (const [other, at] of open) if (at >= waiting.length) open.delete(other);',
+    'const key = name.toLowerCase();',
+    'if (!open.has(key)) open.set(key, []);',
+    'if (!end) { open.get(key).push(waiting.length - 1); continue; }',
+    'const from = open.get(key).pop();',
+    'if (from === undefined) continue;',
+    'for (const at of waiting.splice(from)) tags.add(at);',
+    'for (const places of open.values()) while (places.at(-1) >= waiting.length) places.pop();',
     '}',
     'return tags;',
     '}',
@@ -1007,7 +1013,7 @@ RENDER_CODE = [
     ('const before = this.src.codePointAt(start - 2) > 0xFFFF ? this.src.slice(start - 2, start)'
      " : this.src[start - 1] ?? ' ';"),
     "const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';",
-    'if (canSplitWord && (CJK.test(before) || CJK.test(after))) {',
+    'if (canSplitWord && run.length > 1 && (CJK.test(before) || CJK.test(after))) {',
     'run.can_open = /\\S/.test(after);',
     'run.can_close = /\\S/.test(before);',
     '}',
@@ -1029,13 +1035,18 @@ RENDER_CODE = [
     "const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');",
     "const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);",
     "md.inline.ruler.at('html_inline', (state, silent) => starts(state, state.pos) && inlineTag(state, silent));",
-    "md.block.ruler.at('html_block', (state, line, end, silent) =>",
-    'starts(state, state.bMarks[line] + state.tShift[line]) && blockOfTags(state, line, end, silent),',
-    "{ alt: ['paragraph', 'reference', 'blockquote'] });",
-    'md.renderer.rules.html_block = (tokens, i) => {',
-    'const block = tokens[i].content, tags = tagsIn(block);',
-    "return tags.has(block.indexOf('<')) ? block.replace(/</g, (lt, at) => tags.has(at) ? lt : '&lt;') : block;",
-    '};',
+    "md.block.ruler.at('html_block', (state, line, end, silent) => {",
+    'let at = state.bMarks[line] + state.tShift[line];',
+    'if (!starts(state, at) || !blockOfTags(state, line, end, silent)) return false;',
+    'if (!silent) {',
+    'const block = state.tokens.at(-1);',
+    'block.content = block.content.replace(/</g, () => {',
+    "at = state.src.indexOf('<', at);",
+    "return state.tags.has(at++) ? '<' : '&lt;';",
+    '});',
+    '}',
+    'return true;',
+    "}, { alt: ['paragraph', 'reference', 'blockquote'] });",
     '}',
     'const isPart = (token) => token.tag && token.nesting >= 0;',
     "md.core.ruler.push('parts_max', (state) => {",
@@ -1066,9 +1077,9 @@ def test_render_js_is_what_the_page_runs_to_turn_a_posts_text_into_html(client):
     space in a Markdown file, whose lines are often wrapped by hand; a parse that runs past the limit it was given
     throws, at the next block or inline token, and so does a post with a limit that has a paragraph of more than
     PARAGRAPH_PARTS_MAX elements (tests/markdown_shapes.js runs all three rules); a post's tables get at most
-    PADDED_CELLS_MAX padded cells; where raw HTML is kept, a tag that is not among SHOWN shows as text (below); a run of `*`
-    or `~~` beside a Chinese, Japanese or Korean character opens and closes wherever no blank stops it; DOMPurify cleans
-    what comes out. No line of scripts.js names marked."""
+    PADDED_CELLS_MAX padded cells; where raw HTML is kept, what looks like a tag is one only where tagsIn says so, and
+    shows as text elsewhere (below); a run of two or more `*` or `~` beside a Chinese, Japanese or Korean character opens
+    and closes wherever no blank stops it; DOMPurify cleans what comes out. No line of scripts.js names marked."""
     render = code_lines(client.get('/static/js/render.js').get_data(as_text=True))
     assert render == RENDER_CODE
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -1092,9 +1103,9 @@ RAW_TAGS = dict.fromkeys(['b', 'BR', 'h2', 'h6', 'img', 'details', 's', 'summary
 
 def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(client):
     """Where a Markdown post's raw HTML is kept, `reads <int> as a tag` lost the word, and "the <script> tag is removed"
-    all that followed: a tag is one only when its name is among SHOWN (an element that shows what is written in it), or
-    from an opening tag of CLOSED to its closing one. Read here by the page's own two lists; `tagsIn`, pinned above, and
-    what the browsers draw are checked by hand (docs/deps.md, markdown-it)."""
+    all that followed: a tag is one only when its name is among SHOWN (an element that shows what is written in it; not
+    a bare `<img>`, `<input>` and the like), or from an opening tag of CLOSED to its closing one. Read here by the page's
+    own two lists; `tagsIn`, pinned above, and what the browsers draw are checked by hand (docs/deps.md, markdown-it)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
     shown, closed = (re.compile(re.search(rf'^const {name} = /(.*)/i;$', render, re.M).group(1), re.I)
                      for name in ('SHOWN', 'CLOSED'))
@@ -1105,7 +1116,10 @@ def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(cli
     # The cleaner keeps every one of these names, so none is a tag here and gone there, and none is in both patterns.
     with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
         source = f.read()
-    kept = {name for names in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source) for name in names.split('.')}
+    # Its first three lists are the tags it allows (HTML's, SVG's, MathML's); the attributes' lists follow.
+    tags = [names.split('.') for names in re.findall(r'`([a-z][\w:.-]+)`\.split\(`\.`\)', source)][:3]
+    assert [names[0] for names in tags] == ['a', 'svg', 'math']
+    kept = {name for names in tags for name in names}
     names = set(TAG_NAMES.replace('h[1-6]', 'h1|h2|h3|h4|h5|h6').split('|'))
     assert names <= kept and set(CLOSED_NAMES.split('|')) <= kept and not names & set(CLOSED_NAMES.split('|'))
 
@@ -1113,8 +1127,9 @@ def test_a_tag_named_in_a_reports_prose_is_text_and_an_html_element_is_a_tag(cli
 def test_the_characters_that_need_no_space_beside_emphasis_are_the_chinese_japanese_and_korean_ones(client):
     """`**结论：**可以上线` is bold up to the colon although a letter follows the closing stars: the mark before them, or the
     letter after, is among CJK, the published amendment's characters (East Asian wide, full and half width, no emoji, and
-    every Hangul letter). A curly quote, an ellipsis, a Latin or Cyrillic letter, a blank and an emoji are not, so
-    CommonMark's rule stands beside them. What the page draws is checked by hand (docs/deps.md, markdown-it)."""
+    every Hangul letter). A curly quote, an ellipsis, a Latin or Cyrillic letter, an ASCII blank and an emoji are not,
+    so CommonMark's rule stands beside them. The ideographic space, U+3000, is in the range, and is a blank all the same:
+    no run opens or closes toward it. What the page draws is checked by hand (docs/deps.md, markdown-it)."""
     render = client.get('/static/js/render.js').get_data(as_text=True)
     written = re.search(r'^const CJK = /(.*)/u;$', render, re.M).group(1)
     cjk = re.compile(re.sub(r'\\u\{?([0-9A-F]+)\}?', lambda code: chr(int(code.group(1), 16)), written))

@@ -76,32 +76,40 @@ const PADDED_CELLS_MAX = 8000;
 // for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
 // most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
-// Where raw HTML is kept (`rawHTML` below), a tag is a tag only when its name is one of SHOWN, HTML's elements that show
-// what is written in them; any other shows as the text it is, as every tag does where raw HTML is not kept. Such a tag is
-// most often a word of the text (`<int>`, `wpaste get <post-id>`, "the <script> tag"), and as a tag it took itself out of
-// its line, or with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays hidden.
+// Where raw HTML is kept (`rawHTML` below), what looks like a tag is one only when its name is among SHOWN, HTML's
+// elements that show what is written in them, or among CLOSED, from an opening one to its closing one. Anything else
+// shows as the text it is, as every tag does where raw HTML is not kept, and so does a bare `<area>`, `<img>`,
+// `<input>`, `<source>` or `<track>`, which would show nothing: such a tag is most often a word of the text (`<int>`,
+// `wpaste get <post-id>`, `cp <source> <dest>`, "the <script> tag"), and as a tag it took itself out of its line, or
+// with it all that followed (`<script>`, `<path>`, `<dialog>`). A comment stays hidden. An element of SHOWN left open
+// does what it does, as on GitHub (`<details>` hides what follows, `<s>` strikes it).
 const SHOWN = /^(?:a|abbr|acronym|address|area|article|aside|b|bdi|bdo|big|blockquote|br|button|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|fieldset|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|input|ins|kbd|label|legend|li|main|map|mark|marquee|nav|nobr|ol|p|picture|pre|q|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|track|tt|u|ul|var|wbr)$/i;
 // These hide the text in them, hold tags of their own, or are oftener a word of the text (`cd <dir>`), so they are tags
 // only from an opening one to its closing one, with every tag between the two (an SVG's `<path>`).
 const CLOSED = /^(?:audio|canvas|data|datalist|dialog|dir|math|menu|meter|output|progress|rp|search|select|svg|template|video)$/i;
 // Where in `text` a tag that is one starts, or a comment. In one pass, as a post may hold thousands.
 function tagsIn(text) {
-	const tags = new Set(), waiting = [], open = new Map();		// `open`: an opened CLOSED's name, and its place in `waiting`
-	for (const { index, 1: end, 2: name } of text.matchAll(/<(?:!--|(\/?)([a-z][^\s\/>]*))/gi)) {
+	// `waiting`: where the tags that are none yet start; `open`: by CLOSED name, where in `waiting` its open ones are.
+	const tags = new Set(), waiting = [], open = new Map();
+	for (const { index, 1: end, 2: name } of text.matchAll(/<(?:!--|(?!(?:area|img|input|source|track)>)(\/?)([a-z][^\s\/<>]*))/gi)) {
 		if (!name || SHOWN.test(name)) { tags.add(index); continue; }
 		waiting.push(index);
-		const key = name.toLowerCase();
 		if (!CLOSED.test(name)) continue;
-		if (!end && !open.has(key)) open.set(key, waiting.length - 1);
-		if (!end || !open.has(key)) continue;
-		for (const at of waiting.splice(open.get(key))) tags.add(at);
-		for (const [other, at] of open) if (at >= waiting.length) open.delete(other);
+		const key = name.toLowerCase();
+		if (!open.has(key)) open.set(key, []);
+		if (!end) { open.get(key).push(waiting.length - 1); continue; }
+		const from = open.get(key).pop();
+		if (from === undefined) continue;
+		for (const at of waiting.splice(from)) tags.add(at);
+		// An element opened between the two and not closed there is closed by no later tag.
+		for (const places of open.values()) while (places.at(-1) >= waiting.length) places.pop();
 	}
 	return tags;
 }
 // Chinese, Japanese and Korean put no space between a mark and the next word, so by CommonMark's rule the second `**` of
-// `**结论：**可以上线` closes nothing and all four stars show. A run of `*` or `~~` beside one of these characters opens and
-// closes wherever no blank stops it: the published amendment (docs/deps.md, markdown-it).
+// `**结论：**可以上线` closes nothing and all four stars show. A run of two or more `*` or `~` beside one of these characters
+// opens and closes wherever no blank stops it. A single `*` keeps CommonMark's rule, so that the stars of a formula or of
+// a masked name stay (`单价*（1+税率）*数量`, `张*、李*`): less than the published amendment (docs/deps.md, markdown-it).
 const CJK = /[\u1100-\u11FF\u2E80-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFFEE\u{1B000}-\u{1B2FF}\u{20000}-\u{3FFFF}]/u;
 // `inTime` is a rule tried first at every block and at every inline token; it matches nothing, and throws once the
 // parse has run past the limit `renderHTML` was given.
@@ -114,7 +122,7 @@ function makeMarkdownRenderer(html, breaks) {
 			// The whole character on each side (a rare Chinese one is two code units); none counts as a blank.
 			const before = this.src.codePointAt(start - 2) > 0xFFFF ? this.src.slice(start - 2, start) : this.src[start - 1] ?? ' ';
 			const after = end < this.posMax ? String.fromCodePoint(this.src.codePointAt(end)) : ' ';
-			if (canSplitWord && (CJK.test(before) || CJK.test(after))) {
+			if (canSplitWord && run.length > 1 && (CJK.test(before) || CJK.test(after))) {
 				run.can_open = /\S/.test(after);
 				run.can_close = /\S/.test(before);
 			}
@@ -137,15 +145,20 @@ function makeMarkdownRenderer(html, breaks) {
 		const inlineTag = own('inline', 'html_inline'), blockOfTags = own('block', 'html_block');
 		const starts = (state, at) => state.src[at] === '<' && (state.tags ??= tagsIn(state.src)).has(at);
 		md.inline.ruler.at('html_inline', (state, silent) => starts(state, state.pos) && inlineTag(state, silent));
-		md.block.ruler.at('html_block', (state, line, end, silent) =>
-			starts(state, state.bMarks[line] + state.tShift[line]) && blockOfTags(state, line, end, silent),
-		{ alt: ['paragraph', 'reference', 'blockquote'] });
-		// The tags inside a block of raw HTML, which markdown-it passes through whole. A block whose first tag is one only by
-		// the rest of the post is a piece of an element with blank lines in it (an SVG), and stays whole.
-		md.renderer.rules.html_block = (tokens, i) => {
-			const block = tokens[i].content, tags = tagsIn(block);
-			return tags.has(block.indexOf('<')) ? block.replace(/</g, (lt, at) => tags.has(at) ? lt : '&lt;') : block;
-		};
+		md.block.ruler.at('html_block', (state, line, end, silent) => {
+			let at = state.bMarks[line] + state.tShift[line];
+			if (!starts(state, at) || !blockOfTags(state, line, end, silent)) return false;
+			// markdown-it passes such a block through whole, its lines without their indents and quote marks: so each `<` in
+			// it is the post's next one from where the block starts, and is text unless a tag of the post's starts there.
+			if (!silent) {
+				const block = state.tokens.at(-1);
+				block.content = block.content.replace(/</g, () => {
+					at = state.src.indexOf('<', at);
+					return state.tags.has(at++) ? '<' : '&lt;';
+				});
+			}
+			return true;
+		}, { alt: ['paragraph', 'reference', 'blockquote'] });
 	}
 	// The last rule of all, so that it counts the links `linkify` makes. Each token with a tag counts, but one that closes
 	// it: it makes an element, but for a line end in a file (`breaks` off), which counts all the same; a picture's alt

@@ -84,7 +84,7 @@ HOSTILE = {
 TEXT_MAX = 65_536    # TEXT_POST_MAX in app.py: no text the page renders is longer, in characters, than its UTF-8 bytes
 TOKENS = ['```', '[a](/', '[a](/[]', '[a](/]', '[a](/[', '[a](/a](', '[a](http://', '[a](https://', '[a](#', '[a](./',
           '[a](../', '[a]', '[a', '[', ']', '(', ')', '|', '|---', '|---|---', '|---|---|', ':---:', '---', '===', '**',
-          '**a', '\u2E80**a', '\uFFEF**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
+          '**a', '*', '-', '+', '#', '# ', '#!', '- ', '* ', '+ ', '1.', '1. ', '>', '> ', '`', '`a', 'x\n', 'x\n---',
           'x\n===', ';', '{', '}', 'a:', ' a:', '.md', '.markdown', '.htm', '.html', 'x',
           '<!doctype', '<html', 'diff -', 'commit 0123456789abcdef', 'commit 0123456 (', 'commit 0123456 (a)\nauthor: ',
           'commit 0123456\nmerge: ', 'from 0123456789',
@@ -110,8 +110,8 @@ LETTERS = 'acdefghiklmnoprstuwy'  # the letters of the words the patterns write 
 
 def written(bodies):
     '''Every character the patterns' text writes (rule 1).'''
-    return {chr(int(code, 16)) if code else ESCAPES.get(escaped, escaped) if escaped else plain
-            for body in bodies for code, escaped, plain in re.findall(r'\\u([0-9A-F]{4})|\\(.)|(.)', body, re.S)
+    return {ESCAPES.get(escaped, escaped) if escaped else plain
+            for body in bodies for escaped, plain in re.findall(r'\\(.)|(.)', body, re.S)
             if not escaped or escaped not in CLASSES}
 
 
@@ -268,8 +268,11 @@ NO_MARKDOWN = as_javascript_reads(STARTS)[0]
 
 def is_json(text):
     '''isJSON: JSON.parse takes the whole text, and it is an array or an object.'''
+    def refuse(word):
+        raise ValueError(f'{word} is no JSON')     # Python's reader takes NaN and Infinity, JSON.parse does not
+
     try:
-        return isinstance(json.loads(text), (list, dict))
+        return isinstance(json.loads(text, parse_constant=refuse), (list, dict))
     except ValueError:
         return False
 
@@ -359,7 +362,8 @@ REPORTS = {
     'a mail': 'From the **board**: ok\n',
     'a list of numbers': '1. a\n> **b**\n',
     'a sentence in quotes, which JSON.parse takes too': '"this is **very** good"\n',
-    'JSON with a word after it': '{"a": "see **b**"}\nis what came back\n'}
+    'JSON with a word after it': '{"a": "see **b**"}\nis what came back\n',
+    'what JSON.parse refuses': '{"a": NaN, "b": "see **b**"}\n'}
 
 
 @pytest.mark.parametrize('name', MACHINE_TEXTS)
@@ -370,19 +374,6 @@ def test_a_diff_and_json_are_no_markdown(name):
 @pytest.mark.parametrize('name', REPORTS)
 def test_a_report_that_quotes_a_diff_or_starts_nearly_like_one_is_markdown_as_before(name):
     assert before(REPORTS[name]) and now(REPORTS[name])
-
-
-# Bold inside a line of Chinese, Japanese or Korean, which puts no space before it, is a sign as in English; two stars
-# inside a Latin word or a formula are none.
-BOLD_IN_A_LINE = {
-    '这个方案**非常重要**，请注意。': True, 'これは**重要**です。': True, '이것은**중요**합니다': True, '注意：**不要删除**这个文件。': True,
-    '「**重要**」': True, '（**重要**）请看': True, 'This plan is **very important**, take care.': True,
-    'x**2 + y**2': False, 'π**2 + r**2': False, 'a**b**c': False, 'é**b**': False, '价格是 5*3*2 元': False, '重要** 不是**粗体': False}
-
-
-@pytest.mark.parametrize('text', BOLD_IN_A_LINE)
-def test_bold_inside_a_line_of_chinese_or_japanese_is_a_sign(text):
-    assert now(text) is BOLD_IN_A_LINE[text]
 
 
 # A named text file is shown by its name (detectTextMode), in any case, whatever its content.
@@ -409,13 +400,13 @@ def test_a_named_text_file_is_shown_by_its_name():
     rewrite that dropped `.markdown` or `.htm` would otherwise pass), with the statements that use them as the page
     writes them.'''
     assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
-    start = SCRIPT.index(r'const MARKDOWN_NAME = /\.(md|markdown)$/i;')
-    assert SCRIPT[start + 1] == r'const HTML_NAME = /\.html?$/i;'
+    assert r'const MARKDOWN_NAME = /\.(md|markdown)$/i;' in SCRIPT
     start = SCRIPT.index('function detectTextMode(content, message, open) {')
-    assert SCRIPT[start:start + 10] == [
+    assert SCRIPT[start:start + 11] == [
         'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
         "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
-        "if (HTML_NAME.test(message.filename)) return 'html';", "return 'plain';", '}',
+        "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
+        "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return 'html';",
         "if (looksLikeMarkdown(content)) return 'markdown';",
         "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';", "return 'plain';", '}']
     for name, mode in FILE_NAMES.items():
@@ -427,8 +418,8 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
     (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
     by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
     would make a comment and one heading Markdown, and every one-sign paste with it), in a text that does not start as
-    git's or diff's output and is no JSON; and its one caller, detectTextMode, asks it
-    first on every board. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
+    git's or diff's output and is no JSON; and its one caller, detectTextMode, asks it first on an open board, and on the
+    others once isHTML has had a paste that starts with `<` and ends with `>`. looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so
     a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
     start = SCRIPT.index('function isJSON(str) {')
     assert SCRIPT[start:start + 13] == [
@@ -497,7 +488,8 @@ OPEN_BOARD_MODES = {
 @pytest.mark.parametrize('name', OPEN_BOARD_MODES)
 def test_a_paste_that_starts_with_a_tag_on_a_board_anyone_may_post_to(name):
     '''On a board anyone may post to a paste that starts with `<` is HTML, shown as its source, unless it looks like
-    Markdown (as on a private board, where the others are HTML only when isHTML knows every tag of theirs; the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
+    Markdown (on the other boards one that also ends with `>` and that isHTML takes, every tag of it known, is HTML before this
+    is asked; the same looksLikeMarkdown as for every other paste, run here by the patterns the page has, read as
     JavaScript reads them); any other paste is Markdown when it looks like it, else plain, as on every board. The
     hostile HTML has no Markdown sign, so it is HTML and nothing parses it.'''
     text, mode = OPEN_BOARD_MODES[name]

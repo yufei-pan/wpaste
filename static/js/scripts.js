@@ -416,12 +416,12 @@ function upload(formData, xhr = new XMLHttpRequest()) {
 	});
 }
 
-// The upload field for a file, by what the file is, however it came: a Markdown or HTML file goes as text, so it shows
-// by its name as the card does (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
+// The upload field for a file, by what the file is, however it came: a Markdown file goes as text, so it shows rendered
+// (past 64 KiB the server keeps it as a file), a picture as a picture under whichever picker it was chosen. What the
 // browser knows no type of goes by the picker it came from; so does a `.ts`, which browsers call a video and which is
 // most often TypeScript.
 function uploadField(file, picker = 'file') {
-	if (MARKDOWN_NAME.test(file.name) || HTML_NAME.test(file.name)) return 'text';
+	if (MARKDOWN_NAME.test(file.name)) return 'text';
 	if (/\.ts$/i.test(file.name)) return picker;
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
@@ -580,7 +580,7 @@ const MARKDOWN_STRONG = [
 	/```[\s\S]*?```/,                                       // fenced code block
 	/\[[^\[\]\n]+\]\((https?:\/\/|\/|#|\.\.?\/)(?:(?!\]\()[^)\s])*\)/,  // [link](url)
 	/^[ \t]*(?:\|[ \t]*)?:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+(?:\|[ \t]*)?$/m,   // table separator row
-	/(^|[\s(\u2E80-\uFFEF])\*\*\S(?:[^*\n]*\S)?\*\*/m,      // **bold**, after a Chinese or Japanese character too: no space there
+	/(^|[\s(])\*\*\S(?:[^*\n]*\S)?\*\*/m,                   // **bold**
 ];
 // Signs that code and configs share ('# comment', '- item'): two are needed,
 // and none of the code hints below.
@@ -661,15 +661,17 @@ function isPaste(message) {
 	return !message.filename || message.filename === `${message.id}.txt`;
 }
 
-const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text, and an HTML file
-const HTML_NAME = /\.html?$/i;
+const MARKDOWN_NAME = /\.(md|markdown)$/i;       // uploadField sends such a file as text
 
 // A named text file is shown by its name, which the sender chose: a Markdown
 // file renders even when it holds only headings and paragraphs (a mode of its
 // own: a line end is a space there, a line break in a paste, render.js), and
 // code stays plain. Only a paste, where nothing else is known, is guessed from
 // its content.
-// Whether it is Markdown is asked first, on every board: a README often starts
+// Where raw HTML is kept (not `open`), a paste that starts with `<`, ends with
+// `>` and isHTML takes is HTML, whatever Markdown signs it holds (a log in a
+// <pre>, a page led by a comment). For every other paste, and on every paste of
+// an open board, whether it is Markdown is asked first: a README often starts
 // with an HTML tag (`<h1 align="center">`) or a comment, and its signs (a strong
 // one, or two weak ones and no code hint) say what it is.
 // On an open board (`open`) any other paste that starts with `<` is taken for
@@ -681,9 +683,10 @@ const HTML_NAME = /\.html?$/i;
 function detectTextMode(content, message, open) {
 	if (message && !isPaste(message)) {
 		if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';
-		if (HTML_NAME.test(message.filename)) return 'html';
+		if (/\.html?$/i.test(message.filename)) return 'html';
 		return 'plain';
 	}
+	if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return 'html';
 	if (looksLikeMarkdown(content)) return 'markdown';
 	if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';
 	return 'plain';
