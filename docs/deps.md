@@ -935,19 +935,21 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     is left for it (the `words` rule, on the paragraph's finished tokens, so a closing tag in code closes none); a line
     that starts with the tag of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag and doesn't go on
     with a paragraph, is HTML whatever follows. An SVG or a video that starts a line, and that Markdown would cut in
-    two, at a blank line or at a line that starts with a comment or a `<source>` (`CUTS`), is raw HTML up to its closing
-    tag's line, on its own or in a block, but not past its list item or quote, when its closing tag stands at a line's
-    start or after a `>` (`CLOSES_MARKUP`): one that was left open, and is closed by a word of the prose below, is text.
-    Every other `<` of a block is written as `&lt;`. The rules ask where the parser stands, so what a code span or a
-    fence of backticks names never comes to them. A tag that is text no longer holds what follows it, so a picture
-    inside an unfenced `<script>` is drawn, where it was part of the script; DOMPurify cleans it all the same.
+    two, at a blank line or at a line that starts with a comment or a `<p>` (`CUTS`; of the tags that end a paragraph
+    the one such an element holds), is raw HTML up to its closing tag's line, on its own or in a block, but not past its
+    list item or quote, when its closing tag stands at a line's start or after a `>` (`CLOSES_MARKUP`): one that was
+    left open, and is closed by a word of the prose below, is text. Every other `<` of a block is written as `&lt;`. The
+    rules ask where the parser stands, so what a code span or a fence of backticks names never comes to them. A tag that
+    is text no longer holds what follows it, so a picture inside an unfenced `<script>` is drawn, where it was part of
+    the script; DOMPurify cleans it all the same.
     Of 17,139 Markdown files with a `<name` in them (one machine's packages, documents and agents' reports, many of them
     versions of one text), 4,167 come out other than by markdown-it's rules alone: the words in angle brackets show, and
     in 126 the lines around one are paragraphs or lists again (2026-12-25). Three hold a video or an SVG as an element. A
     word with more after its name (`<a trip>`) is still taken for a tag, in about 20. An SVG shows as source, and none
     of these files has such a one, when it has no attribute, has a backtick or another SVG in it (which is drawn), or has
     a blank line or a comment line in it and stands after text (on its line, or on the line above it) or is closed right
-    after a word.
+    after a word, or fills a line of a list item with its opening tag
+    while its other lines aren't indented under the item.
   Two rules of ours (the bounds, below), added through the public ruler API: `in_time`, before
   markdown-it's first block rule and its first inline rule (`before('table', ...)`, `before('text', ...)`, which throws
   when a version has no rule of that name), and `parts_max`, the last of its core rules, which reads the finished tokens

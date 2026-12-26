@@ -85,9 +85,9 @@ const PARAGRAPH_PARTS_MAX = 500;
 const TAG = /<(?:!--|(?!a>)\/?(?:a|abbr|acronym|article|aside|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hgroup|hr|i|img|ins|kbd|li|main|mark|marquee|nav|nobr|ol|p|picture|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|u|ul|var|wbr)(?=[\s\/>])|(audio|math|meter|progress|svg|video)\s(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;
 const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');
 // Of an SVG or a video as a whole: whether Markdown would cut it in two, at a blank line or a line that starts with a
-// comment or a `<source>`, and whether its closing tag stands where markup has it, at a line's start or after another tag,
+// comment or a `<p>`, and whether its closing tag stands where markup has it, at a line's start or after another tag,
 // and not in a sentence ("add </svg> at the end").
-const CUTS = /\n[ \t>]*(?:\n|<(?:!--|source\s))/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;
+const CUTS = /\n[ \t>]*(?:\n|<(?:!--|p[\s>]))/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;
 function tagAt(text, at) {
 	TAG.lastIndex = at;
 	return TAG.exec(text);

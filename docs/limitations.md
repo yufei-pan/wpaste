@@ -374,12 +374,13 @@ don't raise these again without new evidence.
 - Kind: known limitation.
 - What the operator sees: the source in place of the picture for an SVG, a video or a player with no attribute, with a
   backtick or another of its kind in it, or with a blank line or a comment line in it and text before it (on its line,
-  or on the line above it) or a word right before its closing tag. One that was left open takes what follows with it up
-  to a line that starts with its closing tag. Form fields, buttons, `<dialog>` and `<template>` show as the text they
-  are. A line that starts with the tag of a block is HTML whatever follows, so "`<details>` blocks fold now." at a
-  line's start, without the backticks, folds what comes after it, and a word with more after its name (`<a trip>`) is
-  taken for a tag and gone. An `.svg` file shows as a picture as before. Of 17,139 Markdown files with tags none has
-  such an SVG, one has buttons, and about 20 have such a word (2026-12-25).
+  or on the line above it) or a word right before its closing tag, or, in a list, whose opening tag fills its line and
+  whose other lines aren't indented under the item. One that was left open takes what follows with it up to a line that
+  starts with its closing tag. Form fields, buttons, `<dialog>` and `<template>` show as the text they are. A line that
+  starts with the tag of a block is HTML whatever follows, so "`<details>` blocks fold now." at a line's start, without
+  the backticks, folds what comes after it, and a word with more after its name (`<a trip>`) is taken for a tag and
+  gone. An `.svg` file shows as a picture as before. Of 17,139 Markdown files with tags none has such an SVG, one has
+  buttons, and about 20 have such a word (2026-12-25).
 - Why: to draw them, the tags of a whole post would have to be matched with each other, and then a tag named in a
   report hides what follows it.
 - Revisit when: the owner meets one of them in a post of their own.

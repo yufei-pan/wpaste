@@ -987,7 +987,7 @@ RENDER_CODE = [
     (rf'const TAG = /<(?:!--|(?!a>)\/?(?:{TAG_NAMES})(?=[\s\/>])|({WHOLE_NAMES})\s'
      r'(?:(?!<\1\s)[^`])*?<\/\1\s*>)/iy;'),
     "const TAG_OR_LESS = new RegExp(`${TAG.source}|<`, 'gi');",
-    r'const CUTS = /\n[ \t>]*(?:\n|<(?:!--|source\s))/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;',
+    r'const CUTS = /\n[ \t>]*(?:\n|<(?:!--|p[\s>]))/, CLOSES_MARKUP = /[\n>][ \t]*<\/\w+\s*>$/;',
     'function tagAt(text, at) {',
     'TAG.lastIndex = at;',
     'return TAG.exec(text);',
@@ -1209,9 +1209,10 @@ DRAWN = {
     'after text on a line before it': ('<video a="1">\n\nno player\n</video>', True),
     'left open, then named inside a line': ('<svg a="1">\n\nadd </svg> at the end', False),
     'left open, then named at a line\'s end': ('<svg a="1">\n\n- it renders once you add </svg>\n\n**b**', False),
-    'a video with its opening tag and its sources on lines': ('<video\n a="1">\n<source src="a">\n</video>', True),
+    'a video with its opening tag on lines and a paragraph in it': ('<video\n a="1">\n<p>No video.</p>\n</video>', True),
     'on one line': ('<svg a="1"><g/></svg> **Status**', False),
     'over lines that Markdown keeps together': ('<svg\n a="1">\n<g/>\n</svg> **Status**', False),
+    'a video with its sources on lines': ('<video\n a="1">\n<source src="a">\n</video> **Demo**', False),
 }
 
 
