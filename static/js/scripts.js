@@ -113,9 +113,9 @@ showSwitch();
 // ===========================================================================
 const POLL_INTERVAL = 5000;
 // A plain poll's deadline: under POLL_INTERVAL, so a hung server reads as offline before the next tick. A held poll's
-// is this and WAIT_MAX together (pollOnce).
+// is this and WAIT_MAX together (pollOnce), and a short list's is this (fetchMessages).
 const POLL_TIMEOUT = 4000;
-// The list's idle deadline: 30 s with nothing from the server is a stall. The
+// The whole list's idle deadline: 30 s with nothing from the server is a stall. The
 // server builds a list before it sends its headers, in a few ms for a list of
 // ~1 MB, and a slow link still brings its body chunk by chunk: that list
 // loaded whole in 39 s over a link throttled to 25 KB/s (both measured
@@ -137,7 +137,8 @@ let pollAgain = false;
 // first whole list (the first hold starts when it is drawn, not at the first
 // tick); so does a change a held poll brought, once per tick (rearm: a post
 // and its follow-up show at once, and a board that changes all the time costs
-// two to three lists per tick). A poll the server answers at once for want of a
+// two to three lists per tick, on a long board each a short and a whole one).
+// A poll the server answers at once for want of a
 // slot is a held one to the page: a change it brings takes the tick's re-arm
 // like any, and one that brings none asks for nothing before the tick: no spin.
 const WAIT_MAX = (Number(document.body.dataset.wait) || 0) * 1000;
@@ -258,15 +259,12 @@ async function pollOnce() {
 	// over (lastKnownUpdate is 0: the page's first poll, one after a first whole list that failed, or one after the
 	// storage handler cleared the clock) a poll fetches the list itself: the first cards wait for no /last-update
 	// round trip.
-	// While no card is drawn either, the newest FIRST_CARDS posts are asked for beside the whole list, and first, so
-	// their request goes out first: a long board's first screen then waits for a few KB, not for the whole list
-	// (the option the user picked estimated about 150 ms sooner from far away, the plan a 55 ms round trip to a far
-	// host; not measured on the live board yet), and the whole list comes as soon as it would alone (one after the
-	// other would add a round trip to it). The poll does not wait for the short one: a short request that stalls would
-	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. A change of a long board asks for
-	// both as well (below). A short list's answer, drawn or not, changes nothing once a whole list was handed over or a
-	// newer whole list was asked for, and no list's does once a 401 has locked the page (fetchMessages).
-	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
+	// While no card is drawn either, the newest FIRST_CARDS posts are asked for too, first, so a long board's first
+	// screen waits for a few KB (without them the first card came 0.1 to 1.3 s later on a phone's or a far link,
+	// 2026-12-26). Here the whole list is sent with them: asked for once they have answered, it would come a round trip
+	// later. Only the whole one is waited for: a short request that stalls would hold every poll, though the whole list
+	// is drawn.
+	// No list is fetched during an action button's hold, this first poll's either (a card of a short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
 		if (actionHolds.size) return;
@@ -332,11 +330,12 @@ async function pollOnce() {
 	// The clock moves only once a list has come and been handed over to be drawn
 	// (fetchMessages), so a failed fetch is retried on the next poll instead of
 	// leaving the list stale.
-	// The newest posts are asked for beside it, and first, as on the first poll: a new post then shows before the whole
-	// list has come, 0.1 to 0.65 s sooner on a phone's or a far link (boards of 538 and 3,000 posts, 2026-12-26). Where
-	// no more cards than those are drawn, the whole list is as short.
-	if (renderedMessages.size > FIRST_CARDS) fetchMessages(FIRST_CARDS);
-	await fetchMessages();
+	// The newest posts are asked for first, alone, and the whole list once they have answered: sent together, the whole
+	// list's bytes often went ahead on the one connection. Behind frpc (538 posts, one tab, 2026-12-26) a new post then
+	// showed after 240 ms on a far link and 102 on a phone's, where with the whole list alone it took 908 and 387, and
+	// the whole list came 60 to 150 ms later. Where no more cards than those are drawn, the whole list is as short.
+	if (renderedMessages.size > FIRST_CARDS) await fetchMessages(FIRST_CARDS);
+	if (pollTimer) await fetchMessages();       // not after a 401 of the short one: the page is locked
 }
 
 // The dot's pulse starts again: its class off, and back after the next frame
@@ -780,31 +779,32 @@ function detectTextMode(content, message, open) {
 // The board's list, drawn; then its clock is the one drawn, which the poll
 // compares, and the live dot pulses. A list that fails leaves both as they
 // were, so the next poll tries again. With `limit`, the newest posts only
-// (?limit=), the short list a poll asks for beside the whole one: it sets
-// neither the clock nor the pulse. The two are in flight together, so each answer
-// is dropped, whatever it is (a list, an error), once it can no longer change
-// the page: a short list once a whole one was handed over since it was asked for
-// (lastKnownUpdate has moved: the whole list holds every card the short one
-// would draw, but one deleted meanwhile, and a failure of the short one tells
-// nothing the whole one hasn't), any list once a 401 has locked the page
-// (stopPolling: pollTimer is null from then until a login),
-// and a list once a newer whole list was asked for (listSeq: a login in
-// another tab fetches the list again, and the answer of one fetched before the
-// browser had the session cookie, drawn logged out, must not land after it; the
-// short list is the same: it takes the number of the whole list sent with it, so
-// a whole list asked for after them drops both). The check comes after every wait.
+// (?limit=), the short list a poll asks for first: it sets neither the clock nor
+// the pulse, has a poll's deadline, so that one that stalls holds little, and
+// says nothing when it fails (but a 401), as the whole one follows and tells.
+// An answer is dropped, whatever it is (a list, an error), once it can no longer
+// change the page: any list once a 401 has locked the page (stopPolling:
+// pollTimer is null from then until a login), and once a newer whole list was
+// asked for (listSeq: a login in another tab fetches the list again, and the
+// answer of one fetched before the browser had the session cookie, drawn logged
+// out, must not land after it). A short list takes the number of the whole list
+// that follows it, so one asked for after that drops both; it is dropped as well
+// once the clock drawn is another than at its asking: a whole list was handed
+// over since, or a login in another tab cleared the clock (at a change the short
+// list goes alone, and the login's own whole list takes its very number). The
+// check comes after every wait.
 async function fetchMessages(limit) {
     const mine = limit ? listSeq + 1 : ++listSeq, clock = lastKnownUpdate;
-    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== clock) || mine !== listSeq;
+    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== clock) || listSeq > mine;
     let response;
     try {
-        response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
+        response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), limit ? POLL_TIMEOUT : LIST_TIMEOUT);
     } catch (e) {
-        if (dropped()) return;
+        if (limit || dropped()) return;
         markFetchError(e);
         return;
     }
-    if (dropped()) return;
+    if (dropped() || (limit && !response.ok && response.status !== 401)) return;
     if (response.status === 401) {   // drawn at once, a hold or not, as pollOnce's
         stopPolling();
         await takeDenial(response);
@@ -817,7 +817,7 @@ async function fetchMessages(limit) {
     try {
         result = await response.json();
     } catch (e) {
-        if (dropped()) return;
+        if (limit || dropped()) return;
         setConnState('error', 'bad response');
         return;
     }

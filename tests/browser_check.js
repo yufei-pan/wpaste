@@ -139,16 +139,25 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const send = async (p, text) => { await box(p).fill(text); await button(p, 'Send message').click(); };
   // Answers a request that matches with what `reply` does, until the function this gives is called.
   const stand = async (p, address, reply) => { await p.route(address, reply); return () => p.unroute(address); };
-  // Lets a request through at once, and its answer to the page after `ms`.
+  // Lets a request through at once, and its answer to the page after `ms`; or, `ms` a function, which is called once the
+  // server has answered, when what it gives comes true.
   const late = async (r, ms) => {
     const q = r.request(), sent = q.headers(), { pathname, search } = new URL(q.url()), [login] = await context.cookies();
     const headers = { ...NO_WAIT, 'x-wpaste': '1', cookie: login ? `session=${login.value}` : '',
       'content-type': sent['content-type'] || '' };
     const answer = await fetch(SERVER + pathname + search, { method: q.method(), headers, body: q.postDataBuffer() });
     const body = Buffer.from(await answer.arrayBuffer());
-    await sleep(ms);
+    await (typeof ms === 'function' ? ms() : sleep(ms));
     if (answer.headers.has('set-cookie')) await context.addCookies([session(answer)]);
     await r.fulfill({ status: answer.status, contentType: answer.headers.get('content-type'), body }).catch(() => {});
+  };
+  // Holds back the answers to what a page asks of `address`, each the one the server had when the page asked:
+  // [comes true once the server has answered the first, lets them all go].
+  const held = async (p, address) => {
+    let ask, go;
+    const asked = new Promise((resolve) => { ask = resolve; }), goes = new Promise((resolve) => { go = resolve; });
+    await p.route(address, (r) => late(r, () => { ask(); return goes; }));
+    return [asked, go];
   };
   // A drop, or a paste, of files and texts ({ type: text }); whether the page took it for itself.
   const hand = (at, kind, files = [], texts = {}) => at.evaluate((el, [kind, files, texts]) => {
@@ -856,7 +865,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the posts after a failure', () => cards(p), 60);
   });
 
-  step('On a long board a new post shows before the whole list has come again; a deleted one goes with that, for good', async () => {
+  step('On a long board a new post shows before the whole list, asked for after the newest, has come; a deleted one goes with that', async () => {
     const board = await newBoard('read'), texts = [...Array(14).keys()].map((i) => `post ${i} of many`), ids = [];
     for (const text of texts) ids.push(await post(board, text));
     const p = await open(board), drawn = () => p.locator('.message pre').allTextContents();
@@ -868,14 +877,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       new MutationObserver((all) => all.forEach((one) => { note('-', one.removedNodes); note('+', one.addedNodes); }))
         .observe(list, { childList: true });
     });
-    // Holds the whole list back: when the page has asked for it, and what lets it go.
-    const hold = async () => {
-      let ask, go;
-      const asked = new Promise((resolve) => { ask = resolve; }), goes = new Promise((resolve) => { go = resolve; });
-      await p.route(/\/messages$/, async (r) => { ask(); await goes; await r.continue(); });
-      return [asked, go];
-    };
-    let [asked, go] = await hold();
+    // The whole list is held back until `go`.
+    let go;
+    const goes = new Promise((resolve) => { go = resolve; });
+    await p.route(/\/messages$/, async (r) => { await goes; await r.continue(); });
     await post(board, 'a new one');
     await card(p, 'a new one').waitFor({ timeout: SOON });
     same('the posts', await drawn(), ['a new one', ...[...texts].reverse()]);
@@ -883,17 +888,47 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     go();
     const left = ['a new one', ...texts.filter((text) => text !== texts[1]).reverse()];
     await until('the posts', drawn, left);
-    // The newest posts come after the whole list, with one that is deleted by then.
-    await p.route(/limit=/, (r) => late(r, 1500));
-    [asked, go] = await hold();
-    const gone = await post(board, 'soon gone');
+    same('what came and went', await p.evaluate(() => window.moves), ['+a new one', `-${texts[1]}`]);
+    // While the newest are held back no whole list is asked for.
+    const lists = [];
+    p.on('request', (r) => { const { pathname, search } = new URL(r.url()); if (pathname.endsWith('/messages')) lists.push(search); });
+    const [asked, release] = await held(p, /limit=/);
+    await post(board, 'one more');
     await asked;
     await sleep(500);
-    await call(board, `/delete/${gone}`, {});
-    go();
-    await sleep(2500);
-    same('the posts', await drawn(), left);
-    same('what came and went', await p.evaluate(() => window.moves), ['+a new one', `-${texts[1]}`]);
+    same('the lists asked for', lists, ['?limit=12']);
+    release();
+    await until('the lists asked for', () => lists, ['?limit=12', '']);
+    await until('the posts', drawn, ['one more', ...left]);
+    // Newest that never come hold the whole list no longer than a poll waits, and nothing is said of them.
+    await p.route(/limit=/, () => {});
+    const whole = p.waitForRequest(/\/messages$/);
+    const [, come] = await held(p, /\/messages$/);
+    await post(board, 'the last');
+    await whole;
+    same('the dot', await dotSays(p), 'live');
+    come();
+    await card(p, 'the last').waitFor();
+  });
+
+  step('The newest posts asked for before a login in another tab do not log the page out when they come after it', async () => {
+    const board = await newBoard('read', { owner: false });
+    for (let i = 0; i < 13; i++) await post(board, `post ${i}`);
+    const p = await open(board), other = await open(board);
+    await until('the posts', () => cards(p), 13);
+    await button(other, 'Log in').click();
+    await other.keyboard.type(await code(board.secret));
+    const [asked, release] = await held(p, /limit=/);      // as the board is before the login
+    await post(board, 'a new one');
+    await asked;
+    await other.keyboard.press('Enter');
+    await button(p, 'Settings').waitFor();          // the login opens this tab too
+    await p.route(/\/messages$/, () => {});          // and no whole list puts right what comes next
+    const came = p.waitForResponse(/limit=/);        // none, and the step fails, when the page has given up on it
+    release();
+    await came;
+    await sleep(500);
+    same('it is still logged in', await button(p, 'Settings').count(), 1);
   });
 
   step('A new post shows while a long board is still being drawn, and the rest of the board comes under it', async () => {
