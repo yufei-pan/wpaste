@@ -498,7 +498,8 @@ def script_text(name):
 
 def test_every_post_that_is_drawn_goes_through_sanitize():
     """Each `return` of renderHTML gives what `sanitize` gave, nothing beside it, and so does the line that draws it.
-    DOMPurify's setConfig would have it ignore the options that each call of `sanitize` gives."""
+    DOMPurify's setConfig would have it ignore the options that each call of `sanitize` gives. Pinned because what a
+    post covers, names or sends needs no script."""
     render, script = script_text('render.js'), script_text('scripts.js')
     assert [line for line in function_lines(render, 'sanitize') if 'return' in line] == [
         "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });"]
@@ -511,7 +512,8 @@ def test_every_post_that_is_drawn_goes_through_sanitize():
 
 def test_the_page_takes_the_same_boards_for_open_as_the_server():
     """A tripwire: on a board that strangers may post to, the page parses no post's raw HTML before a click, and it knows
-    such a board by a list of its own. A permission level added to can() (boards.py) belongs in it too."""
+    such a board, and a readable one, by lists of its own (openBoard(), canRead()). A permission level added to can()
+    (boards.py) belongs in them too."""
     script = script_text('scripts.js')
     for function, action in (('openBoard', 'post'), ('canRead', 'read')):
         levels = re.search(rf"^function {function}\(\) .*?\[(.*?)\]\.includes\(BOARD_PERM\); \}}$", script, re.M)[1]

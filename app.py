@@ -785,7 +785,7 @@ app.config['SESSION_REFRESH_EACH_REQUEST'] = False
 # site's own address (https, its name), which the curl view prints before each
 # file, and request.remote_addr the visitor's. This is the ONLY safe way to read
 # either: a raw `XFF.split(',')[0]` returns the client-supplied (spoofable) left
-# end. With 0 hops both are as the direct peer asked.
+# end. With 0 hops both are as the direct peer asked. The core asks request.remote_addr nowhere; a plugin may.
 if TRUSTED_PROXY_HOPS > 0:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXY_HOPS,
                             x_proto=TRUSTED_PROXY_HOPS, x_host=TRUSTED_PROXY_HOPS)
@@ -1249,7 +1249,9 @@ def board_retention(slug):
 
 def _purge(state, message_id):
     '''Delete one post, its file and then its row (no permission check). False when the file could not be removed: then
-    the row stays and no clock moves (each rebuild would purge, and move the clock, again).'''
+    the row stays and no clock moves (each rebuild would purge, and move the clock, again). The `in` before the `del`,
+    here and in the delete route, does no harm: TSVZ's `del` of a key already gone is quiet (read in 5.21, the floor
+    requirements.txt sets: quiet too when the key goes between its own look and its delete).'''
     if message_id in state.index:
         if not delete_file_on_disk(state, message_id):
             return False
@@ -1259,8 +1261,8 @@ def _purge(state, message_id):
 
 def _stale(row, retention, now):
     '''True if a message row is due for purging: older than `retention`
-    (0 = never), or blank — a tombstone written by TSVZ < 3.39 reloads as an
-    empty row, and purging it writes a proper one.'''
+    (0 = never), or blank — a tombstone written by TSVZ < 3.39 (`<sep>`
+    fillers) reloads as an empty row, and purging it writes a proper one.'''
     try:
         unix_time = float(row[1])
     except (ValueError, TypeError, IndexError):
@@ -1420,7 +1422,8 @@ def board_fields(slug, perm, authed):
 #   base-uri 'none'         no <base> turns the page's relative addresses to another site.
 #   frame-ancestors 'self'  no other site shows the board in a frame, unseen over a page of its own, to take the clicks.
 # The template's two forms are `method="dialog"`, which outside a <dialog> sends nothing and starts no navigation: a
-# Send or Enter before scripts.js has run keeps what was typed (a refused send still stopped Chromium's script load).
+# Send or Enter before scripts.js has run keeps what was typed (a send the policy refuses had Chromium cancel the
+# script's load, and the page stayed without it until a reload).
 PAGE_CSP = "script-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 
@@ -1613,7 +1616,8 @@ def list_json(answer):
     '''The list's JSON as UTF-8: jsonify's JSON value (sorted keys, compact, a newline at the end), with every
     character past ASCII written as itself, not as an escape, but a lone surrogate (LONE_SURROGATE). The largest live
     board's list was 43% smaller so, and its gzip 11% smaller and 10 ms faster to make (measured 2026-12-12 on a copy of
-    that list: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16).'''
+    that list: 1,251,948 to 715,926 bytes; gzip-6 290,583 bytes in 26 ms to 257,304 in 16). Every other JSON answer
+    keeps jsonify's ASCII.'''
     text = json.dumps(answer, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return LONE_SURROGATE.sub(lambda m: f'\\u{ord(m.group()):04x}', text).encode('utf-8')
 
@@ -2421,7 +2425,8 @@ def get_file(slug, message_id):
 @app.route('/delete_all', methods=['POST'], defaults={'slug': None})
 @app.route('/b/<slug>/delete_all', methods=['POST'])
 def delete_all_messages(slug):
-    '''Every post the board holds now; one that arrives meanwhile stays, whole.'''
+    '''Every post the board holds now; one that arrives meanwhile stays, whole. The clock moves even when a file could
+    not be removed, as others may have been.'''
     state, perm, authed = resolve(slug, 'delete')
     left = 0
     for id in list(state.index):

@@ -359,8 +359,9 @@ class Boards:
         for what is no code, and `alone` whether one code is enough today. After `most` wrong ones within a day, from
         anybody, it isn't, and only CODES_IN_A_ROW get in, from anywhere: so nobody is locked out, and nobody guesses.
         (Three codes of a million are right at any moment: ten tries a day, every day for a year, find one with a chance
-        of 1.1%.) The count is read and raised in one step, so requests sent side by side get no more tries; nothing
-        takes one off, and what is no code is not counted. In memory: a restart forgets it.'''
+        of 1.1%.) The code is looked at first, outside the lock that every request takes; the count is then read and
+        raised under it in one step, so requests sent side by side get no more tries; nothing takes one off, and what
+        is no code is not counted. In memory: a restart forgets it.'''
         meta = self.meta(slug)
         codes = meta and right_code(meta['secret'], typed)
         if codes is None:

@@ -35,7 +35,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 - **TSVZ** (`requirements.txt`, 5.21 or later): our own tool (same author): the TSV-backed indexes and the board
   registry. The pitfalls: 3.39 loses the first row of a file that was empty when it opened it, as `open_for_rows`
   makes a missing one; before 3.39 a single-key delete came back after a reload, and the tombstones those versions
-  wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion"). It appends every change; wpaste has it write a board's
+  wrote still reload as blank rows (`_stale` in `app.py`). It appends every change; wpaste has it write a board's
   index anew by `if index.dirty: index.rewrite(force=True)`, and the registry never (`docs/design/compaction.md`). Its
   options that rewrite by themselves (`rewrite_interval` and two more) go away, and wpaste sets none: 5.29 prints a
   warning for each (the suite's files that touch the indexes pass with 5.29 and print none, 2026-12-26). A row deleted
@@ -43,9 +43,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   next deletion or start.
 - **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238. It is handed
   a timezone-aware time by wpaste's own doing: `right_code` makes one when given no time, and its callers give none (a
-  naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12.0, which the suite runs, refuses a secret
-  under 112 bits once decoded; 2.12.4 (2026-12-03, the latest) refuses under 80 and warns under 128; wpaste's are 160
-  (32 characters of base32), which both take. `requirements.txt` pins no version.
+  naive one given would go through as it is; why that matters: `right_code` in `boards.py`). 2.12.0, which the suite
+  runs, refuses a secret under 112 bits once decoded; 2.12.4 (2026-12-03, the latest) refuses under 80 and warns under
+  128; wpaste's are 160 (32 characters of base32), which both take. `requirements.txt` pins no version.
 - **gzip** (standard library): compresses the text answers (`compress_answer`). Flask-Compress (1.26) was read and
   not taken: it needs brotli and backports.zstd, compresses a 206, answers gzip to `gzip;q=0`, and can't tell a post's
   bytes from a static file.
