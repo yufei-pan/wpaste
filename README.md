@@ -84,7 +84,9 @@ Read-only board as the page it is), so the board's list no longer
 carries a new huge text; texts stored before keep showing whole. **Messages
 are deleted after 4 hours** (`RETENTION_TIME`), on private boards too, until the config or the board's own Settings say otherwise; there `0` means
 never. Retention is enforced by a background sweep every minute, so it also
-applies to boards nobody opens.
+applies to boards nobody opens. The lines that deleted posts and past logins leave in `mainIndex.tsv`, `boards.nsv` and
+each board's `index.tsv` are taken out when the server starts and then every `INDEX_REWRITE_INTERVAL` (20 hours; `0`
+means never).
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the board's
 list, plugin pages and actions and the files of `static/` and of each plugin's `static/`; the curl view and a `?limit`

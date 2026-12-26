@@ -13,8 +13,9 @@ don't raise these again without new evidence.
   every page of every board down, the more the more there are; with thousands the server reaches what the service may
   start (systemd's `TasksMax`) or hold in memory, and then answers slowly or not at all. A restart doesn't help while
   they are there. Boards and logins made by the thousand also grow the registry file, which a tool that reads it whole
-  may then refuse, until TSVZ compacts it (after `INDEX_REWRITE_INTERVAL`, 20 h by default, with no change to it). What
-  the operator does: stop the service, `admin list`, `admin remove-board` for each board that isn't theirs, start.
+  may then refuse: what the logins added goes when the server compacts it (at its start and every
+  `INDEX_REWRITE_INTERVAL`, 20 h by default), a board's row only with the board. What the operator does: stop the
+  service, `admin list`, `admin remove-board` for each board that isn't theirs, start.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
   good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner

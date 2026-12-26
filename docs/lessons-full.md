@@ -966,3 +966,15 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   page could not say it, as only the server reads the value and knows the posts' ages.
 - Lesson: a setting whose change can delete at once can be asked beforehand what it would delete, by the one that reads
   it, on the same call with nothing written; the question to a person is the client's, so a program's call never waits.
+
+## 2026-12-26 The server compacts its indexes by a clock of its own
+- Changed: `INDEX_REWRITE_INTERVAL` keeps its name, its default (20 h), its forms and its `0` (never), and now says how
+  often the running server compacts: its first sweep and then one every interval take the lines of deleted posts and past
+  logins out of the main board's index, the index of every board the sweep goes over and the registry. It said how long
+  a file had to stay unchanged before TSVZ compacted it. `Boards` takes `index_rewrite_interval` and doesn't use it.
+- Why we had to change: TSVZ's option for it (`rewrite_interval`) goes away; 5.29 prints a warning for it.
+- Original design was wrong because: it counted from the last change by anybody, so the busier a file was, the less often
+  it was made smaller, and one that changes more than once in 20 hours never was.
+- Lesson: a clean-up that runs now and then counts from its own last run, never from the last change of what it cleans, or
+  what changes all the time is never cleaned; one clock serves for all, whatever they hold; and it runs where nobody
+  waits for it, not in the request that happens to open the file.

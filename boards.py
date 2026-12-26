@@ -218,7 +218,8 @@ class BoardState:
         # per board, so a change of one board wakes only the polls held on it.
         self.changed = threading.Condition()
         # Set, under `rows`, when the board is deleted (Boards.delete). A post is stored under the same lock (app.py,
-        # store_post), so none gets a row in a board that is gone, and its folder is not made again.
+        # store_post), so none gets a row in a board that is gone, and its folder is not made again; and the index is
+        # compacted under it (app.py, sweep).
         self.deleted = False
         self.rows = threading.Lock()
 
@@ -241,17 +242,14 @@ class BoardState:
 REGISTRY_HEADER = ['slug', 'secret', 'perm', 'retention', 'tokens', 'created', 'display']
 
 class Boards:
-    def __init__(self, *, boards_dir, registry_file, max_sessions,
-                 index_rewrite_interval, on_bump=None, rate_limiter=None):
-        # rate_limiter: not used. The wpaste command's tests (another repo) pass one, to this version and older ones.
+    def __init__(self, *, boards_dir, registry_file, max_sessions, on_bump=None,
+                 index_rewrite_interval=None, rate_limiter=None):
+        # The last two: not used. The wpaste command's tests (another repo) pass them, to this version and older ones.
         self.boards_dir = boards_dir
         self.on_bump = on_bump        # given to every board state loaded (BoardState.bump)
         self.max_sessions = int(max_sessions)
-        self.index_rewrite_interval = int(index_rewrite_interval)
         os.makedirs(boards_dir, exist_ok=True)
-        self.registry = TSVZ.TSVZed(registry_file, header=REGISTRY_HEADER,
-                                    rewrite_interval=self.index_rewrite_interval,
-                                    verbose=False)
+        self.registry = TSVZ.TSVZed(registry_file, header=REGISTRY_HEADER, verbose=False)
         self._states = {}             # slug -> BoardState
         self._wrong = {}              # slug -> deque: when its last wrong codes came (try_code)
         # Reentrant: mutators hold it across a read-modify-write AND call the
@@ -303,7 +301,6 @@ class Boards:
                 open(index_file, 'ab').close()
                 index = TSVZ.TSVZed(index_file,
                                     header=['id', 'unix_time', 'path', 'type', 'filename'],
-                                    rewrite_interval=self.index_rewrite_interval,
                                     verbose=False)
                 st = BoardState(slug, index, base_dir, on_bump=self.on_bump)
                 self._states[slug] = st
