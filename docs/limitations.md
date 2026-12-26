@@ -5,30 +5,37 @@ don't raise these again without new evidence.
 
 ### Successful setups and logins are not throttled
 - Kind: known limitation.
-- What the operator sees: anyone may make boards, as many and as fast as the server answers; each stays until its owner
-  or the operator deletes it. A board that was made and never used costs its row in the registry: 400 of them took no
-  thread, no memory and no CPU that could be measured. Boards in use cost more: 400 of them loaded took 400 threads and
-  two thirds to four fifths of a CPU core (about an eighth once they had been idle for ten minutes), and the slowest of
-  20 page loads 50 to 470 ms against 5 to 10 (2026-12-25, in a container on a busy host). So many boards in use slow
-  every page of every board down, the more the more there are; with thousands the server reaches what the service may
-  start (systemd's `TasksMax`) or hold in memory, and then answers slowly or not at all. A restart doesn't help while
-  they are there. The registry file (`boards.nsv`) grows too: a setup, a login, a logout and a change of settings each
-  add a line of about 0.3 KB, and the server never writes it anew, as a crash in the middle of that could cost a board
-  its secret. Boards and logins made by the thousand make it large, and a tool that reads it whole may then refuse it
-  (the `wpaste` command takes 16 MiB, some 50,000 logins). What the operator does: stop the service, `admin list`,
-  `admin remove-board` for each board that isn't theirs, start. To make the file small again: with the service stopped,
-  keep a copy of it, and in the folder that holds it run, with the Python the server runs with,
-  `python -c "import TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which leaves one line for
-  each board (tried with TSVZ 5.21 and 5.29, 2026-12-26).
+- What the operator sees: anyone may make boards, as many and as fast as the server answers, and each stays until its
+  owner or the operator deletes it. One that is never used costs its row in the registry and nothing else that could be
+  measured (400 of them). Boards in use cost more: 400 of them, loaded, took 400 threads and two thirds to four fifths
+  of a CPU core (an eighth once idle for ten minutes), and the slowest of 20 page loads took 50 to 470 ms, against 5 to
+  10 without them (2026-12-25, in a container on a busy host). So many boards in use slow every page of every board, and
+  with thousands the server reaches what its service may start (systemd's `TasksMax`) or hold in memory, and then
+  answers slowly or not at all. A restart doesn't help while they are there. What the operator does: stop the service,
+  `admin list`, `admin remove-board` for each board that isn't theirs, start.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
-  may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
-  good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner
-  too. The fix, if needed: a cap on the number of boards, no new boards from strangers, or a throttle per address like
-  `/access`'s, sized from real use.
-- Revisit when: boards that nobody knows show up in `admin list`, or the registry grows past a few MB.
+  may make a board by design. A limit per address needs a measured number and is only as good as the client address:
+  with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner too. The fix, if needed: a
+  cap on the number of boards, no new boards from strangers, or a throttle per address like `/access`'s, sized from real
+  use.
+- Revisit when: boards that nobody knows show up in `admin list`.
 - Approved: 2026-11-19, the owner picked "Known limitation (Recommended)". Put right 2026-12-24 (what a flood does to
   the pages), when the owner chose "Leave it", with the words "warn me if people seem to be exploiting it. so far all
   good".
+
+### The board registry's file only grows
+- Kind: deferred.
+- What the operator sees: each setup, login, logout and change of settings adds a line of about 0.3 KB to the registry
+  (`boards.nsv`), and the server never writes the file anew. Normal use takes years to make it large. After a flood of
+  logins or setups, a tool that reads it whole may refuse it: the `wpaste` command takes 16 MiB, some 50,000 logins. To
+  make it small again, stop the service, keep a copy of the file, and in the folder that holds it run, with the Python
+  the server runs with, `python -c "import TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which
+  leaves one line for each board (tried with TSVZ 5.21 and 5.29, 2026-12-26).
+- Why: TSVZ writes a file anew over the old one, and a crash in the middle of that could cost a board its secret, which
+  nothing brings back. The fix belongs in TSVZ: a rewrite that can lose no line is planned for its 5.31, and the server
+  will then make the registry small by it, as it does the boards' indexes.
+- Revisit when: TSVZ 5.31 is out. If it comes without that rewrite, or a flood of logins comes first, the server makes
+  the file small at its start instead, on a copy that then takes its place.
 
 ### The curl view shows the flags of England, Scotland and Wales with `_`
 - Kind: known limitation.

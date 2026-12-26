@@ -87,7 +87,8 @@ never. Retention is enforced by a background sweep every minute, so it also
 applies to boards nobody opens. The lines that deleted posts leave in `mainIndex.tsv`, and in the `index.tsv` of each
 board the sweep has open, are taken out when the server starts and then every `INDEX_REWRITE_INTERVAL` (20 hours; `0`
 means never). `boards.nsv` is never written anew, as a crash in the middle of that could cost a board its secret: it
-grows by a line a login, about 0.3 KB (how to make it small: `docs/limitations.md`, the first entry).
+grows by a line a login, about 0.3 KB (how to make it small: `docs/limitations.md`, "The board registry's file only
+grows").
 
 Text answers are gzipped for a browser that accepts it (from 256 bytes, level 6): the page, the curl view, the board's
 list, plugin pages and actions and the files of `static/` and of each plugin's `static/`; the curl view and a `?limit`
