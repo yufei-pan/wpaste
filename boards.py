@@ -443,6 +443,7 @@ class Boards:
             if alone and not codes:
                 wrong.append(now)
                 if not enough():
+                    # Whoever runs the site may have a watcher look for this line: its words stay as they are.
                     print(f"Board '{slug}' was sent {most} wrong codes within a day: it now lets in only "
                           f'{CODES_IN_A_ROW} codes in a row')
             return codes >= (1 if alone else CODES_IN_A_ROW), alone
