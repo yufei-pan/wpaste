@@ -756,7 +756,7 @@ def test_the_theme_script_holds_the_one_theme_rule_and_follows_it(client):
 
 
 def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_half_a_second_has_passed(client):
-    """A plugin's action button is disabled at the tap. Its hold ends once its POST has answered (or failed, or passed
+    """A plugin's action button is disabled at the tap, and its card's other plugin buttons with it. Its hold ends once its POST has answered (or failed, or passed
     ACTION_TIMEOUT waiting for the answer's headers, whose body is never read) and at least ACTION_HOLD_MS (500:
     Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
     takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
@@ -772,7 +772,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert 'el.onclick = function() { runPluginAction(el, b, message.id); };' in scripts
     start = scripts.index('const ACTION_HOLD_MS = 500;')
-    assert scripts[start:start + 29] == [
+    assert scripts[start:start + 30] == [
         'const ACTION_HOLD_MS = 500;',
         'const ACTION_TIMEOUT = 30000;',
         'const actionHolds = new Set();',
@@ -780,7 +780,8 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'while (actionHolds.size) await Promise.allSettled(actionHolds);',
         '}',
         'function runPluginAction(el, button, id) {',
-        'el.disabled = true;',
+        'const row = el.parentNode;',
+        'row.inert = el.disabled = true;',
         'const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));',
         'const body = new FormData();',
         "if (button.value != null) body.append('value', button.value);",
@@ -798,12 +799,13 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'actionHolds.add(hold);',
         'hold.finally(() => {',
         'actionHolds.delete(hold);',
-        'el.disabled = false;',
+        'row.inert = el.disabled = false;',
         'if (pollTimer) checkForUpdates();',
         '});',
         '}',
     ]
-    assert [line for line in scripts if 'el.disabled' in line] == ['el.disabled = true;', 'el.disabled = false;']
+    assert [line for line in scripts if 'el.disabled' in line] == [
+        'row.inert = el.disabled = true;', 'row.inert = el.disabled = false;']
     # The second wait is the one before each later chunk of a long list (drawRest): a draw of the list too, and it
     # comes before the chunk is drawn (a chunk drawn during a hold could replace the very button that was tapped).
     assert [line for line in scripts if 'actionHolds' in line] == [

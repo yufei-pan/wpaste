@@ -1209,9 +1209,10 @@ function drawPluginButtons(container, message) {
 }
 
 // An action button's hold lasts from the tap until its POST has answered and
-// at least ACTION_HOLD_MS has passed. The button ignores taps (a disabled
-// button gets no click) for that long, so a double tap runs the action once
-// even when the answer comes back at once (a few ms on a LAN). And while any
+// at least ACTION_HOLD_MS has passed. The card's plugin buttons ignore taps
+// for that long (their row is inert, the tapped one shows it), so a double tap
+// runs the action once even when the answer comes back at once (a few ms on a
+// LAN), and one that slips onto the next option sends no second answer. And while any
 // hold is open the board isn't redrawn (a poll fetches no list, and
 // fetchMessages waits for actionHoldsEnded before it draws one already on its
 // way): a redraw could put another button under the second tap (the action's
@@ -1243,7 +1244,8 @@ async function actionHoldsEnded() {
 }
 
 function runPluginAction(el, button, id) {
-	el.disabled = true;
+	const row = el.parentNode;
+	row.inert = el.disabled = true;
 	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
@@ -1261,7 +1263,7 @@ function runPluginAction(el, button, id) {
 	actionHolds.add(hold);
 	hold.finally(() => {
 		actionHolds.delete(hold);
-		el.disabled = false;
+		row.inert = el.disabled = false;
 		if (pollTimer) checkForUpdates();
 	});
 }
