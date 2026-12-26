@@ -119,7 +119,14 @@ body {
     .sidebar {
         position: sticky;
         top: 1.5rem;
+        /* As tall as what a window has left below the top bar and a board's strip: the open help scrolls in what the
+           compose box leaves of it, and Send stays in sight on a short laptop window. */
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 12rem);
     }
+    .sidebar > * { flex: none; }
+    .help[open] { flex: 0 1 auto; min-height: 8rem; overflow-y: auto; }
     .compose { margin-bottom: 0; }
     .messages-heading { margin-top: 0.2rem; }
 }
