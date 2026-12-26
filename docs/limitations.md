@@ -31,9 +31,11 @@ evidence.
   (`boards.nsv`), and the server never writes the file anew. Normal use takes years to make it large. After a flood of
   logins or setups, a tool that reads it whole may refuse it: the `wpaste` command, which reads a board's secret from
   this file on the server's host, reads at most 16 MiB, some 50,000 logins. To make it small again, stop the service,
-  keep a copy of the file, and in the folder that holds it run, with the Python the server runs with, `python -c "import
-  TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which leaves one line for each board (tried with
-  TSVZ 5.21 and 5.29, 2026-12-26).
+  keep a copy of the file, and in the folder that holds it run, with the Python the server runs with:
+
+      python -c "import TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"
+
+  That leaves one line for each board (tried with TSVZ 5.21 and 5.29, 2026-12-26).
 - Why: TSVZ writes a file anew over the old one, and a crash in the middle of that could cost a board its secret, which
   nothing brings back. The fix belongs in TSVZ: a rewrite that can lose no line is planned for its 5.31, and the server
   will then make the registry small by it, as it does the boards' indexes.
@@ -68,8 +70,8 @@ evidence.
     plugins already loaded (none, at the first load after a start) and logs nothing. One request never gets an answer:
     the first that needs the plugins after a start or a plugin change. That is a page load (it draws nothing until it is
     reloaded), a poll or a list, or a plugin's page, file or action (the button says after 30 s that no answer came).
-    After such a poll or list the live dot reads "offline", or "connecting" at the page's first list, until the next
-    poll answers; on a tab whose polls the server holds it stays "live".
+    After such a list or plain poll the live dot reads "offline", or "connecting" at the page's first list, until the
+    next poll answers; after a poll that the server holds it stays "live".
 
   To take the plugin out, run `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
@@ -336,9 +338,13 @@ evidence.
   Chromium and usually 3 s in Firefox (2026-12-22, a busy host, 390 px wide). On that busy host the nested lists of the
   entry above took, in the same browser order, 2.5 to 5.5, 1.1 to 2.4 and 1.1 to 2.3 s. One that is slow to read holds
   the tab about half a second and shows its source. Several such posts add up. The board's owner can delete one. If the
-  page is too slow for that, do it from a terminal: `curl <the board's address>` lists each post with its id, and `curl
-  -X POST <the board's address>/delete/<post id>` removes it; on a board that isn't public, add `-H 'X-TOTP: <code>'` to
-  both (README).
+  page is too slow for that, do it from a terminal; the first line lists each post with its id, the second removes one
+  (README):
+
+      curl <the board's address>
+      curl -X POST <the board's address>/delete/<post id>
+
+  On a board that isn't public, add `-H 'X-TOTP: <code>'` to both (`<code>` is a code from the board's authenticator).
 - Why: it is the browser's own layout of one long paragraph. Real files rarely come near it: of 22,427 distinct Markdown
   files, the longer ones cut to 64 KiB, three have over 500 elements in a paragraph, at most 784, and show as source,
   and none has a word over 3,701 characters (2026-12-25). Ending it means not rendering strangers' Markdown, or folding
@@ -394,9 +400,12 @@ evidence.
   On a board anyone may post to, no post does this: nothing parses its raw HTML before a click (HTML shows its source,
   Markdown shows raw HTML as text), and a click on Show Rendered holds, or crashes, only the tab of whoever clicked. But
   a board switched from public or append to read or private renders the strangers' posts already on it, for whoever may
-  read it, from the next load of the page: delete such a post to clear it. If the page hangs, do it from a terminal:
-  `curl -H 'X-TOTP: <code>' <the board's address>` lists each post with its id, and `curl -X POST -H 'X-TOTP: <code>'
-  <the board's address>/delete/<post id>` removes it (`<code>` is a code from the board's authenticator).
+  read it, from the next load of the page: delete such a post to clear it. If the page hangs, do it from a terminal; the
+  first line lists each post with its id, the second removes one (`<code>` is a code from the board's authenticator):
+
+      curl -H 'X-TOTP: <code>' <the board's address>
+      curl -X POST -H 'X-TOTP: <code>' <the board's address>/delete/<post id>
+
 - Why: on a board only its owner may post to, a post that holds the tab is the owner's own. The cost is the browser's
   own HTML parser, which makes each tag left open anew in every block. A bound ahead of it needs a scan of our own that
   mirrors the parser's rules: a prototype of about 60 lines would have left 0.36% of 41,466 real HTML files unrendered.
@@ -444,7 +453,7 @@ evidence.
   for another WebKit bug (https://bugs.webkit.org/show_bug.cgi?id=336291, fixed in WebKit on 2026-12-17, after Safari
   27.3); it changes nothing else and can stay.
 
-### A text post that holds that much right-to-left text wraps mid-word
+### A long text post that holds right-to-left text wraps mid-word
 - Kind: known limitation.
 - What the operator sees: a plain post longer than 1,600 characters that holds even one right-to-left character (a
   letter, mark or punctuation sign of Arabic, Hebrew and the like, or an invisible direction mark such as U+200F; the

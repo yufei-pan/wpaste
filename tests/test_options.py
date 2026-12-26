@@ -120,6 +120,7 @@ RULE = [
     ('indented by spaces', '   ```options\nA\n   ```\n', []),
     ('indented by a tab', '\t```options\nA\n```\n', []),
     ('in a list', '- ```options\n  A\n  ```\n', []),
+    ('below code that opens on a list mark\'s line', '1. ```sh\n   code\n   ```\n\n```options\nA\n```\n', []),
     ('in a quote', '> ```options\n> A\n> ```\n', []),
     # A code fence in a list item is read by its own indentation (README, "Options reply"): the page reads it from
     # the item's indent, so the first four rows differ from the page (checked on markdown-it 15.2.1, 2026-12-24): the
