@@ -1689,9 +1689,8 @@ def _build_list(state, authed):
     for unix_time, id, row in live_rows(state):
         file_path, msg_type = row[2], row[3]
         if msg_type == 'text':
-            inside = path_in_board(state, row)
             try:                          # a row that names no file of this board: an empty card, there to be deleted
-                content = '' if inside is None else read_text(inside)
+                content = read_text(file_path) if path_in_board(state, row) else ''
             except OSError:               # purged since live_rows() looked, or the disk fails for a moment
                 unread |= not file_is_gone(file_path)
                 continue
@@ -2309,7 +2308,7 @@ def live_row(state, message_id):
 
 def path_in_board(state, row):
     '''The real path a row names when it lies inside the board's own folder, else None; whether a file is there it does
-    not say. A post's file is read or removed only at a path that comes from here. Both sides are made absolute:
+    not say. No post's file is read or removed before this, or confined_path, has said so. Both sides are made absolute:
     commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path against the
     code folder rather than the working directory the data lives in.'''
     base = os.path.realpath(state.base_dir)
