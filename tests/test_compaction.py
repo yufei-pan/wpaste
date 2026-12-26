@@ -107,7 +107,8 @@ def test_nothing_is_lost_or_doubled_by_what_is_done_meanwhile(client, monkeypatc
     def worker(work, on, turn):
         try:
             for _ in range(15 * 2):
-                turn.acquire()
+                # Only a compaction releases a turn: with none coming this ends (30 s: they come in milliseconds).
+                assert turn.acquire(timeout=30), 'no compaction came'
                 for _ in range(8):
                     work(on)
         except BaseException as e:
@@ -222,6 +223,41 @@ def test_a_board_deleted_meanwhile_is_left_alone_and_a_failure_stops_no_other(cl
     assert said == [f'Sweep of board {slugs[1]} failed: [Errno 28] No space left on device']
     assert not os.path.exists(f'boards/{slugs[0]}')
     assert [len(lines(state.index)) for state in states[1:]] == [3, 1, 1]
+
+
+class Watched:
+    '''A lock that sets `waited` when a thread finds it held.'''
+    def __init__(self):
+        self.inner, self.waited = threading.Lock(), threading.Event()
+
+    def __enter__(self):
+        if not self.inner.acquire(blocking=False):
+            self.waited.set()
+            self.inner.acquire()
+
+    def __exit__(self, *exc):
+        self.inner.release()
+
+
+def test_a_boards_deletion_waits_for_its_compaction(client, monkeypatch):
+    '''Else it closes the index and moves the folder away while the file is being written.'''
+    slug, _ = new_board(client)
+    state = wpaste.boards.state(slug)
+    assert wpaste._purge(state, wpaste.store_paste(state, 'deleted'))
+    lock, compact, seen = Watched(), wpaste.compact, []
+    monkeypatch.setattr(state, 'rows', lock)
+    deletion = threading.Thread(target=wpaste.boards.delete, args=(slug,))
+
+    def deleted_meanwhile(index):
+        if index is state.index:
+            deletion.start()
+            seen.append((lock.waited.wait(10), state.deleted))     # 10 s: it comes to the lock at once
+        compact(index)
+    monkeypatch.setattr(wpaste, 'compact', deleted_meanwhile)
+    wpaste.sweep(compacting=True)
+    assert seen == [(True, False)]
+    deletion.join(10)
+    assert not deletion.is_alive() and state.deleted and not os.path.exists(f'boards/{slug}')
 
 
 def test_tsvz_is_asked_for_no_rewrites_of_its_own(client):
