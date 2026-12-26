@@ -612,7 +612,12 @@ const RTL_CAPABLE = /[\u0590-\u05FF\u0606-\u065F\u066A\u066D-\u06DC\u06DE-\u06EF
 // until laid out (medians of up to three, a run over 3 s not repeated, 2026-12-14 and 15): that post 0.32 s; without
 // the class, `1` and a Samaritan letter alternating on one line, 1,600 units, 0.31 s (one of the shapes tried); the
 // same letters as a heading in 12 nested quotes, 476 of them, the most that takes no class there, 0.25 s, and 477,
-// which takes the class, 0.26 s without it and 0.05 s with it.
+// which takes the class, 0.26 s without it and 0.05 s with it (the text in nested quotes was narrower then: style.css
+// has kept it 8em wide since 2026-12-22).
+// A plain post is counted whole, as narrower counts miss slow ones: by lines, such a line above 60,800 Latin letters
+// with no space got no class and took 10 s; whole only when one right-to-left line passes 200, the worst shape found took
+// 1.3 times as long as that post with the class, and 2 to 3 times at 1280 px. Of other CSS, `overflow-wrap: normal` was
+// fast but leaves a long word unwrapped, and `word-break: break-all` was as slow as none (2026-12-13).
 const MIXED_MAX_PLAIN = 1600;
 const MIXED_MAX_RENDERED = 500;
 

@@ -25,20 +25,18 @@ shows the syntax inside a fenced example makes no buttons.
 
 Where the rule and the page can differ. The rule reads Markdown's fences in every text post, whatever the page draws: in
 a post the page shows as plain text (a .txt file, or a paste with no Markdown sign) the lines show as text and get the
-same buttons, and a line there that looks like a fence still opens or closes one for the rule. A code fence inside a
-list item is read by its own indentation, as at the top level (a fence line counts when it is indented up to three
-spaces), where the page reads it from the item's own indent: a list's code block matches the page when its fence lines
-are indented up to three spaces and the item does not end with the block open. A fence line indented four or more spaces
-but no more than three past its item's indent (four or five spaces in a top-level `- ` item, say) is a fence to the page
-and none to the rule (further in, it is indented code to the page too); and where an item ends with its block open (left
-open, or closed by a line outside the item), the page ends the block at the item's end while the rule goes on to its own
-close, so a line outside the item that closes it for the rule opens a new fence for the page. Either way the lines after
-it can get buttons the page draws as code, or none for a block the page draws. Quotes: the start needs column 0, so a
-block inside a quote is none. HTML blocks are not parsed: their lines are read like any others, so a block inside one
-(an HTML comment, say) gets buttons the page never shows where it draws raw HTML as HTML (a private or read board; on a
-board anyone may post to it shows an HTML post's source and a Markdown post's raw HTML as text, so those lines show),
-and a fence line inside one still opens or closes a fence for the rule (a hostile shape, bounded by the length limit and
-the cap).
+same buttons, and a line there that looks like a fence still opens or closes one for the rule. The rule sees a fence
+only at a line's start, so in a list item it reads one by that line's indentation, as at the top level (a fence line
+counts when it is indented up to three spaces), where the page reads it from the item's own indent. The two agree on a
+list's code block that opens on a line of its own, is closed inside its item and whose fence lines are all indented up
+to three spaces, or all four or more. They can differ on one that opens on the list mark's own line (- ```sh) and is
+closed up to three spaces in, on one that is left open, that a line outside the item closes, or that has a fence line of
+each kind: then the lines after it can get buttons the page draws as code, or none for a block the page draws. Quotes:
+the start needs column 0, so a block inside a quote is none. HTML blocks are not parsed: their lines are read like any
+others, so a block inside one (an HTML comment, say) gets buttons the page never shows where it draws raw HTML as HTML
+(a private or read board; on a board anyone may post to it shows an HTML post's source and a Markdown post's raw HTML as
+text, so those lines show), and a fence line inside one still opens or closes a fence for the rule (a hostile shape,
+bounded by the length limit and the cap).
 
 No block: a start of `~~~` or of four backticks, an indented one, one in a list or a quote, or one with another word
 after `options` (the page's Markdown may still draw any of them as code).

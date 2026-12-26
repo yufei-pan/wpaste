@@ -363,6 +363,111 @@ def test_files_outside_the_board_are_never_served(client, tmp_path):
     wpaste.mainIndex['evil1234'] = [str(time.time()), str(outside), 'file', 'secret.txt']
     assert client.get('/file/evil1234').status_code == 404
 
+@pytest.fixture(params=['default', 'named'])
+def strays(request, client, tmp_path):
+    '''A board whose index holds text rows that name no file of its own: the registry by its name in the working folder,
+    a file a `..` leads to, one by an absolute path, and one through a link in the board's folder. Gives (URL prefix,
+    state, {id: the file its row names}).'''
+    slug = None if request.param == 'default' else new_board(client)[0]
+    state = wpaste.boards.state(slug) if slug else wpaste.default_board
+    above = f'../stray-{uuid.uuid4().hex}'
+    absolute = tmp_path / 'absolute.txt'
+    (tmp_path / 'elsewhere').mkdir()
+    linked = os.path.join(state.base_dir, f'linked-{uuid.uuid4().hex}')
+    os.symlink(tmp_path / 'elsewhere', linked)
+    for path in (above, absolute, tmp_path / 'elsewhere' / 'f.txt'):
+        with open(path, 'w') as f:
+            f.write('not a post')
+    paths = [wpaste.REGISTRY_FILE, above, str(absolute), os.path.join(linked, 'f.txt')]
+    files = {f'stray{n}': path for n, path in enumerate(paths)}
+    for mid, path in files.items():
+        state.index[mid] = [str(time.time()), path, 'text', f'{mid}.txt']
+    state.bump()
+    yield f'/b/{slug}' if slug else '', state, files
+    os.remove(linked)
+    if os.path.exists(above):
+        os.remove(above)
+    for mid in files:
+        state.index.pop(mid, None)
+
+@pytest.mark.parametrize('way', ['expiry', 'delete', 'delete_all'])
+def test_a_row_that_names_no_file_of_its_board_goes_and_no_file_does(client, monkeypatch, strays, way):
+    prefix, state, files = strays
+    assert all(os.path.isfile(path) for path in files.values())
+    if way == 'expiry':
+        for mid in files:
+            backdate(state, mid, 7200)
+        monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+        wpaste.sweep()
+    elif way == 'delete':
+        for mid in files:
+            assert client.post(f'{prefix}/delete/{mid}').status_code == 200
+    else:
+        assert client.post(f'{prefix}/delete_all').get_json()['success']
+    assert not [mid for mid in files if mid in state.index]
+    assert [path for path in files.values() if not os.path.isfile(path)] == []
+
+def test_the_list_reads_no_text_from_outside_its_board(client, strays):
+    '''Each row keeps its card, empty, which Delete takes away.'''
+    prefix, state, files = strays
+    assert {m['id']: m['content'] for m in messages(client, prefix)} == dict.fromkeys(files, '')
+
+def test_a_row_reaches_no_file_but_the_one_named_by_its_id(client, capsys):
+    '''Beside a post, rows as a cut line of its index can leave them: the post's own time and path under a piece of its
+    id, or under none; a folder's path; a piece of a name with a NUL. The list shows the post, and no row's going takes
+    its file.'''
+    assert client.post('/message', data={'message': 'mine'}).status_code == 200
+    [m] = messages(client)
+    state, row = wpaste.default_board, wpaste.mainIndex[m['id']]
+    for key, path in ((m['id'][3:], row[2]), ('', row[2]), ('folder01', os.path.dirname(row[2])),
+                      ('folder02', state.base_dir), ('withnul1', 'a\0b.txt')):
+        lone = [key, row[1], path, 'text', 'x.txt']
+        assert wpaste.path_in_board(state, lone) is None and wpaste.confined_path(state, lone) is None
+        if key:
+            state.index[key] = lone[1:]
+            state.bump()
+            assert [n['content'] for n in messages(client) if n['id'] == m['id']] == ['mine']
+            assert client.get(f'/text/{key}').status_code == 404
+            assert client.post(f'/delete/{key}').status_code == 200         # (the list has purged the one with the NUL)
+            assert key not in state.index and os.path.isfile(row[2])
+    assert [n['content'] for n in messages(client)] == ['mine'] and 'failed' not in capsys.readouterr().out
+    assert client.post(f"/delete/{m['id']}").status_code == 200 and not os.path.exists(row[2])
+
+@pytest.mark.parametrize('ending', ['.txt', 'png', '', '.tar.gz'])
+def test_a_post_of_an_early_version_is_sent_and_removed(client, ending):
+    '''Some stored a picture or a video with no dot after its id.'''
+    state = wpaste.default_board
+    path = os.path.join(state.base_dir, f'AbCdEfGh{ending}')
+    with open(path, 'w') as f:
+        f.write('an old post')
+    state.index['AbCdEfGh'] = [str(time.time()), path, 'file', 'old']
+    state.bump()
+    assert client.get('/file/AbCdEfGh').data == b'an old post'
+    assert client.post('/delete/AbCdEfGh').get_json()['success'] and not os.path.exists(path)
+
+@pytest.mark.parametrize('absolute', [False, True])
+@pytest.mark.parametrize('moved', [False, True])
+def test_a_post_is_read_and_removed_through_a_link_to_its_folder(client, monkeypatch, tmp_path, absolute, moved):
+    '''The board's folder may be a link, to another disk. One that was moved has a link at its old path (README), which
+    the posts stored before keep naming.'''
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    spelled = lambda path: str(path) if absolute else os.path.relpath(path)
+    if moved:
+        old.mkdir()
+    else:
+        new.mkdir()
+        old.symlink_to(new)
+    monkeypatch.setattr(wpaste.default_board, 'base_dir', spelled(old))
+    assert client.post('/message', data={'message': 'mine'}).status_code == 200
+    if moved:
+        os.rename(old, new)
+        old.symlink_to(new)
+        monkeypatch.setattr(wpaste.default_board, 'base_dir', spelled(new))
+    [m] = messages(client)
+    assert m['content'] == 'mine' and len(glob.glob(f'{new}/*/*')) == 1
+    assert client.post(f"/delete/{m['id']}").status_code == 200
+    assert glob.glob(f'{new}/*/*') == []
+
 def test_files_on_a_private_board_need_the_code(client):
     slug, _ = new_board(client)
     upload(client, 'file', b'data', 'f.bin', prefix=f'/b/{slug}')
@@ -445,7 +550,7 @@ def test_a_row_purged_by_another_thread_meanwhile_is_not_an_error(client, after)
     state, landed = wpaste.default_board, []
     path = state.index[mid][2]
     index = IndexSeenWhileAnotherThreadPurges(state.index, after, lambda: landed.append(wpaste._purge(state, mid)))
-    wpaste._purge(types.SimpleNamespace(index=index, bump=state.bump), mid)
+    wpaste._purge(types.SimpleNamespace(index=index, bump=state.bump, base_dir=state.base_dir), mid)
     assert landed and index.reads >= after
     assert mid not in state.index and not os.path.exists(path)
 
@@ -456,7 +561,7 @@ def purged_right_after_its_first_read(client, monkeypatch):
     state = wpaste.default_board
     mid = next(iter(state.index))
     path, real, landed = state.index[mid][2], state.index, []
-    purging = types.SimpleNamespace(index=real, bump=state.bump)
+    purging = types.SimpleNamespace(index=real, bump=state.bump, base_dir=state.base_dir)
     index = IndexSeenWhileAnotherThreadPurges(real, 1, lambda: landed.append(wpaste._purge(purging, mid)))
     monkeypatch.setattr(state, 'index', index)
     return state, mid, path, index, landed

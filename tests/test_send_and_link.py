@@ -42,7 +42,7 @@ def test_a_post_deleted_before_its_answer_is_left_out_of_it(client, monkeypatch)
 
     def paste_then_gone(state, text):
         kept.append(store_paste(state, text))
-        wpaste.delete_file_on_disk(state.index, kept[0])
+        wpaste.delete_file_on_disk(state, kept[0])
         del state.index[kept[0]]
         return kept[0]
     store_paste = wpaste.store_paste

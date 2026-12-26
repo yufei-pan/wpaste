@@ -509,6 +509,16 @@ def test_every_post_that_is_drawn_goes_through_sanitize():
         'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);']
 
 
+def test_the_page_takes_the_same_boards_for_open_as_the_server():
+    """A tripwire: on a board that strangers may post to, the page parses no post's raw HTML before a click, and it knows
+    such a board by a list of its own. A permission level added to can() (boards.py) belongs in it too."""
+    script = script_text('scripts.js')
+    for function, action in (('openBoard', 'post'), ('canRead', 'read')):
+        levels = re.search(rf"^function {function}\(\) .*?\[(.*?)\]\.includes\(BOARD_PERM\); \}}$", script, re.M)[1]
+        assert set(re.findall(r"'(\w+)'", levels)) == {
+            perm for perm in wpaste.PERMS if wpaste.can(perm, action, False)}, function
+
+
 def test_a_picture_is_asked_onto_the_clipboard_in_the_tap_itself():
     """Pinned as written, not a step: Safari on an iPhone refuses a write that is asked for after the tap, so after
     anything the page has waited for (webkit.org/blog/10855), which Playwright's WebKit lets pass."""

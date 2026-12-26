@@ -1464,20 +1464,20 @@ def test_a_post_that_arrives_during_delete_all_stays_whole(client, monkeypatch):
     state, real = wpaste.default_board, wpaste.delete_file_on_disk
     arrived = []
 
-    def deletes(index, mid):
+    def deletes(board, mid):
         if not arrived:
             arrived.append(wpaste.store_paste(state, 'during'))
-        return real(index, mid)
+        return real(board, mid)
     monkeypatch.setattr(wpaste, 'delete_file_on_disk', deletes)
     assert client.post('/delete_all').get_json()['success']
     assert [m['content'] for m in messages(client)] == ['during']
 
 
 def cannot_be_removed(monkeypatch, *paths):
-    real = os.remove
+    real, held = os.remove, {os.path.realpath(path) for path in paths}
 
     def remove(path):
-        if path in paths:
+        if os.path.realpath(path) in held:
             raise PermissionError(errno.EACCES, 'Permission denied')
         real(path)
     monkeypatch.setattr(wpaste.os, 'remove', remove)

@@ -582,10 +582,11 @@ textarea#message::placeholder { color: var(--muted); }
     font-weight: 600;
     font-size: 0.9rem;
     overflow-wrap: anywhere;     /* a long file name wraps inside the button (break-word would not narrow it) */
-    /* WebKit sizes the button by a name of letters that alternate in direction as if it could not break (`a` and `ب`
-       alternating, as many as the name cap leaves: 1,665 px wide in a card whose content is 324 px wide, at 390 px,
-       Playwright's WebKit 27.2); held to the card, it wraps there. A name that fits already changes nothing (seven sample names, Arabic, Hebrew, mixed
-       and English, took the same size and line boxes as before, in WebKit and Chromium at 390 and 1280 px). */
+    /* WebKit sizes the button by a name of letters that alternate in direction as if it could not break (bug 336291,
+       fixed in WebKit on 2026-12-17, after Safari 27.3): `a` and `ب` alternating, as many as the name cap leaves, ran
+       1,665 px wide in a card whose content is 324 px wide, at 390 px (Playwright's WebKit 27.2). Held to the card, it
+       wraps there. A name that fits already changes nothing (seven sample names, Arabic, Hebrew, mixed and English,
+       took the same size and line boxes as before, in WebKit and Chromium at 390 and 1280 px). */
     max-width: 100%;
 }
 .content-container > a:hover { background: var(--accent-ink); }

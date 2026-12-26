@@ -76,7 +76,7 @@ print = partial(print, flush=True)
 DEFAULT_CONFIG = {
     'BASE_DIR': 'messages/',                        # where default-board files live
     'INDEX_FILE': 'mainIndex.tsv',                  # TSVZ-backed default-board index
-    'INDEX_REWRITE_INTERVAL': 3600 * 20,            # TSVZ compaction interval (s)
+    'INDEX_REWRITE_INTERVAL': 3600 * 20,            # how often the server compacts the boards' indexes (s; 0 = never)
     'RETENTION_TIME': '4h',                          # purge entries older than this (0 = never)
     'MAX_CONTENT_LENGTH': '16GB',                    # max accepted upload size
     'HOST': '127.0.0.1',                             # dev server bind host
@@ -795,7 +795,9 @@ if not os.path.exists(BASE_DIR):
 os.makedirs(BOARDS_DIR, exist_ok=True)      # before the registry is opened below: it may lie in this folder
 
 
-def generate_random_id(index, length=8):
+ID_LENGTH = 8       # of a post's id, in every version there was; path_in_board leans on it
+
+def generate_random_id(index, length=ID_LENGTH):
     letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
     randStr = ''.join(random.choice(letters) for i in range(length))
     while randStr in index:
@@ -845,17 +847,22 @@ def read_text(path):
         content = file.read()
     return content[1:] if content.startswith('\ufeff') else content
 
-def delete_file_on_disk(index, message_id):
+def delete_file_on_disk(state, message_id):
     '''Remove a message's file from disk. Delete (and retention expiry) means
-    the content is gone and the space is back; there is no undo. The row is read once: the sweep, a list's build and
-    a delete can each remove the same expired row, and a membership check followed by a read let the second one raise
-    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.
-    True when the file is gone; False when it could not be removed, and the caller then keeps its row, so that nothing
-    is left on the disk that no board shows.'''
-    row = index.get(message_id)
+    the content is gone and the space is back; there is no undo. Only the post's own file is removed (path_in_board):
+    where a row names any other path, as a garbled line of an index can, no file is touched. The row is
+    read once: the sweep, a list's build and a delete can each remove the same expired row, and a membership check
+    followed by a read let the second one raise KeyError (a 500 for a request, a failed sweep of the board); a row
+    already gone is not an error.
+    True when the row may go: its file is gone, or it names none of its own. False when the file could not be
+    removed, and the caller then keeps the row, so that nothing is left on the disk that no board shows.'''
+    row = state.index.get(message_id)
     if row is None:
         return True
-    file_path = row[2]
+    file_path = path_in_board(state, row)
+    if file_path is None:
+        print(f"Message {message_id} names {row[2]!r}, which is no file of its own: no file is removed")
+        return True
     try:
         os.remove(file_path)
     except FileNotFoundError:
@@ -870,7 +877,7 @@ def file_is_gone(path):
     the file: os.path.exists takes it for "gone", which cost healthy posts their rows.'''
     try:
         os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):     # ValueError: a NUL in it, which no file's path has
         return True
     except OSError:
         pass
@@ -879,14 +886,13 @@ def file_is_gone(path):
 
 # Default/root board: the original global, public, unowned board.
 mainIndex = TSVZ.TSVZed(open_for_rows(INDEX_FILE), header=['id', 'unix_time', 'path', 'type', 'filename'],
-                        rewrite_interval=INDEX_REWRITE_INTERVAL, verbose=False)
+                        verbose=False)
 # Every move of a board's clock queues its lists for a rebuild (BoardLists.changed); the name is looked up at the
 # call, as plugins' on_swap is, since board_lists is made further down (and tests put their own in its place).
 default_board = BoardState(None, mainIndex, BASE_DIR, on_bump=lambda state: board_lists.changed(state))
 
 boards = Boards(boards_dir=BOARDS_DIR, registry_file=open_for_rows(REGISTRY_FILE),
-                max_sessions=MAX_SESSIONS, index_rewrite_interval=INDEX_REWRITE_INTERVAL,
-                on_bump=lambda state: board_lists.changed(state))
+                max_sessions=MAX_SESSIONS, on_bump=lambda state: board_lists.changed(state))
 
 
 # ---------------------------------------------------------------------------
@@ -1245,7 +1251,7 @@ def _purge(state, message_id):
     '''Delete one post, its file and then its row (no permission check). False when the file could not be removed: then
     the row stays and no clock moves (each rebuild would purge, and move the clock, again).'''
     if message_id in state.index:
-        if not delete_file_on_disk(state.index, message_id):
+        if not delete_file_on_disk(state, message_id):
             return False
         del state.index[message_id]
         state.bump()
@@ -1303,11 +1309,20 @@ def remove_old_days(state):
                     shutil.rmtree(folder, ignore_errors=True)
 
 
-def sweep():
+def compact(index):
+    '''Write a board's index file anew without the lines of deleted posts, when it holds any. Its rows can be read, set
+    and deleted meanwhile; what is set or deleted goes into the file after it. Where the file can't be written, TSVZ
+    says so, holds every row and tries again by itself. Never the registry's file: a rewrite goes over a file in place,
+    and a crash in it can lose a line; a board's posts live for hours, a board's secret for good.'''
+    if index.dirty:
+        index.rewrite(force=True)
+
+def sweep(compacting=False):
     '''Purge what has expired on every board. A board that nobody has opened since the start is loaded (for good: a
     thread, and its index in memory) only when it may have something to purge: a retention, and a post's file in its
     folder. So a board that was made and never used costs its row in the registry. Each board is on its own: one that
-    can't be loaded or read stops no other's retention.'''
+    can't be loaded or read stops no other's retention. With `compacting`, the index of each of these boards is
+    compacted too (compact).'''
     for slug in [None] + [m['slug'] for m in boards.list_boards()]:
         try:
             state = default_board if slug is None else boards.loaded_state(slug)
@@ -1316,13 +1331,25 @@ def sweep():
             if state is not None:           # None: nothing to purge, or deleted since the listing
                 live_rows(state)
                 remove_old_days(state)
+                if compacting:
+                    with state.rows:        # against Boards.delete: a deleted board's index is not written again
+                        if not state.deleted:
+                            compact(state.index)
         except Exception as e:
             print(f"Sweep of board {slug or '(default)'} failed: {e}")
 
 def _sweep_loop():
+    '''A sweep every minute. The first one compacts, and then one every INDEX_REWRITE_INTERVAL (0: none does), by a
+    clock of its own: counted from an index's last change, one that changes all the time would never be compacted. Here
+    and not where a board is opened: a request that opens one holds the registry's lock, and every other waits for it
+    (3,000 posts and 10,000 deleted ones: 100 ms to open, 60 to 80 to compact, 2026-12-26).'''
+    due = time.monotonic()
     while True:
+        compacting = INDEX_REWRITE_INTERVAL > 0 and time.monotonic() >= due
+        if compacting:
+            due = time.monotonic() + INDEX_REWRITE_INTERVAL
         try:
-            sweep()
+            sweep(compacting)
         except Exception as e:
             print(f"Sweep failed: {e}")
         time.sleep(SWEEP_INTERVAL)
@@ -1649,8 +1676,8 @@ def _build_list(state, authed):
     for unix_time, id, row in live_rows(state):
         file_path, msg_type = row[2], row[3]
         if msg_type == 'text':
-            try:
-                content = read_text(file_path)
+            try:                          # a row that names no file of its own: an empty card, there to be deleted
+                content = read_text(file_path) if path_in_board(state, row) else ''
             except OSError:               # purged since live_rows() looked, or the disk fails for a moment
                 unread |= not file_is_gone(file_path)
                 continue
@@ -2266,15 +2293,24 @@ def live_row(state, message_id):
     return row
 
 
-def confined_path(state, row):
-    '''The real path of a row's file when it lies inside the board's own folder and exists, else None. Both sides are
-    made absolute: commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path
-    against the code folder rather than the working directory the data lives in.'''
+def path_in_board(state, row):
+    '''The real path of the file a row names, when it is the post's own: its name begins with the post's id (store_post;
+    some versions of 2024 and 2025 put no dot between the id and the extension), and it lies inside the board's folder.
+    Else None; whether a file is there it does not say. No post's file is read or removed before this, or confined_path,
+    has said so: a line of an index cut by a crash can name any path, another post's too. Both sides are made absolute:
+    commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path against the
+    code folder rather than the working directory the data lives in.'''
+    if os.path.basename(row[2])[:ID_LENGTH] != row[0]:
+        return None
     base = os.path.realpath(state.base_dir)
     file_path = os.path.realpath(row[2])
-    if os.path.commonpath([base, file_path]) != base or not os.path.exists(file_path):
-        return None
-    return file_path
+    return file_path if os.path.commonpath([base, file_path]) == base else None
+
+
+def confined_path(state, row):
+    '''path_in_board, when a file is there too; else None.'''
+    file_path = path_in_board(state, row)
+    return file_path if file_path is not None and os.path.exists(file_path) else None
 
 
 # The WHATWG MIME Sniffing standard's JavaScript MIME type essences: with nosniff a browser runs a script only when it
@@ -2392,7 +2428,7 @@ def delete_all_messages(slug):
     state, perm, authed = resolve(slug, 'delete')
     left = 0
     for id in list(state.index):
-        if delete_file_on_disk(state.index, id):
+        if delete_file_on_disk(state, id):
             state.index.pop(id, None)
         else:
             left += 1
