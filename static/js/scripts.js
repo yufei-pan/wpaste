@@ -259,17 +259,15 @@ async function pollOnce() {
 	// over (lastKnownUpdate is 0: the page's first poll, one after a first whole list that failed, or one after the
 	// storage handler cleared the clock) a poll fetches the list itself: the first cards wait for no /last-update
 	// round trip.
-	// While no card is drawn either, the newest FIRST_CARDS posts are asked for too, first, so a long board's first
-	// screen waits for a few KB (without them the first card came 0.1 to 1.3 s later on a phone's or a far link,
-	// 2026-12-26). Here the whole list is sent with them: asked for once they have answered, it would come a round trip
-	// later. Only the whole one is waited for: a short request that stalls would hold every poll, though the whole list
-	// is drawn.
+	// While no card is drawn either, the newest FIRST_CARDS posts are asked for first, as at a change (below), so a
+	// long board's first screen waits for a few KB (without them the first card came 0.1 to 1.3 s later on a phone's or
+	// a far link, 2026-12-26).
 	// No list is fetched during an action button's hold, this first poll's either (a card of a short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
 		if (actionHolds.size) return;
-		if (renderedMessages.size === 0) fetchMessages(FIRST_CARDS);
-		await fetchMessages();
+		if (renderedMessages.size === 0) await fetchMessages(FIRST_CARDS);
+		if (pollTimer) await fetchMessages();
 		// The first hold starts as the first whole list is handed over, not at the first tick.
 		if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;
 		return;
@@ -783,19 +781,16 @@ function detectTextMode(content, message, open) {
 // the pulse, has a poll's deadline, so that one that stalls holds little, and
 // says nothing when it fails (but a 401), as the whole one follows and tells.
 // An answer is dropped, whatever it is (a list, an error), once it can no longer
-// change the page: any list once a 401 has locked the page (stopPolling:
-// pollTimer is null from then until a login), and once a newer whole list was
-// asked for (listSeq: a login in another tab fetches the list again, and the
-// answer of one fetched before the browser had the session cookie, drawn logged
-// out, must not land after it). A short list takes the number of the whole list
-// that follows it, so one asked for after that drops both; it is dropped as well
-// once the clock drawn is another than at its asking: a whole list was handed
-// over since, or a login in another tab cleared the clock (at a change the short
-// list goes alone, and the login's own whole list takes its very number). The
-// check comes after every wait.
+// change the page: once a 401 has locked the page (stopPolling: pollTimer is
+// null from then until a login), or once a newer whole list was asked for
+// (listSeq: a login in another tab fetches the list again, and the answer of one
+// fetched before the browser had the session cookie, drawn logged out, must not
+// land after it). A short list has no number of its own: it takes the newest
+// whole one's as it is asked, so any asked for after it drops it. The check
+// comes after every wait.
 async function fetchMessages(limit) {
-    const mine = limit ? listSeq + 1 : ++listSeq, clock = lastKnownUpdate;
-    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== clock) || listSeq > mine;
+    const mine = limit ? listSeq : ++listSeq;
+    const dropped = () => !pollTimer || listSeq > mine;
     let response;
     try {
         response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), limit ? POLL_TIMEOUT : LIST_TIMEOUT);

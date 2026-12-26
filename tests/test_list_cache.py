@@ -392,12 +392,10 @@ def test_every_change_is_written_before_the_clock_moves(plugin_dir, client, monk
 
 
 def test_a_page_load_loads_the_plugins_before_it_answers(plugin_dir, client, builds):
-    '''A server that has just started has loaded no plugins, and the page's first two /messages go out together: the
-    one that lost the reload's try-lock built its list with no plugins, and the first whole list showed no plugin
-    buttons until the next poll. The page load loads them, so the load's clock move comes before those fetches are
-    asked for, and the first list is whole, at the board's clock, and kept. (Only the request that wins the reload
-    lock loads and waits for the import; one that finds a load under way goes on at once with the plugins it has.
-    This test has one request: the winner.)'''
+    '''A server that has just started has loaded no plugins. The page load loads them, so the load's clock move comes
+    before the page's lists are asked for, and the first list has the buttons, is at the board's clock, and is kept.
+    (Only the request that wins the reload lock loads and waits for the import; one that finds a load under way goes
+    on at once with the plugins it has. This test has one request: the winner.)'''
     plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'Open', 'kind': 'page'}]\n")
     client.post('/message', data={'message': 'hi'})
     assert wpaste.plugins.current().plugins == {}              # the test's host has not loaded yet, as at a start

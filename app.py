@@ -1440,14 +1440,11 @@ def index(slug):
         response = Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
         response.content_length = response.calculate_content_length()
         return response
-    # The page's first two /messages go out together and a server that has just started has loaded no plugins: the one
-    # that lost the reload's try-lock built its list with the empty registry, at the clock the load then moved, and the
-    # first whole list showed no plugin buttons until the next poll. A page load loads them first, and the load's
-    # clock moves before the page's fetches are asked for. Only the request that wins the reload lock loads, and waits
-    # for the import; one that finds a load under way goes on at once with the plugins it has (no request waits for
-    # another's import), and the swap's clock move makes every open page fetch its list again. For every visitor, a
-    # refused one too (plugin_static does the same): the page renders for a locked or missing board, and the check is
-    # one signature compare.
+    # A server that has just started has loaded no plugins. A page load loads them, so that the load's clock moves before
+    # the page asks for its lists. Only the request that wins the reload lock loads, and waits for the import; one that
+    # finds a load under way goes on at once with the plugins it has (no request waits for another's import), and the
+    # swap's clock move makes every open page fetch its list again. For every visitor, a refused one too (plugin_static
+    # does the same): the page renders for a locked or missing board, and the check is one signature compare.
     plugins.take()
     m = boards.meta(cslug) if cslug else None
     if cslug is None:

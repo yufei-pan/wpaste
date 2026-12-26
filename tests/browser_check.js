@@ -845,24 +845,31 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('the selection', await p.evaluate(() => getSelection().toString().trim()), 'words to select');
   });
 
-  step('A long board shows its newest posts before the whole list has come, then all, in order, whatever comes late', async () => {
+  step('A long board shows its newest posts before the whole list is asked for, then all, in order', async () => {
     const board = await newBoard('read'), texts = [...Array(60).keys()].map((i) => `post ${i} of many`);
     for (const text of texts) await post(board, text);
     const drawn = (p) => p.locator('.message pre').allTextContents(), all = [...texts].reverse();
-    for (const [late, first] of [[/\/messages$/, 12], [/\/messages\?limit/, 60]]) {
-      let come;
-      const coming = new Promise((resolve) => { come = resolve; });
-      const p = await open(board, { before: (p) => p.route(late, async (r) => { await coming; await r.continue(); }) });
-      await until('the posts', () => cards(p), first);
-      same('in order', await drawn(p), all.slice(0, first));
-      come();
-      await sleep(500);
-      await until('the posts', () => drawn(p), all);
-      await p.close();
-    }
+    // Each answer held back until it is let go.
+    const lists = [];
+    let asked, release, come;
+    const coming = new Promise((resolve) => { come = resolve; });
+    const p = await open(board, { ready: '#messages', before: async (p) => {
+      p.on('request', (r) => { const { pathname, search } = new URL(r.url()); if (pathname.endsWith('/messages')) lists.push(search); });
+      [asked, release] = await held(p, /limit=/);
+      await p.route(/\/messages$/, async (r) => { await coming; await r.continue(); });
+    } });
+    await asked;
+    await sleep(500);
+    same('the lists asked for', lists, ['?limit=12']);
+    release();
+    await until('the posts', () => drawn(p), all.slice(0, 12));
+    come();
+    await until('the posts', () => drawn(p), all);
+    same('the lists asked for', lists, ['?limit=12', '']);
+    await p.close();
     let tries = 0;
-    const p = await open(board, { before: (p) => p.route(/\/messages$/, (r) => (tries++ ? r.continue() : r.abort())) });
-    await until('the posts after a failure', () => cards(p), 60);
+    const q = await open(board, { before: (p) => p.route(/\/messages$/, (r) => (tries++ ? r.continue() : r.abort())) });
+    await until('the posts after a failure', () => cards(q), 60);
   });
 
   step('On a long board a new post shows before the whole list, asked for after the newest, has come; a deleted one goes with that', async () => {
