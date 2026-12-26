@@ -332,6 +332,8 @@ textarea#message::placeholder { color: var(--muted); }
     opacity: 0;
     cursor: pointer;
 }
+/* The picker itself is not to be seen, so its box shows the ring of somebody who goes by Tab. */
+.file-upload:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .file-name {
     font-family: var(--mono);
@@ -724,7 +726,8 @@ textarea#message::placeholder { color: var(--muted); }
     border-radius: var(--radius-sm);
     font-size: 0.88rem;
     box-shadow: var(--shadow);
-    z-index: 1000;
+    z-index: 1200;               /* over an open dialog (.modal, 1100), whose buttons go on taking taps under it */
+    pointer-events: none;
 }
 
 /* --- Focus & motion -------------------------------------------------------- */
