@@ -35,11 +35,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 - **TSVZ** (`requirements.txt`, 5.21 or later): our own tool (same author): the TSV-backed indexes and the board
   registry. The pitfalls: 3.39 loses the first row of a file that was empty when it opened it, as `open_for_rows`
   makes a missing one; before 3.39 a single-key delete came back after a reload, and the tombstones those versions
-  wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion"). It appends every change; wpaste has it write a file
-  anew by `if index.dirty: index.rewrite(force=True)` (CLAUDE.md, "Compaction"), never by its options that do so by
-  themselves (`rewrite_interval` and two more), which go away: 5.29 prints a warning for each (the suite's files that
-  touch the indexes pass with 5.29 and print none, 2026-12-26). A row deleted in the moment of a rewrite can leave
-  `dirty` false (5.21 and 5.29): its line then waits for the rewrite after the next deletion or start.
+  wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion"). It appends every change; wpaste has it write a board's
+  index anew by `if index.dirty: index.rewrite(force=True)`, and the registry never (CLAUDE.md, "Compaction"). Its
+  options that rewrite by themselves (`rewrite_interval` and two more) go away, and wpaste sets none: 5.29 prints a
+  warning for each (the suite's files that touch the indexes pass with 5.29 and print none, 2026-12-26). A row deleted
+  in the moment of a rewrite can leave `dirty` false (5.21 and 5.29): its line then waits for the rewrite after the
+  next deletion or start.
 - **pyotp** (`requirements.txt`): TOTP codes for private boards, the usual Python library for RFC 6238. It is handed
   a timezone-aware time by wpaste's own doing: `right_code` makes one when given no time, and its callers give none (a
   naive one given would go through as it is; CLAUDE.md, "TOTP time"). 2.12.0, which the suite runs, refuses a secret

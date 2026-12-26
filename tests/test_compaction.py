@@ -1,6 +1,6 @@
-'''The server makes its indexes' files smaller itself (app.py, compact): each board's and the registry's lose the lines
-of deleted posts and past logins at the server's start and once every INDEX_REWRITE_INTERVAL, however often they are
-written, and hold the same boards, posts and logins after it.'''
+'''The server makes its boards' index files smaller itself (app.py, compact): each loses the lines of deleted posts at
+the server's start and once every INDEX_REWRITE_INTERVAL, however often it is written, and holds the same posts after
+it. The registry of boards is never written anew.'''
 import os
 import shutil
 import threading
@@ -88,7 +88,7 @@ def test_an_index_that_is_written_every_hour_gets_smaller(client, monkeypatch):
 
 
 def test_nothing_is_lost_or_doubled_by_what_is_done_meanwhile(client, monkeypatch):
-    '''Fifteen compactions of two boards and the registry, each beside posts and deletions on the boards and logins.'''
+    '''Fifteen compactions of two boards, each beside posts and deletions on them and logins.'''
     slugs = [new_board(client)[0] for _ in range(3)]
     states, registry = [wpaste.default_board, wpaste.boards.state(slugs[0])], wpaste.boards.registry
     kept = {state: [wpaste.store_paste(state, str(i)) for i in range(400)] for state in states}
@@ -106,7 +106,7 @@ def test_nothing_is_lost_or_doubled_by_what_is_done_meanwhile(client, monkeypatc
 
     def worker(work, on, turn):
         try:
-            for _ in range(15 * 3):
+            for _ in range(15 * 2):
                 turn.acquire()
                 for _ in range(8):
                     work(on)
@@ -116,7 +116,7 @@ def test_nothing_is_lost_or_doubled_by_what_is_done_meanwhile(client, monkeypatc
         turns.append(threading.Semaphore(0))
         threads.append(threading.Thread(target=worker, args=(work, on, turns[-1])))
         threads[-1].start()
-    compact, indexes = wpaste.compact, [registry, *(state.index for state in states)]
+    compact, indexes = wpaste.compact, [state.index for state in states]
 
     def beside_the_others(index):
         if any(index is ours for ours in indexes):
@@ -135,7 +135,6 @@ def test_nothing_is_lost_or_doubled_by_what_is_done_meanwhile(client, monkeypatc
         deletes(state)
     assert [wpaste.boards._tokens(slug) for slug in slugs] == [logins[slug][-wpaste.MAX_SESSIONS:] for slug in slugs]
     assert as_a_restart_reads(registry, REGISTRY_HEADER) == dict(registry)
-    wpaste.boards.issue_token(slugs[0])
     wpaste.sweep(compacting=True)
     for index in indexes:
         assert len(lines(index)) == len(index)          # a line for each row, no other
@@ -156,7 +155,9 @@ def test_a_board_reads_the_same_after_a_compaction_and_a_restart(client):
     assert messages(client, prefix) == listed and wpaste.boards.state(slug) is not state
 
 
-def test_the_registry_keeps_every_board_and_login(client):
+def test_the_registry_is_never_written_anew(client):
+    '''A rewrite goes over a file in place, and a crash in it can lose a line: here a board's secret, for good. The
+    registry's file only grows, and a restart reads every board and login from it.'''
     slug, secret = new_board(client, 'read')
     other, _ = new_board(wpaste.app.test_client())
     gone, _ = new_board(wpaste.app.test_client())
@@ -166,10 +167,10 @@ def test_the_registry_keeps_every_board_and_login(client):
     assert logged_in.post(f'/b/{slug}/login', data={'code': pyotp.TOTP(secret).now()}).status_code == 200
     assert wpaste.boards.delete(gone)
     registry, tokens = wpaste.boards.registry, wpaste.boards._tokens(slug)
-    before = dict(registry)
-    assert len(lines(registry)) > len(registry) + 30
+    before, written = dict(registry), lines(registry)
+    assert len(written) > len(registry) + 30
     wpaste.sweep(compacting=True)
-    assert len(lines(registry)) == len(registry) and dict(registry) == before and gone not in registry
+    assert lines(registry) == written and dict(registry) == before and gone not in registry
     os.makedirs('again')
     registry.commitAppendToFile()
     shutil.copyfile(registry._fileName, 'again/boards.nsv')
@@ -188,8 +189,8 @@ def test_an_index_with_nothing_to_leave_out_is_not_written(client):
     state = wpaste.boards.state(slug)
     for text in ('one', 'two', 'three'):
         wpaste.store_paste(state, text)
-    wpaste.sweep(compacting=True)                       # the registry's: a setup writes a board's row twice
-    tables = [wpaste.mainIndex, state.index, wpaste.boards.registry]
+    wpaste.sweep(compacting=True)                       # what earlier tests deleted
+    tables = [wpaste.mainIndex, state.index]
     assert not any(table.dirty for table in tables)
     [table.commitAppendToFile() for table in tables]
     written = [os.stat(table._fileName).st_mtime_ns for table in tables]
@@ -221,7 +222,6 @@ def test_a_board_deleted_meanwhile_is_left_alone_and_a_failure_stops_no_other(cl
     assert said == [f'Sweep of board {slugs[1]} failed: [Errno 28] No space left on device']
     assert not os.path.exists(f'boards/{slugs[0]}')
     assert [len(lines(state.index)) for state in states[1:]] == [3, 1, 1]
-    assert not wpaste.boards.registry.dirty
 
 
 def test_tsvz_is_asked_for_no_rewrites_of_its_own(client):

@@ -12,10 +12,14 @@ don't raise these again without new evidence.
   20 page loads 50 to 470 ms against 5 to 10 (2026-12-25, in a container on a busy host). So many boards in use slow
   every page of every board down, the more the more there are; with thousands the server reaches what the service may
   start (systemd's `TasksMax`) or hold in memory, and then answers slowly or not at all. A restart doesn't help while
-  they are there. Boards and logins made by the thousand also grow the registry file, which a tool that reads it whole
-  may then refuse: what the logins added goes when the server compacts it (at its start and every
-  `INDEX_REWRITE_INTERVAL`, 20 h by default), a board's row only with the board. What the operator does: stop the
-  service, `admin list`, `admin remove-board` for each board that isn't theirs, start.
+  they are there. The registry file (`boards.nsv`) grows too: a setup, a login, a logout and a change of settings each
+  add a line of about 0.3 KB, and the server never writes it anew, as a crash in the middle of that could cost a board
+  its secret. Boards and logins made by the thousand make it large, and a tool that reads it whole may then refuse it
+  (the `wpaste` command takes 16 MiB, some 50,000 logins). What the operator does: stop the service, `admin list`,
+  `admin remove-board` for each board that isn't theirs, start. To make the file small again: with the service stopped,
+  keep a copy of it, and in the folder that holds it run, with the Python the server runs with,
+  `python -c "import TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which leaves one line for
+  each board (tried with TSVZ 5.21 and 5.29, 2026-12-26).
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
   good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner

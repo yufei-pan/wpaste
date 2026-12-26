@@ -76,7 +76,7 @@ print = partial(print, flush=True)
 DEFAULT_CONFIG = {
     'BASE_DIR': 'messages/',                        # where default-board files live
     'INDEX_FILE': 'mainIndex.tsv',                  # TSVZ-backed default-board index
-    'INDEX_REWRITE_INTERVAL': 3600 * 20,            # how often the server compacts its indexes (s; 0 = never)
+    'INDEX_REWRITE_INTERVAL': 3600 * 20,            # how often the server compacts the boards' indexes (s; 0 = never)
     'RETENTION_TIME': '4h',                          # purge entries older than this (0 = never)
     'MAX_CONTENT_LENGTH': '16GB',                    # max accepted upload size
     'HOST': '127.0.0.1',                             # dev server bind host
@@ -1323,9 +1323,10 @@ def remove_old_days(state):
 
 
 def compact(index):
-    '''Write an index's file (a board's, the registry's) anew without the lines of deleted posts, past logins and the
-    like, when it holds any. Its rows can be read, set and deleted meanwhile; what is set or deleted goes into the file
-    after it. Where the file can't be written, TSVZ says so, holds every row and tries again by itself.'''
+    '''Write a board's index file anew without the lines of deleted posts, when it holds any. Its rows can be read, set
+    and deleted meanwhile; what is set or deleted goes into the file after it. Where the file can't be written, TSVZ
+    says so, holds every row and tries again by itself. Never the registry's file: a rewrite goes over a file in place,
+    and a crash in it can lose a line; a board's posts live for hours, a board's secret for good.'''
     if index.dirty:
         index.rewrite(force=True)
 
@@ -1333,8 +1334,8 @@ def sweep(compacting=False):
     '''Purge what has expired on every board. A board that nobody has opened since the start is loaded (for good: a
     thread, and its index in memory) only when it may have something to purge: a retention, and a post's file in its
     folder. So a board that was made and never used costs its row in the registry. Each board is on its own: one that
-    can't be loaded or read stops no other's retention. With `compacting`, the index of each of these boards and the
-    registry are compacted too.'''
+    can't be loaded or read stops no other's retention. With `compacting`, the index of each of these boards is
+    compacted too (compact).'''
     for slug in [None] + [m['slug'] for m in boards.list_boards()]:
         try:
             state = default_board if slug is None else boards.loaded_state(slug)
@@ -1349,8 +1350,6 @@ def sweep(compacting=False):
                             compact(state.index)
         except Exception as e:
             print(f"Sweep of board {slug or '(default)'} failed: {e}")
-    if compacting:
-        compact(boards.registry)
 
 def _sweep_loop():
     '''A sweep every minute. The first one compacts, and then one every INDEX_REWRITE_INTERVAL (0: none does), by a
