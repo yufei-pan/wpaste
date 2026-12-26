@@ -1411,7 +1411,7 @@ def test_a_right_to_left_book_that_names_no_direction_is_read_the_way_its_pages_
     hand (docs/deps.md)."""
     start = code_lines(top_level_function(client.get('/p/epub/static/reader.js').get_data(as_text=True), 'start'))
     assert start[start.index("if (view.book.dir === 'rtl') {") - 1] == \
-        'if (!view.isFixedLayout) view.book.dir ??= view.language.direction;'
+        "if (!view.isFixedLayout && view.language.direction === 'rtl') view.book.dir = 'rtl';"
 
 
 def test_a_players_touch_is_the_players(shipped, client):

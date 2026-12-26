@@ -171,7 +171,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   index: the start, the first chapter in the reading order, by `book.sections[].linear`; or a resolved href: a link the
   reader follows), `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `renderer`, `language.direction` (the
   direction of the book's language, by which `view.js` lays the pages of a chapter that says none) and `book.dir` (which
-  `goLeft()` and `goRight()` go by, and which the reader sets to that direction where the package names none, in a
+  `goLeft()` and `goRight()` go by, and which the reader sets to `rtl` where the language's direction is that, in a
   reflowable book); of the book,
   `transformTarget` (its `data` event: every file of the book on its way into its URL, `detail.data` and `detail.type`,
   which the reader may replace by promises), `loadText(path)` and `resources.manifest` (META-INF/encryption.xml, and the

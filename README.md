@@ -417,15 +417,15 @@ Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video
 so that its slider drags: swipe beside the player to turn the page. So are Space and the arrow keys while a player has
 the focus: they play and seek (Page Up and Page Down turn the page all the same). In a book that is read from the right
 (Arabic, Hebrew, much Japanese) the next page is to the left: a tap on the left, a swipe to the right, the left arrow
-key and the bar's left arrow turn to it. A link to a page of the book goes there, by a tap, a click or Enter; a link to
-an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no referrer (that page can't reach the
-reader's tab, nor learn its address); any other link does nothing when tapped or clicked (one to `//host` too). A link
-opened in a new tab by a middle click, or the browser's menu, goes to its own address instead (the reader sees clicks
-only): a link relative to the book (most are) opens a Not Found page, a
-root-relative one (`/messages`, say, the public board's list as JSON) opens that path of the site, shown with your
-login, and `//host` opens that host; each is a GET, which changes no post or setting beyond what any visit to the board
-does. The bar has the file's name, a link back to the board, previous and next, how far in you are ("Opening…" until
-the first page shows), and Download. It keeps your place in that browser only, in its local storage under
+key and the bar's left arrow turn to it (in a book set in vertical lines the swipe goes up). A link to a page of the
+book goes there, by a tap, a click or Enter; a link to an `http:`, `https:` or `mailto:` address opens in a new tab,
+with no opener and no referrer (that page can't reach the reader's tab, nor learn its address); any other link does
+nothing when tapped or clicked (one to `//host` too). A link opened in a new tab by a middle click, or the browser's
+menu, goes to its own address instead (the reader sees clicks only): a link relative to the book (most are) opens a Not
+Found page, a root-relative one (`/messages`, say, the public board's list as JSON) opens that path of the site, shown
+with your login, and `//host` opens that host; each is a GET, which changes no post or setting beyond what any visit to
+the board does. The bar has the file's name, a link back to the board, previous and next, how far in you are ("Opening…"
+until the first page shows), and Download. It keeps your place in that browser only, in its local storage under
 `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes to the server, and in a
 browser set to block site data a book opens at its start. Safari deletes what a site's scripts stored (a place, a theme
 choice) after 30 days of use with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking
