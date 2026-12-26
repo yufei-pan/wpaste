@@ -649,7 +649,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
      2026-12-22);
    - the Arabic book (`arabic.epub`: its language alone says which way it reads) turns to its next page by the left arrow
-     key, a tap on the left, a swipe to the right and the bar's left arrow (without the `??=` of `start` all but the swipe
+     key, a tap on the left, a swipe to the right and the bar's left arrow (without the language line of `start` all but the swipe
      go back; 2026-12-25, the three engines);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
      their place, and no download starts;

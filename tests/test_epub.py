@@ -1403,11 +1403,11 @@ def test_nothing_moves_while_a_chapter_loads(shipped, client):
     assert start.index('await view.open(file);') < start.index(WATCH_CALL) < first_chapter[0]
 
 
-def test_a_right_to_left_book_that_names_no_direction_is_read_the_way_its_pages_lie(shipped, client):
+def test_a_book_in_a_right_to_left_language_is_read_the_way_its_pages_lie(shipped, client):
     """foliate-js lays a reflowable book's pages by the book's language where a chapter says no direction (view.js), but
-    `book.dir`, which the keys, a tap and the bar's arrows go by, stays null when the package names no
-    page-progression-direction: an Arabic or Hebrew book turned back on a tap on the left. The reader takes the
-    language's then, but not for a fixed-layout book, whose pages lie by `book.dir` alone. What the page does is checked by
+    `book.dir`, which the keys, a tap and the bar's arrows go by, is the package's
+    page-progression-direction, mostly none: an Arabic or Hebrew book turned back on a tap on the left. The reader goes by the
+    language there, but not for a fixed-layout book, whose pages lie by `book.dir` alone. What the page does is checked by
     hand (docs/deps.md)."""
     start = code_lines(top_level_function(client.get('/p/epub/static/reader.js').get_data(as_text=True), 'start'))
     assert start[start.index("if (view.book.dir === 'rtl') {") - 1] == \
