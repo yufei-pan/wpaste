@@ -59,18 +59,21 @@ evidence.
   that called it, one of the server's 128 (`gunicorn.conf.py`). Once all are held, the whole site stops answering until
   a restart. How soon depends on the function:
   - `buttons` or `can_preview`, asked while a board's list is built: that list is never finished, and every request for
-    it (that board, that kind of viewer) waits for it and holds a thread too. An open page gives up after 30 s and asks
-    again at once, so each open tab of the board takes about two more threads a minute (four when it was opened after
-    the hang), and one tab stops the whole site in half an hour to an hour (from the code, not timed). `wpaste-lists`,
-    the one background thread that rebuilds lists after a change, stops at that list too, so no board's list is rebuilt
-    in the background any more: each list is then built by the first request that asks for it.
+    it (that board, that kind of viewer) waits for it and holds a thread too. An open page gives up on the whole list
+    after 30 s and asks again at once; with more than 12 posts drawn, or none (as in a tab opened after the hang), it
+    first asks for the newest ones too, given up after 4 s. So each open tab of the board takes two more threads a
+    minute, or three and a half where it asks for both (counted in Chromium with 3 and 16 posts, 2026-12-26), and one
+    tab stops the whole site in half an hour to an hour (from the code, not timed). `wpaste-lists`, the one background
+    thread that rebuilds lists after a change, stops at that list too, so no board's list is rebuilt in the background
+    any more: each list is then built by the first request that asks for it.
   - A plugin's own page or action: one thread for each request that runs it.
   - The import: one that hangs holds one thread, and no plugin is reloaded until a restart. The site goes on with the
     plugins already loaded (none, at the first load after a start) and logs nothing. One request never gets an answer:
-    the first that needs the plugins after a start or a plugin change. That is a page load (it draws nothing until it is
-    reloaded), a poll or a list, or a plugin's page, file or action (the button says after 30 s that no answer came).
-    After such a list or plain poll the live dot reads "offline", or "connecting" at the page's first list, until the
-    next poll answers; after a poll that the server holds it stays "live".
+    the first that needs the plugins after a start or a plugin change. That is a poll or a list, or a plugin's page,
+    file or action (the button says after 30 s that no answer came). After a whole list or a plain poll the live dot
+    reads "offline" until the next poll answers; after a poll that the server holds it stays "live". Where it is the
+    newest posts, which a page asks for first, the page gives them up after 4 s without a word and asks for the whole
+    list, which answers: a page just opened reads "connecting" for those 4 s.
 
   To take the plugin out, run `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
@@ -86,6 +89,8 @@ evidence.
   its polls); undo words: "leave the plugin-hang entry's facts as approved".
   The words of an action's toast put right 2026-12-25.
   Corrected 2026-12-26 by chief's decision (C1492): accepted as described above.
+  The page-load clause ended 2026-12-26: a page load no longer loads plugins.
+  Corrected 2026-12-26 (the threads an open tab takes).
 
 ### While somebody means to disturb the site, a long upload or download of a visitor who is logged in to no board can be cut
 - Kind: known limitation.

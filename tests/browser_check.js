@@ -909,7 +909,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the posts', drawn, ['one more', ...left]);
     // Newest that never come hold the whole list no longer than a poll waits, and nothing is said of them.
     await p.route(/limit=/, () => {});
-    const whole = p.waitForRequest(/\/messages$/);
+    // 9 s at worst (the page's next poll, 5 s away, then the newest's deadline, 4 s), too near the context's 10: twice that.
+    const whole = p.waitForRequest(/\/messages$/, { timeout: 20000 });
     const [, come] = await held(p, /\/messages$/);
     await post(board, 'the last');
     await whole;
@@ -1073,8 +1074,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     for (const [status, words] of [[400, 'Action failed'], [502, 'No answer. It may have arrived'],
       [401, 'Enter the current code']]) {
       const refused = await stand(p, /\/p\/options\//, (r) => r.fulfill({ status }));
-      await button(p, 'Later').click();
-      await says(p, words);
+      await Promise.all([says(p, words), button(p, 'Later').click()]);     // looked for from before the tap: it goes after 3 s
       await refused();
       await until('the button takes a tap again', () => button(p, 'Later').isEnabled());
     }
@@ -1082,8 +1082,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const q = await open(board, { before: (p) => p.clock.install() });
     await stand(q, /\/p\/options\//, () => {});
     await button(q, 'Later').click();
-    await q.clock.runFor(31000);
-    await says(q, 'No answer. It may have arrived');
+    await Promise.all([says(q, 'No answer. It may have arrived'), q.clock.runFor(31000)]);
     await until('the button takes a tap again', () => button(q, 'Later').isEnabled());
   });
 
@@ -1129,7 +1128,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   });
 
   step('A page that slept shows at once what came meanwhile', async () => {
-    const board = await newBoard('read', { owner: false }), p = await open(board);
+    const board = await newBoard('read', { owner: false });
+    // The page's first held poll is out before the connection fails: it goes after the whole list, which the dot, live
+    // from the newest posts alone, does not wait for.
+    let holds;
+    const p = await open(board, { before: (p) => { holds = p.waitForRequest(/last-update\?wait/); } });
+    await holds;
     await stand(p, /last-update\?wait/, () => {});            // the connection died without a word
     await post(board, 'the last one it saw');
     await card(p, 'the last one it saw').waitFor();

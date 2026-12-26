@@ -887,8 +887,8 @@ function clearMessages() {
 }
 
 // With `limit` the list is a short one, which knows only the newest posts: it adds, on top, those that are newer than
-// every card drawn (all of them on a page with none), and leaves the rest to the whole list on its way: which cards go,
-// a post that came in below, the buttons of the cards there are. What was still being drawn goes on under them.
+// every card drawn (all of them on a page with none), and leaves the rest to the whole list, asked for next: which cards
+// go, a post that came in below, the buttons of the cards there are. What was still being drawn goes on under them.
 function renderMessages(list, limit) {
 	const messagesDiv = document.getElementById('messages');
 	if (limit) {

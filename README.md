@@ -558,12 +558,11 @@ A plugin is a folder `plugins/<name>/` beside `app.py` (beside its real file, wh
 `plugin.py`. Its name is lower-case letters, digits, `-` and `_`, starting with a letter or digit, and is its address
 (`/p/<name>/...`). Folders starting with `.` or `_` are skipped, so install a plugin whole: copy it to
 `plugins/.<name>`, then rename it to `plugins/<name>`. Remove one by deleting its folder (or renaming it back to
-`.<name>`). Nothing needs a restart: the server notices at its next board poll, list, page load or plugin request
-(`/last-update`, `/messages`, the page, `/p/...`), so an open board shows the change within one poll: 5 s, or up to 25 s
-where the server holds polls. Only plugin
-folders and `plugins.disabled` reload live: a pull or any other change to wpaste itself (`app.py`, its pages and
-scripts) needs a restart of the server, since a running server keeps its own code and its cached page and would serve
-them beside newer files.
+`.<name>`). Nothing needs a restart: the server notices at its next board poll, list or plugin request
+(`/last-update`, `/messages`, `/p/...`), so an open board shows the change within one poll: 5 s, or up to 25 s
+where the server holds polls. Only plugin folders and `plugins.disabled` reload live: a pull or any other change to
+wpaste itself (`app.py`, its pages and scripts) needs a restart of the server, since a running server keeps its own code
+and its cached page and would serve them beside newer files.
 
 ```bash
 python app.py admin plugins                  # every plugin folder, on or off, and what is wrong (see below)
@@ -580,7 +579,7 @@ without an import, in the words of the server's log: a bad name, no `plugin.py`,
 `REQUIRES` it can't read, a requirement that is missing, off, failed, left out or on a cycle; for a plugin that is
 off, what turning it on would give (`if turned on: requires preview: off`). An error a plugin raises when it is
 imported shows only in the server's log. Whether a plugin loaded is in that log, one line per reload, the first at the
-first board poll, list, page load or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A
+first board poll, list or plugin request after the server starts (under systemd, `journalctl -u wpaste`). A
 plugin folder dropped in or renamed reloads too, so a bad name shows there at once (not a folder whose name starts with
 `.` or `_`, which is no plugin folder: one copied in as `.<name>` reloads when it is renamed to `<name>`):
 
@@ -748,9 +747,9 @@ server holds are not such hooks: each ends on a change or within 25 s) the site 
 every board's list after a change: a hook that hangs there holds that thread, so nothing is rebuilt in the background
 any more, and each request for the list it was building waits for it, holding its own thread; a hook that hangs while a
 request builds a list holds that request's thread, and the background thread too once its round reaches that list (both
-wait for that list's build). Your import runs on the thread of the request that found the change (a page load, a board
-poll, a list, or a plugin's page, action or file): one that never returns holds the reload, so no later plugin change
-loads until you take the plugin out and restart.
+wait for that list's build). Your import runs on the thread of the request that found the change (a board poll, a list,
+or a plugin's page, action or file): one that never returns holds the reload, so no later plugin change loads until
+you take the plugin out and restart.
 
 The whole `pdf` plugin, as an example:
 
