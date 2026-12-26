@@ -241,8 +241,8 @@ the clock differs, at most 25 s, then answers the same way. A JSON reader that h
 JavaScript does, may send its own digits for it: the two are compared as doubles. The server holds a poll only while it
 has a slot free (under gunicorn with 32 threads or more: `gunicorn.conf.py`'s 128 give 24), else it answers at once;
 any other `wait` is the same as none, never an error. Two known limitations of held polls are in `docs/limitations.md`:
-a stranger can hold every slot, and every open board then polls every 5 s as before; and over plain HTTP a seventh
-visible tab of the site waits up to 25 s to load.
+a stranger can hold every slot, and every open board then polls every 5 s as before; and over plain HTTP six windows of
+one browser that each show a board leave it no connection for anything else, for up to 25 s.
 
 ```bash
 c=$(curl -s https://host/last-update | python3 -c 'import json,sys; print(json.load(sys.stdin)["last_update"])')
@@ -308,7 +308,7 @@ or holds nothing but a tag and doesn't go on with a paragraph, is HTML whatever 
 A post of formatting tags that the browser rebuilds in every block can take tens of
 seconds to draw, or crash the tab, in Chromium (a known limitation,
 `docs/limitations.md`). A post of lines of 49 nested `- ` or of blocks of quotes 99 deep
-takes 1.6 to 2.7 times as long to draw as a dense table of the same 64 KiB (a known
+takes 2 to 4 times as long to draw as a dense table of the same 64 KiB (a known
 limitation, `docs/limitations.md`). A file that isn't UTF-8 (or holds a NUL byte), or is
 over 64 KiB, is kept as a file instead: a download, with Open when a viewer shows it (see
 Plugins). Pasted text (`message`) is stored with the line ends that were typed (a browser
@@ -782,7 +782,7 @@ def preview(post, ctx):
 - Live updates across every open browser
 - Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes or its oldest post expires; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
 - Arabic and Hebrew read from the right: the text box, each line of a plain post and each top-level block of a Markdown one take their direction from their first letter. Code in a Markdown post reads from the left, and each line of a code block takes its own direction
-- In a text post, the parts that hold a right-to-left character (Arabic, Hebrew and the like, or a direction mark) wrap after any character, mid-word, once those parts come to more than a bound (a plain post is one part, so a plain post over 1,600 characters that holds a single such character, such as the kaomoji `(๑•̀ㅂ•́)و✧` in a chat, wraps so from end to end), because WebKit's line breaking of text that runs in both directions takes time that grows about with the cube of its length, or faster ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked), and *Copy* still gives the text as it was posted (`docs/limitations.md` has the measurements and says where the exact rule is); it leaves three cases, each a known limitation in `docs/limitations.md`: raw HTML that a logged-in poster writes on a private or read board (markup that sets a direction, or long text beside such a letter in an inline element) can still hold WebKit for seconds; a text file of such letters opened with *Open* holds the tab of whoever opened it; and 64 KiB of Latin letters alternating with Devanagari, Bengali, Thai or Arabic-Indic digits takes WebKit about a second at desktop width (up to about 2 s)
+- A long text post that holds right-to-left letters (Arabic, Hebrew) wraps after any character, mid-word, because Safari's engine can freeze on text that runs in both directions ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked): a plain post of more than 1,600 characters with a single such letter, from end to end, and the blocks of a Markdown post that hold one once they come to more than 500. *Copy* still gives the text as it was posted. What can still be slow, and when this goes: `docs/limitations.md`
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, HTML reports as the pages they are, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
