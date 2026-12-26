@@ -390,7 +390,8 @@ place in a post to another, its labels and an inline SVG's gradients and arrowhe
 top of the page (`#top`) and one to another post's card (`#message-<id>`). The page also carries a policy (CSP) that
 lets no script run in it but wpaste's own script files, whatever got into the page, lets the browser send no form at all
 from it, and lets no other site show the board in a frame. A script of your own (a visitor counter, say) that is pasted
-into `templates/index.html` won't run either: put it into a file in `static/js/` and link that.
+into `templates/index.html` won't run either: put it into a file in `static/js/` and link that. One that another site
+serves needs that site named in `PAGE_CSP` (app.py) too.
 
 ## Plugins
 
