@@ -185,9 +185,7 @@ def test_a_transfer_is_as_old_as_the_board_its_request_is_logged_in_to(client):
 def board_made_at(client, made, perm=None):
     '''A new board made at `made` (the registry keeps whole seconds, so a test says when); `client` is logged in to it.'''
     slug, secret = new_board(client, perm)
-    m = wpaste.boards.meta(slug)
-    wpaste.boards._write_row(slug, secret=m['secret'], perm=m['perm'], retention=m['retention'],
-                             tokens=wpaste.boards._tokens(slug), created=made, display=m['display'])
+    wpaste.boards._change(slug, created=made)
     return slug, secret
 
 

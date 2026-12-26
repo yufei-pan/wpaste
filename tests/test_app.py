@@ -18,6 +18,7 @@ import pyotp
 import pytest
 
 import app as wpaste
+import boards
 from conftest import ROOT, WHATWG_JAVASCRIPT_TYPES, messages, new_board, upload
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
@@ -553,6 +554,21 @@ def test_a_dry_run_of_the_settings_counts_what_they_would_delete_and_writes_noth
     # Without it the same change is made at once, whoever sends it.
     assert client.post(f'/b/{slug}/settings', data={'retention': '30'}).status_code == 200
     assert len(messages(client, f'/b/{slug}')) == 1
+
+def test_each_change_of_a_board_keeps_the_rest_of_its_row(client):
+    slug, _ = new_board(client)
+    of = wpaste.boards
+    row = lambda: dict(zip(boards.REGISTRY_HEADER, of.registry[slug]))
+    token = of._tokens(slug)[0]
+    changes = [('perm', lambda: of.set_perm(slug, 'read')), ('retention', lambda: of.set_retention(slug, '60')),
+               ('tokens', lambda: of.issue_token(slug)), ('tokens', lambda: of.revoke_token(slug, token)),
+               ('secret tokens', lambda: of.regen_secret(slug))]
+    for changed, change in changes:
+        before = row()
+        change()
+        assert ' '.join(field for field in before if row()[field] != before[field]) == changed
+    of.delete(slug)         # and a board that is gone is not made again
+    assert [change() for _, change in changes] == [False, False, None, None, None] and not of.exists(slug)
 
 def test_settings_reject_unknown_permission(client):
     slug, _ = new_board(client)

@@ -236,6 +236,15 @@ class Boards:
         self.registry[slug] = [secret, perm, str(retention), ','.join(tokens),
                                str(created), display]
 
+    def _change(self, slug, **fields):
+        '''Write a board's row again with `fields` changed; False when there is no such board. Read and written under one
+        lock, so that no other change is lost in between.'''
+        with self._lock:
+            row = self.meta(slug)
+            if row:
+                self._write_row(**{**row, 'tokens': self._tokens(slug), **fields})
+            return bool(row)
+
     # --- per-board live state ---------------------------------------------
     def state(self, slug):
         '''Lazily load a registered board's BoardState (index + base dir), or
@@ -292,40 +301,15 @@ class Boards:
         return secret
 
     def set_perm(self, slug, perm):
-        if perm not in PERMS:
-            return False
-        # Read meta INSIDE the lock so the read-modify-write is atomic; reading
-        # it outside lets a concurrent write (e.g. regen_secret) be clobbered.
-        with self._lock:
-            m = self.meta(slug)
-            if not m:
-                return False
-            self._write_row(slug, secret=m['secret'], perm=perm,
-                            retention=m['retention'], tokens=self._tokens(slug),
-                            created=m['created'], display=m['display'])
-        return True
+        return perm in PERMS and self._change(slug, perm=perm)
 
     def set_retention(self, slug, retention):
-        with self._lock:
-            m = self.meta(slug)
-            if not m:
-                return False
-            self._write_row(slug, secret=m['secret'], perm=m['perm'],
-                            retention=retention, tokens=self._tokens(slug),
-                            created=m['created'], display=m['display'])
-        return True
+        return self._change(slug, retention=retention)
 
     def regen_secret(self, slug):
         '''Admin: issue a fresh secret and invalidate every session.'''
         secret = new_secret()
-        with self._lock:
-            m = self.meta(slug)
-            if not m:
-                return None
-            self._write_row(slug, secret=secret, perm=m['perm'],
-                            retention=m['retention'], tokens=[],
-                            created=m['created'], display=m['display'])
-        return secret
+        return secret if self._change(slug, secret=secret, tokens=[]) else None
 
     def delete(self, slug):
         '''Remove a board: drop its registry row, live state, and files.'''
@@ -413,22 +397,9 @@ class Boards:
         persist, and return it. Returns None if the board is gone.'''
         token = secrets.token_urlsafe(18)
         with self._lock:
-            m = self.meta(slug)
-            if not m:
-                return None
-            dq = deque(self._tokens(slug), maxlen=self.max_sessions)
-            dq.append(token)           # evicts oldest when full
-            self._write_row(slug, secret=m['secret'], perm=m['perm'],
-                            retention=m['retention'], tokens=list(dq),
-                            created=m['created'], display=m['display'])
-        return token
+            tokens = deque([*self._tokens(slug), token], maxlen=self.max_sessions)     # evicts the oldest when full
+            return token if self._change(slug, tokens=tokens) else None
 
     def revoke_token(self, slug, token):
         with self._lock:
-            m = self.meta(slug)
-            if not m:
-                return
-            tokens = [t for t in self._tokens(slug) if t != token]
-            self._write_row(slug, secret=m['secret'], perm=m['perm'],
-                            retention=m['retention'], tokens=tokens,
-                            created=m['created'], display=m['display'])
+            self._change(slug, tokens=[t for t in self._tokens(slug) if t != token])
