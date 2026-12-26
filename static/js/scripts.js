@@ -1393,7 +1393,8 @@ function copyLinkToClipboard(url, contentContainer, view) {
 }
 
 // True when focus is in any editable field (the compose box, the board name
-// box, a TOTP/code input, etc.) — those should keep native copy/paste.
+// box, a TOTP/code input, etc.) — those should keep native copy/paste. A file
+// picker, which keeps the focus after a pick, has none.
 function inEditableField() {
 	return isEditable(document.activeElement);
 }
@@ -1405,7 +1406,7 @@ function modalOpen() {
 }
 
 function isEditable(el) {
-	return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+	return !!el && (el.matches('input:not([type=file]), textarea') || el.isContentEditable);
 }
 
 document.addEventListener('copy', function(e) {
