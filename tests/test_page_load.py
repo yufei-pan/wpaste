@@ -67,6 +67,9 @@ def test_the_first_poll_fetches_the_list_at_once(client):
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'window.onload' in line]
     assert scripts[-2:] == ['if (BOARD_LOCKED) renderLocked(); else applyPermUI();', 'checkForUpdates();']
+    # The polls are started as the script runs: with no timer the page draws no post (fetchMessages' `dropped`).
+    start = scripts.index('function startPolling() {')
+    assert scripts[start:start + 5] == ['function startPolling() {', 'stopPolling();', TICK, '}', 'startPolling();']
     start = scripts.index('async function pollOnce() {')
     assert scripts[start:start + 9] == [
         'async function pollOnce() {', 'if (lastKnownUpdate === 0) {', 'if (actionHolds.size) return;',
@@ -102,13 +105,14 @@ def test_the_two_lists_of_the_first_poll(client):
 
     - Each answer is dropped (`dropped`: nothing drawn, taken into the page's state or said by the live dot) once it
       can no longer change the page: a short list's once a whole list was handed over (a failure of the short one then
-      changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling, which nothing
-      but a 401 calls, clears pollTimer until a login starts the polls again): a late 200 would otherwise draw cards and unlock
-      the page (takeBoardState) while no poll runs, and a list's, the short one's too, once a newer whole list was asked
-      for (`mine` against `listSeq`: a tab asks for its list again when another tab logs in, and the answer of one
-      fetched before the browser had the cookie, drawn logged out, must not land after it; a short list takes the
-      number of the whole list sent with it, `listSeq + 1`, so the whole list asked for after them drops both: a
-      short list that stalled and landed after it drew twelve cards in place of the whole list's). The check follows
+      changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling clears pollTimer:
+      a 401 calls it, and startPolling just before it sets the timer anew, so it stays null only from a 401 until a
+      login): a late 200 would otherwise draw cards and unlock the page (takeBoardState) while no poll runs, and a
+      list's, the short one's too, once a newer whole list was asked for (`mine` against `listSeq`: a tab asks for its
+      list again when another tab logs in, and the answer of one fetched before the browser had the cookie, drawn logged
+      out, must not land after it; a short list takes the number of the whole list sent with it, `listSeq + 1`, so the
+      whole list asked for after them drops both: a short list that stalled and landed after it drew twelve cards in
+      place of the whole list's). The check follows
       each wait of a list answer that can still change the page (the fetch, its body, the holds), a failure of each
       too; the 401's takeDenial has none after it, as a 401 that is not dropped locks the page whatever came before it
       (a short list's after a whole list was handed over is dropped, and the next poll's own 401 stops the poll).
@@ -176,8 +180,8 @@ def test_the_two_lists_of_the_first_poll(client):
 def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
     '''checkForUpdates folds its callers (a post's refresh, a hold's end, the timer, the tab shown again) into one poll
     in flight and at most one more: a call that finds a poll running asks for the one more (`pollAgain`), and the loop
-    runs it when the poll in flight is done (do ... while), while the board is still polled (pollTimer: stopPolling,
-    called by a 401 and nothing else, ends the loop: it sends nothing more once a 401 has stopped it). Without either,
+    runs it when the poll in flight is done (do ... while), while the board is still polled (pollTimer, which a 401
+    clears and a login sets again: the loop sends nothing more once a 401 has stopped it). Without either,
     a refresh asked for during a poll (the visitor's own post, which the poll in flight may have missed) waits for the
     timer, 5 s later. A check of whole statements, as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))

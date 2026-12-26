@@ -935,7 +935,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
         'function drawPluginButtons(container, message) {']
 
 
-def test_a_401_stops_the_poll_for_good(client):
+def test_a_401_stops_the_poll_until_a_login(client):
     """A 401 to the board's clock or its whole list (the session ended, or the board was made private elsewhere) stops
     the poll before it draws the locked panel, and stopping clears pollTimer, which `fetchMessages`'s `dropped` and the
     page's other readers of it check (a hold's end, the tab shown again, the network back or gone), so none of those

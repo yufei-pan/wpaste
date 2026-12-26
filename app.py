@@ -1417,10 +1417,10 @@ def index(slug):
     if slug and cslug is None:
         abort(404)
     if session.get('b'):
-        # A logged-in page load sends the cookie again, so its expiry counts from the last visit (a page left open asks
-        # for itself once a day: scripts.js). Polls never send it
-        # (SESSION_REFRESH_EACH_REQUEST): a page load is not in flight across a login as a poll is, and a login's own
-        # navigation goes out after its answer.
+        # A logged-in page load sends the cookie again, so its expiry counts from the last visit (a logged-in board's tab
+        # left open asks for its page once a day: scripts.js). Polls never send it (SESSION_REFRESH_EACH_REQUEST): one
+        # is often in flight across a login, and would write the old cookie over the login's. A page load seldom is (that
+        # daily one can be, rarely), and the navigation after a setup or a login elsewhere goes out after its answer.
         session.modified = True
     if wants_plaintext(request):
         response = Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
