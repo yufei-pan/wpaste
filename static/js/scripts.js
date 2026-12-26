@@ -1638,7 +1638,7 @@ document.getElementById('boardForm').addEventListener('submit', async function(e
 	e.preventDefault();
 	const raw = document.getElementById('boardInput').value;
 	const slug = canonicalizeSlug(raw);
-	if (!slug) { showToast('Enter a valid board name'); return; }
+	if (!slug) { showToast('A board\'s name needs a letter a to z or a digit, and “main” and “default” are the public board.'); return; }
 	if (slug === BOARD) { document.getElementById('boardInput').value = ''; return; }
 	let r;
 	try {
