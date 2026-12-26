@@ -797,7 +797,9 @@ if not os.path.exists(BASE_DIR):
 os.makedirs(BOARDS_DIR, exist_ok=True)      # before the registry is opened below: it may lie in this folder
 
 
-def generate_random_id(index, length=8):
+ID_LENGTH = 8       # of a post's id, in every version there was; path_in_board leans on it
+
+def generate_random_id(index, length=ID_LENGTH):
     letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
     randStr = ''.join(random.choice(letters) for i in range(length))
     while randStr in index:
@@ -2307,13 +2309,13 @@ def live_row(state, message_id):
 
 
 def path_in_board(state, row):
-    '''The real path of the file a row names, when it is the post's own: named by the post's id (store_post; every
-    version named it so), and inside the board's folder. Else None; whether a file is there it does not say. No post's
-    file is read or removed before this, or confined_path, has said so: a line of an index cut by a crash can name any
-    path, another post's too. Both sides are made absolute: commonpath() refuses to compare absolute with relative, and
-    send_file() would resolve a relative path against the code folder rather than the working directory the data lives
-    in.'''
-    if os.path.basename(row[2]).partition('.')[0] != row[0]:
+    '''The real path of the file a row names, when it is the post's own: its name begins with the post's id (store_post;
+    some versions of 2024 and 2025 put no dot between the id and the extension), and it lies inside the board's folder.
+    Else None; whether a file is there it does not say. No post's file is read or removed before this, or confined_path,
+    has said so: a line of an index cut by a crash can name any path, another post's too. Both sides are made absolute:
+    commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path against the
+    code folder rather than the working directory the data lives in.'''
+    if os.path.basename(row[2])[:ID_LENGTH] != row[0]:
         return None
     base = os.path.realpath(state.base_dir)
     file_path = os.path.realpath(row[2])

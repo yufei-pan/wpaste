@@ -432,6 +432,18 @@ def test_a_row_reaches_no_file_but_the_one_named_by_its_id(client, capsys):
     assert [n['content'] for n in messages(client)] == ['mine'] and 'failed' not in capsys.readouterr().out
     assert client.post(f"/delete/{m['id']}").status_code == 200 and not os.path.exists(row[2])
 
+@pytest.mark.parametrize('ending', ['.txt', 'png', '', '.tar.gz'])
+def test_a_post_of_an_early_version_is_sent_and_removed(client, ending):
+    '''Some stored a picture or a video with no dot after its id.'''
+    state = wpaste.default_board
+    path = os.path.join(state.base_dir, f'AbCdEfGh{ending}')
+    with open(path, 'w') as f:
+        f.write('an old post')
+    state.index['AbCdEfGh'] = [str(time.time()), path, 'file', 'old']
+    state.bump()
+    assert client.get('/file/AbCdEfGh').data == b'an old post'
+    assert client.post('/delete/AbCdEfGh').get_json()['success'] and not os.path.exists(path)
+
 @pytest.mark.parametrize('absolute', [False, True])
 @pytest.mark.parametrize('moved', [False, True])
 def test_a_post_is_read_and_removed_through_a_link_to_its_folder(client, monkeypatch, tmp_path, absolute, moved):

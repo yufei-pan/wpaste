@@ -1083,10 +1083,10 @@ def test_buttons_never_see_a_request(plugin_dir, client, capsys):
 
 
 @pytest.mark.parametrize('place, inside', [
-    ('board/day/row.txt', True), ('board/day/../day/row.txt', True), ('board/day/row.in.txt', True),
-    ('elsewhere/row.txt', False), ('board/day/row.out.txt', False), ('board/out/row.txt', False),
-    ('board-2/row.txt', False), ('board/day/f.txt', False),
-    ('board/day/<up>/elsewhere/row.txt', False)])
+    ('board/day/row12345.txt', True), ('board/day/../day/row12345.txt', True), ('board/day/row12345.in.txt', True),
+    ('elsewhere/row12345.txt', False), ('board/day/row12345.out.txt', False), ('board/out/row12345.txt', False),
+    ('board-2/row12345.txt', False), ('board/day/f.txt', False),
+    ('board/day/<up>/elsewhere/row12345.txt', False)])
 @pytest.mark.parametrize('absolute', [False, True])
 @pytest.mark.parametrize('linked', [False, True])
 def test_a_file_posts_bytes_and_post_reach_no_file_outside_its_boards_folder(plugin_dir, client, monkeypatch, tmp_path,
@@ -1102,18 +1102,19 @@ def test_a_file_posts_bytes_and_post_reach_no_file_outside_its_boards_folder(plu
         board.symlink_to(tmp_path / 'disks' / 'one')
     for folder in (board / 'day', tmp_path / 'board-2', tmp_path / 'elsewhere'):
         folder.mkdir(parents=True)
-        (folder / 'row.txt').write_text('a file')
+        (folder / 'row12345.txt').write_text('a file')
         (folder / 'f.txt').write_text('another post\'s')
-    (board / 'day' / 'row.in.txt').symlink_to(board / 'day' / 'row.txt')
-    (board / 'day' / 'row.out.txt').symlink_to(tmp_path / 'elsewhere' / 'row.txt')
+    (board / 'day' / 'row12345.in.txt').symlink_to(board / 'day' / 'row12345.txt')
+    (board / 'day' / 'row12345.out.txt').symlink_to(tmp_path / 'elsewhere' / 'row12345.txt')
     (board / 'out').symlink_to(tmp_path / 'elsewhere')
     root = str(tmp_path) if absolute else os.path.relpath(tmp_path)
     path = os.path.join(root, place.replace('<up>', os.path.relpath(tmp_path, os.path.realpath(board / 'day'))))
     assert os.path.exists(path)
     monkeypatch.setattr(wpaste.default_board, 'base_dir', os.path.join(root, 'board'))
-    wpaste.mainIndex['row'] = [str(time.time()), path, 'file', 'f.txt']
+    wpaste.mainIndex['row12345'] = [str(time.time()), path, 'file', 'f.txt']
     wpaste.default_board.bump()
-    assert [client.get(url).status_code for url in ('/file/row', '/p/t/row')] == ([200, 200] if inside else [404, 404])
+    sent = [client.get(url).status_code for url in ('/file/row12345', '/p/t/row12345')]
+    assert sent == ([200, 200] if inside else [404, 404])
     assert [len(m['buttons']) for m in messages(client)] == [int(inside)]
 
 
