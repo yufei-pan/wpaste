@@ -1074,8 +1074,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     for (const [status, words] of [[400, 'Action failed'], [502, 'No answer. It may have arrived'],
       [401, 'Enter the current code']]) {
       const refused = await stand(p, /\/p\/options\//, (r) => r.fulfill({ status }));
-      await button(p, 'Later').click();
-      await says(p, words);
+      await Promise.all([says(p, words), button(p, 'Later').click()]);     // looked for from before the tap: it goes after 3 s
       await refused();
       await until('the button takes a tap again', () => button(p, 'Later').isEnabled());
     }
@@ -1083,8 +1082,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const q = await open(board, { before: (p) => p.clock.install() });
     await stand(q, /\/p\/options\//, () => {});
     await button(q, 'Later').click();
-    await q.clock.runFor(31000);
-    await says(q, 'No answer. It may have arrived');
+    await Promise.all([says(q, 'No answer. It may have arrived'), q.clock.runFor(31000)]);
     await until('the button takes a tap again', () => button(q, 'Later').isEnabled());
   });
 
