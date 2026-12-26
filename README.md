@@ -63,8 +63,7 @@ it can't write `mainIndex.tsv` or `boards.nsv`, or can't read or make `.wpaste_s
 Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `RETENTION_TIME`, `MAX_CONTENT_LENGTH`, `HOST`, `PORT`, `DEBUG`, plus the private-board keys `BOARDS_DIR`, `REGISTRY_FILE`,
 `SECRET_KEY`, `MAX_SESSIONS`, `PREFER_SECURE_COOKIES`,
-`TOTP_BOARD_MAX_FAILURES`, `ACCESS_RATE_LIMIT`,
-`ACCESS_RATE_WINDOW`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
+`TOTP_BOARD_MAX_FAILURES`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
 (neither can be negative). `BASE_DIR` and `BOARDS_DIR` must be two folders, and `BASE_DIR` must not lie inside
 `BOARDS_DIR` (deleting a board removes its folder); when you move one,
@@ -105,10 +104,10 @@ out of a unit that has one (below). Where TSVZ 3.39 is left in place, the first 
 opened it, such as a new board's index, is lost. The server now stops at a config value it can't use, so look at its log
 after the restart. A page
 of the board that is still open from before must be reloaded once: until then its posts are refused. A script that logs
-in and keeps the cookie must now send the header `X-Wpaste` with its POSTs (below). `TOTP_MAX_FAILURES`
-and `TOTP_LOCKOUT_TIME` are gone (ignored, with a log line), and `TOTP_BOARD_MAX_FAILURES` counts a day, not five
-minutes: a config copied from an earlier example says 20, twice the default (Private boards). A code in the address
-(`?totp=`) is no longer read: send it in the `X-TOTP` header.
+in and keeps the cookie must now send the header `X-Wpaste` with its POSTs (below). `TOTP_MAX_FAILURES`,
+`TOTP_LOCKOUT_TIME`, `ACCESS_RATE_LIMIT` and `ACCESS_RATE_WINDOW` are gone (ignored, with a log line), and
+`TOTP_BOARD_MAX_FAILURES` counts a day, not five minutes: a config copied from an earlier example says 20, twice the
+default (Private boards). A code in the address (`?totp=`) is no longer read: send it in the `X-TOTP` header.
 
 **Upgrading from a version before 2026-12-13?** Four things change. Brotli is a new requirement: install
 it into the Python the server runs in before the
@@ -146,8 +145,9 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 `static/` files.
 
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
-> that add `X-Forwarded-For` to a request (e.g. `1` for a single nginx). Otherwise every visitor
-> looks like the proxy's IP, and all of them share one limit on board lookups.
+> that add `X-Forwarded-For` to a request (e.g. `1` for a single nginx). The server then reads the address it was asked
+> for from `X-Forwarded-Proto` and `X-Forwarded-Host`, and the plain-text view of a board prints it before each file;
+> otherwise it prints the one the proxy asked for, `http://` where the site is `https://`, say.
 > Only a proxy, or this machine itself, should
 > reach gunicorn's port: a proxy passes on requests with their heads whole, and
 > gunicorn itself waits for the rest of one that a client begins.
@@ -330,8 +330,8 @@ The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be
 opened after the upgrade.
 
-Only wrong codes and `/access` lookups are counted: successful setups and
-logins are not limited (see `docs/limitations.md`).
+Only wrong codes are counted: looking up a board's name, successful setups and
+logins are not limited (for the last two see `docs/limitations.md`).
 
 ### Admin (server operator)
 

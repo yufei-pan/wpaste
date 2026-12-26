@@ -20,9 +20,7 @@
   "MAX_SESSIONS": 7,
   "PREFER_SECURE_COOKIES": false,
 
-  "_comment_security": "TOTP_BOARD_MAX_FAILURES is how many wrong codes a board takes in a day, from everybody together; after that it asks for three codes in a row, so nobody is locked out. ACCESS_RATE_LIMIT is how many board names one address may look up in ACCESS_RATE_WINDOW. TRUSTED_PROXY_HOPS is the number of reverse proxies that add X-Forwarded-For (0 = none): set it to the real count, so that the server sees who its visitors are; behind a proxy with 0, all of them count as one.",
+  "_comment_security": "TOTP_BOARD_MAX_FAILURES is how many wrong codes a board takes in a day, from everybody together; after that it asks for three codes in a row, so nobody is locked out. TRUSTED_PROXY_HOPS is the number of reverse proxies that add X-Forwarded-For (0 = none): set it to the real count, so that the server knows the address it was asked for (https, its own name), which the plain-text view of a board prints before each file.",
   "TOTP_BOARD_MAX_FAILURES": 10,
-  "ACCESS_RATE_LIMIT": 30,
-  "ACCESS_RATE_WINDOW": "1m",
   "TRUSTED_PROXY_HOPS": 0
 }

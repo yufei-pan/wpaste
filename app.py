@@ -49,8 +49,8 @@ import jinja2
 #import imghdr
 import filetype
 
-from boards import (Boards, BoardState, RateLimiter, canonical_slug, clean_display, can,
-                    new_secret, valid_secret_form, right_code, client_network, provisioning_uri, DAY,
+from boards import (Boards, BoardState, canonical_slug, clean_display, can,
+                    new_secret, valid_secret_form, right_code, provisioning_uri, DAY,
                     PERMS, DEFAULT_PERM, PUBLIC_PERM)
 
 version = '1.7.0'
@@ -89,9 +89,7 @@ DEFAULT_CONFIG = {
     'MAX_SESSIONS': 7,                                # valid cookies kept per board
     'PREFER_SECURE_COOKIES': False,                   # set Secure flag on the session cookie
     'TOTP_BOARD_MAX_FAILURES': 10,                    # wrong codes per board in a day (try_code)
-    'ACCESS_RATE_LIMIT': 30,                          # board-existence lookups per window per IP
-    'ACCESS_RATE_WINDOW': '1m',                       # window for the above
-    'TRUSTED_PROXY_HOPS': 0,                          # # of trusted reverse proxies (0 = none); enables X-Forwarded-For
+    'TRUSTED_PROXY_HOPS': 0,                          # # of trusted reverse proxies (0 = none); enables X-Forwarded-*
 }
 
 CONFIG_SEARCH_PATHS = [
@@ -154,9 +152,9 @@ CONFIG_RULES = {
     'SECRET_KEY': _text,
     'DEBUG': _switch, 'PREFER_SECURE_COOKIES': _switch,
     'RETENTION_TIME': parse_duration, 'INDEX_REWRITE_INTERVAL': parse_duration,
-    'ACCESS_RATE_WINDOW': parse_duration, 'MAX_CONTENT_LENGTH': _number(1, parse_size),
+    'MAX_CONTENT_LENGTH': _number(1, parse_size),
     'MAX_SESSIONS': _number(1), 'TOTP_BOARD_MAX_FAILURES': _number(1),
-    'ACCESS_RATE_LIMIT': _number(1), 'TRUSTED_PROXY_HOPS': _number(0), 'PORT': _number(0),
+    'TRUSTED_PROXY_HOPS': _number(0), 'PORT': _number(0),
 }
 
 def load_config():
@@ -204,8 +202,6 @@ REGISTRY_FILE = _config['REGISTRY_FILE']
 MAX_SESSIONS = _config['MAX_SESSIONS']
 PREFER_SECURE_COOKIES = _config['PREFER_SECURE_COOKIES']
 TOTP_BOARD_MAX_FAILURES = _config['TOTP_BOARD_MAX_FAILURES']
-ACCESS_RATE_LIMIT = _config['ACCESS_RATE_LIMIT']
-ACCESS_RATE_WINDOW = _config['ACCESS_RATE_WINDOW']
 TRUSTED_PROXY_HOPS = _config['TRUSTED_PROXY_HOPS']
 
 
@@ -784,10 +780,12 @@ app.config['SESSION_COOKIE_SECURE'] = PREFER_SECURE_COOKIES
 # old cookie back over the login's.
 app.config['SESSION_REFRESH_EACH_REQUEST'] = False
 
-# Behind N trusted reverse proxies, let Werkzeug rewrite request.remote_addr from
-# the proxy-appended end of X-Forwarded-For. This is the ONLY safe way to read
-# the real client IP: a raw `XFF.split(',')[0]` returns the client-supplied
-# (spoofable) left end. With 0 hops, remote_addr is the direct peer.
+# Behind N trusted reverse proxies, let Werkzeug read from the proxy-appended end
+# of the X-Forwarded-* headers how the visitor asked: request.host_url is then the
+# site's own address (https, its name), which the curl view prints before each
+# file, and request.remote_addr the visitor's. This is the ONLY safe way to read
+# either: a raw `XFF.split(',')[0]` returns the client-supplied (spoofable) left
+# end. With 0 hops both are as the direct peer asked.
 if TRUSTED_PROXY_HOPS > 0:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXY_HOPS,
                             x_proto=TRUSTED_PROXY_HOPS, x_host=TRUSTED_PROXY_HOPS)
@@ -886,7 +884,6 @@ mainIndex = TSVZ.TSVZed(open_for_rows(INDEX_FILE), header=['id', 'unix_time', 'p
 # call, as plugins' on_swap is, since board_lists is made further down (and tests put their own in its place).
 default_board = BoardState(None, mainIndex, BASE_DIR, on_bump=lambda state: board_lists.changed(state))
 
-rate_limiter = RateLimiter()
 boards = Boards(boards_dir=BOARDS_DIR, registry_file=open_for_rows(REGISTRY_FILE),
                 max_sessions=MAX_SESSIONS, index_rewrite_interval=INDEX_REWRITE_INTERVAL,
                 on_bump=lambda state: board_lists.changed(state))
@@ -1156,18 +1153,6 @@ plugins = PluginHost(PLUGINS_DIR, PLUGINS_DISABLED, on_swap=lambda: bump_loaded_
 # ---------------------------------------------------------------------------
 # Auth / permission helpers
 # ---------------------------------------------------------------------------
-def get_client_ip():
-    # request.remote_addr is the direct peer, or the real client when
-    # TRUSTED_PROXY_HOPS>0 (ProxyFix has rewritten it from X-Forwarded-For).
-    # Never parse X-Forwarded-For by hand here — its client-facing end is
-    # spoofable and would let an attacker dodge per-IP rate limits/lockouts.
-    return request.remote_addr or 'unknown'
-
-def visitor_network():
-    '''What every limit counts this visitor by (client_network).'''
-    return client_network(get_client_ip())
-
-
 @app.before_request
 def only_our_script_writes():
     '''A POST acts with the visitor's logins and address, so in a browser it must come from this site's own script. One
@@ -2843,10 +2828,8 @@ def cache_versioned_static(response):
 # ---------------------------------------------------------------------------
 @app.route('/b/<slug>/access', methods=['GET'])
 def board_access(slug):
-    '''Tell the client what to do for `slug`: open / setup / login.
-    Rate-limited per IP (this is also the board-enumeration oracle).'''
-    if not rate_limiter.allow(f'access:{visitor_network()}', ACCESS_RATE_LIMIT, ACCESS_RATE_WINDOW):
-        abort(429)
+    '''Tell the client what to do for `slug`: open / setup / login. Not limited: the board's own page, /b/<slug>, tells
+    as much to anyone who asks for it.'''
     cslug = canonical_slug(slug)
     if cslug is None:
         return jsonify({"ok": False, "message": "Invalid board name."}), 400

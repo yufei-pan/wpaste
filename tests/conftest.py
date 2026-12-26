@@ -36,7 +36,6 @@ with open('wpaste.config.json', 'w') as f:
 from flask.testing import FlaskClient  # noqa: E402
 
 import app as wpaste  # noqa: E402  (must follow the chdir above)
-from boards import RateLimiter  # noqa: E402
 
 
 class PageClient(FlaskClient):
@@ -70,14 +69,13 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.fixture(autouse=True)
 def fresh_state(monkeypatch):
-    '''Each test starts with an empty default board, no kept lists on any loaded board, no rate-limit history and the
-    default retention settings.'''
+    '''Each test starts with an empty default board, no kept lists on any loaded board and the default retention
+    settings.'''
     wpaste.default_board.index.clear()
     # The boards of earlier tests stay loaded: none keeps a list across tests.
     for state in [wpaste.default_board, *wpaste.boards.loaded_states()]:
         state.lists = dict.fromkeys(state.lists)
     monkeypatch.setattr(wpaste, 'board_lists', wpaste.BoardLists())     # nothing queued outlives a test
-    monkeypatch.setattr(wpaste, 'rate_limiter', RateLimiter())
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 0)
     monkeypatch.setattr(wpaste, 'held_polls', wpaste.HeldPolls(0))   # no slots, not stopping: as with no gunicorn hook
     monkeypatch.setattr(wpaste, 'transfers', wpaste.Transfers(0))

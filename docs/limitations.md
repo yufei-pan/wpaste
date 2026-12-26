@@ -18,8 +18,8 @@ don't raise these again without new evidence.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number (every number has a reason) and is only as
   good as the client address: with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner
-  too. The fix, if needed: a cap on the number of boards, no new boards from strangers, or a throttle per address like
-  `/access`'s, sized from real use.
+  too. The fix, if needed: a cap on the number of boards, no new boards from strangers, or a throttle per address, sized
+  from real use.
 - Revisit when: boards that nobody knows show up in `admin list`, or the registry grows past a few MB.
 - Approved: 2026-11-19, the owner picked "Known limitation (Recommended)". Put right 2026-12-24 (what a flood does to
   the pages), when the owner chose "Leave it", with the words "warn me if people seem to be exploiting it. so far all

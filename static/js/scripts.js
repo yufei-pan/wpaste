@@ -1678,7 +1678,6 @@ document.getElementById('boardForm').addEventListener('submit', async function(e
 	try {
 		r = await fetch('/b/' + slug + '/access');
 	} catch (err) { showToast('Network error'); return; }
-	if (r.status === 429) { showToast('Too many attempts — slow down'); return; }
 	const j = await r.json().catch(() => ({}));
 	if (!j.ok) { showToast(j.message || 'The server answered with an error. Try again.'); return; }
 	if (j.action === 'open') {

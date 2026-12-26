@@ -979,3 +979,16 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   of the page's own, and the tests then grew to hold what the policy would have.
 - Lesson: when a strict policy is held up by a few lines of the page's own, move those lines: a guard in the browser that
   holds whatever gets in is worth more than any number of tests that look for the ways in.
+
+## 2026-12-26 A board's name is looked up without a limit
+- Changed: `GET /b/<board>/access` (what a name stands for: set up, log in, open) answers however often it is asked,
+  where it answered `429` past 30 times a minute from one address. The settings `ACCESS_RATE_LIMIT` and
+  `ACCESS_RATE_WINDOW` are gone: a config that still names them starts, and the log says that they are ignored. Nothing
+  counts by a visitor's address any more; `TRUSTED_PROXY_HOPS` stays, for the site's own address (https, its name) in the
+  plain-text view.
+- Why we had to change: the limit kept nobody from learning whether a board exists, and "Private board name" could say
+  "Too many attempts" to a visitor who had looked up no name, as it counted what their browser asked by itself too.
+- Original design was wrong because: it took this one address for the only one that tells whether a board exists, while
+  the board's own page (`GET /b/<board>`) tells it too, with no limit, and has to.
+- Lesson: a limit guards an answer only where no other address gives the same one without it; and one that counts a
+  visitor's requests also counts those their browser makes by itself, so it can shut out a visitor it was not meant for.

@@ -10,7 +10,7 @@ import pytest
 import app as wpaste
 import boards
 from conftest import code_lines
-from boards import PERMS, RateLimiter, can, canonical_slug
+from boards import PERMS, can, canonical_slug
 
 
 # --- permission matrix -------------------------------------------------------
@@ -106,14 +106,6 @@ try { f(); } catch (e) { /* as written */ }
   const h = '/' + 8;
 """
     assert code_lines(script) == ['const f = 6;', 'try { f(); } catch (e) { /* as written */ }', "const h = '/' + 8;"]
-
-
-# --- rate limiter ------------------------------------------------------------
-def test_rate_limiter_allows_up_to_the_limit():
-    rl = RateLimiter()
-    assert all(rl.allow('k', 3, 60) for _ in range(3))
-    assert not rl.allow('k', 3, 60)
-    assert rl.allow('other', 3, 60)
 
 
 # --- TOTP time ---------------------------------------------------------------

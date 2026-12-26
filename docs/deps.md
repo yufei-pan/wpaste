@@ -277,8 +277,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     2026-12-09, Chromium and Firefox), `//host` to that host, and a link to a place in the chapter (`#end`) opens the
     reader again (the chapter's own `blob:` address before; checked 2026-12-09, Chromium and Firefox). Every write route
     of the board is a POST, so these are GETs, which change no post or setting beyond what any visit to the board does
-    (a page load refreshes the login cookie, `/access` counts against the reader's IP in its rate limit,
-    `ACCESS_RATE_LIMIT`, a GET of an expired post removes it);
+    (a page load refreshes the login cookie, a GET of an expired post removes it);
   - a `blob:` document sent no referrer at all, whatever its policy (a local scheme); a document at the page's address
     sends what its referrer policy allows, which a book can set (`<meta name="referrer">`, a `referrerpolicy`
     attribute): a link it names, opened in a new tab, or a prerender hint, told the site the board's address and, when
@@ -414,8 +413,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `background` of a chapter's `body` or `html` onto the page (`paginator.js` `getBackground`), so the page's
   `img-src` decides what that background may load. It is `blob: data:` only: with `'self'` a book's
   `background: url(<board address>)` made the page send that GET with the reader's login (found 2026-12-08;
-  no board GET changes data, but `/access` counts against the reader's limit). So the page's own CSS loads no
-  picture or font, and the page has no icon.
+  no board GET changes data). So the page's own CSS loads no picture or font, and the page has no icon.
 - **foliate-js needs `style-src 'unsafe-inline'`:** the reflowable renderer draws its shadow DOM with a `<style>`
   element and `setStyles` writes `<style>` elements into each chapter (the fixed-layout renderer uses
   `adoptedStyleSheets`); the book's own `<style>` and `style=""` need it too: without it a book loses its colours and

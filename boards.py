@@ -3,9 +3,8 @@
 boards.py — named, TOTP-authenticated boards for wpaste.
 
 This module owns everything that the single global board in app.py does NOT:
-the board registry, per-board message indexes, TOTP secrets, session tokens,
-permission decisions, and a tiny in-memory rate limiter. app.py stays thin
-routing and delegates here.
+the board registry, per-board message indexes, TOTP secrets, session tokens
+and permission decisions. app.py stays thin routing and delegates here.
 
 Storage:
   - boards.nsv            TSVZ registry (null-separated), keyed by canonical slug.
@@ -22,7 +21,6 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
 '''
 import datetime
 import hmac
-import ipaddress
 import os
 import re
 import time
@@ -145,55 +143,6 @@ def right_code(secret, typed, now=None):
     rows = [''.join(at[:end]) for end in (-2, -1, None)]        # each ends in one of the three that are right now
     return max((codes for codes in range(1, CODES_IN_A_ROW + 1) for row in rows
                 if hmac.compare_digest(digits[-6 * codes:], row[-6 * codes:])), default=0)
-
-
-def client_network(address):
-    '''What the limits count a visitor by: an IPv4 address as it is, an IPv6 one by its /64, the least any line or phone
-    is given (RFC 6177), so its holder can't be 2**64 visitors. Anything else (a unix socket's empty address) is
-    itself.'''
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return str(address)
-    if ip.version == 4:
-        return str(ip)
-    if ip.ipv4_mapped:
-        return str(ip.ipv4_mapped)
-    return str(ipaddress.ip_network((int(ip), 64), strict=False))
-
-
-# ---------------------------------------------------------------------------
-# Rate limiter — in-memory, single-process (wpaste runs one worker).
-# ---------------------------------------------------------------------------
-class RateLimiter:
-    '''A sliding-window event throttle. In memory: a restart forgets it.'''
-    def __init__(self, sweep_interval=60.0):        # the window of a board lookup, the key anybody can make most of
-        self._events = {}               # key (client-derived, so swept) -> deque: when its last events came
-        self._lock = threading.Lock()
-        self._max_window = 0.0          # widest window seen, for the sweep horizon
-        self._sweep_interval = sweep_interval
-        self._last_sweep = time.monotonic()
-
-    def _sweep(self, now):
-        '''Drop the keys whose newest event is older than any window.'''
-        if now - self._last_sweep < self._sweep_interval:
-            return
-        self._last_sweep = now
-        for key in [key for key, at in self._events.items() if now - at[-1] > self._max_window]:
-            del self._events[key]
-
-    def allow(self, key, max_events, window):
-        '''Record an event for `key`; return False if it exceeds `max_events`
-        within the trailing `window` seconds.'''
-        now = time.monotonic()
-        with self._lock:
-            self._max_window = max(self._max_window, window)
-            self._sweep(now)
-            at = self._events.setdefault(key, deque(maxlen=max_events))
-            if len(at) == max_events and now - at[0] <= window:
-                return False
-            at.append(now)
-            return True
 
 
 # ---------------------------------------------------------------------------

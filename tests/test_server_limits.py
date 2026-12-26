@@ -516,17 +516,11 @@ def test_the_workers_limit_on_open_files_is_raised(server):
     assert soft == hard > 1024
 
 
-@pytest.mark.parametrize('address, network', [
-    ('203.0.113.7', '203.0.113.7'), ('2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'), ('2001:db8:1:2::', '2001:db8:1:2::/64'),
-    ('::ffff:203.0.113.7', '203.0.113.7'), ('unknown', 'unknown'), ('', '')])
-def test_client_network(address, network):
-    assert boards.client_network(address) == network
-
-
-def test_the_lookups_count_an_ipv6_visitor_by_network(client):
-    ask = lambda address: client.get('/b/some-board/access', environ_overrides={'REMOTE_ADDR': address}).status_code
-    assert [ask(f'2001:db8::{i:x}') for i in range(31)] == [200] * 30 + [429]
-    assert ask('2001:db8:0:1::1') == 200
+def test_a_boards_name_can_be_looked_up_without_end(client):
+    '''The board's own page tells the same to anyone, as often as they ask.'''
+    slug, _ = new_board(client)
+    ask = lambda name: wpaste.app.test_client().get(f'/b/{name}/access').get_json()['action']
+    assert [(ask(slug), ask('a-free-name')) for _ in range(100)] == [('login', 'setup')] * 100
 
 
 # --- request bodies, and what is stored of them -----------------------------------------------------------------------
@@ -1189,10 +1183,9 @@ def test_an_uploads_name_is_cut_once(client, monkeypatch):
 # --- codes ------------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def clock(monkeypatch):
-    '''The clock of the limits, moved by the test (the codes go by the real time).'''
+    '''The clock by which wrong codes are counted, moved by the test (the codes go by the real time).'''
     fake = types.SimpleNamespace(monotonic=lambda: fake.now, time=time.time, time_ns=time.time_ns, now=1_000_000.0)
     monkeypatch.setattr(boards, 'time', fake)
-    monkeypatch.setattr(wpaste, 'rate_limiter', boards.RateLimiter())
     return fake
 
 
@@ -1348,21 +1341,6 @@ def test_setup_checks_its_code_and_counts_nothing(client):
     assert [setup(wrong_code(secret)) for _ in range(12)] == [401] * 12 and setup('12') == 401
     assert setup(f'{code(secret)[:3]} {code(secret)[3:]}') == 200
     client.post('/b/never-set-up/delete_board')
-
-
-def test_the_lookup_throttle_slides_and_forgets_its_visitors(clock):
-    rl = boards.RateLimiter(sweep_interval=10)
-    assert [rl.allow('a', 2, 60) for _ in range(3)] == [True, True, False]
-    clock.now += 30
-    assert [rl.allow('a', 2, 60) for _ in range(2)] == [False, False]
-    clock.now += 30
-    assert not rl.allow('a', 2, 60)                 # still within the window
-    clock.now += 1                                  # and those that were refused were not counted
-    assert rl.allow('a', 2, 60)
-    rl.allow('gone', 2, 60)
-    clock.now += 61
-    rl.allow('b', 2, 60)
-    assert list(rl._events) == ['b']
 
 
 def test_a_code_in_the_address_is_no_code(client, clock):
@@ -1759,10 +1737,10 @@ def config(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('key, value', [
     ('MAX_SESSIONS', 0), ('MAX_SESSIONS', 'many'), ('MAX_SESSIONS', None),
-    ('TOTP_BOARD_MAX_FAILURES', 0), ('ACCESS_RATE_LIMIT', 0), ('TRUSTED_PROXY_HOPS', -1), ('PORT', 'http'),
+    ('TOTP_BOARD_MAX_FAILURES', 0), ('TRUSTED_PROXY_HOPS', -1), ('PORT', 'http'),
     ('MAX_CONTENT_LENGTH', 0), ('MAX_CONTENT_LENGTH', '16 gigs'), ('DEBUG', 'false'), ('PREFER_SECURE_COOKIES', 1),
     ('RETENTION_TIME', '-1h'), ('RETENTION_TIME', '4 hours'), ('RETENTION_TIME', 1e999), ('RETENTION_TIME', ''),
-    ('ACCESS_RATE_WINDOW', []), ('INDEX_REWRITE_INTERVAL', 'daily'), ('BASE_DIR', 5), ('INDEX_FILE', None), ('HOST', 0),
+    ('RETENTION_TIME', []), ('INDEX_REWRITE_INTERVAL', 'daily'), ('BASE_DIR', 5), ('INDEX_FILE', None), ('HOST', 0),
     ('SECRET_KEY', 1234567)])
 def test_a_value_that_a_key_cannot_take_stops_the_start_and_names_the_key(config, key, value):
     with pytest.raises(RuntimeError, match=rf'c\.json: {key}: ') as e:
@@ -1785,6 +1763,12 @@ def test_a_config_is_read_key_by_key(config, capsys):
         with open(wpaste.CONFIG_SEARCH_PATHS[0], 'w') as f:
             f.write('["a list"]')
         wpaste.load_config()
+
+
+def test_a_config_with_the_settings_of_an_older_version_starts_and_the_log_names_them(config, capsys):
+    gone = {'ACCESS_RATE_LIMIT': 30, 'ACCESS_RATE_WINDOW': '1m', 'TOTP_LOCKOUT_TIME': '5m', 'TOTP_MAX_FAILURES': 5}
+    assert config(MAX_SESSIONS=3, **gone) == {**config(), 'MAX_SESSIONS': 3}
+    assert f'Ignoring unknown config keys in {wpaste.CONFIG_SEARCH_PATHS[0]}: {sorted(gone)}' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('base, boards_dir, stops', [
