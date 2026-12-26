@@ -689,12 +689,12 @@ async function start() {
 			fail(new Error('its content is encrypted'), encryptedLine);
 			return;
 		}
-		// A book that names no direction (page-progression-direction) has its pages laid by its language (view.js), right
-		// to left in Arabic, Hebrew or Persian, so the keys, taps and arrows go that way too. A fixed-layout book's pages
-		// lie by book.dir alone.
-		if (!view.isFixedLayout) view.book.dir ??= view.language.direction;
+		// The pages of a book in Arabic, Hebrew or Persian are laid right to left by its language (view.js), whatever its
+		// page-progression-direction says (none, or `default`), so the keys, taps and arrows go that way too. A fixed-layout
+		// book's pages lie by book.dir alone.
+		if (!view.isFixedLayout && view.language.direction === 'rtl') view.book.dir = 'rtl';
 		if (view.book.dir === 'rtl') {
-			// The next page lies to the left there, as the arrow keys, a tap and a swipe have it: its button too.
+			// The next page is to the left there, as the arrow keys and a tap have it: its button too.
 			const [prev, next] = turnButtons;
 			next.after(prev);
 			[prev.textContent, next.textContent] = ['\u203a', '\u2039'];
