@@ -958,8 +958,8 @@ function showLinked(card) {
 	const page = document.documentElement;
 	const named = () => location.hash === '#' + card.id;
 	let at = null;
-	const hold = new ResizeObserver(() => {
-		if (!named()) return leaveLinked();
+	const go = () => {
+		if (!named()) return;       // the hold has been left, or is about to be (hashchange)
 		if (at === null && document.activeElement === document.body) {
 			card.tabIndex = -1;
 			card.focus({ preventScroll: true });
@@ -968,6 +968,15 @@ function showLinked(card) {
 		card.scrollIntoView();
 		at = scrollY;
 		page.style.minHeight = at + innerHeight + 'px';
+	};
+	// Each report is answered twice, at once and two frames on. A go-to changes which cards are near the screen, and WebKit
+	// draws or skips them (content-visibility) late in the next frame: a card drawn for a moment can take its height and
+	// give it back between two reports, so that the list is as tall as last reported, nothing more is said, and the linked
+	// card has moved. Two frames on, that has settled, and a scroll of the visitor's own has been heard first. Going to
+	// the card at every card drawn or skipped instead never ends there: each go-to has WebKit skip and draw some anew.
+	const hold = new ResizeObserver(() => {
+		go();
+		requestAnimationFrame(() => requestAnimationFrame(go));
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;

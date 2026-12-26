@@ -435,14 +435,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   step('A linked card stays on the screen when others post above it', async () => {
     const board = await newBoard();
     for (let i = 0; i < 8; i++) await post(board, `post ${i}\n${'line\n'.repeat(40)}`);
-    const target = (await call(board, '/messages')).messages[2].id, p = await open(`${board.path}#message-${target}`);
-    const top = card(p, 'post 5').locator('.message-meta');
-    await until('its top is on the screen', () => onScreen(top));
-    await post(board, `new above it\n${'line\n'.repeat(60)}`);
-    await card(p, 'new above it').waitFor({ state: 'attached' });
-    await sleep(300);
-    await until('its top is on the screen', () => onScreen(top));
-  });
+    const all = (await call(board, '/messages')).messages;
+    for (const { id } of [all[2], all.at(-1)]) {        // one in the middle, and the last on the page
+      const p = await open(`${board.path}#message-${id}`), linked = p.locator(`#message-${id}`);
+      // Its top just under the window's, not above it nor far down: 16 px under it by the style, so 50 holds that too.
+      const there = async () => { const { y } = await linked.boundingBox(); return y >= 0 && y < 50; };
+      await until('its top is under the window\'s', there);
+      const added = await post(board, `new above it\n${'line\n'.repeat(60)}`);
+      await p.locator(`#message-${added}`).waitFor({ state: 'attached' });
+      await sleep(300);
+      await until('its top is still under the window\'s', there);
+      await p.close();
+    }
+  }, BOTH);
 
   step('A link to another post, followed on the open page, goes to that card', async () => {
     const board = await newBoard();
