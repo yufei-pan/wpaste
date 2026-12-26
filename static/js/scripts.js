@@ -1449,11 +1449,11 @@ function showToast(message) {
 // ===========================================================================
 // Paste / drag-drop (respect post permission; prompt login when blocked)
 // ===========================================================================
-// One paste or drop makes one upload: the files if there are any, otherwise
-// the plain text (a rich copy also carries an HTML twin of the same text).
-function postTransfer(transfer) {
+// One paste or drop makes one upload: the files if there are any (that are
+// meant: a paste says), otherwise the plain text (a rich copy also carries an
+// HTML twin of the same text).
+function postTransfer(transfer, files = transfer.files) {
 	const formData = new FormData();
-	const files = Array.from(transfer.files || []);
 	if (files.length) {
 		for (const file of files) formData.append(uploadField(file), file);
 	} else {
@@ -1472,6 +1472,14 @@ function pastesFiles(transfer) {
 	return files.length > 0 && lines.every((line) => files.some((file) => line.trim().endsWith(file.name)));
 }
 
+// Whether the text of a paste is what was copied, though a picture comes with it, as it does from Excel and Word: their
+// HTML holds the text too. That of a picture copied in a browser is an <img> alone, though Firefox gives the picture's
+// address as text beside it; a file manager gives no HTML.
+function pastesText(transfer) {
+	const html = new DOMParser().parseFromString(transfer.getData('text/html'), 'text/html');
+	return !!transfer.getData('text/plain').trim() && !!html.body.textContent.trim();
+}
+
 document.body.addEventListener('paste', function(e) {
 	const inTextBox = document.activeElement === document.getElementById('message');
 	if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {
@@ -1479,7 +1487,7 @@ document.body.addEventListener('paste', function(e) {
 	}
 	if (!canPost()) return;
 	e.preventDefault();
-	postTransfer(e.clipboardData);
+	postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);
 });
 
 // The element under a dragged file is marked (.drag-over, a colour per scheme).

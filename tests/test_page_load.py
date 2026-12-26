@@ -544,7 +544,9 @@ HTML_SINKS = [
     'return d.innerHTML;',                                  # esc(): the escaped form of a text (it writes no markup)
     "const doc = new DOMParser().parseFromString(s, 'text/html');",     # isHTML, which no open board calls
     'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);',  # buildTextElement: the one place a post's text is parsed
-    "document.getElementById('messages').innerHTML = '';",  # three that empty a container
+    "document.getElementById('messages').innerHTML = '';",  # empties a container, as the two after the next do
+    # pastesText: the visitor's own clipboard, no post
+    "const html = new DOMParser().parseFromString(transfer.getData('text/html'), 'text/html');",
     "body.innerHTML = '';",
     "document.getElementById('modalBody').innerHTML = '';",
     'container.innerHTML = qr.createImgTag(5, 8);',         # the QR code's own image
@@ -571,7 +573,7 @@ def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_c
       board sees what strangers posted there too); the two lines that set `BOARD_PERM` are the page's whole view of it.
     - on such a board detectTextMode asks first whether a paste looks like Markdown (then it is, drawn with its raw
       HTML as text), and takes any other that starts with `<` for HTML without isHTML's parse (the slow part); isHTML,
-      the one DOMParser, is asked first only where `open` is false, and is called nowhere else; every line of the page
+      the one DOMParser a post meets, is asked first only where `open` is false, and is called nowhere else; every line of the page
       that hands text to an HTML parser is listed.
     - The card's first view of an HTML post is its source (plain), with a Show Rendered button, and every rendering
       (the first, the toggle's, Copy's text/html: the Copy button and Ctrl+C) carries the card's `rawHTML`, which is
@@ -1645,7 +1647,8 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
         "document.body.addEventListener('paste', function(e) {",
         "const inTextBox = document.activeElement === document.getElementById('message');",
         'if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {', 'return;',
-        '}', 'if (!canPost()) return;', 'e.preventDefault();', 'postTransfer(e.clipboardData);', '});']
+        '}', 'if (!canPost()) return;', 'e.preventDefault();',
+        'postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);', '});']
     assert listener(scripts, 'drop') == [
         "document.body.addEventListener('drop', function(e) {", "e.target.classList.remove('drag-over');",
         'if (isEditable(e.target) && !e.dataTransfer.files.length) {', 'return;', '}', 'e.preventDefault();',
@@ -1656,7 +1659,8 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
     assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
         'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
         'const sent = await upload(formData, sending.stop, () => this.requestSubmit());',
-        'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
+        'function postTransfer(transfer, files = transfer.files) {', 'upload(formData);',
+        'postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);',
         'postTransfer(e.dataTransfer);']
 
 

@@ -367,12 +367,12 @@ def test_the_names_of_the_picked_files_go_with_the_files(client):
 def test_a_paste_into_the_text_box_is_the_boxs_own_unless_it_is_files_alone(client):
     '''Files pasted into the text box are sent when the paste holds no text, or only their names, which a file manager
     copies beside them. Any other text goes into the box, though a picture of it came along (Word, Excel). A paste in
-    another field is that field's, and one outside every field is sent.'''
+    another field is that field's, and one outside every field is sent: its text when its HTML holds text too (Word,
+    Excel), else its files.'''
     scripts = page_code(client)
-    assert block(scripts, 'function postTransfer(transfer) {', 27) == [
-        'function postTransfer(transfer) {',
+    assert block(scripts, 'function postTransfer(transfer, files = transfer.files) {', 30) == [
+        'function postTransfer(transfer, files = transfer.files) {',
         'const formData = new FormData();',
-        'const files = Array.from(transfer.files || []);',
         'if (files.length) {',
         'for (const file of files) formData.append(uploadField(file), file);',
         '} else {',
@@ -387,6 +387,10 @@ def test_a_paste_into_the_text_box_is_the_boxs_own_unless_it_is_files_alone(clie
         "const lines = transfer.getData('text/plain').split(/[\\r\\n]+/).filter((line) => line.trim());",
         'return files.length > 0 && lines.every((line) => files.some((file) => line.trim().endsWith(file.name)));',
         '}',
+        'function pastesText(transfer) {',
+        "const html = new DOMParser().parseFromString(transfer.getData('text/html'), 'text/html');",
+        "return !!transfer.getData('text/plain').trim() && !!html.body.textContent.trim();",
+        '}',
         "document.body.addEventListener('paste', function(e) {",
         "const inTextBox = document.activeElement === document.getElementById('message');",
         'if (modalOpen() || (inEditableField() && !(inTextBox && pastesFiles(e.clipboardData)))) {',
@@ -394,7 +398,7 @@ def test_a_paste_into_the_text_box_is_the_boxs_own_unless_it_is_files_alone(clie
         '}',
         'if (!canPost()) return;',
         'e.preventDefault();',
-        'postTransfer(e.clipboardData);',
+        'postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);',
         '});',
         "document.body.addEventListener('dragover', function(e) {"]
 
