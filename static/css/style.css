@@ -4,7 +4,9 @@
    =========================================================================== */
 
 /* Light, the default. A rendered post that sets its own colours (.own-colours,
-   scripts.js) takes this palette in the dark theme too: see below. */
+   scripts.js) takes this palette in the dark theme too: see below. In both
+   schemes the text colours meet WCAG AA (4.5:1) on --bg, --surface and
+   --surface-sunken. */
 :root,
 .own-colours {
     --bg: #eceef2;
@@ -14,7 +16,7 @@
     --border-strong: #d3d9e2;
 
     --ink: #1d232e;
-    --muted: #6b7585;
+    --muted: #636d7d;
 
     --accent: #3457d5;
     --accent-ink: #2742a8;
@@ -22,7 +24,7 @@
     --accent-line: #cdd8f6;
     --on-fill: #ffffff;          /* text on an accent, danger or ink fill */
 
-    --danger: #d9484d;
+    --danger: #c03d42;
     --danger-ink: #b5383d;
     --danger-tint: #fbeaea;
     --danger-line: #f1cccd;
@@ -46,8 +48,7 @@
 
 /* Dark. data-theme on <html> is the choice the theme switch stored, else the
    device's own scheme: set by the head script static/js/theme.js before the first
-   paint, and kept current by it. Text colours meet WCAG
-   AA (4.5:1) on --bg, --surface and --surface-sunken. */
+   paint, and kept current by it. */
 :root[data-theme="dark"] {
     color-scheme: dark;          /* form controls and scrollbars follow */
 

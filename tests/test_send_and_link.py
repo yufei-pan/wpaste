@@ -169,6 +169,28 @@ def css_rules(css):
     return {selector: ' '.join(body.split()) for depth, selector, body in css_blocks(css) if depth == 0}
 
 
+def contrast(one, other):
+    """WCAG 2's contrast of two `#rrggbb` colours."""
+    def luminance(colour):
+        parts = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        r, g, b = (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    light, dark = sorted((luminance(one), luminance(other)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def test_text_can_be_read_in_both_themes(client):
+    rules = css_rules(client.get('/static/css/style.css').get_data(as_text=True))
+    light, dark = (dict(re.findall(r'--([\w-]+): (#[0-9a-f]{6});', rules[selector]))
+                   for selector in (':root, .own-colours', ':root[data-theme="dark"]'))
+    for theme in (light, {**light, **dark}):
+        for text in ('ink', 'muted', 'accent', 'accent-ink', 'danger', 'danger-ink', 'warn-ink'):
+            for ground in ('bg', 'surface', 'surface-sunken'):
+                assert contrast(theme[text], theme[ground]) >= 4.5, (text, ground)
+        for fill in ('ink', 'accent', 'accent-ink', 'danger'):
+            assert contrast(theme['on-fill'], theme[fill]) >= 4.5, fill
+
+
 ONE_COLUMN = {
     '.container': 'padding-top: 0.75rem;',
     '.topbar, .board-context': 'margin-bottom: 0.75rem;',
