@@ -18,7 +18,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   given a piece that ends between the two dashes that close a form, the decoder (3.1.9) hands the last part one CR too
   many, so an upload whose size put that place at the end of a 64 KiB piece was stored one byte too long, every time;
   `PostForm` waits for the rest of the line there (a test cuts a form at every byte), a wait that goes once
-  Werkzeug mends it. Not reported upstream yet.
+  Werkzeug mends it. Reported upstream, by somebody else: https://github.com/pallets/werkzeug/issues/3285 (open on
+  2026-12-25).
 - **gunicorn** (`requirements.txt`): the WSGI server of the example unit, the industry norm; wpaste runs one worker
   (`gunicorn.conf.py`: its state is per process). We also use its `post_worker_init` hook: it reads the worker's thread
   count (`worker.cfg.threads`) for the app's held polls, and chains the worker's SIGTERM, SIGINT and SIGQUIT handlers
