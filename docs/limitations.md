@@ -305,7 +305,7 @@ don't raise these again without new evidence.
 - Approved: 2026-12-13, chief's decision (C720), option "Known limitation (Recommended)"; undo words: "read a part's
   headers as Latin-1 when they are not UTF-8".
 
-### A 64 KiB post of deeply nested lists or quotes takes 1.6 to 2.7 times as long to draw as a dense table
+### A 64 KiB post of deeply nested lists or quotes takes up to 4 times as long to draw as a dense table
 - Kind: known limitation.
 - What the operator sees: a Markdown post of 64 KiB that is all lists nested 49 deep, or all quotes nested 99 deep,
   makes about 64,000 elements, twice as many as a dense table of that size. It took 1.6 to 2.7 times as long to draw as

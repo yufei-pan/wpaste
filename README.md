@@ -308,7 +308,7 @@ or holds nothing but a tag and doesn't go on with a paragraph, is HTML whatever 
 A post of formatting tags that the browser rebuilds in every block can take tens of
 seconds to draw, or crash the tab, in Chromium (a known limitation,
 `docs/limitations.md`). A post of lines of 49 nested `- ` or of blocks of quotes 99 deep
-takes 2 to 4 times as long to draw as a dense table of the same 64 KiB (a known
+takes up to 4 times as long to draw as a dense table of the same 64 KiB (a known
 limitation, `docs/limitations.md`). A file that isn't UTF-8 (or holds a NUL byte), or is
 over 64 KiB, is kept as a file instead: a download, with Open when a viewer shows it (see
 Plugins). Pasted text (`message`) is stored with the line ends that were typed (a browser
