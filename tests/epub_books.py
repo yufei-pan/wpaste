@@ -92,7 +92,7 @@ def make_epub(files, mimetype_first=True, mimetype_stored=True, mimetype_extra=b
     return buf.getvalue()
 
 
-def package(title, manifest, spine, ident, layout=None):
+def package(title, manifest, spine, ident, layout=None, language='en'):
     '''content.opf: `manifest` is [(id, href, media type, properties or None)], `spine` the ids in reading order.'''
     items = '\n    '.join(
         f'<item id="{i}" href="{h}" media-type="{t}"' + (f' properties="{p}"' if p else '') + '/>'
@@ -104,7 +104,7 @@ def package(title, manifest, spine, ident, layout=None):
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="uid">{ident}</dc:identifier>
     <dc:title>{escape(title)}</dc:title>
-    <dc:language>en</dc:language>
+    <dc:language>{language}</dc:language>
     <meta property="dcterms:modified">2026-12-08T00:00:00Z</meta>{meta}
   </metadata>
   <manifest>
@@ -144,11 +144,13 @@ p.lead { font-style: italic; }
 '''
 
 
-def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000001'):
+def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000001',
+               language='en'):
     '''A small valid EPUB 3: a contents page, `chapters` chapters of `paragraphs` numbered paragraphs each (several
     pages each on a phone), a style sheet, and in the first chapter an SVG picture and links: to that chapter's end,
     to the next chapter, and, by an SVG link, to the last (each followed in the book by a tap, a click or Enter). The
-    third chapter's numbered paragraphs have a tabindex, for the browser check's taps among them.'''
+    third chapter's numbered paragraphs have a tabindex, for the browser check's taps among them. `language` is the
+    book's own, which alone lays an Arabic one from the right: it names no page-progression-direction.'''
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/style.css': STYLE, 'OEBPS/picture.svg': PICTURE}
     manifest = [('nav', 'nav.xhtml', 'application/xhtml+xml', 'nav'), ('css', 'style.css', 'text/css', None),
                 ('pic', 'picture.svg', 'image/svg+xml', None)]
@@ -171,7 +173,7 @@ def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:
         spine.append(f'c{n}')
         toc.append((href, f'Chapter {n}'))
     files['OEBPS/nav.xhtml'] = nav(toc)
-    files['OEBPS/content.opf'] = package(title, manifest, spine, ident)
+    files['OEBPS/content.opf'] = package(title, manifest, spine, ident, language=language)
     return make_epub(files)
 
 
@@ -1217,7 +1219,9 @@ def write_books(outdir, origin, js_url, board, site='example.com'):
              'media.epub': media_book(), 'media-fixed.epub': media_book(fixed=True),
              'svg-pages-fixed.epub': svg_pages_book(fixed=True), 'xml-stylesheet.epub': xml_stylesheet_book(origin),
              'slow.epub': slow_book(),
-             'second.epub': plain_book(title='A second book', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000002')}
+             'second.epub': plain_book(title='A second book', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000002'),
+             'arabic.epub': plain_book(title='Read from the right', ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000003',
+                                       language='ar')}
     os.makedirs(outdir, exist_ok=True)
     for name, data in books.items():
         with open(os.path.join(outdir, name), 'wb') as f:

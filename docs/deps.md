@@ -169,7 +169,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   own download (`load`), so that a lost connection is told from a book that can't be read; then the `foliate-view`
   element: `open(file)` (reads the `File` as a zip: `makeBook`), `init({ lastLocation })`, `goTo(target)` (a section's
   index: the start, the first chapter in the reading order, by `book.sections[].linear`; or a resolved href: a link the
-  reader follows), `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `renderer`; of the book,
+  reader follows), `goLeft()`, `goRight()`, `prev()`, `next()`, `isFixedLayout`, `renderer`, `language.direction` (the direction of the book's language, by which
+  `view.js` lays the pages of a chapter that says none) and `book.dir` (which `goLeft()` and `goRight()` go by, and which
+  the reader sets to that direction where the package names none, in a reflowable book); of the book,
   `transformTarget` (its `data` event: every file of the book on its way into its URL, `detail.data` and `detail.type`,
   which the reader may replace by promises), `loadText(path)` and `resources.manifest` (META-INF/encryption.xml, and the
   type of each file it names, by its path, decoded), `sections[].resolveHref()`, `resolveHref()` and `isExternal()` (the
@@ -578,6 +580,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    (`load`), `emit('relocate'` and `this.lastLocation = {` (`relocate`: `cfi`, `fraction`, `range`),
    `emit('link', { a, href }` and `emit('external-link', { a, href_ }` (`link`, `external-link`),
    `CustomEvent('data', { detail })` (the book's `data` event: `detail.data`, `detail.type`),
+   `this.language = languageInfo(` and `documentElement.dir ||=` (`language.direction`, and the pages it lays),
    `getAttributes('href', 'id', 'media-type'` (`resources.manifest`: `href`,
    `mediaType`), and `export const collapse` (`epubcfi.js`) and `if (!rect) return` (what `onRelocate` keeps a range's
    end by, and why it does: an upstream that finds a range with no box makes that line needless). The update re-pins
@@ -644,6 +647,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      on a paragraph that began on the page before (real taps, 390 px; with `'tabindex'` out of `BOOK_CONTROLS`, such a
      tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
      2026-12-22);
+   - the Arabic book (`arabic.epub`: its language alone says which way it reads) turns to its next page by the left arrow
+     key, a tap on the left, a swipe to the right and the bar's left arrow (without the `??=` of `start` all but the swipe
+     go back; 2026-12-25, the three engines);
    - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
      their place, and no download starts;
    - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
