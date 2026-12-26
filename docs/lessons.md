@@ -1,6 +1,6 @@
 # Lessons
 
-One line per lesson; the full story is in `docs/lessons-full.md` (before 2026-12-01: `docs/lessons-full-2026-11.md`).
+One line per lesson; the full story is in `docs/lessons-full.md` (before 2026-12-15: `docs/lessons-full-2026-12-early.md`; before 2026-12-01: `docs/lessons-full-2026-11.md`).
 
 - **2026-11-11 Delete removes the file**: a delete gives the space back and makes the content unreadable; a kept copy nothing in the product can restore is a hidden archive, and an expiry routed through it keeps everything.
 - **2026-11-18 Text files keep their name**: a post's kind comes from what the sender knows (its file name); guessing from content belongs only where nothing else is known, as with a paste.

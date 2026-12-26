@@ -1,6 +1,6 @@
 # Lessons (full), before 2026-12-01
 
-The entries from 2026-12-01 on are in `docs/lessons-full.md`.
+Entries from 2026-12-01 to 2026-12-14: `docs/lessons-full-2026-12-early.md`; from 2026-12-15 on: `docs/lessons-full.md`.
 
 ## 2026-11-11 Delete removes the file
 - Changed: deleting a message, and its expiry after its retention time, now removes the file with
