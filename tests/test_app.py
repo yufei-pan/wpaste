@@ -411,6 +411,27 @@ def test_the_list_reads_no_text_from_outside_its_board(client, strays):
     prefix, state, files = strays
     assert {m['id']: m['content'] for m in messages(client, prefix)} == dict.fromkeys(files, '')
 
+def test_a_row_reaches_no_file_but_the_one_named_by_its_id(client, capsys):
+    '''Beside a post, rows as a cut line of its index can leave them: the post's own time and path under a piece of its
+    id, or under none; a folder's path; a piece of a name with a NUL. The list shows the post, and no row's going takes
+    its file.'''
+    assert client.post('/message', data={'message': 'mine'}).status_code == 200
+    [m] = messages(client)
+    state, row = wpaste.default_board, wpaste.mainIndex[m['id']]
+    for key, path in ((m['id'][3:], row[2]), ('', row[2]), ('folder01', os.path.dirname(row[2])),
+                      ('folder02', state.base_dir), ('withnul1', 'a\0b.txt')):
+        lone = [key, row[1], path, 'text', 'x.txt']
+        assert wpaste.path_in_board(state, lone) is None and wpaste.confined_path(state, lone) is None
+        if key:
+            state.index[key] = lone[1:]
+            state.bump()
+            assert [n['content'] for n in messages(client) if n['id'] == m['id']] == ['mine']
+            assert client.get(f'/text/{key}').status_code == 404
+            assert client.post(f'/delete/{key}').status_code == 200         # (the list has purged the one with the NUL)
+            assert key not in state.index and os.path.isfile(row[2])
+    assert [n['content'] for n in messages(client)] == ['mine'] and 'failed' not in capsys.readouterr().out
+    assert client.post(f"/delete/{m['id']}").status_code == 200 and not os.path.exists(row[2])
+
 @pytest.mark.parametrize('absolute', [False, True])
 @pytest.mark.parametrize('moved', [False, True])
 def test_a_post_is_read_and_removed_through_a_link_to_its_folder(client, monkeypatch, tmp_path, absolute, moved):
