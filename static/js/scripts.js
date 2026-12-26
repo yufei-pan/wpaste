@@ -1071,6 +1071,7 @@ function buildMessage(message, time) {
 		// One this browser can't draw (HEIC, TIFF, a camera's raw file) is a file to it: its link, as a file post's.
 		img.onerror = () => { view.el = fileLink(message); contentContainer.replaceChildren(view.el); };
 		img.src = message.content;
+		img.alt = message.filename || 'Picture';
 		img.style.maxWidth = '100%';
 		view.el = img;
 
@@ -1454,9 +1455,9 @@ function showToast(message) {
 	const toast = document.createElement('div');
 	toast.textContent = message;
 	toast.className = 'toast';
-	document.body.appendChild(toast);
+	document.getElementById('toasts').appendChild(toast);
 	setTimeout(() => {
-		document.body.removeChild(toast);
+		toast.remove();
 	}, 3000);
 }
 
@@ -1674,7 +1675,7 @@ function openSetupModal(slug, display, secret, otpauth) {
 			       placeholder="6-digit code" aria-label="Authenticator code">
 			<button type="submit" class="btn btn-primary">Create &amp; enter</button>
 		</form>
-		<div class="modal-err" id="modalErr"></div>`;
+		<div class="modal-err" id="modalErr" role="alert"></div>`;
 	openModal(node);
 	renderQR(document.getElementById('qrBox'), otpauth);
 	document.getElementById('copySecret').onclick = function() {
@@ -1712,7 +1713,7 @@ function openLoginModal(slug, display, again = () => {}) {
 			       placeholder="6-digit code" aria-label="Authenticator code">
 			<button type="submit" class="btn btn-primary">Log in</button>
 		</form>
-		<div class="modal-err" id="modalErr"></div>`;
+		<div class="modal-err" id="modalErr" role="alert"></div>`;
 	openModal(node);
 	let before = '';	// the codes typed before this one, the last two, once the board has asked for three in a row
 	document.getElementById('codeForm').onsubmit = async function(e) {
@@ -1762,7 +1763,7 @@ function openSettingsModal() {
 				<input id="retentionInput" placeholder="inherit site default (e.g. 4h, 7d, 0=never)"
 				       value="${esc(BOARD_RETENTION)}">
 			</label>
-			<div class="modal-err" id="modalErr"></div>
+			<div class="modal-err" id="modalErr" role="alert"></div>
 			<div class="modal-actions">
 				<button type="submit" class="btn btn-primary">Save</button>
 				<button type="button" id="logoutBtn" class="btn">Log out</button>

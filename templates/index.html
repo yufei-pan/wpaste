@@ -141,6 +141,9 @@
     </div>
   </div>
 
+  {# Where toasts appear (showToast in scripts.js): a screen reader reads out what comes into it. #}
+  <div id="toasts" role="status"></div>
+
     <!-- Vendored libs (no CDN): DOMPurify 3.4.17, markdown-it 15.2.1, qrcode-generator; render.js is ours. -->
     <script src="{{ url_for('static', filename='js/vendor/purify.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/vendor/markdown-it.min.js') }}"></script>
