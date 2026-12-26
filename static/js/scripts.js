@@ -1688,7 +1688,8 @@ function openSetupModal(slug, display, secret, otpauth) {
 		fd.append('code', code);
 		fd.append('display', display);
 		const r = await post('/b/' + slug + '/setup', fd);
-		if (r.ok) { window.location = '/b/' + slug; return; }
+		// Closed first: Back would show this page as it was left, the secret on it.
+		if (r.ok) { closeModal(); window.location = '/b/' + slug; return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Setup failed.';
 	};
@@ -1723,8 +1724,8 @@ function openLoginModal(slug, display, again = () => {}) {
 		if (r.ok) {
 			announceLogin(slug);
 			if (!node.isConnected) return;       // a double tap on Log in: the first one's answer has done the rest
-			if (slug !== BOARD) { window.location = '/b/' + slug; return; }
 			closeModal();
+			if (slug !== BOARD) { window.location = '/b/' + slug; return; }
 			startPolling();
 			drawLoggedIn();
 			again();

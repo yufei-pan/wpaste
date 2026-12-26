@@ -361,7 +361,7 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
         "try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }",
         'announceLogin(slug);']
     # The setup's own success, which logs in too but moves no clock, and the logout, write nothing.
-    assert scripts.count("if (r.ok) { window.location = '/b/' + slug; return; }") == 1
+    assert scripts.count("if (r.ok) { closeModal(); window.location = '/b/' + slug; return; }") == 1
 
 
 def test_the_live_dots_tooltip_is_one_table_for_held_and_plain_polls(client):

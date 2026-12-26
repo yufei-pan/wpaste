@@ -147,8 +147,8 @@ def test_a_login_on_the_board_itself_keeps_the_post_a_link_named(client):
     at = scripts.index('announceLogin(slug);')
     assert scripts[at - 1:at + 9] == [
         'if (r.ok) {', 'announceLogin(slug);', 'if (!node.isConnected) return;',
-        "if (slug !== BOARD) { window.location = '/b/' + slug; return; }",
-        'closeModal();', 'startPolling();', 'drawLoggedIn();', 'again();', 'return;', '}']
+        'closeModal();', "if (slug !== BOARD) { window.location = '/b/' + slug; return; }",
+        'startPolling();', 'drawLoggedIn();', 'again();', 'return;', '}']
 
 
 def test_the_linked_card_is_ringed_for_two_seconds_and_stands_off_the_windows_edge(client):
