@@ -228,7 +228,8 @@ body {
 
 .help summary {
     cursor: pointer;
-    padding: 0.8rem 0;
+    margin: 0 -0.5rem;          /* with the padding: the text stays, and the focus ring clears the arrow */
+    padding: 0.8rem 0.5rem;
     font-weight: 600;
     font-size: 0.92rem;
     color: var(--ink);
@@ -236,6 +237,7 @@ body {
 }
 
 .help summary::-webkit-details-marker { display: none; }
+.help summary:focus-visible { outline-offset: -2px; }    /* inside: the open help scrolls, which cuts an outer ring */
 
 .help summary::before {
     content: "›";
