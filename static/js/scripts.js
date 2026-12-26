@@ -650,9 +650,10 @@ function isJSON(str) {
 
 // Markdown inside HTML (a report wrapped in <details>, a README with a tag at both ends): a fence, a heading, a list, a
 // table or bold text after a blank line. The log in a <pre>, a style sheet and a script may hold such lines (`* {`), so
-// where one of them is closed the text is HTML (a report that only names <pre> is not), and so is a whole page.
+// where one of them is closed the text is HTML, and so is a whole page; but not where only code in a report names them.
 function holdsMarkdown(str) {
-	return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str) && !/<(?:!doctype|\/(?:pre|style|script|html))[\s>]/i.test(str);
+	const text = str.replace(/^[ \t]*```[\s\S]*?^[ \t]*```|`[^`\n]*`/gm, '');
+	return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str) && !/<(?:!doctype|html|\/(?:pre|style|script))[\s>]/i.test(text);
 }
 
 function looksLikeMarkdown(str) {

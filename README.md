@@ -288,34 +288,34 @@ holds, and a whole page (`<!doctype` or `<html` first) is never Markdown. On a p
 or Read-only board a paste that starts with `<`, ends with `>` and holds only HTML's
 elements or names with a hyphen is HTML, such as a log in a `<pre>`, but Markdown when a
 fence, a heading, a list, a table or bold text follows a blank line in it and no
-`<pre>`, `<style>` or `<script>` is closed in it (a report wrapped in `<details>`). A
-hostile post's Show Rendered can then take up to 85 s to draw, or crash that one tab, in
-Chromium: the click is the visitor's. On a private or Read-only board raw HTML renders.
-In a Markdown post there that is comments (which stay hidden), HTML's elements for text,
-lists, tables and pictures, and, whole, from an opening tag with an attribute to its
-closing one, `<svg>`, `<video>`, `<audio>`, `<math>`, `<meter>` and `<progress>`;
-anything else in angle brackets shows as the text it is (`<int>`, `<branch>`,
-`<script>`, a `<button>`), and so does a tag with no attribute that its paragraph
-doesn't close (`pass -t <s>`, "the `<details>` element"). A line that starts with the
-tag of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag and doesn't
-go on with a paragraph, is HTML whatever follows. A post of formatting tags that the
-browser rebuilds in every block can take tens of seconds to draw, or crash the tab, in
-Chromium (a known limitation, `docs/limitations.md`). A post of lines of 49 nested `- `
-or of blocks of quotes 99 deep takes 1.6 to 2.7 times as long to draw as a dense table
-of the same 64 KiB (a known limitation, `docs/limitations.md`). A file that isn't UTF-8
-(or holds a NUL byte), or is over 64 KiB, is kept as a file instead: a download, with
-Open when the text viewer reads it. Pasted text (`message`) is stored with the line ends
-that were typed (a browser sends each as CR LF; what `curl` sends, and a `text` file, is
-stored as it is) and shown by what it looks like; a paste over 64 KiB is kept as a file
-named `<id>.txt`. The other upload parts are `image`, `video` and `file`; a picture or a
-video that doesn't start as one is kept as a file (an SVG, a playlist). A file's name is
-stored at most 255 bytes of UTF-8 (what ext4, XFS and btrfs allow one name, so a
-download saves under it); a longer one is cut, keeping its extension (`report-….md`
-still shows as Markdown, `….tar.gz` still unpacks). A file name must be sent in UTF-8,
-as browsers do: a part whose name isn't makes the whole POST store nothing (a known
-limitation, `docs/limitations.md`). A POST that stores nothing (a blank message, a
-`text` value that is not a file, a part with no file name) answers `400 {"success":
-false, "error": "nothing to post"}`.
+`<pre>`, `<style>` or `<script>` is closed in it outside of code (a report wrapped in
+`<details>`). A hostile post's Show Rendered can then take up to 85 s to draw, or crash
+that one tab, in Chromium: the click is the visitor's. On a private or Read-only board
+raw HTML renders. In a Markdown post there that is comments (which stay hidden), HTML's
+elements for text, lists, tables and pictures, and, whole, from an opening tag with an
+attribute to its closing one, `<svg>`, `<video>`, `<audio>`, `<math>`, `<meter>` and
+`<progress>`; anything else in angle brackets shows as the text it is (`<int>`,
+`<branch>`, `<script>`, a `<button>`), and so does a tag with no attribute that its
+paragraph doesn't close (`pass -t <s>`, "the `<details>` element"). A line that starts
+with the tag of a block (`<details>`, `<div>`, `<table>`), or holds nothing but a tag
+and doesn't go on with a paragraph, is HTML whatever follows. A post of formatting tags
+that the browser rebuilds in every block can take tens of seconds to draw, or crash the
+tab, in Chromium (a known limitation, `docs/limitations.md`). A post of lines of 49
+nested `- ` or of blocks of quotes 99 deep takes 1.6 to 2.7 times as long to draw as a
+dense table of the same 64 KiB (a known limitation, `docs/limitations.md`). A file that
+isn't UTF-8 (or holds a NUL byte), or is over 64 KiB, is kept as a file instead: a
+download, with Open when the text viewer reads it. Pasted text (`message`) is stored
+with the line ends that were typed (a browser sends each as CR LF; what `curl` sends,
+and a `text` file, is stored as it is) and shown by what it looks like; a paste over 64
+KiB is kept as a file named `<id>.txt`. The other upload parts are `image`, `video` and
+`file`; a picture or a video that doesn't start as one is kept as a file (an SVG, a
+playlist). A file's name is stored at most 255 bytes of UTF-8 (what ext4, XFS and btrfs
+allow one name, so a download saves under it); a longer one is cut, keeping its
+extension (`report-….md` still shows as Markdown, `….tar.gz` still unpacks). A file name
+must be sent in UTF-8, as browsers do: a part whose name isn't makes the whole POST
+store nothing (a known limitation, `docs/limitations.md`). A POST that stores nothing (a
+blank message, a `text` value that is not a file, a part with no file name) answers `400
+{"success": false, "error": "nothing to post"}`.
 
 One that stores something answers `200` with `{"success": true, "message": "...", "posts": [{"id": "...", "type": "...",
 "filename": "..."}, ...]}`: `posts` holds the new posts as they were stored, in that order (the pasted `message`, then

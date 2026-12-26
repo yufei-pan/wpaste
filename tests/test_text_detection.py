@@ -45,10 +45,10 @@ EVERY = literals('function isHTML', 'async function fetchMessages')
 
 def test_every_pattern_of_the_detection_is_found():
     '''The timing below is only as good as the list of patterns: four strong signs, six weak, the three code hints, the
-    start that is no Markdown, the two name tests and holdsMarkdown's two, and the whole of the detection's code holds no
+    start that is no Markdown, the two name tests and holdsMarkdown's three, and the whole of the detection's code holds no
     other literal.'''
     assert (len(STRONG), len(WEAK), len(CODE), len(STARTS), len(NAMES)) == (4, 6, 3, 1, 2)
-    assert len(EVERY) == 18, [body for _, _, body in EVERY]
+    assert len(EVERY) == 19, [body for _, _, body in EVERY]
 
 
 # The longest a post can be as text is TEXT_POST_MAX, 64 KiB, so no input here is longer than 65,536 characters.
@@ -423,11 +423,12 @@ def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_
     others once isHTML has had a paste that starts with `<` and ends with `>`, whose answer holdsMarkdown (below) gives.
     looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
     start = SCRIPT.index('function isJSON(str) {')
-    assert SCRIPT[start:start + 16] == [
+    assert SCRIPT[start:start + 17] == [
         'function isJSON(str) {', 'try {', "return typeof JSON.parse(str) === 'object';", '} catch (e) {', 'return false;',
         '}', '}', 'function holdsMarkdown(str) {',
+        r"const text = str.replace(/^[ \t]*```[\s\S]*?^[ \t]*```|`[^`\n]*`/gm, '');",
         r'return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str)'
-        r' && !/<(?:!doctype|\/(?:pre|style|script|html))[\s>]/i.test(str);', '}',
+        r' && !/<(?:!doctype|html|\/(?:pre|style|script))[\s>]/i.test(text);', '}',
         'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
         'const signs = MARKDOWN_STRONG.some((re) => re.test(str))',
         '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
@@ -518,7 +519,9 @@ HTML_AROUND = {
     'a wrapped heading': ('<h1 align="center">x</h1>\n\n## Install\n\nRun it.\n\n<p align="center">MIT</p>', True),
     'a whole page with a dash after a blank line': ('<!doctype html>\n<p>Menu\n\n- soup\n</p>', False),
     'a whole page after a comment': ('<!-- saved -->\n<!DOCTYPE html>\n<p>Menu\n\n- soup\n</p>', False),
-    'a page with no doctype': ('<html><p>Menu\n\n- soup\n</p></html>', False),
+    'a page with no doctype': ('<html><p>Menu\n\n- soup\n</p>', False),
+    'a report with a page in its fence': (f'<details>\n<summary>Fix</summary>\n\n{F}html\n<!doctype html>\n<script>\ngo();\n</script>\n{F}\n\n</details>', True),
+    'a report that names them in code': ('<details>\n<summary>Fix</summary>\n\n- escape `</script>`\n- start with `<!doctype html>`\n\n</details>', True),
     'a card with a style sheet': ('<style>\nbody { margin: 0; }\n\n* { box-sizing: border-box; }\n</style>\n<div>x</div>', False),
     'a script with a list in it': ('<div>x</div>\n<script>\nlet s = `\n\n- one`;\n</script>', False),
     'a wrapped table': ('<details>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n</details>', True),
@@ -535,11 +538,11 @@ def test_html_that_wraps_markdown_is_markdown_and_a_log_in_a_pre_is_html(name):
     '''Where raw HTML is kept, a paste that starts and ends with a tag, all of them HTML's, is HTML whatever signs it holds,
     so a report wrapped in `<details>` showed its fences and headings as source, and its list on one line. One with a
     fence, a heading, a list, a table or bold text after a blank line, and no closed `<pre>`, `<style>` or `<script>`, and
-    no whole page, is Markdown (holdsMarkdown, pinned above and run here by its two patterns). None of 1,004 real pieces of
+    no whole page, is Markdown (holdsMarkdown, pinned above and run here by its three patterns). None of 1,004 real pieces of
     HTML is by it, and of 51 Markdown files that start and end with a tag the 10 it can tell (2026-12-25).'''
-    line, html = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', '(?:pre|'))
+    line, html, code = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', '(?:pre|', '```|`['))
     text, markdown = HTML_AROUND[name]
-    assert (bool(line.search(text)) and not html.search(text)) is markdown
+    assert (bool(line.search(text)) and not html.search(code.sub('', text))) is markdown
 
 
 def test_the_mirror_reads_digits_and_word_characters_as_javascript_does():
