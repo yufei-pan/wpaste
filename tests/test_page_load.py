@@ -1989,6 +1989,8 @@ PAGE_MADE = {
 NOT_MARKUP = {
     'message.id': (2, "the server's own id (generate_random_id: letters and digits), compared with a string and set as "
                       "an element's id property: neither is parsed as markup"),
+    'deletes': (1, "the server's count, in the words of a confirm(): plain text"),
+    "deletes === 1 ? 'message' : 'messages'": (1, "two fixed words, in the same confirm()"),
     'messageIndex': (1, "the post's id (the server's, letters and digits: deleteMessage(message.id)), in a fetch URL"),
 }
 

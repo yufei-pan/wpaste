@@ -500,11 +500,11 @@ def test_sweep_expires_boards_nobody_opens(client, monkeypatch):
 
 
 # --- board settings and deletion -----------------------------------------------
-@pytest.mark.parametrize('value', ['-1', '-5m', 'inf', 'nan', 'soon'])
+@pytest.mark.parametrize('value', ['-1', '-5m', 'inf', 'nan', 'soon', '0.5', '0.01m'])
 def test_settings_reject_bad_retention(client, value):
     slug, _ = new_board(client)
     r = client.post(f'/b/{slug}/settings', data={'retention': value})
-    assert r.status_code == 400
+    assert r.status_code == 400 and '30m, 4h, 7d' in r.get_json()['message']
     assert wpaste.boards.meta(slug)['retention'] == ''
 
 @pytest.mark.parametrize('value', ['0', '7d', '90', ''])
@@ -512,6 +512,29 @@ def test_settings_accept_good_retention(client, value):
     slug, _ = new_board(client)
     r = client.post(f'/b/{slug}/settings', data={'retention': value})
     assert r.status_code == 200 and r.get_json()['retention'] == value
+
+def test_a_dry_run_of_the_settings_counts_what_they_would_delete_and_writes_nothing(client, monkeypatch):
+    slug, _ = new_board(client, 'append')
+    for age in (10, 50, 7200):
+        client.post(f'/b/{slug}/message', data={'message': f'{age} s old'})
+        newest = messages(client, f'/b/{slug}')[0]['id']
+        backdate(wpaste.boards.state(slug), newest, age)
+    before = wpaste.boards.meta(slug)
+    def deletes(**form):
+        r = client.post(f'/b/{slug}/settings', data={'perm': 'read', 'dry_run': '1', **form})
+        assert r.status_code == 200 and wpaste.boards.meta(slug) == before
+        return r.get_json()['deletes']
+    assert [deletes(retention=value) for value in ('30', '1m', '4h', '0', '')] == [2, 1, 0, 0, 0]
+    assert deletes() == 0                                       # the permission alone deletes nothing
+    monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
+    wpaste.boards.set_retention(slug, '0')
+    before = wpaste.boards.meta(slug)
+    assert deletes(retention='') == 1                           # back to the site's default
+    assert client.post(f'/b/{slug}/settings', data={'retention': 'soon', 'dry_run': '1'}).status_code == 400
+    assert len(messages(client, f'/b/{slug}')) == 3
+    # Without it the same change is made at once, whoever sends it.
+    assert client.post(f'/b/{slug}/settings', data={'retention': '30'}).status_code == 200
+    assert len(messages(client, f'/b/{slug}')) == 1
 
 def test_settings_reject_unknown_permission(client):
     slug, _ = new_board(client)

@@ -954,3 +954,15 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
   that was begun after they came, by the order of the two and not by the version each had read, so one or two are made
   however many wait and however often the thing changes; and what one asker may see is asked again once the answer is
   there, never built into it.
+
+## 2026-12-25 A setting that deletes says first how much
+- Changed: `POST /b/<board>/settings` takes `dry_run`: it checks the fields as ever, writes nothing and answers
+  `deletes`, how many posts the retention it was sent would delete now. The page asks that first and, when it is not 0,
+  asks its visitor once. Without `dry_run` the change is made at once, as before. A retention that comes to 0 without
+  being 0 (`0.5`, half a second) is refused.
+- Why we had to change: Auto-delete `30` is 30 seconds and `1m` a minute, so a Save meant as 30 days or a month deleted
+  nearly every post of the board within a minute, with no word; and `0.5` was read as 0, never.
+- Original design was wrong because: the field's effect on what is already there was only to be seen after it, and the
+  page could not say it, as only the server reads the value and knows the posts' ages.
+- Lesson: a setting whose change can delete at once can be asked beforehand what it would delete, by the one that reads
+  it, on the same call with nothing written; the question to a person is the client's, so a program's call never waits.

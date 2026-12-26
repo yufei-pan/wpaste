@@ -2953,19 +2953,27 @@ def board_settings(slug):
     # the kept lists, which carry the board's perm under that clock, then showed the old perm's controls and buttons
     # to every request until the board's next change.)
     newperm = retention = None
+    seconds = 0
     if 'perm' in form:
         newperm = form['perm'].strip()
         if newperm not in PERMS:
             return jsonify({"success": False, "message": "Invalid permission."}), 400
     if 'retention' in form:
         retention = form['retention'].strip()
+        seconds = RETENTION_TIME
         if retention != '':
             try:
                 if len(retention) > RETENTION_MAX_CHARS:
                     raise ValueError
-                parse_duration(retention)
+                seconds = parse_duration(retention)
+                if not seconds and re.search('[1-9]', retention):       # 0.5 comes to 0, which would mean never
+                    raise ValueError
             except (ValueError, TypeError):
-                return jsonify({"success": False, "message": "Invalid retention — use e.g. 4h or 7d, or 0 for never."}), 400
+                return jsonify({"success": False, "message": "Auto-delete takes a number with s, m, h or d after "
+                                "it (30m, 4h, 7d), or 0 for never."}), 400
+    if form.get('dry_run'):         # nothing is written: how many posts the new retention would delete now
+        now = time.time()
+        return jsonify({"success": True, "deletes": sum(_stale(row, seconds, now) for _, _, row in live_rows(state))})
     if newperm is not None:
         boards.set_perm(cslug, newperm)
     if retention is not None:

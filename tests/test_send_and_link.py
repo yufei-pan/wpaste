@@ -542,7 +542,8 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
         "const r = await post(api('/delete_all'));",
         "const r = await post('/b/' + slug + '/setup', fd);",
         "const r = await post('/b/' + slug + '/login', fd);",
-        "const r = await post(api('/settings'), fd);",
+        "let r = await post(api('/settings'), fd);",
+        "r = await post(api('/settings'), fd);",
         "const r = await post(api('/delete_board'));",
         "await post(api('/logout'));",
     ]

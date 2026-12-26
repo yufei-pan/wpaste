@@ -1740,7 +1740,15 @@ function openSettingsModal() {
 		const fd = new FormData();
 		fd.append('perm', perm);
 		fd.append('retention', retention);
-		const r = await post(api('/settings'), fd);
+		// First only what it would delete now, which the server counts (`30` is seconds, `3M` three minutes): asked once.
+		fd.append('dry_run', '1');
+		let r = await post(api('/settings'), fd);
+		if (r.ok) {
+			const { deletes } = await r.json();
+			if (deletes && !confirm(`This deletes ${deletes} ${deletes === 1 ? 'message' : 'messages'} now. Save?`)) return;
+			fd.delete('dry_run');
+			r = await post(api('/settings'), fd);
+		}
 		if (r.ok) { closeModal(); checkForUpdates(); showToast('Settings saved'); return; }
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Could not save.';

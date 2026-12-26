@@ -182,7 +182,8 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
 - **Existing board** → if it's private you're asked for a code; if it allows
   public reading you just see it.
 - A board owner (anyone holding the code) can set the board's **permission**
-  level and **retention** from *Settings*:
+  level and **retention** (*Auto-delete*: `30m`, `4h`, `7d`; a number alone is seconds, `0` is never, empty is the
+  site's default) from *Settings*, which asks before it saves a retention that deletes posts at once:
 
   | Level | Public can… | Code required to… |
   |---|---|---|
