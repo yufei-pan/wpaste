@@ -1417,7 +1417,8 @@ def index(slug):
     if slug and cslug is None:
         abort(404)
     if session.get('b'):
-        # A logged-in page load sends the cookie again, so its expiry counts from the last visit. Polls never send it
+        # A logged-in page load sends the cookie again, so its expiry counts from the last visit (a page left open asks
+        # for itself once a day: scripts.js). Polls never send it
         # (SESSION_REFRESH_EACH_REQUEST): a page load is not in flight across a login as a poll is, and a login's own
         # navigation goes out after its answer.
         session.modified = True

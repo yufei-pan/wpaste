@@ -554,6 +554,8 @@ def test_a_button_whose_request_gets_no_answer_says_so(client):
     ]
     assert [line for line in scripts if re.search(r'\bfetch\(', line)] == [
         "const response = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });",
+        "setInterval(function() { if (BOARD_AUTHED) fetch(api(''), { cache: 'no-store' }).catch(() => {}); }, "
+        '24 * 60 * 60 * 1000);',
         "const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })",
         "const response = await fetch(url, { method: 'POST', headers: OURS, body: body });",
         "r = await fetch('/b/' + slug + '/access');",

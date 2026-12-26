@@ -194,8 +194,7 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
 
   Sessions: the last `MAX_SESSIONS` (default 7) logins per board stay valid; a
   newer login silently evicts the oldest device. A login lasts 31 days from the
-  last page load, so a tab left open that long without a reload must log in again
-  (see `docs/limitations.md`).
+  last page load; a tab left open asks for its page once a day, so it stays logged in.
 
 **Wrong codes.** A board takes 10 wrong codes in a day (`TOTP_BOARD_MAX_FAILURES`), from everybody together. After that
 a code alone no longer gets in, from anywhere, and the board asks for three in a row: the login dialog keeps the ones you

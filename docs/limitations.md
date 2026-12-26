@@ -37,20 +37,6 @@ don't raise these again without new evidence.
 - Revisit when: the owner posts one of these flags and minds how it shows.
 - Approved: 2026-11-19, the owner picked "Known limitation (Recommended)".
 
-### A page left open 31 days without a reload outlives its login
-- Kind: known limitation.
-- What the operator sees: a board's login lasts 31 days (Flask's default `PERMANENT_SESSION_LIFETIME`) from the last
-  page load, login or logout; polls don't extend it. A board tab left open and polling that long with no reload loses
-  its login: on a private board the next poll draws the locked panel; on a read-only or append board the logged-in
-  controls stay until a send fails with "Login required", and after the code the page reloads; in Chromium and WebKit
-  the text typed in the compose box is then gone (Firefox keeps it).
-- Why: polls stopped sending the session cookie (2026-12-05), because a poll answered just after another tab's login
-  wrote the old cookie back and the login was lost (reproduced 3 of 3, about 2% per other open tab per login at a
-  100 ms round trip). Re-sending it from a poll once a day would bring that race back for the first poll of each day,
-  and a longer lifetime is a security call. Reaching this takes 31 days with no reload, and it costs one code.
-- Revisit when: the owner meets it, or a board is kept open as a long-running display.
-- Approved: 2026-12-05, chief's decision (C478), option "Accept it as a known limitation (Recommended)".
-
 ### A plugin that hangs (a hook or its import) holds a server thread
 - Kind: known limitation.
 - What the operator sees: a plugin function that never returns (a network call with no timeout inside `buttons`,

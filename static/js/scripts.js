@@ -350,6 +350,12 @@ function startPolling() {
 }
 startPolling();
 
+// A login lasts 31 days from the last answer that sent its cookie, and of what an open page asks for only the page
+// itself does (app.py, index()): so a tab left open asks for its page once a day, and stays logged in while it is open.
+// Not the polls: an answer on its way while another tab logs in writes the old cookie over the login's, and one poll
+// every 5 s lost about 2% of logins so (2026-12-05); one request a day is on its way about a millionth of the time.
+setInterval(function() { if (BOARD_AUTHED) fetch(api(''), { cache: 'no-store' }).catch(() => {}); }, 24 * 60 * 60 * 1000);
+
 // Background tabs get their timers throttled (to once a minute in Chrome), so
 // re-check as soon as the tab is visible again or the network comes back.
 // Either way the held poll in flight is ended (a hidden tab holds none, and a

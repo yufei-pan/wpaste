@@ -142,6 +142,12 @@ def test_only_page_loads_logins_and_logouts_send_the_session_cookie(client):
     assert len(sent(other.post(f'/b/{slug}/logout'))) == 1
     assert other.get(f'/b/{slug}/messages').status_code == 401
 
+def test_an_open_logged_in_page_asks_for_itself_once_a_day(client):
+    '''The page load is what sends the cookie again (above), so a tab left open longer than the login's 31 days keeps it.'''
+    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
+    assert ("setInterval(function() { if (BOARD_AUTHED) fetch(api(''), { cache: 'no-store' }).catch(() => {}); }, "
+            '24 * 60 * 60 * 1000);') in lines
+
 def test_oldest_session_is_evicted(client):
     slug, secret = new_board(client)            # session 1
     for _ in range(wpaste.MAX_SESSIONS):        # sessions 2..MAX+1
