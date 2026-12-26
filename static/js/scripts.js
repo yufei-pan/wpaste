@@ -145,6 +145,7 @@ let rearm = true;               // set by each tick, taken by the first change a
 // tab polls plainly until it is shown again, back online, or reloaded.
 let waitFailed = false;
 let waitCtrl = null;            // the held poll's controller while one is in flight
+let justShown = false;          // the tab was shown a moment ago: the next poll is plain, and a held one follows it
 let connState = 'connecting';   // the live dot's state, as setConnState last set it
 
 function stopPolling() {
@@ -281,7 +282,8 @@ async function pollOnce() {
 	// not after a hold). Its deadline is the hold and a plain poll's together:
 	// a hung server then reads as offline only after it.
 	let response;
-	const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';
+	const wait = WAIT_MAX > 0 && !waitFailed && !justShown && !document.hidden && connState === 'live';
+	if (justShown) { justShown = false; pollAgain = WAIT_MAX > 0; }
 	const ctrl = new AbortController();
 	const sent = Date.now();
 	// A held poll that fails after a plain poll would have answered or failed
@@ -360,10 +362,13 @@ setInterval(function() { if (BOARD_AUTHED) fetch(api(''), { cache: 'no-store' })
 // re-check as soon as the tab is visible again or the network comes back.
 // Either way the held poll in flight is ended (a hidden tab holds none, and a
 // shown one's may be dead: a page frozen mid-request), and the tab may ask to
-// hold again (waitFailed).
+// hold again (waitFailed). A tab that slept may have a connection that died
+// without a word, on which a held poll would wait out its whole deadline, 29 s
+// over an old list: so its first poll is a plain one (justShown).
 document.addEventListener('visibilitychange', function() {
 	endWait();
 	waitFailed = false;
+	justShown = !document.hidden;
 	if (!document.hidden && pollTimer) checkForUpdates();
 });
 window.addEventListener('online', function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });

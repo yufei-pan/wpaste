@@ -202,7 +202,8 @@ def test_a_poll_asked_for_during_a_poll_runs_once_more(client):
 FIRST_HOLD = 'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;'
 REARM = 'if (wait && rearm) { rearm = false; pollAgain = true; }'
 TICK = 'pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);'
-WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !document.hidden && connState === 'live';"
+WAIT = "const wait = WAIT_MAX > 0 && !waitFailed && !justShown && !document.hidden && connState === 'live';"
+JUST_SHOWN = 'if (justShown) { justShown = false; pollAgain = WAIT_MAX > 0; }'
 ONLINE = ("window.addEventListener('online', "
           "function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });")
 MINE_LINE = 'const mine = limit ? listSeq + 1 : ++listSeq;'
@@ -216,7 +217,8 @@ def test_a_visible_tab_whose_last_poll_answered_asks_the_server_to_hold_its_poll
     and its offline dot still shows after POLL_TIMEOUT), from a tab that is shown (a hidden tab's held poll would hold a
     server slot and a connection for a page nobody looks at, and iOS freezes such a page mid-request), and whose last
     poll answered (connState 'live': after a failure the next poll is plain, so the dot reads live as soon as the server
-    answers, not after a hold), unless a held poll was cut on the way (waitFailed). A held poll's deadline is the hold
+    answers, not after a hold), unless a held poll was cut on the way (waitFailed) or the tab was shown a moment ago
+    (justShown: its connection may have died while it slept, and a held poll finds that out only after 29 s). A held poll's deadline is the hold
     and a plain poll's together (29 s): a hung server then reads as offline only after it. A check of whole statements,
     as the page's scripts are not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
@@ -238,8 +240,8 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
     not run here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     start = scripts.index(POLL_LINE) - 1
-    assert scripts[start - 5:start] == [
-        WAIT, 'const ctrl = new AbortController();', 'const sent = Date.now();',
+    assert scripts[start - 6:start] == [
+        WAIT, JUST_SHOWN, 'const ctrl = new AbortController();', 'const sent = Date.now();',
         'const held = () => wait && Date.now() - sent > POLL_TIMEOUT;', 'if (wait) waitCtrl = ctrl;']
     assert scripts[start:start + 14] == [
         'try {', POLL_LINE,
@@ -256,8 +258,9 @@ def test_a_held_poll_cut_on_the_way_turns_the_tab_to_plain_polls_until_shown_or_
         'stopPolling();',
         'await takeDenial(response);']
     start = scripts.index("document.addEventListener('visibilitychange', function() {")
-    assert scripts[start:start + 6] == [
+    assert scripts[start:start + 7] == [
         "document.addEventListener('visibilitychange', function() {", 'endWait();', 'waitFailed = false;',
+        'justShown = !document.hidden;',
         'if (!document.hidden && pollTimer) checkForUpdates();', '});', ONLINE]
     assert [line for line in scripts if 'waitFailed =' in line] == [
         'let waitFailed = false;',
