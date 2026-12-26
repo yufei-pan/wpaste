@@ -1,8 +1,6 @@
 import base64
 from datetime import datetime, timezone
 import hmac
-import operator
-import re
 import struct
 import time
 
@@ -11,7 +9,7 @@ import pytest
 
 import app as wpaste
 import boards
-from conftest import DROPPED_LINE, POLL_LINE, code_lines
+from conftest import code_lines
 from boards import PERMS, RateLimiter, can, canonical_slug
 
 
@@ -82,51 +80,19 @@ def test_stale():
 
 
 # --- a board's clock ---------------------------------------------------------
-JS_COMPARE = {'===': operator.eq, '!==': operator.ne, '>': operator.gt, '>=': operator.ge, '<': operator.lt,
-              '<=': operator.le}
-
-def page_skips_the_list(scripts, polled, drawn):
-    """Whether the page's poll, finding the board's clock at `polled` with its list drawn at `drawn`, fetches no list:
-    pollOnce's one statement that compares the two, read and evaluated on the two numbers as the page holds them (a
-    JSON number is a double: today's clock in ns is exact only to 256 ns)."""
-    [line] = [line for line in scripts if line.startswith('if (') and 'data.last_update' in line]
-    found = re.fullmatch(r'if \((!?)\(?data\.last_update (===|!==|>=|<=|>|<) lastKnownUpdate\)?\) return;', line)
-    assert found, line
-    return JS_COMPARE[found.group(2)](float(polled), float(drawn)) != bool(found.group(1))
-
-def test_the_page_fetches_the_list_on_any_change_of_the_boards_clock(client):
-    """The page skips the list only when the board's clock it polls is the one it drew: a later clock and an earlier
-    one both fetch it. (A held poll names the clock it drew, and the server answers when its clock differs from it.) A
-    check of the page's statements: no test runs the page's scripts."""
-    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert [line for line in scripts if 'lastKnownUpdate' in line] == [
-        'let lastKnownUpdate = 0;', 'if (lastKnownUpdate === 0) {',
-        'if (WAIT_MAX > 0 && lastKnownUpdate !== 0) pollAgain = true;',
-        POLL_LINE,
-        'if (data.last_update === lastKnownUpdate) return;',
-        'lastKnownUpdate = 0;',                    # a login in another tab: the page then fetches the whole list itself
-        DROPPED_LINE,
-        'lastKnownUpdate = result.last_update;']
-    drawn = 1_765_000_000_000_000_000                                                   # 2025-12-06, in ns
-    assert page_skips_the_list(scripts, drawn, drawn)
-    assert not page_skips_the_list(scripts, drawn + 1_000_000_000, drawn)               # a second later
-    assert not page_skips_the_list(scripts, drawn - 1_000_000_000, drawn)               # and earlier
-
-def test_a_clock_set_back_still_brings_every_open_page_the_change(client, monkeypatch):
+def test_a_clock_set_back_still_moves_with_a_change(client, monkeypatch):
     """A bump takes the server's own time, which an NTP correction may set back (a restart after that starts the clock
-    lower too): the clock a page polls is then earlier than the one it drew, and the page still fetches the list."""
+    lower too): the clock an open page polls is then earlier than the one it drew, and still another one, by which the
+    page fetches the list."""
     drawn = client.get('/last-update').get_json()['last_update']
-    scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     monkeypatch.setattr(boards.time, 'time_ns', lambda: drawn - 3_600_000_000_000)     # an hour back
     assert client.post('/message', data={'message': 'after the step'}).status_code == 200
-    polled = client.get('/last-update').get_json()['last_update']
-    assert polled == drawn - 3_600_000_000_000
-    assert not page_skips_the_list(scripts, polled, drawn)
+    assert client.get('/last-update').get_json()['last_update'] == drawn - 3_600_000_000_000
 
 
 def test_code_lines_gives_the_statements_and_none_of_the_comments():
-    """The pins of the page's scripts hold what the code says: a statement commented out, on a line of its own, by
-    `//` or by a one-line `/* ... */` (several too), is gone, and so are blank lines, a multi-line block comment and
+    """What a test reads of a script is what the code says: a statement commented out, on a line of its own, by `//` or
+    by a one-line `/* ... */` (several too), is gone, and so are blank lines, a multi-line block comment and
     a `//` comment after a statement; a one-line `/* ... */` after a statement stays, as written."""
     script = """
 // const a = 1;

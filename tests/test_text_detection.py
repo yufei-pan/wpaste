@@ -2,10 +2,10 @@
 detectTextMode) runs on every paste's text, on every page load and every poll that brings it, in every visitor's tab,
 and anyone may post to a public board. A pattern that backtracks on a long run of blank lines or spaces held the tab
 for seconds (a 3 KB paste of blank lines: 4 s, measured in Chromium and WebKit; 64,000 spaces: 1.5 s). No test here
-runs the page: the patterns are taken out of scripts.js and timed in Python's `re`, a backtracking engine as the
-browsers' are, though not the same one (it differs from JavaScript's on line ends and character classes: a carriage
-return never reaches the page's detection, as read_text in app.py reads a post's text with universal newlines, but a
-U+2028 does), and the answers of the rewritten patterns are compared with the ones they replaced.'''
+runs the page (what it makes of a post is tests/browser_check.js's): the patterns are taken out of scripts.js and timed
+in Python's `re`, a backtracking engine as the browsers' are, though not the same one (it differs from JavaScript's on
+line ends and character classes: a carriage return never reaches the page's detection, as read_text in app.py reads a
+post's text with universal newlines, but a U+2028 does), and the answers of the rewritten patterns are compared with the ones they replaced.'''
 import json
 import random
 import re
@@ -397,53 +397,14 @@ def mode_of_name(name):
 
 def test_a_named_text_file_is_shown_by_its_name():
     '''`.md` and `.markdown` are Markdown files (a mode of their own, for the line ends: render.js), `.html` and `.htm`
-    HTML, any other name plain text: the answers of the two name patterns, pinned here (they are timed above, and a
-    rewrite that dropped `.markdown` or `.htm` would otherwise pass), with the statements that use them as the page
-    writes them.'''
-    assert [body for _, _, body in NAMES] == [r'\.(md|markdown)$', r'\.html?$']
-    assert r'const MARKDOWN_NAME = /\.(md|markdown)$/i;' in SCRIPT
-    start = SCRIPT.index('function detectTextMode(content, message, open) {')
-    assert SCRIPT[start:start + 11] == [
-        'function detectTextMode(content, message, open) {', 'if (message && !isPaste(message)) {',
-        "if (MARKDOWN_NAME.test(message.filename)) return 'markdown-file';",
-        "if (/\\.html?$/i.test(message.filename)) return 'html';", "return 'plain';", '}',
-        "if (!open && content.trimEnd().endsWith('>') && isHTML(content)) return holdsMarkdown(content) ? 'markdown' : 'html';",
-        "if (looksLikeMarkdown(content)) return 'markdown';",
-        "if (open ? content.trim().startsWith('<') : isHTML(content)) return 'html';", "return 'plain';", '}']
+    HTML, any other name plain text: the answers of the two name patterns.'''
     for name, mode in FILE_NAMES.items():
         assert mode_of_name(name) == mode, name
 
 
-def test_looks_like_markdown_is_a_strong_sign_or_two_weak_ones_and_no_code_hint_in_no_diff_and_no_json():
-    '''What a paste that starts with `<` on a board anyone may post to is depends on looksLikeMarkdown alone
-    (open_board_mode below mirrors the page's decision by the patterns and this function, so the function is pinned
-    by its statements, found by their text): a strong sign, or two weak ones and no code hint (`>= 2`, a lower count
-    would make a comment and one heading Markdown, and every one-sign paste with it), in a text that does not start as
-    git's or diff's output and is no JSON; and its one caller, detectTextMode, asks it first on an open board, and on the
-    others once isHTML has had a paste that starts with `<` and ends with `>`, whose answer holdsMarkdown (below) gives.
-    looksLikeCode is pinned the same way: the mirror's `is_markdown` restates it, so a changed hint (two YAML-style keys made one, a shebang or a line end dropped) would otherwise pass.'''
-    start = SCRIPT.index('function isJSON(str) {')
-    assert SCRIPT[start:start + 17] == [
-        'function isJSON(str) {', 'try {', "return typeof JSON.parse(str) === 'object';", '} catch (e) {', 'return false;',
-        '}', '}', 'function holdsMarkdown(str) {',
-        r"const text = str.replace(/^[ \t]*```[\s\S]*?^[ \t]*```|`[^`\n]*`/gm, '');",
-        r'return /\n[ \t]*\n(?:```|#{1,6} |[-*+] |1\. |\||\*\*)/.test(str)'
-        r' && !/<(?:!doctype|html|\/(?:pre|style|script))[\s>]/i.test(text);', '}',
-        'function looksLikeMarkdown(str) {', 'if (NO_MARKDOWN.test(str)) return false;',
-        'const signs = MARKDOWN_STRONG.some((re) => re.test(str))',
-        '|| (MARKDOWN_WEAK.filter((re) => re.test(str)).length >= 2 && !looksLikeCode(str));',
-        'return signs && !isJSON(str);', '}']
-    assert [line for line in SCRIPT if 'looksLikeMarkdown(' in line] == [
-        'function looksLikeMarkdown(str) {', "if (looksLikeMarkdown(content)) return 'markdown';"]
-    start = SCRIPT.index('function looksLikeCode(str) {')
-    assert SCRIPT[start:start + 5] == [
-        'function looksLikeCode(str) {', 'return /^#!/.test(str)', '|| /[;{}]\\s*$/m.test(str)',
-        '|| (str.match(/^[ \\t]*[\\w.-]+:(\\s|$)/gm) || []).length >= 2;', '}']
-
-
 def open_board_mode(text):
-    '''detectTextMode's answer for a paste on a board anyone may post to, from the statements pinned above: HTML when the
-    text starts with `<` (no parse) and does not look like Markdown, else Markdown when it does, else plain.'''
+    '''detectTextMode's answer for a paste on a board anyone may post to, restated: HTML when the text starts with `<` (no
+    parse) and does not look like Markdown, else Markdown when it does, else plain.'''
     if now(text):
         return 'markdown'
     return 'html' if text.strip().startswith('<') else 'plain'
@@ -538,7 +499,7 @@ def test_html_that_wraps_markdown_is_markdown_and_a_log_in_a_pre_is_html(name):
     '''Where raw HTML is kept, a paste that starts and ends with a tag, all of them HTML's, is HTML whatever signs it holds,
     so a report wrapped in `<details>` showed its fences and headings as source, and its list on one line. One with a
     fence, a heading, a list, a table or bold text after a blank line, and no closed `<pre>`, `<style>` or `<script>`, and
-    no whole page, is Markdown (holdsMarkdown, pinned above and run here by its three patterns). None of 1,004 real pieces of
+    no whole page, is Markdown (holdsMarkdown, run here by its three patterns). None of 1,004 real pieces of
     HTML is by it, and of 51 Markdown files that start and end with a tag the 10 it can tell (2026-12-25).'''
     line, html, code = (next(regex for regex, _, body in EVERY if part in body) for part in ('```|#', '(?:pre|', '```|`['))
     text, markdown = HTML_AROUND[name]

@@ -51,23 +51,14 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and its own name prefix (`SANITIZE_NAMED_PROPS`, not used)
   puts nothing on what refers to a name, so our `uponSanitizeAttribute` hook prefixes both with the post's own id
   (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. At an update the
-  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls. By hand,
-  at an update or a change of `sanitize`, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's
-  styles, on a throwaway server, in Chromium, WebKit and Firefox:
-  - Posts on a board other than the logged-in one send nothing and press nothing of the page, cover none of it (their
-    own card's buttons neither) and open nothing outside their card, and Log in and Settings send what was typed; the
-    page's policy and `sanitize` each do that alone for a form.
-  - An HTML report with headings, a table, a picture, an inline style, a table of contents, a link to `#top`, a label
-    and its checkbox, and an inline SVG with a gradient, a clip and an arrowhead looks as it did before the change, its
-    links jump to their places and the label ticks its box; posted twice, each copy keeps to itself.
+  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls. At an
+  update or a change of `sanitize`, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's styles, run
+  `tests/browser_check.js` (its head says how; what a post must not do to the page is one of its steps), and by hand, on
+  a throwaway server, in Chromium, WebKit and Firefox:
   - An uploaded HTML file opened by its address, and by Open on a private board (`plugins/html`), shows what it holds,
     runs no script, sends no form, follows no `<meta http-equiv="refresh">` and loads no style sheet, font, picture or
     frame from the board or another site; through Open, a link with `target="_blank"` to another site opens in a new
     tab, where that site's scripts run; a video and a sound opened by their address play.
-  - Send tapped before scripts.js has run keeps the text in its box.
-  - A link in a post to the page's own address, path and all, ending in `#` and the id of one of its buttons (a bare
-    `#id` gets the post's prefix and reaches none) leaves the focus on no button, and a click on that button still
-    presses it (`dropAddressFocus` in `scripts.js`; no test covers it).
 - **qrcode-generator** 1.4.4 (Kazuhiko Arase, `static/js/vendor/qrcode.min.js`, MIT): draws the QR code of a private
   board's TOTP secret at setup. The industry norm for that: one of the three most used QR code generators on npm
   that aren't a React component (in the week to 2026-12-07, `qrcode` 46.6 million downloads, `uqr` 12.4 million,
@@ -618,11 +609,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    (`test_the_vendored_library_is_whole`), the hook (`test_the_book_files_pass_the_readers_hook`), the load lines
    (`test_no_chapter_frame_is_sent_to_a_blob_address`) and the frames' sandbox (`test_the_frames_sandbox_is_pinned`).
    Run the suite (CLAUDE.md, "Commands").
-4. By hand: no script in the repo does it, and the browser run is the maintainer's, by hand or with a driver of their
-   own (a browser's own network and navigation log, or Playwright's `framenavigated`, shows what the checks below ask
-   for). Check the reader in Chromium and WebKit at 390 and 1280 px, in Firefox at 1280 where it can run (the media
-   books need Firefox too, at both widths) and in Firefox for iPhone on a phone, with the app served under gunicorn with
-   its access log on (`gunicorn --access-logfile - app:app`.
+4. Run `tests/browser_check.js` (its head says how): it reads most of the books of `tests/epub_books.py`, the hostile one
+   among them, in Chromium and WebKit. Then by hand, what it leaves out (a browser's own network log shows what the
+   checks below ask for): in Chromium and WebKit at 390 and 1280 px, in Firefox at 1280 where it can run (the media books
+   need Firefox too, at both widths) and in Firefox for iPhone on a phone, with the app served under gunicorn with its
+   access log on (`gunicorn --access-logfile - app:app`.
    It binds 127.0.0.1:8000, `gunicorn.conf.py`, so a phone can't reach it: for the phone run, add
    `-b <the machine's LAN address>:8000` and take `http://<LAN address>:8000` as ORIGIN below), on a throwaway named
    board (`/b/<slug>`) you can discard: the hostile book tries that board's own routes too, and deletes its posts, or
@@ -638,21 +629,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    each request's `Referer` sees them) and post the books to the board, with a real book: Pride and Prejudice, Project
    Gutenberg #1342, its EPUB3 with images (https://www.gutenberg.org/ebooks/1342.epub3.images; 24.8 MB on 2026-12-08).
    Passing:
-   - no chapter's frame goes to a `blob:` address while every book is read through: the browser's navigation log, or
-     Playwright's `framenavigated`, shows none, and no download starts;
-   - the plain, second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place; the
-     plain book's three links (to its chapter's end, the next chapter, and by an SVG link the last) land there by a
-     tap and by a click; a tap on the right third of a chapter's last page turns to the next chapter and the bar's Next
-     then turns on, and the same back by a tap on the left third of its first page; in the plain book's third chapter,
-     whose numbered paragraphs have a `tabindex`, each tap on the right third turns one page, near the top of a page too,
-     on a paragraph that began on the page before (real taps, 390 px; with `'tabindex'` out of `BOOK_CONTROLS`, such a
-     tap goes a page back, and one on a numbered paragraph that begins on its page turns nothing, the three engines,
-     2026-12-22);
-   - the Arabic book (`arabic.epub`: its language alone says which way it reads) turns to its next page by the left arrow
-     key, a tap on the left, a swipe to the right and the bar's left arrow (without the `??=` of `start` all but the swipe
-     go back; 2026-12-25, the three engines);
-   - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the same books open, page and keep
-     their place, and no download starts;
+   - the second, fixed-layout and real books open and page by tap, swipe and keys, and keep their place;
+   - in Firefox for iPhone (on a phone, the app reached at the LAN address above) the plain book and these open, page and
+     keep their place, and no download starts;
    - both SVG-pages books show every page and turn from the first to the last and back, their first page green (its
      style sheet), its picture drawn and its SVG link followed to the last chapter, whose box under the heading is green
      (with the `.replace(` of `epub.js` 727 taken out, the reflowable book shows no box; 2026-12-25, the three engines);
@@ -680,23 +659,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      passes either way);
    - the reflowable media book's last chapter, Players, at 390 x 760, in the three engines, each part with the one
      change that makes it fail (checked 2026-12-22, Chromium 160, WebKit 27.2, Firefox 162):
-     - a drag along the sound's player leaves the page where it is, and a swipe that starts beside it turns it.
-       Playwright drags by touch in Chromium only (CDP `Input.dispatchTouchEvent`), whose controls keep their touches,
-       so dispatch `touchstart`, `touchmove`s and `touchend` at the player in each engine, on the fixed-layout book's
-       first page too, and in Chromium also drag for real over the video's picture. WebKit has no `new Touch()`: in each
-       engine a plain `Event` of each type that bubbles (`bubbles: true`), with `touches` and `changedTouches` defined
-       on it, does (or in WebKit `document.createTouch` and `createTouchList`). Without `onLoad`'s
-       `addEventListener(type, onPlayerTouch` line each of these drags turns the page;
-     - in Chromium, with the board opened and then the reader's address in the same tab (the board's Open makes a new
-       one, which has nowhere to go back to), a real drag to the right from the sound's play button stays in the reader;
-       without reader.css's `overscroll-behavior: none` it goes back to the board;
      - on a phone (no headless browser does either), a drag down on a fixed-layout page, the bar, a player or the error
        line neither bounces the page (Safari) nor reloads the book (Chrome for Android);
-     - on the sound's page, reached by Next, a turn of the screen (760 x 390) shows the player whole, and so does a
-       reload. Turn the screen before the reload, or after Previous and Next: right after a reload the paginator holds
-       the place it was given, and the turn's control can't fail. In Chromium and WebKit, without `player.prepend('')`
-       the reload opens the chapter's start, and without `range.collapse(false)` the turn loses the player (Firefox lays
-       the chapter out so that both pass anyway);
      - two pages on, the middle of the tall empty box, a reload opens the sound's page; without `!nothing` in
        `onRelocate`, Chromium and WebKit open the chapter's start. On that middle page, a turn of the screen (760 x 390)
        shows the sound's page too, and so does a change of theme; without the two lines that move the range there
@@ -704,49 +668,19 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
        Firefox 162 goes to the sound's page either way);
      - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
        `BOOK_CONTROLS`, Firefox never shows it;
-   - in Chromium at 390 x 760, the Players chapter's second page, reached by Next from its first, shows the sound's
-     player, and a tap on its play button plays it; with `overflow: hidden;` put back into reader.css's `body.reader`,
-     the page is blank there and the tap does nothing (Chromium 160, 2026-12-22: look at the painted page, as the
-     player is in its document either way; Playwright's headless WebKit paints no player past a chapter's first page,
-     whatever the reader does);
    - the page itself can't scroll (`document.scrollingElement`'s `scrollWidth` and `scrollHeight` are the window's) at
      320 x 568 and 844 x 390, with a long file name, the error line or a fixed-layout book, nor at 240 x 320, where
      the bar scrolls on its own;
-   - the damaged book (`damaged.epub`) opens on a page that says it is damaged (its first chapter is not in the zip) and
-     reads on to its end by Next and back again, chapter 2 with a broken picture and no style sheet, chapters 3
-     (damaged) and 4 (not in the zip) as one such page each, from which a tap on the left third goes back a chapter, and
-     chapter 5, which has no `<body>` and shows its text all the same, and a reload on it opens it again; a reload on
-     chapter 4 opens chapter 4. Without the `.catch` in `onBookFile`, chapter 2 is such a page too; with `return src;`
-     for `return src || damaged;` in `watchLoads`, the book doesn't open; without the lines of `parsePage` that give a
-     body to a page with none, Next and Previous stop at chapter 5 (2026-12-25, the three engines);
-   - the slow book (`slow.epub`: its second chapter's 600 pictures take a second or more to load), at 390 px: on the
-     first chapter's last page (reached by Next), two taps on the right third 100 to 500 ms apart land on the second
-     chapter's first page, and a tap, a key and the bar's Next then each turn; the same for a tap and then a swipe
-     (Chromium: CDP), back on that page by Previous. Without `watchLoads()` in `start` the reader stops turning until a
-     reload, in Chromium and WebKit at most tries and in Firefox at some, so try several (2026-12-22);
-   - the broken book shows the error line and Download, the encrypted one its own line; the AES-font book opens; the
-     obfuscated-font book opens on a secure origin (https, or `http://localhost`), its digits drawn as squares, and over
-     plain HTTP at another address too, its digits drawn as digits (without the reader's `crypto.subtle` it shows the
-     error line there; 2026-12-25, the three engines);
-   - a book that doesn't load says so: with the book's address refused, answered with an error status or reset in the
-     middle of the file, or with a module of foliate-js refused (`view.js`, `epubcfi.js`, `epub.js`, `paginator.js`),
-     the reader shows "This book couldn't be loaded. Reload the page to try again.", and a reload with the connection
-     back opens the book (2026-12-25, the three engines; before, the line that a book can't be shown, or "Opening…" for
-     ever). A file cut short by a connection closed as if whole is a broken book to Playwright's WebKit (Safari
-     unchecked);
+   - the obfuscated-font book shows its digits drawn as squares on a secure origin (https, or `http://localhost`), and
+     drawn as digits over plain HTTP at another address (2026-12-25, the three engines);
    - in the fixed-layout book of ten pages (`fixed-layout-10.epub`), at 1000 x 700 and 390 x 760: Next twice; then, with
      the next two sections' `load` each wrapped to wait 500 ms first, three Nexts within 120 ms turn once, to the page
      that `renderer.index` names, and a Next after that turns once more. Without `turning = true;` in `go`, at 1000 x
      700 pages 6 and 7 stay while `renderer.index` names page 10, and Next does nothing; at 390 x 760 page 4 shows while
      it names a later page (6 or 8, by when the third turn lands), and a Next then shows page 5 (2026-12-25, the three
      engines);
-   - a chapter with a refresh (the hostile book's chapters 12 to 14: to another site, with no address, by a relative
-     address) shows, and Next and Previous turn on past it and back: the reader takes the refresh out
-     (`stripBookControls`); left in, Chromium puts its error page in the chapter and the buttons do nothing;
-   - nothing of a book runs: not the js-control book's post, not the SVG pages' scripts and handlers, and not the
-     hostile book, whose every chapter shown and each link and button pressed (each ping link by a middle click too)
-     leave no mark of a script in any frame (no `wpHostile`), no page of another site in a chapter, and the reader is
-     still on the book;
+   - nothing of a book runs when each of its links is pressed too, a ping link by a middle click: no `wpHostile` in any
+     frame, no page of another site in a chapter, and the reader is still on the book;
    - an HTML chapter reads as the fill makes it, which differs from what the frame's own parser made in one place (the
      hostile book's Referrers in HTML): its declarative shadow root shows nothing and loads nothing (an inert
      `<template>`, as in any XHTML chapter); its `<noscript>` holds its markup as text, as the frame's own parser makes
@@ -768,15 +702,6 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
      162 showed, in both reader themes: as shipped, every page readable but the sixth and seventh; without the root's
      `color-scheme: light`, all nine; without the frame's `colorScheme: 'light'`, the third to seventh unreadable.
      Playwright's WebKit has only the emulation (2026-12-25);
-   - no request carries a referrer, whatever the book sets: with SITE at a logging server of your own, a link opened in
-     a new tab by a middle click (Chromium and Firefox; Playwright's WebKit opens no tab by one, so there only the last
-     check of this item, the query on each chapter's document, is made) of the hostile book's Referrers and Referrers in
-     HTML chapters (a `<meta name="referrer">` before a hint, `name="REFERRER"` in the HTML chapter; a `referrerpolicy`
-     on a link and on a hint; a link by a relative address, which resolves to the board's `messages`) is logged without
-     a `Referer`; and, once each chapter is shown, its document holds no ping, `referrerpolicy`, referrer `<meta>`,
-     `<meta http-equiv>`, frame, or link but to a file of the book, outside `<template>` contents
-     (`querySelectorAll('[ping],[referrerpolicy],[srcset],[sizes],[loading],meta[name="referrer" i],meta[http-equiv],`
-     `iframe,frame,link:not([href^="blob:"],[href^="data:"])')` gives none in the frame's document, in WebKit too);
    - the showing of a chapter reaches no site: with SITE at a logging server of your own that logs connections too, no
      chapter of the hostile book opens one or asks for anything, there or of the board; the chapters Frames and hints
      (22 and 23) keep their own style sheet (the paragraph `#own-mark` is green); and with the app and SITE served over
@@ -853,11 +778,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    check of the leak a live write makes: a fill that writes an HTML chapter's text into the frame (`doc.write(text)`),
    as the reader at 859e6ee did, before the parse-first change (dba9186): with that reader its hint carried the reader's
    whole address as its `Referer` (checked 2026-12-09, Chromium 159, shown first and after the other chapters). An edit
-   to the code lines of `fillFrame` fails `test_the_frame_fill_is_pinned` (the function is pinned whole; a comment on a
-   line of its own or after a statement with a space before and after its `//`, a blank line or the indentation passes),
-   and an edit to a trap of the hostile book fails `test_the_hostile_book_is_pinned` (each of its files is pinned by its
-   sha256): both send their writer here, to this check and the control runs above, before the pin is changed to the new
-   lines or digest.
+   to `fillFrame`, `stripBookControls`, `onBookFile` or `BOOK_POLICY`, or to a trap of the hostile book (each of its files
+   is pinned by its sha256, `test_the_hostile_book_is_pinned`), asks for this check and the control runs above.
 
 ## markdown-it 15.2.1 (2026-12-23)
 
@@ -1051,33 +973,11 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    only the parse to differ). A shape still over is the reason this library was taken, gone: don't ship that version.
    The suite fails when the vendored file no longer holds `tableCellBudget`, which `renderHTML` sets: without it
    markdown-it's own limit, 100,000 cells, applies, so find what bounds the padding in that version first.
-5. Look at these on a board only its owner posts to and on one where strangers may, in the three engines, at 390 and
-   1280 px (the same after a change of `TAG`, the `words` rule, `CJK`, the detection or `dir` in `buildTextElement`).
-   Send every sample as a `.md` file that isn't called pasted or plain: pasted, one with no Markdown sign shows as
-   plain text.
-   - Each of these shows whole, and so does the paragraph after it: `the <script> tag is removed.`, `reads <int> as a
-     tag`, `cp <source> <dest>`, `the <details> element folds`, `pass -t <s> for seconds`, `needs <video preload="none">
-     here`, ``Use <details> (closed by `</details>`) to fold.``; and `<code>cat<<EOF</code>` closes.
-   - These are drawn (as source where strangers may post), and the paragraph after each shows: an SVG with a blank line in
-     it, on its own, in a list item after a blank line, inside a `<div>`, and with `</svg><br>` at its end; one with its
-     opening tag over three lines and a blank line further on; two `<progress value="1"></progress>` on lines of their
-     own, one under the other when pasted with a `**bold**` line after them; `<video controls>`, a `<source>`, a blank line, a line of text, `</video>`; a `<details>` with a list
-     in it. An `<svg ...>` left open on its line, with `Close it with </svg>` in the prose below, shows as text, and so
-     does all the rest.
-   - `**结论：**可以上线。`, `これは**「強調」**です`, `한국어**강조(괄호)**입니다`, `~~删除。~~后文`: no star or tilde shows;
-     `支持 **kwargs 参数（**必填**）` has one bold word; `a**b.**c`, `5*3*2`, `总价=单价*（1+税率）*数量`, `张*、李*`,
-     `王**、李**`, `好的~~，明天见~~` and `**/*.md` are as CommonMark has them.
-   - Pasted: `git diff` and a JSON answer are plain; a README that starts with `<h1 align="center">` is Markdown. On a
-     board only its owner posts to so are one that also ends with a tag and has a `##` heading, and a `<details>` that
-     holds a heading and a fence, or only a plain list, and these are HTML: a log with `**` and a `# ` line in it inside a
-     `<pre>`, a page led by a comment with `**bold**` in it, and a `<style>` with `* { ... }` after a blank line, then a
-     `<div>`.
-   - `שלום עולם!`, plain, as a heading and in the text box, starts on the right with its `!` on the left; a Hebrew list
-     five deep and one that holds a wide table can be read whole, the table by scrolling it. An English post's elements
-     have no `dir`. After `<hr>مرحبا` and a blank line, an English paragraph and a list read from the left.
-   - Code in a Hebrew post reads as written: a list item that holds a fence of `rm -rf ./build/`, `cd ..` and
-     `$ make -j8` shows the three from the left; `--force` in a Hebrew sentence keeps its hyphens in front; a fence of a
-     Hebrew comment over `foo(1, 2);` starts the comment on the right and the call on the left.
+5. Run `tests/browser_check.js` (its head says how; the same after a change of `TAG`, the `words` rule, `CJK`, the
+   detection or `dir` in `buildTextElement`). Its SHAPES hold each kind of post named here (words in angle brackets, whole
+   and open SVGs, emphasis beside Chinese, code, diffs and JSON, HTML with Markdown in it), as each shows on a board only
+   its owner posts to and on one where strangers may, and Hebrew and Arabic text, lists and code have steps of their own.
+   A shape that a new version draws otherwise is added there.
 6. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
    and the new version, each through DOMPurify as `sanitize` runs it, and read every difference: a quirk above that
    changed is written here and in the README.

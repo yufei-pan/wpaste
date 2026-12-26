@@ -554,9 +554,8 @@ for (const id of PICKERS) {
 // bound. The text itself is untouched: Copy gives it as it was posted. Each block of a Markdown post that holds such a
 // character, however short, takes its direction from its own text (`dir="auto"`): the blocks alone, so that text outside
 // every block turns none of them, and in an HTML post the HTML says it. This comment is the one place
-// that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
-// statements below it (the class literal, the bounds, buildTextElement) and checks RTL_CAPABLE against
-// Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
+// that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py
+// checks RTL_CAPABLE against Unicode 15.1; docs/limitations.md says what the rule is for, what it measured and what the
 // operator sees.
 //
 // RTL_CAPABLE (Unicode 15.1, Python 3.13's unicodedata): every code point of the ranges below, which hold the
