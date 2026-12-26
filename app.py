@@ -2307,6 +2307,7 @@ JAVASCRIPT_TYPES = frozenset({
 #                                loads tells another site about the visitor, with no script. (A browser's own resource
 #                                hint, a <link> that asks for a connection or a page ahead of time, is not held by it.)
 #   'unsafe-inline' and data:    what the file itself holds still shows.
+# plugins/html, which opens a report on its owner's board, lets a link open a new tab too.
 # On a picture, a sound or a file that a page loads the policy does nothing.
 POST_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; media-src data:; "
             "font-src data:")

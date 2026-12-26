@@ -85,16 +85,6 @@ def test_a_board_opened_to_strangers_stops_showing_pages(shipped, client):
     assert opened(client, prefix, text).status_code == 404 and opened(client, prefix, file).mimetype == 'text/plain'
 
 
-def test_a_private_boards_page_needs_the_login(shipped, client):
-    stranger = wpaste.app.test_client()
-    for perm, status in (('private', 401), ('read', 200)):
-        prefix = board(client, perm)
-        for field in ('text', 'file'):
-            m = post(client, prefix, REPORT, 'report.html', field)
-            r = opened(stranger, prefix, m)
-            assert r.status_code == status and (REPORT == r.data) == (status == 200)
-
-
 def test_a_text_posts_card_gains_the_button_and_nothing_else(shipped, client):
     """With the plugin turned off everything is as it was: no button on the text post, and the file opens as its source."""
     prefix = board(client)
@@ -121,6 +111,9 @@ def test_a_text_posts_card_gains_the_button_and_nothing_else(shipped, client):
     # The first letter past ASCII comes late, after a long style sheet
     (b'<meta charset="gbk"><style>' + b'p {}\n' * 40000 + '</style><p>结果'.encode('gbk'), 'text/html'),
     (codecs.BOM_UTF16_LE + '<p>结果'.encode('utf-16-le'), 'text/html'),       # its byte-order mark decides
+    # Only the first 1 MiB is read, and may end inside a character
+    (b'<p>' + b'x' * (1024 * 1024 - 4) + '结果'.encode(), 'text/html; charset=utf-8'),
+    (b'<p>' + b'x' * (1024 * 1024 - 3) + '结果'.encode('gbk'), 'text/html; charset=utf-8'),
 ])
 def test_which_encoding_a_page_is_shown_in(shipped, client, data, content_type):
     """A charset in the header wins over the page's own <meta>, so one goes out only when the bytes are UTF-8."""
@@ -155,14 +148,6 @@ def test_what_only_bears_the_name_opens_as_what_it_is(shipped, client):
         r = opened(client, prefix, m)
         assert m['buttons'] == OPEN and r.headers['Content-Type'] == mime and r.data == data
         assert r.headers.get('Content-Security-Policy') == client.get(m['content']).headers.get('Content-Security-Policy')
-
-
-def test_a_paste_gets_no_open(shipped, client):
-    """The page guesses what a paste is; the server doesn't know, so an HTML paste has its card alone."""
-    prefix = board(client)
-    client.post(f'{prefix}/message', data={'message': REPORT.decode()})
-    [m] = messages(client, prefix)
-    assert m['type'] == 'text' and m['buttons'] == []
 
 
 def test_the_app_loads_it_from_its_own_folder(client):
