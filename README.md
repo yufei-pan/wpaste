@@ -149,9 +149,10 @@ a revalidation of one, gets the file as it is now and is revalidated on every lo
 `static/` files.
 
 > **Behind a reverse proxy?** Set `TRUSTED_PROXY_HOPS` to the number of proxies
-> that add `X-Forwarded-For` to a request (e.g. `1` for a single nginx). The server then reads the address it was asked
-> for from `X-Forwarded-Proto` and `X-Forwarded-Host`, and the plain-text view of a board prints it before each file;
-> otherwise it prints the one the proxy asked for, `http://` where the site is `https://`, say.
+> that set `X-Forwarded-Proto` and `X-Forwarded-Host` on a request (e.g. `1` for a single nginx that sets both; a header
+> with fewer values than that number is not read). The server then reads the address it was asked for from those two,
+> and the plain-text view of a board prints it before each file; otherwise it prints the one the proxy asked for,
+> `http://` where the site is `https://`, say.
 > Only a proxy, or this machine itself, should
 > reach gunicorn's port: a proxy passes on requests with their heads whole, and
 > gunicorn itself waits for the rest of one that a client begins.
