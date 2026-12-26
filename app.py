@@ -2974,7 +2974,7 @@ def board_settings(slug):
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Auto-delete takes a number with s, m, h or d after "
                                 "it (30m, 4h, 7d), or 0 for never."}), 400
-    if form.get('dry_run'):         # nothing is written: how many posts the new retention would delete now
+    if 'dry_run' in form:         # nothing is written: how many posts the new retention would delete now
         now = time.time()
         return jsonify({"success": True, "deletes": sum(_stale(row, seconds, now) for _, _, row in live_rows(state))})
     if newperm is not None:

@@ -545,11 +545,14 @@ def test_a_dry_run_of_the_settings_counts_what_they_would_delete_and_writes_noth
         assert r.status_code == 200 and wpaste.boards.meta(slug) == before
         return r.get_json()['deletes']
     assert [deletes(retention=value) for value in ('30', '1m', '4h', '0', '')] == [2, 1, 0, 0, 0]
-    assert deletes() == 0                                       # the permission alone deletes nothing
+    assert deletes(retention='30', dry_run='') == 2             # sent with no value: still only asked
     monkeypatch.setattr(wpaste, 'RETENTION_TIME', 3600)
     wpaste.boards.set_retention(slug, '0')
     before = wpaste.boards.meta(slug)
+    assert deletes() == 0                                       # the permission alone deletes nothing
     assert deletes(retention='') == 1                           # back to the site's default
+    stranger = wpaste.app.test_client()                         # who may not save may not ask
+    assert stranger.post(f'/b/{slug}/settings', data={'retention': '30', 'dry_run': '1'}).status_code == 401
     assert client.post(f'/b/{slug}/settings', data={'retention': 'soon', 'dry_run': '1'}).status_code == 400
     assert len(messages(client, f'/b/{slug}')) == 3
     # Without it the same change is made at once, whoever sends it.
