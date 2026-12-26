@@ -61,10 +61,11 @@ function canRead()   { return BOARD_AUTHED || ['read', 'append', 'public'].inclu
 function canPost()   { return BOARD_AUTHED || openBoard(); }
 function canDelete() { return BOARD_AUTHED || BOARD_PERM === 'public'; }
 
+// A text as it is written into markup, between tags or in a quoted attribute.
 function esc(s) {
 	const d = document.createElement('div');
 	d.textContent = s == null ? '' : String(s);
-	return d.innerHTML;
+	return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // ===========================================================================

@@ -330,8 +330,9 @@ def test_the_books_policy_lets_in_no_script_and_no_other_site(shipped, client):
     """A scan, not a step of tests/browser_check.js: the hostile book tries what it tries, and this holds the whole
     policy that each chapter's frame is written with."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    policy = re.search(r"^const BOOK_POLICY = \[\n(.*?)^\]\.join\('; '\);", script, re.S | re.M)[1]
-    assert directives('; '.join(re.findall(r'^\s*"([^"]*)",', policy, re.M))) == {
+    policy = re.sub(r'\s//.*', '', re.search(r"^const BOOK_POLICY = \[\n(.*?)^\]\.join\('; '\);", script, re.S | re.M)[1])
+    assert re.fullmatch(r'(?:\s*"[^"]*",)+\s*', policy)          # read whole: none is written another way, and passed over
+    assert directives('; '.join(re.findall(r'"([^"]*)"', policy))) == {
         'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
         'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'form-action': ["'none'"],
         'base-uri': ["'none'"]}
@@ -362,8 +363,9 @@ def test_no_type_that_a_file_of_a_book_keeps_can_run_a_script(shipped, client):
     # What anyOf puts around the types, read with them: the anchors are its own.
     before, after = re.search(r"const anyOf = types => new RegExp\(`(.*)\$\{types\.join\('\|'\)\}(.*)`\);", script).groups()
     fonts = re.search(r'const FONT_TYPES = \[(.*?)\];', script)[1]
-    inert = re.search(r'const INERT = anyOf\(\[(.*?)\]\);', script, re.S)[1]
-    items = re.findall(r"'([^']*)'", re.sub(r'//.*', '', inert)) + re.findall(r"'([^']*)'", fonts)
+    inert = re.sub(r'//.*', '', re.search(r'const INERT = anyOf\(\[(.*?)\]\);', script, re.S)[1]) + fonts + ','
+    assert re.fullmatch(r"(?:\s*(?:'[^']*'|\.\.\.FONT_TYPES),)+\s*", inert)       # read whole, as the policy above
+    items = re.findall(r"'([^']*)'", inert)
     assert len(items) == 6 and '...FONT_TYPES' in inert
     kept = re.compile(before + '|'.join(items).replace('\\\\', '\\') + after)
     assert all(kept.search(t) for t in ('text/plain', 'text/css', 'image/png', 'audio/mpeg', 'audio/mp4', 'video/webm',
