@@ -689,6 +689,12 @@ async function start() {
 			fail(new Error('its content is encrypted'), encryptedLine);
 			return;
 		}
+		if (view.book.dir === 'rtl') {
+			// The next page lies to the left there, as the arrow keys, a tap and a swipe have it: its button too.
+			const [prev, next] = turnButtons;
+			next.after(prev);
+			[prev.textContent, next.textContent] = ['\u203a', '\u2039'];
+		}
 		view.addEventListener('load', onLoad);
 		view.addEventListener('relocate', onRelocate);
 		view.addEventListener('link', onLink);
