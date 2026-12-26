@@ -1,7 +1,7 @@
 '''The HTML viewer: Open for a post named .html or .htm, shown as the page it is, on a board only its owner posts to. The
 tests load copies of the shipped viewers into a plugin folder of their own (plugin_dir); one test loads the checkout's own
 folder. What a browser makes of the policy (no script, no form, nothing loaded) is a check by hand (docs/deps.md,
-DOMPurify): these pin that it is the one the file has at its own address.'''
+DOMPurify): these pin that it is the one the file has at its own address, but for links that open a new tab.'''
 import codecs
 import types
 
@@ -45,8 +45,8 @@ def opened(client, prefix, m):
 @pytest.mark.parametrize('field, name', [('file', 'report.html'), ('file', 'OLD.HTM'), ('text', 'report.html'),
                                          ('text', 'Report.Htm')])
 def test_open_shows_the_page_under_the_policy_of_the_files_own_address(shipped, client, perm, field, name):
-    """The post's own bytes, inline, as HTML: a file, and a text post that carries such a name. The policy is, byte for
-    byte, the one that an HTML file has at /file/<id>: the sandbox with nothing allowed in it, and nothing loaded."""
+    """The post's own bytes, inline, as HTML: a file, and a text post that carries such a name. The policy is the one that
+    an HTML file has at /file/<id>, the sandbox and nothing loaded, with one thing allowed: a link may open a new tab."""
     prefix = board(client, perm)
     m = post(client, prefix, REPORT, name, field)
     assert m['type'] == field and m['buttons'] == OPEN
@@ -57,8 +57,10 @@ def test_open_shows_the_page_under_the_policy_of_the_files_own_address(shipped, 
     assert r.headers['Content-Disposition'].startswith('inline')
     page = client.get(f'{prefix}/file/{post(client, prefix, REPORT, "a.html")["id"]}')
     assert page.mimetype == 'text/html'
-    assert r.headers.getlist('Content-Security-Policy') == page.headers.getlist('Content-Security-Policy')
-    assert r.headers['Content-Security-Policy'].startswith("sandbox; default-src 'none'; ")
+    [own] = page.headers.getlist('Content-Security-Policy')
+    assert own.startswith("sandbox; default-src 'none'; ")
+    assert r.headers.getlist('Content-Security-Policy') == [
+        'sandbox allow-popups allow-popups-to-escape-sandbox' + own.removeprefix('sandbox')]
 
 
 @pytest.mark.parametrize('perm', ['append', 'public', None])

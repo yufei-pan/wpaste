@@ -61,7 +61,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
     links jump to their places and the label ticks its box; posted twice, each copy keeps to itself.
   - An uploaded HTML file opened by its address, and by Open on a private board (`plugins/html`), shows what it holds,
     runs no script, sends no form, follows no `<meta http-equiv="refresh">` and loads no style sheet, font, picture or
-    frame from the board or another site; a video and a sound opened by their address play.
+    frame from the board or another site; through Open, a link with `target="_blank"` opens its page in a new tab, where
+    that page's scripts run; a video and a sound opened by their address play.
   - Send tapped before scripts.js has run keeps the text in its box.
   - A link in a post to the page's own address, path and all, ending in `#` and the id of one of its buttons (a bare
     `#id` gets the post's prefix and reaches none) leaves the focus on no button, and a click on that button still
