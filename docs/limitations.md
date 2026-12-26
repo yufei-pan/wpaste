@@ -352,20 +352,16 @@ don't raise these again without new evidence.
 
 ### An options block after a badly formed code block in a list item may get the wrong buttons
 - Kind: known limitation.
-- What the operator sees: the options plugin reads Markdown's code fences by their own indentation, as at the top
-  level, where the page reads a fence inside a list item from the item's indent. Where the two differ, an options
-  block after it gets no buttons though the page draws it, or an example of the syntax the page draws as code gets
-  buttons. That happens when a list item ends with its code block open (left open, or closed by a line outside the
-  item), or when a fence line in an item sits four or more spaces in but no more than three past the item's indent; a
-  list's code block whose fence lines are indented up to three spaces and close inside the item matches the page
-  (measured 2026-12-13 on 48,000 generated texts: quotes, tables, indented code and paragraphs gave no difference; a
-  set weighted toward such broken list shapes, 254 of 8,000). The same holds for a named plain-text file (`.txt`),
-  which the page shows as plain text: a line of three or more backticks or tildes above an options block still hides
-  it from the rule, though the reader sees no code block there. The reader still sees every option and can type a
+- What the operator sees: an options block that the page draws gets no buttons, or an example of the syntax that the
+  page draws as code gets some. It takes a badly formed code block in a list item above it: one left open, one closed by
+  a line outside the item, or one with some of its fence lines up to three spaces in and others four or more. In a post
+  that the page shows as plain text (a `.txt` file), a line above the block that starts with three or more backticks or
+  tildes hides it too, though the reader sees no code block there. The reader still sees every option and can type a
   reply.
-- Why: reading list items as the page does needs a list parser (content indents, lazy continuation lines), more parts
-  than the good it does, for Markdown that is badly formed; and the plugin can't know how the page will draw a paste,
-  so it reads every text post the same way.
+- Why: the plugin reads a fence by its own indentation, where the page reads one in a list item from the item's indent.
+  Reading list items as the page does needs a list parser (content indents, lazy continuation lines), more parts than
+  the good it does: an options block put after each of 19,090 real Markdown files got the right buttons in all of them
+  (2026-12-24). And the plugin can't know how the page will draw a paste, so it reads every text post the same way.
 - Revisit when: a real post meets it.
 - Approved: 2026-12-13, chief's decision C690 (undo words: "read list items as the page does in the options plugin").
 
