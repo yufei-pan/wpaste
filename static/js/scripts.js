@@ -263,9 +263,9 @@ async function pollOnce() {
 	// (the option the user picked estimated about 150 ms sooner from far away, the plan a 55 ms round trip to a far
 	// host; not measured on the live board yet), and the whole list comes as soon as it would alone (one after the
 	// other would add a round trip to it). The poll does not wait for the short one: a short request that stalls would
-	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. Every later fetch is a whole
-	// list. A short list's answer, drawn or not, changes nothing once a whole list was handed over or a newer whole
-	// list was asked for, and no list's does once a 401 has locked the page (fetchMessages).
+	// otherwise hold every poll for up to LIST_TIMEOUT, though the whole list is drawn. A change of a long board asks for
+	// both as well (below). A short list's answer, drawn or not, changes nothing once a whole list was handed over or a
+	// newer whole list was asked for, and no list's does once a 401 has locked the page (fetchMessages).
 	// No list is fetched during an action button's hold, this first poll's either (a card of the short list may carry
 	// a button): the hold's end polls again (runPluginAction).
 	if (lastKnownUpdate === 0) {
@@ -332,6 +332,10 @@ async function pollOnce() {
 	// The clock moves only once a list has come and been handed over to be drawn
 	// (fetchMessages), so a failed fetch is retried on the next poll instead of
 	// leaving the list stale.
+	// The newest posts are asked for beside it, and first, as on the first poll: a new post then shows before the whole
+	// list has come, 0.1 to 0.65 s sooner on a phone's or a far link (boards of 538 and 3,000 posts, 2026-12-26). Where
+	// no more cards than those are drawn, the whole list is as short.
+	if (renderedMessages.size > FIRST_CARDS) fetchMessages(FIRST_CARDS);
 	await fetchMessages();
 }
 
@@ -771,12 +775,13 @@ function detectTextMode(content, message, open) {
 // The board's list, drawn; then its clock is the one drawn, which the poll
 // compares, and the live dot pulses. A list that fails leaves both as they
 // were, so the next poll tries again. With `limit`, the newest posts only
-// (?limit=), the first poll's short list: it sets neither the clock nor the
-// pulse. Two fetches of the first poll are in flight together, so each answer
+// (?limit=), the short list a poll asks for beside the whole one: it sets
+// neither the clock nor the pulse. The two are in flight together, so each answer
 // is dropped, whatever it is (a list, an error), once it can no longer change
-// the page: a short list once a whole one was handed over (the whole list
-// holds every card it would draw, and a failure of the short one tells nothing
-// the whole one hasn't), any list once a 401 has locked the page
+// the page: a short list once a whole one was handed over since it was asked for
+// (lastKnownUpdate has moved: the whole list holds every card the short one
+// would draw, but one deleted meanwhile, and a failure of the short one tells
+// nothing the whole one hasn't), any list once a 401 has locked the page
 // (stopPolling: pollTimer is null from then until a login),
 // and a list once a newer whole list was asked for (listSeq: a login in
 // another tab fetches the list again, and the answer of one fetched before the
@@ -784,8 +789,8 @@ function detectTextMode(content, message, open) {
 // short list is the same: it takes the number of the whole list sent with it, so
 // a whole list asked for after them drops both). The check comes after every wait.
 async function fetchMessages(limit) {
-    const mine = limit ? listSeq + 1 : ++listSeq;
-    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || mine !== listSeq;
+    const mine = limit ? listSeq + 1 : ++listSeq, clock = lastKnownUpdate;
+    const dropped = () => !pollTimer || (limit && lastKnownUpdate !== clock) || mine !== listSeq;
     let response;
     try {
         response = await fetchFresh(api(limit ? '/messages?limit=' + limit : '/messages'), LIST_TIMEOUT);
@@ -825,7 +830,7 @@ async function fetchMessages(limit) {
     // Refresh board state from the response and re-skin the UI accordingly.
     takeBoardState(result);
     applyPermUI();
-    renderMessages(result.messages);
+    renderMessages(result.messages, limit);
     // The clock is the whole list's alone: a poll after a short list alone
     // still fetches the whole one.
     if (limit) return;
@@ -881,13 +886,21 @@ function clearMessages() {
 	document.getElementById('messages').innerHTML = '';
 }
 
-function renderMessages(list) {
+// With `limit` the list is a short one, which knows only the newest posts: it adds, on top, those that are newer than
+// every card drawn (all of them on a page with none), and leaves the rest to the whole list on its way: which cards go,
+// a post that came in below, the buttons of the cards there are. What was still being drawn goes on under them.
+function renderMessages(list, limit) {
 	const messagesDiv = document.getElementById('messages');
-	const live = new Set(list.map((m) => m.id));
-	for (const [id, entry] of renderedMessages) {
-		if (!live.has(id)) {
-			entry.el.remove();
-			renderedMessages.delete(id);
+	if (limit) {
+		const old = list.findIndex((m) => renderedMessages.has(m.id));
+		list = [...(old < 0 ? list : list.slice(0, old)), ...(drawing ? drawing.list : [])];
+	} else {
+		const live = new Set(list.map((m) => m.id));
+		for (const [id, entry] of renderedMessages) {
+			if (!live.has(id)) {
+				entry.el.remove();
+				renderedMessages.delete(id);
+			}
 		}
 	}
 	drawing = { list: list, at: 0, next: messagesDiv.firstChild,

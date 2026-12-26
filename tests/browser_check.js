@@ -856,6 +856,59 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the posts after a failure', () => cards(p), 60);
   });
 
+  step('On a long board a new post shows before the whole list has come again; a deleted one goes with that, for good', async () => {
+    const board = await newBoard('read'), texts = [...Array(14).keys()].map((i) => `post ${i} of many`), ids = [];
+    for (const text of texts) ids.push(await post(board, text));
+    const p = await open(board), drawn = () => p.locator('.message pre').allTextContents();
+    await until('the posts', drawn, [...texts].reverse());
+    // Every card that comes or goes from now on.
+    await p.locator('#messages').evaluate((list) => {
+      window.moves = [];
+      const note = (sign, cards) => cards.forEach((el) => window.moves.push(sign + el.querySelector('pre').textContent));
+      new MutationObserver((all) => all.forEach((one) => { note('-', one.removedNodes); note('+', one.addedNodes); }))
+        .observe(list, { childList: true });
+    });
+    // Holds the whole list back: when the page has asked for it, and what lets it go.
+    const hold = async () => {
+      let ask, go;
+      const asked = new Promise((resolve) => { ask = resolve; }), goes = new Promise((resolve) => { go = resolve; });
+      await p.route(/\/messages$/, async (r) => { ask(); await goes; await r.continue(); });
+      return [asked, go];
+    };
+    let [asked, go] = await hold();
+    await post(board, 'a new one');
+    await card(p, 'a new one').waitFor({ timeout: SOON });
+    same('the posts', await drawn(), ['a new one', ...[...texts].reverse()]);
+    await call(board, `/delete/${ids[1]}`, {});
+    go();
+    const left = ['a new one', ...texts.filter((text) => text !== texts[1]).reverse()];
+    await until('the posts', drawn, left);
+    // The newest posts come after the whole list, with one that is deleted by then.
+    await p.route(/limit=/, (r) => late(r, 1500));
+    [asked, go] = await hold();
+    const gone = await post(board, 'soon gone');
+    await asked;
+    await sleep(500);
+    await call(board, `/delete/${gone}`, {});
+    go();
+    await sleep(2500);
+    same('the posts', await drawn(), left);
+    same('what came and went', await p.evaluate(() => window.moves), ['+a new one', `-${texts[1]}`]);
+  });
+
+  step('A new post shows while a long board is still being drawn, and the rest of the board comes under it', async () => {
+    const board = await newBoard('read'), long = '- **item** with `code` and [a link](https://example.com/x)\n'.repeat(500);
+    for (let i = 0; i < 40; i++) await post(board, `post ${i}\n\n${long}`);
+    // A slow device: a frame every 200 ms.
+    const slow = () => { const next = requestAnimationFrame; window.requestAnimationFrame = (f) => next(() => setTimeout(f, 200)); };
+    const p = await open(board, { before: (p) => p.addInitScript(slow) });
+    await until('more than its first cards', async () => await cards(p) > 12);
+    await p.route(/\/messages$/, () => {});        // the whole list does not come again
+    await post(board, 'on top');
+    await card(p, 'on top').waitFor({ timeout: SOON });
+    await until('the posts', () => cards(p), 41);
+  });
+
   step('A post that can\'t be rendered shows its source, and the rest of the board shows', async () => {
     const board = await newBoard();
     for (const text of ['plain words', '**bold** words', '<h2>a page</h2>']) await post(board, text);
