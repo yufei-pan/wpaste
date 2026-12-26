@@ -376,19 +376,20 @@ window.addEventListener('offline', function() { if (pollTimer) setConnState('off
 
 // A login in another tab of this browser (openLoginModal writes the key once the session cookie is stored) moves the
 // board's clock before the browser has the cookie, so a list this tab fetched just then was drawn logged out, and its
-// held poll at the new clock would hold on it. The tab fetches its list again, a newer request than any still in
-// flight (listSeq: an older answer, the first poll's short list too, that lands after it draws nothing), and asks
-// afresh. The clock it drew is cleared first: until a whole list is handed over the poll fetches the list itself, as a
-// first poll does, so a fetch that fails is made again at each tick, where the list drawn logged out would otherwise
-// stand until the board's next change. With storage blocked nothing is written, and the tab goes on as before.
-// The tab that logs in to the board it shows does the same (openLoginModal): loaded again, it would lose what was typed
-// and picked.
+// held poll at the new clock would hold on it; or a 401 has locked the tab, which polls no more. The tab starts its
+// polls, fetches its list again, a newer request than any still in flight (listSeq: an older answer, the first poll's
+// short list too, that lands after it draws nothing), and asks afresh. The clock it drew is cleared first: until a whole
+// list is handed over the poll fetches the list itself, as a first poll does, so a fetch that fails is made again at each
+// tick, where the list drawn logged out would otherwise stand until the board's next change. With storage blocked nothing
+// is written, and the tab goes on as before. The tab that logs in to the board it shows does the same (openLoginModal):
+// loaded again, it would lose what was typed and picked.
 const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
-	if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;
+	if (!BOARD || e.key !== LOGIN_KEY + BOARD) return;
 	drawLoggedIn();
 });
 function drawLoggedIn() {
+	startPolling();
 	endWait();
 	lastKnownUpdate = 0;
 	fetchMessages();
@@ -487,7 +488,8 @@ function uploadField(file, picker = 'file') {
 // takes the next message, which is then left in it, and the Send button is Stop (upload's `stop`), once a double tap is
 // over (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
 // long after the upload ended, however it ended: a tap meant for Stop that comes just too late sends nothing, and
-// neither does a second tap on Stop. `inert`, not `disabled`, which Firefox keeps across a reload.
+// neither does a second tap on Stop. At once while a dialog is over the page (a 401's login): no tap reaches Send there,
+// and the login's send of the same must find the form free. `inert`, not `disabled`, which Firefox keeps across a reload.
 let sending = null;         // the form's upload while it goes: { stop, at }
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
@@ -507,14 +509,20 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	for (const part of others) part.inert = true;
 	sending = { stop: new AbortController(), at: performance.now() };
 	const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	const sent = await upload(formData, sending.stop, () => this.requestSubmit());
+	// After a 401's login the same goes again: what Send was pressed with, and what was typed since stays in the box.
+	const sent = await upload(formData, sending.stop, () => {
+		const typed = text.value;
+		text.value = message;
+		this.requestSubmit();
+		text.value = typed;
+	});
 	clearTimeout(showStop);
 	if (sent) {
 		const typed = text.value;
 		this.reset();
 		if (typed !== message) text.value = typed;
 	}
-	await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));
+	if (!modalOpen()) await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));
 	sending = null;
 	send.textContent = 'Send message';
 	for (const part of others) part.inert = false;
@@ -1702,9 +1710,15 @@ function announceLogin(slug) {
 	try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }
 }
 
-// `again`: what the visitor was doing when the board asked for the code, done once it was right.
+// `again`: what the visitor was doing when the board asked for the code, done once it was right. What waits for a code is
+// the dialog's own, so closing it drops it. A 401 while this board's dialog is open leaves it as it is, the digits typed
+// with it, and adds to what waits.
 function openLoginModal(slug, display, again = () => {}) {
+	const shown = document.getElementById('modalBody').firstElementChild;
+	if (shown?.loginTo === slug) { shown.waiting.push(again); return; }
 	const node = document.createElement('div');
+	node.loginTo = slug;
+	node.waiting = [again];
 	node.innerHTML = `
 		<h3 class="modal-title">Board “${esc(display || slug)}”</h3>
 		<p class="modal-sub">Enter the current code from your authenticator app.</p>
@@ -1724,12 +1738,12 @@ function openLoginModal(slug, display, again = () => {}) {
 		const r = await post('/b/' + slug + '/login', fd);
 		if (r.ok) {
 			announceLogin(slug);
-			if (!node.isConnected) return;       // a double tap on Log in: the first one's answer has done the rest
+			if (slug === BOARD) drawLoggedIn();
+			// Closed while the code was on its way, or a double tap on Log in, the first answer of which has done the rest.
+			if (!node.isConnected) return;
 			closeModal();
 			if (slug !== BOARD) { window.location = '/b/' + slug; return; }
-			startPolling();
-			drawLoggedIn();
-			again();
+			node.waiting.forEach((send) => send());
 			return;
 		}
 		const j = await r.json().catch(() => ({}));

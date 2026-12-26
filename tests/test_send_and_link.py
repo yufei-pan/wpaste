@@ -142,13 +142,32 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
 
 def test_a_login_on_the_board_itself_keeps_the_post_a_link_named(client):
     '''A login to the board the page shows draws that page logged in and leaves its address and its form as they are,
-    then does what asked for the code; one to another board goes to that board.'''
+    then does what waited for the code; one to another board goes to that board. A dialog closed while the code was on
+    its way (Escape) sends nothing, and the page is drawn logged in all the same.'''
     scripts = page_code(client)
     at = scripts.index('announceLogin(slug);')
-    assert scripts[at - 1:at + 9] == [
-        'if (r.ok) {', 'announceLogin(slug);', 'if (!node.isConnected) return;',
+    assert scripts[at - 1:at + 8] == [
+        'if (r.ok) {', 'announceLogin(slug);', 'if (slug === BOARD) drawLoggedIn();', 'if (!node.isConnected) return;',
         'closeModal();', "if (slug !== BOARD) { window.location = '/b/' + slug; return; }",
-        'startPolling();', 'drawLoggedIn();', 'again();', 'return;', '}']
+        'node.waiting.forEach((send) => send());', 'return;', '}']
+
+
+def test_what_waits_for_a_code_is_the_open_dialogs_and_each_401_adds_to_it(client):
+    '''Two sends can meet the same ended login (two pastes, a Send and then a paste), and each must go once the code is
+    right: each 401 adds to the list of the dialog that is open, which stays, with the digits typed in it. The list is
+    the dialog's own, so closing it drops it.'''
+    scripts = page_code(client)
+    assert block(scripts, 'function openLoginModal(slug, display, again = () => {}) {', 6) == [
+        'function openLoginModal(slug, display, again = () => {}) {',
+        "const shown = document.getElementById('modalBody').firstElementChild;",
+        'if (shown?.loginTo === slug) { shown.waiting.push(again); return; }',
+        "const node = document.createElement('div');",
+        'node.loginTo = slug;',
+        'node.waiting = [again];',
+    ]
+    assert [line for line in scripts if 'waiting' in line] == [
+        'if (shown?.loginTo === slug) { shown.waiting.push(again); return; }', 'node.waiting = [again];',
+        'node.waiting.forEach((send) => send());']
 
 
 def test_the_linked_card_is_ringed_for_two_seconds_and_stands_off_the_windows_edge(client):
@@ -253,7 +272,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(' in line] == [
         'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
-        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());', 'upload(formData);']
+        'const sent = await upload(formData, sending.stop, () => {', 'upload(formData);']
     assert block(scripts, 'function showUpload(state, said, percent) {', 57) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
@@ -323,10 +342,13 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
     again), each picked file under the field for what it is. While it goes the pickers and Clear are inert and Send is
     Stop, which ends it wherever it is (upload's `stop`); a tap on it within a double tap's time does nothing, so a double tap posts once and stops
     nothing. The form is freed that long after the upload ended, however it ended, so a tap meant for Stop that comes
-    just too late, or a second one, sends nothing. Only a 200 empties the form, and leaves text typed since.'''
+    just too late, or a second one, sends nothing; while a dialog is over the page no tap can reach it, and the form is
+    free at once, so the send a 401's login makes is not taken for a tap on Stop. That send is of what Send was pressed
+    with, though the box holds newer text by then, which stays. Only a 200 empties the form, and leaves text typed
+    since.'''
     scripts = page_code(client)
     assert "const PICKERS = ['image', 'video', 'file'];" in scripts
-    assert block(scripts, 'let sending = null;', 32) == [
+    assert block(scripts, 'let sending = null;', 37) == [
         'let sending = null;',
         "document.getElementById('messageForm').addEventListener('submit', async function(e) {",
         'e.preventDefault();',
@@ -346,14 +368,19 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         'for (const part of others) part.inert = true;',
         'sending = { stop: new AbortController(), at: performance.now() };',
         "const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
-        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());',
+        'const sent = await upload(formData, sending.stop, () => {',
+        'const typed = text.value;',
+        'text.value = message;',
+        'this.requestSubmit();',
+        'text.value = typed;',
+        '});',
         'clearTimeout(showStop);',
         'if (sent) {',
         'const typed = text.value;',
         'this.reset();',
         'if (typed !== message) text.value = typed;',
         '}',
-        'await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));',
+        'if (!modalOpen()) await new Promise((resolve) => setTimeout(resolve, ACTION_HOLD_MS));',
         'sending = null;',
         "send.textContent = 'Send message';",
         'for (const part of others) part.inert = false;',

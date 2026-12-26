@@ -128,7 +128,7 @@ def test_the_two_lists_of_the_first_poll(client):
         'if (!document.hidden && pollTimer) checkForUpdates();', ONLINE,
         "window.addEventListener('offline', function() {"
         " if (pollTimer) setConnState('offline', 'browser is offline'); });",
-        STORAGE_GUARD, DROPPED_LINE, 'if (pollTimer) checkForUpdates();']
+        DROPPED_LINE, 'if (pollTimer) checkForUpdates();']
     start = scripts.index('async function fetchMessages(limit) {')
     assert scripts[start:start + 39] == [
         'async function fetchMessages(limit) {',
@@ -207,7 +207,7 @@ JUST_SHOWN = 'if (justShown) { justShown = false; pollAgain = WAIT_MAX > 0; }'
 ONLINE = ("window.addEventListener('online', "
           "function() { endWait(); waitFailed = false; if (pollTimer) checkForUpdates(); });")
 MINE_LINE = 'const mine = limit ? listSeq + 1 : ++listSeq;'
-STORAGE_GUARD = 'if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;'
+STORAGE_GUARD = 'if (!BOARD || e.key !== LOGIN_KEY + BOARD) return;'
 CLEAR_CLOCK = 'lastKnownUpdate = 0;'
 
 
@@ -329,8 +329,9 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     clock, held on it (measured 2026-12-15 before this: 1 of 20 tabs under CPU load in Chromium, 10 of 10 in each engine
     with the login's answer held back 300 ms; CLAUDE.md, Live updates, has the runs). The page fixes it where it knows:
     the tab that logs in writes a localStorage key of the board once its login answer is in (announceLogin: the cookie
-    is stored by then), and another tab of that board, on the `storage` event, ends its held poll, clears the clock it
-    drew, fetches its list again and asks afresh. That fetch is a newer whole-list request than any still on its way,
+    is stored by then), and another tab of that board, on the `storage` event, starts its polls (a 401 may have stopped
+    them), ends its held poll, clears the clock it drew, fetches its list again and asks afresh. That fetch is a newer
+    whole-list request than any still on its way,
     and an older one's answer draws nothing (`mine` against `listSeq` in `dropped`: a stale list landing after it would
     otherwise draw logged out over it); a short list takes the number of the whole list sent with it, so the first
     poll's two lists drop together, and a first short list that lands after it draws nothing either. The
@@ -339,16 +340,16 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     standing until the board's next change (measured 2026-12-15 in Chromium 160 and WebKit 27.2, with every list request
     that carried the cookie failed for 3 s: 3 of 3 tabs logged out for 35 s before, logged in by the next tick after).
     Only the login writes the key (a setup moves no clock, and a logout revokes the session on the server before the
-    clock moves), the tab that wrote it gets no event of its own, a tab locked by a 401 (pollTimer is null) does
-    nothing, and with storage blocked nothing is written. A check of whole statements, as the page's scripts are not run
+    clock moves), the tab that wrote it gets no event of its own, a tab locked by a 401 opens too, and with storage
+    blocked nothing is written. A check of whole statements, as the page's scripts are not run
     here.'''
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert [line for line in scripts if 'listSeq' in line] == [
         'let listSeq = 0;', MINE_LINE, DROPPED_LINE]
     start = scripts.index("const LOGIN_KEY = 'wpaste-login:';")
-    assert scripts[start:start + 11] == [
+    assert scripts[start:start + 12] == [
         "const LOGIN_KEY = 'wpaste-login:';", "window.addEventListener('storage', function(e) {", STORAGE_GUARD,
-        'drawLoggedIn();', '});', 'function drawLoggedIn() {',
+        'drawLoggedIn();', '});', 'function drawLoggedIn() {', 'startPolling();',
         'endWait();', CLEAR_CLOCK, 'fetchMessages();', 'checkForUpdates();', '}']
     assert [line for line in scripts if "addEventListener('storage'" in line] == [
         "window.addEventListener('storage', function(e) {"]
@@ -1661,7 +1662,7 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
     assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
     assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
         'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
-        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());',
+        'const sent = await upload(formData, sending.stop, () => {',
         'function postTransfer(transfer, files = transfer.files) {', 'upload(formData);',
         'postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);',
         'postTransfer(e.dataTransfer);']
