@@ -347,7 +347,7 @@ evidence.
   the nested lists in the same run.
 - Approved: 2026-12-22, chief's decision (C1012; undo words: "strangers' Markdown shows as source until a click").
 
-### An options block after a badly formed code block in a list item may get the wrong buttons
+### An options block after a code block in a list item may get the wrong buttons
 - Kind: known limitation.
 - What the operator sees: an options block that the page draws gets no buttons, or an example of the syntax that the
   page draws as code gets some. It happens below one of these code blocks in a list item: one left open, one closed by a
