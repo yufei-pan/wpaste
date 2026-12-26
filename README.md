@@ -459,9 +459,9 @@ The HTML viewer gives Open to a post named `.html` or `.htm` on a private or Rea
 that arrived as a text post, whose card shows it without its style sheet. Open shows the page as its author made it,
 with its styles, its inline SVG and its `data:` pictures and fonts, under the policy that every uploaded file is served
 under (above): it runs no script, sends no form and loads nothing (a `<link>` that asks the browser to connect ahead may
-still contact its site, as above). A link in it may open a new tab, where the page it names works as any page does. So
-an HTML report whose charts are drawn by a script shows without them, and one that names a style sheet or a picture at
-another address shows without those; keep them in the file. A phone lays out a page without `<meta name="viewport"
+still contact its site, as above). So an HTML report whose charts are drawn by a script shows without them, and one that
+names a style sheet or a picture at another address shows without those; keep them in the file. A link in it may open a
+new tab, where the page it names works as any page does. A phone lays out a page without `<meta name="viewport"
 content="width=device-width">` about 980 px wide and shows it small, as it does on any site. UTF-8 shows in its own
 letters whether the page names it or not; another encoding is the one that the page's own `<meta>` or byte-order mark
 names, and where nothing names it (or a UTF-8 page holds a broken byte and no `<meta>` names UTF-8) the browser picks

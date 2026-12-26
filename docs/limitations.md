@@ -268,7 +268,6 @@ don't raise these again without new evidence.
   Chinese: EUC-CN, read as GBK; traditional Chinese: Big5, or Big5-HKSCS for Hong Kong; Japanese: Shift JIS; Korean:
   EUC-KR; Russian: Windows-1251; any other: Windows-1252), and a Mac's by its region. So a GBK log opens right on an
   iPhone set to simplified Chinese. WebKit's own guessing is off by default.
-  A file named `.html` or `.htm` on a private or read-only board is not the text viewer's: Open shows it as a page there.
   The first 8 KiB decide for the whole file: when they are plain ASCII it goes out as UTF-8, and a letter of another
   encoding further on shows as � in every browser. A short text in another encoding can pass for broken UTF-8 and go out
   as UTF-8, wrong in every browser (10 of 199,949 runs of 3 to 10 Chinese, Japanese or Korean letters), and a UTF-8
@@ -279,6 +278,7 @@ don't raise these again without new evidence.
   characters past ASCII, UTF-16 that is broken after its mark, and UTF-16 without a mark, which holds NUL bytes, as a
   binary file does. A binary file whose head holds none of the control bytes that tell one gets Open and shows garbage:
   29 of some 127,000 on one host, 28 of them under 100 bytes, fuzzers' test inputs left out.
+  A file named `.html` or `.htm` on a private or read-only board is not the text viewer's: Open shows it as a page there.
 - Why: nothing in such a file says what it is; a guess of our own needs a detector, a new dependency for what Chromium
   and Firefox already do.
 - Revisit when: the owner meets a file on the board that they can't read this way.
