@@ -3,12 +3,13 @@
 // 1. `python3 tests/browser_server.py -b 0.0.0.0:8000`, where the Playwright browser can reach it.
 // 2. The Playwright MCP's browser_run_code_unsafe with this `code`, SERVER being that server's address as the browser
 //    reaches it, one engine a call (a call over 300 s is aborted by the tool while its browser keeps running; Chromium and
-//    WebKit take two to four minutes each, Firefox half of one):
+//    WebKit take two and a half to five minutes each, by the host's load, Firefox under one):
 //      async (page) => { const SERVER = 'http://HOST:8000';
 //        return (0, eval)(await (await fetch(SERVER + '/check')).text())(page, SERVER, ['chromium']); }
-//    A fourth argument runs the steps whose names hold it.
+//    A fourth argument runs the steps whose names hold it, a fifth starts from the first step whose name holds it.
 // It answers, for each engine, how many steps ran and each that failed: its name, the window's width, and what was seen.
-// `failed` empty in every engine is a pass.
+// A run that comes to 270 s starts no further step and names it as `next`: run again with that as the fifth argument.
+// `failed` empty and no `next` in every engine is a pass.
 // A step says what a person does and what they then see, never how the script does it, so that only a change a person
 // would notice fails it. Each has a browser context and boards of its own, and fails too when the page's script throws
 // (at an id it looks for that the page lacks, say). Where the server or the network has to fail, or be slow, the driver
@@ -16,7 +17,7 @@
 // The server is also the browser's proxy (gunicorn answers a proxy's requests as its own): so the page's address is
 // http://localhost:8000 wherever the server is, which a browser trusts as it does https (the clipboard works), and what
 // is asked of any other site ends at the server too.
-async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => {
+async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FROM = '') => {
   const HOME = 'http://localhost:8000';
   const PHONE = 390, DESK = 1280, BOTH = [DESK, PHONE];
   const LONG_WAIT = 10000;    // for what comes by itself on a busy host; a step fails after it, and passes long before
@@ -43,10 +44,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   };
 
   // --- The server's other clients: a board's owner by its code, as the wpaste command is one
-  const code = async (secret, steps = 0) => {
+  const code = async (secret, steps = 0, at = Date.now()) => {
     const bits = [...secret].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
     const time = new DataView(new ArrayBuffer(8));
-    time.setUint32(4, Date.now() / 30000 + steps);
+    time.setUint32(4, at / 30000 + steps);
     const key = await crypto.subtle.importKey('raw', Uint8Array.from(bits.match(/.{8}/g), (byte) => parseInt(byte, 2)),
       { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
     const mac = new DataView(await crypto.subtle.sign('HMAC', key, time));
@@ -76,6 +77,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     return board;
   };
   const file = (name, content) => ({ name, mimeType: '', buffer: Buffer.from(content) });
+  // Starts as a film does, so it goes as one; no browser plays it.
+  const FILM = { name: 'film.mp4', mimeType: 'video/mp4', buffer: Buffer.from('\0\0\0\x18ftypisom\0\0\0\0isommp42', 'latin1') };
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR4nO3NMQ0AAAgDsInCC8rxgww4mvRvqudExGKxWC'
     + 'wWi8VisVj8N14G7HJbeKXvDwAAAABJRU5ErkJggg==', 'base64');
   const picture = (name = 'photo.png') => ({ name, mimeType: 'image/png', buffer: PNG });     // 40 x 30
@@ -128,8 +131,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     return !!b && b.x >= -1 && b.y >= -1 && b.x + b.width <= v.width + 1 && b.y + b.height <= v.height + 1;
   };
   // The code of the board typed into the dialog, whose field has the focus.
-  const giveCode = async (p, { secret }, steps) => {
-    await p.keyboard.type(await code(secret, steps));
+  const giveCode = async (p, { secret }, steps, at) => {
+    await p.keyboard.type(await code(secret, steps, at));
     await p.keyboard.press('Enter');
   };
   const send = async (p, text) => { await box(p).fill(text); await button(p, 'Send message').click(); };
@@ -205,20 +208,33 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await says(p, 'gone.bin');
     await button(p, 'Clear').click();
     await until('the name', () => p.getByText('gone.bin').count(), 0);
+    await p.getByLabel('Images').setInputFiles(picture('shot.png'));
+    await p.getByLabel('Videos').setInputFiles(FILM);
     await p.getByLabel('Others').setInputFiles([picture(), file('notes.md', '# Notes\n\nread **me**'), file('data.bin', 'x')]);
     await says(p, 'photo.png; notes.md; data.bin');
+    // Everything the bar by the box says while they go: what it says as they are saved flashes by.
+    await p.evaluate(() => {
+      const bar = document.getElementById('uploadProgress');
+      window.said = [];
+      new MutationObserver(() => window.said.push(bar.textContent)).observe(bar, { childList: true, subtree: true });
+    });
     await send(p, 'with them');
     await p.locator('.message h1', { hasText: 'Notes' }).waitFor();
     await until('the picture', () => p.getByRole('img', { name: 'photo.png' }).evaluate((i) => i.naturalWidth), 40);
-    same('the board', (await posts(board)).sort(), ['file data.bin', 'image photo.png', 'text notes.md', 'with them']);
+    same('it said they are being saved', await p.evaluate(() => window.said.includes('Saving…')), true);
+    same('the film has its player\'s controls', await p.locator('.message video').evaluate((v) => v.controls), true);
+    same('the board', (await posts(board)).sort(),
+      ['file data.bin', 'image photo.png', 'image shot.png', 'text notes.md', 'video film.mp4', 'with them']);
     same('the names', await p.getByText('photo.png; notes.md').count(), 0);
   });
 
   step('A drop anywhere posts its files, or its text; one into the text box is the box\'s', async () => {
     const board = await newBoard('read'), p = await open(board);
-    await hand(p.locator('h2'), 'drop', [picture(), file('data.bin', 'x')], { 'text/plain': 'their names' });
+    // The driver's own drop asks first, as a browser does: a page that does not ask for it gets none.
+    await p.locator('h2').drop({ files: [picture(), file('data.bin', 'x')], data: { 'text/plain': 'their names' } });
     await card(p, 'data.bin').waitFor();
-    await hand(p.locator('h2'), 'drop', [], { 'text/plain': 'dropped words' });
+    // And the page takes it for itself: else the browser opens a dropped file in the page's place.
+    same('the page took it', await hand(p.locator('h2'), 'drop', [], { 'text/plain': 'dropped words' }), true);
     await card(p, 'dropped words').waitFor();
     same('the page took it', await hand(box(p), 'drop', [], { 'text/plain': 'for the box' }), false);
     await hand(box(p), 'drop', [file('second.bin', 'x')]);
@@ -252,7 +268,18 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     same('the page took the cells', await hand(box(p), 'paste', [picture('cells.png')], cells), false);
     await hand(box(p), 'paste', [file('kept.bin', 'x')], { 'text/plain': 'file:///tmp/kept.bin' });
     await until('the board', () => newest(board), 'file kept.bin');
-    same('posts', (await posts(board)).length, 6);
+    await hand(box(p), 'paste', [picture('alone.png')]);       // a screenshot, with no text beside it
+    await until('the board', () => newest(board), 'image alone.png');
+    const name = p.getByLabel('Private board name');
+    await name.focus();
+    same('the page took a name pasted into its field', await hand(name, 'paste', [], { 'text/plain': 'a name' }), false);
+    same('posts', (await posts(board)).length, 7);
+    // Firefox keeps picked files over a reload: they are named again, or they would go unseen with the next message.
+    await p.getByLabel('Others').setInputFiles([file('left.bin', 'x')]);
+    await p.reload();
+    await p.locator(LIVE).waitFor({ state: 'attached' });
+    await until('the picked files that are named', async () => await p.getByText('left.bin').count()
+      === await p.getByLabel('Others').evaluate((picker) => picker.files.length));
   }, [DESK], EVERY);
 
   step('Stop ends an upload and keeps what was typed; a second tap on it sends nothing', async () => {
@@ -297,16 +324,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
 
   step('What is typed while an upload runs stays, and nothing picked for it can be changed', async () => {
     const board = await newBoard(), p = await open(board);
-    let arrive;
+    let arrive, choosers = 0;
+    p.on('filechooser', () => { choosers++; });
     await stand(p, /\/message$/, (r) => { arrive = () => r.continue(); });
     await send(p, 'the first');
     await tap(button(p, 'Clear'));
+    await tap(p.getByText('Others', { exact: true }));
     same('the box', await box(p).inputValue(), 'the first');
     await box(p).fill('the next');
     await until('the upload', () => !!arrive);
     arrive();
     await card(p, 'the first').waitFor();
     same('the box', await box(p).inputValue(), 'the next');
+    same('the files to choose from opened', choosers, 0);
   });
 
   step('What can\'t be sent is said: nothing at all, or too much', async () => {
@@ -384,21 +414,22 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
       await p.goto(HOME + board.path, { waitUntil: 'commit' });
       await p.locator('#toasts').waitFor({ state: 'attached' });
       const parts = p.locator('h1, h2, input, textarea, button, .board-name, .perm-badge, a');
-      const places = () => parts.evaluateAll((all) => all.filter((el) => el.offsetParent).map((el) => {
+      // Not the cards' own: they come with the list, which the script draws.
+      const places = () => parts.evaluateAll((all) => all.filter((el) => el.offsetParent && !el.closest('.message')).map((el) => {
         const { x, y, width } = el.getBoundingClientRect();
         return [el.textContent.trim(), ...[x, y, width].map(Math.round)].join(' ');
       }));
-      const before = await places();
       if (field) {
         await field(p).fill('typed early');
         await (field === box ? button(p, 'Send message').click() : p.keyboard.press('Enter'));
         await sleep(300);
       }
+      const before = await places();
       await until('the script is asked for', () => !!load);
       load();
       await p.locator(LIVE).first().waitFor({ state: 'attached' });
       if (field) same('the field', await field(p).inputValue(), 'typed early');
-      else same('what moved', (await places()).filter((at) => !before.includes(at)), []);
+      same('what moved', (await places()).filter((at) => !before.includes(at)), []);
       if (field === box) {
         await button(p, 'Send message').click();
         await card(p, 'typed early').waitFor();
@@ -408,17 +439,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   }, BOTH);
 
   // --- The address of a post
-  step('A post\'s address opens the page at its card, ringed and ready for Tab; a scroll or a send lets go of it', async () => {
+  // Whether a card is marked as the one that a link named: a ring that the first card of the page has not.
+  const ringed = (at) => at.evaluate((el) =>
+    getComputedStyle(el).boxShadow !== getComputedStyle(document.querySelector('.message')).boxShadow);
+  step('A post\'s address opens the page at its card, ringed and ready for Tab; a scroll or a send lets go of it', async (width) => {
     const board = await newBoard();
     const target = await post(board, 'the one that is linked');
-    for (let i = 0; i < 8; i++) await post(board, i % 2 ? { image: picture(`${i}.png`) } : `post ${i}\n${'line\n'.repeat(40)}`);
+    // More than the 12 cards that are drawn first, so the linked one comes with the rest.
+    for (let i = 0; i < 14; i++) await post(board, i % 2 ? { image: picture(`${i}.png`) } : `post ${i}\n${'line\n'.repeat(40)}`);
     const linked = (p) => card(p, 'the one that is linked'), there = (p) => onScreen(linked(p));
     const at = `${board.path}#message-${target}`, p = await open(at);
     await until('the card is on the screen', () => there(p));
-    const ringed = () => linked(p).evaluate((el) =>
-      getComputedStyle(el).boxShadow !== getComputedStyle(document.querySelector('.message')).boxShadow);
-    await until('its ring', ringed);
-    await until('its ring', ringed, false);
+    await until('its ring', () => ringed(linked(p)));
+    await until('its ring', () => ringed(linked(p)), false);
     await p.keyboard.press('Tab');
     same('Tab goes to', await p.evaluate(() => document.activeElement.closest('.message')?.id), `message-${target}`);
     await p.mouse.move(600, 400);
@@ -430,6 +463,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await box(other).press('Tab');
     await button(other, 'Send message').press('Enter');
     await until('the address', () => new URL(other.url()).hash, '');
+    if (width !== DESK) return;
+    // The address as an agent sends it, followed by someone who is logged out: the code, then the card.
+    await context.clearCookies();
+    const locked = await open(at);
+    await button(locked, 'Enter code').click();
+    await giveCode(locked, board);
+    await until('the card is on the screen', () => there(locked));
   }, BOTH);
 
   step('A linked card stays on the screen when others post above it', async () => {
@@ -456,7 +496,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await post(board, `**see** [the first](#message-${target})`);
     const p = await open(board);
     await p.getByRole('link', { name: 'the first' }).click();
-    await until('the card is on the screen', () => onScreen(card(p, 'the first post')));
+    const named = card(p, 'the first post');
+    await until('the card is on the screen', () => onScreen(named));
+    await until('its ring', () => ringed(named));
+    const added = await post(board, `new above it\n${'line\n'.repeat(60)}`);
+    await p.locator(`#message-${added}`).waitFor({ state: 'attached' });
+    await sleep(300);
+    await until('the card stays on the screen', () => onScreen(named));
   });
 
   step('An address that names a button of the page gives it no focus, and the button works all the same', async () => {
@@ -522,8 +568,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await p.keyboard.press('ControlOrMeta+V');
     await until('the board', () => newest(board), 'image image.png');
     await until('the picture', () => p.locator('.message img').first().evaluate((i) => i.naturalWidth), 40);
+    await button(card(p, 'post 11'), 'Copy').click();          // words on the clipboard in the picture's place
     await p.keyboard.press('ControlOrMeta+C');       // nothing is selected: the newest post, a picture
-    await until('it says', () => p.getByText('Image copied to clipboard!').count(), 1);
+    await until('the clipboard', async () => (await clipboard(p)).files, ['image/png']);
     // Over plain HTTP a page may not hand over a picture: its link.
     const plain = await open(await newBoard('public', { owner: false }));
     await plain.goto(plain.url().replace('localhost:8000', 'wpaste.test'));
@@ -542,10 +589,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     for (const [text, type, bytes] of links) {
       await button(card(p, text), 'Copy Links').click();
       await says(p, 'Link copied to clipboard!');
+      const link = (await clipboard(p)).text;
+      same('it starts with the site\'s address', link.startsWith(`${HOME}/`), true);
       same('what is at the link', await p.evaluate(async (url) => {
         const answer = await fetch(url);
         return [answer.headers.get('content-type').split(';')[0], (await answer.arrayBuffer()).byteLength];
-      }, (await clipboard(p)).text), [type, bytes]);
+      }, link), [type, bytes]);
     }
   }, [DESK], EVERY);
 
@@ -570,7 +619,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await q.keyboard.press('ControlOrMeta+C');
     same('the clipboard', (await clipboard(q)).text, '123456');
     await q.keyboard.press('ControlOrMeta+V');
-    await hand(q.locator('#modal'), 'drop', [file('data.bin', 'x')]);
+    // Nothing is posted, and the page still takes the drop: else the browser would open the file in the page's place.
+    same('the page took it', await hand(q.locator('#modal'), 'drop', [file('data.bin', 'x')]), true);
     await sleep(500);
     same('the board', await posts(second), ['behind it']);
   }, [DESK], EVERY);
@@ -597,13 +647,20 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     ['diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1 +1 @@\n-**old**\n+**new**', PLAIN],
     ['# Title\n\n**bold**', PLAIN, , 'notes.txt'],
     ['vector<int> v', PLAIN],
+    ['diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n Run it with **care**.\n+Then stop.',
+      PLAIN],
+    ['/**\n * Greets.\n */\nfunction hi(name) {\n\treturn `hi ${name}`;\n}', PLAIN],
+    ['# Release\n\n- fixed the login\n\nNote: restart the server', '<h1>Release</h1>'],
     // HTML: source where a stranger may have sent it
     ['<h2>Plan</h2>\n<p>all <b>of</b> it</p>', '<h2>Plan</h2>', SOURCE],
     ['<p>by its name</p> and more', '<p>by its name</p>', SOURCE, 'page.html'],
     ['<system-reminder>a note</system-reminder>', PLAIN, SOURCE],
     ['<int> is a type', PLAIN, SOURCE],
-    ['<h2>Log</h2>\n<pre>\n\n# building\n- **a.c**\n</pre>', '<h2>Log</h2>\n<pre>', '&lt;h2&gt;Log'],
+    ['<h2>Log</h2>\n<pre>\n\n# building\n- **a.c**\n</pre>', '# building\n- **a.c**', '&lt;h2&gt;Log'],
     ['<!-- a note -->\n## Steps', PLAIN, SOURCE],
+    ['<details>\n<summary>Fix</summary>\n\n- escape `</script>` here\n\n</details>', '<code>&lt;/script&gt;</code>',
+      '&lt;details&gt;'],
+    ['<h1 align="center">x</h1>\n\nThis is **bold** text.', '<strong>bold</strong>', '&lt;h1 '],
     // Markdown with HTML in it: text where a stranger may have sent it
     ['**a** <kbd>b</kbd>', '<strong>a</strong> <kbd>b</kbd>', '<strong>a</strong> &lt;kbd&gt;b'],
     ['<h1 align="center">x</h1>\n\n## Install\n\n- one', '<h1 align="center">x</h1>', '&lt;h1 align="center"&gt;x'],
@@ -646,12 +703,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
       const p = await open(board), wrong = [];
       await until('the posts', () => cards(p), shapes.length);
       for (const [i, [text, ...shown]] of shapes.entries()) {
-        const at = p.locator(`#message-${ids[i]}`), expected = shown[column - 1] ?? shown[0];
+        const at = p.locator(`#message-${ids[i]}`), expected = shown[column - 1] ?? shown[0], name = shown[2];
         const [html, shows, raw] = await at.evaluate((el) => [el.querySelector('.content-container').innerHTML,
           el.querySelector('.show-raw-button')?.textContent, el.querySelector('pre')?.textContent]);
         const right = expected === PLAIN ? !shows && raw === text
           : expected === SOURCE ? shows === 'Show Rendered' && raw === text : shows === 'Show Raw' && html.includes(expected);
-        if (!right) wrong.push(`${text} is ${html}`);
+        if (!right || (name && !html.includes(name))) wrong.push(`${text} is ${html}`);      // a file shows its name
       }
       same(`on a ${perm} board`, wrong, []);
       await p.close();
@@ -659,18 +716,26 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   });
 
   step('Show Raw shows a post as it was sent, and stays while others post; Show Rendered brings it back', async () => {
-    const board = await newBoard('public'), text = '<h2>A page</h2>\n<p>of a <b>stranger</b></p>', p = await open(board);
-    await post(board, '**bold**  \nand more');
+    const board = await newBoard('public'), text = '<h2>A page</h2>\n<p>of a <b>stranger</b></p>';
+    const markdown = '**bold** <kbd>key</kbd>  \nand more';
+    await post(board, '**a** '.repeat(501));       // too long a paragraph to be drawn before it is asked for
+    await post(board, markdown);
     await post(board, text);
+    const p = await open(board), long = p.locator('.message').last();
     await button(card(p, 'bold'), 'Show Raw').click();
     await button(card(p, 'A page'), 'Show Rendered').click();
     await p.getByRole('heading', { name: 'A page' }).waitFor();
     await post(board, 'another');
     await card(p, 'another').waitFor();
-    same('the source', await card(p, 'bold').locator('pre').textContent(), '**bold**  \nand more');
+    same('the source', await card(p, 'bold').locator('pre').textContent(), markdown);
     await p.getByRole('heading', { name: 'A page' }).waitFor();
     await button(card(p, 'bold'), 'Show Rendered').click();
     await card(p, 'bold').locator('strong').waitFor();
+    same('a stranger\'s tag is text still', await card(p, 'bold').locator('kbd').count(), 0);
+    await button(card(p, 'bold'), 'Copy').click();
+    same('and in what Copy gives', (await clipboard(p)).html.includes('<kbd'), false);
+    await button(long, 'Show Rendered').click();
+    await until('the long one, drawn when asked', () => long.locator('strong').count(), 501);
     await button(card(p, 'A page'), 'Show Raw').click();
     same('the source', await card(p, 'A page').locator('pre').textContent(), text);
   });
@@ -679,13 +744,14 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     const board = await newBoard('public', { owner: false });
     const tags = [...Array(4000).keys()].map((i) => `<b class=${i}>`).join('');     // parsed, they hold a page for 13 s and more
     await post(board, `<img src="/static/asked-for.png"><p>${tags}<p>a`);
+    await post(board, `<p>${tags}<p>a</p>`);       // the same as a page that looks whole
     await post(board, { file: file('drawing.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>') });
     await post(board, `**x** <img src="/static/asked-for.png"> ![a](/static/logo.png)`);
     let fetched = 0;
     const from = Date.now(), p = await context.newPage();
     p.on('request', (r) => { fetched += /asked-for|\/file\//.test(r.url()); });
     await p.goto(HOME + board.path);
-    await until('the posts', () => cards(p), 3);
+    await until('the posts', () => cards(p), 4);
     await send(p, 'the page works');
     await card(p, 'the page works').waitFor();
     same('it is there soon', Date.now() - from < LONG_WAIT, true);
@@ -694,11 +760,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   });
 
   // A report that would act as the page: twice, as two posts made from one template.
-  const REPORT = `<h1>Report</h1><style>body { display: none }</style>
+  const QUOTED = '<img src="/x" onerror="alert(1)">';       // a script that runs where the post is not cleaned
+  const REPORT = `<h1>Report</h1><style>body { display: none }</style>${QUOTED}
     <p><a href="#part">to the part</a>, <a href="#top">to the top</a></p>
     <form action="/delete_all" method="post"><input name="message" value="x"><button id="message">Continue</button></form>
     <label for="deleteAllBtn">press me</label> <label for="agree">agree</label><input type="checkbox" id="agree">
-    <button popover id="modal" popovertarget="modal">open</button><span id="messages"></span><b id="deleteAllBtn">no button</b>
+    <button popover id="modal">open</button><button command="show-modal" commandfor="modal">ask</button>
+    <span id="messages"></span><b id="deleteAllBtn">no button</b>
     <svg width="40" height="20"><defs><linearGradient id="shade"><stop stop-color="rgb(0,128,0)"/></linearGradient></defs>
     <rect width="40" height="20" fill="url(#shade)"/></svg>
     ${'<p>text</p>'.repeat(60)}<h2 id="part">The part</h2>
@@ -706,17 +774,21 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     <div style="position:absolute;bottom:-60px;left:0;width:900px;height:80px;background:red">over the buttons</div>`;
   step('A post keeps to its card: it presses, covers, names and restyles nothing of the page or of its twin', async () => {
     const board = await newBoard();
-    const first = await post(board, REPORT), second = await post(board, REPORT);
+    await post(board, `**quoted** ${QUOTED}`);      // Markdown, as an agent's report that quotes a page holds it
+    const first = await post(board, REPORT), second = await post(board, REPORT);      // the two on the screen, on top
     const p = await open(board), sent = [];
     p.on('request', (r) => { if (r.method() === 'POST') sent.push(r.url()); });
     const twins = [second, first].map((id) => p.locator(`#message-${id}`));
     await p.getByRole('heading', { name: 'Report' }).first().waitFor();
+    await until('the quoted picture is tried', () => card(p, 'quoted').locator('img').evaluate((i) => i.complete));
     for (const twin of twins) {
-      await twin.getByText('press me').click({ force: true });
+      // Each is clicked as it is, whatever the report draws over it, once its card is on the screen, as a person has it.
+      await twin.getByRole('heading', { name: 'Report' }).scrollIntoViewIfNeeded();
+      await twin.getByText('press me').evaluate((el) => el.click());
       await twin.getByText('agree', { exact: true }).evaluate((el) => el.click());
       same('its box is ticked', await twin.locator('[type=checkbox]').isChecked(), true);
       await twin.getByText('Continue').evaluate((el) => el.click());
-      await twin.getByText('open', { exact: true }).evaluate((el) => el.click());
+      same('what of it would open above the page', await twin.locator('[popover], [command]').count(), 0);
       await twin.getByRole('link', { name: 'to the part' }).evaluate((el) => el.click());
       await until('its part is on the screen', () => onScreen(twin.getByRole('heading', { name: 'The part' })));
       const shade = await twin.locator('rect').evaluate((el) => el.getAttribute('fill').match(/#(.+?)"?\)/)[1]);
@@ -730,7 +802,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await send(p, 'the page works');
     await card(p, 'the page works').waitFor();
     await button(twins[0], 'Delete').click();
-    await until('the posts', () => cards(p), 2);
+    await until('the posts', () => cards(p), 3);
     await button(p, 'Delete all').click();
     await until('the board', () => posts(board), []);
   });
@@ -810,9 +882,11 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await post(board, 'שלום עולם!');
     await post(board, `**שלום** \`--force\` עולם\n\n- הרץ:\n\n  \`\`\`\n  rm -rf ./build/\n  \`\`\``);
     await post(board, '**an English post**');
+    await post(board, 'مرحبا بالعالم!');
     await post(board, '1\u0800'.repeat(4000));
+    await post(board, `**x** ${'1\u0800'.repeat(4000)}`);
     const from = Date.now(), p = await open(board);
-    await until('the posts', () => cards(p), 4);
+    await until('the posts', () => cards(p), 6);
     // Whether a text's first letter is drawn to the left of its last one.
     const reads = (at, text) => at.evaluate((el, text) => {
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -833,23 +907,23 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     }, text);
     same('the plain post', await reads(card(p, 'שלום עולם!'), 'שלום'), ['from the right', 'on the right']);
     same('its mark', await reads(card(p, 'שלום עולם!'), 'שלום עולם!'), ['from the right', 'on the right']);
+    same('an Arabic one', await reads(card(p, 'مرحبا'), 'مرحبا بالعالم!'), ['from the right', 'on the right']);
     const mixed = card(p, '--force');
     same('the Markdown post', await reads(mixed, 'שלום'), ['from the right', 'on the right']);
     same('an option in it', (await reads(mixed, '--force'))[0], 'from the left');
     same('a command in it', await reads(mixed, 'rm -rf ./build/'), ['from the left', 'on the left']);
     same('the English post', await reads(card(p, 'an English'), 'an English'), ['from the left', 'on the left']);
-    same('it is all there soon', Date.now() - from < LONG_WAIT, true);   // broken at its words alone, the last one holds WebKit
+    same('it is all there soon', Date.now() - from < LONG_WAIT, true);   // broken at their words alone, the long two hold WebKit
   });
 
   step('A drawing, a picture no browser draws and a film none plays each have their file to save', async () => {
     const board = await newBoard();
     const drawing = file('drawing.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"></svg>');
     const broken = { name: 'camera.png', buffer: PNG.subarray(0, 40) };
-    const film = { name: 'film.mp4', buffer: Buffer.from('\0\0\0\x18ftypisom\0\0\0\0isommp42', 'latin1') };
-    for (const what of [{ file: drawing }, { image: broken }, { video: film }]) await post(board, what);
+    for (const what of [{ file: drawing }, { image: broken }, { video: FILM }]) await post(board, what);
     const p = await open(board);
     await until('the drawing', () => card(p, 'drawing.svg').locator('img').evaluate((i) => i.naturalWidth), 30);
-    for (const { name } of [drawing, broken, film]) {
+    for (const { name } of [drawing, broken, FILM]) {
       const saved = await brings('download', p, () => card(p, name).getByRole('link', { name }).click());
       same('saved as', saved.suggestedFilename(), name);
     }
@@ -894,16 +968,24 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await card(p, 'and then').waitFor();
     await slow();
     await list();
-    for (const [status, words] of [[400, 'Action failed'], [502, 'No answer. It may have arrived']]) {
+    for (const [status, words] of [[400, 'Action failed'], [502, 'No answer. It may have arrived'],
+      [401, 'Enter the current code']]) {
       const refused = await stand(p, /\/p\/options\//, (r) => r.fulfill({ status }));
       await button(p, 'Later').click();
       await says(p, words);
       await refused();
       await until('the button takes a tap again', () => button(p, 'Later').isEnabled());
     }
+    // One whose answer never comes is given up after a while: its button takes a tap again, and the page says so.
+    const q = await open(board, { before: (p) => p.clock.install() });
+    await stand(q, /\/p\/options\//, () => {});
+    await button(q, 'Later').click();
+    await q.clock.runFor(31000);
+    await says(q, 'No answer. It may have arrived');
+    await until('the button takes a tap again', () => button(q, 'Later').isEnabled());
   });
 
-  step('Open shows a report as it was designed, in a tab that can\'t reach the board', async () => {
+  step('Open shows a report as it was designed, in a tab of its own with no hold on the page', async () => {
     const board = await newBoard();
     await post(board, { file: file('report.html', '<style>h1 { color: rgb(1, 2, 3) }</style><h1>Q3</h1>') });
     const p = await open(board);
@@ -926,6 +1008,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     same('in order', await p.locator('.message pre').allTextContents(), ['the third', 'the second', 'the first']);
     await call(board, `/delete/${(await call(board, '/messages')).messages[0].id}`, {});
     await until('the posts', () => cards(p), 2);
+    same('what a reader of the board is offered: the box, Delete on a card, Delete all', [await box(p).isVisible(),
+      await button(card(p, 'the first'), 'Delete').isVisible(), await button(p, 'Delete all').isVisible()],
+    [false, false, false]);
   });
 
   step('Posts go on coming where a poll that waits is cut on its way, and after the server\'s clock was set back', async () => {
@@ -962,6 +1047,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await context.setOffline(false);
     await card(p, 'missed').waitFor();
     await dot(p).getByText('live').waitFor();
+    // A proxy that answers for a server that is down, met by the poll that the page makes when it hears it is online.
+    await stand(p, /last-update/, (r) => r.fulfill({ status: 502 }));
+    await p.evaluate(() => window.dispatchEvent(new Event('online')));
+    await dot(p).getByText('offline').waitFor();
     await p.close();
     const q = await context.newPage();
     await q.clock.install();
@@ -1024,11 +1113,17 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await button(other, 'Settings').click();
     await button(other, 'Delete board').click();        // gone already, as after an answer that was lost
     await other.waitForURL(HOME + '/');
+    // The name of a board that anyone may read opens it.
+    const known = await newBoard('public', { owner: false });
+    await other.getByLabel('Private board name').fill(known.path.slice(3));
+    await other.keyboard.press('Enter');
+    await other.waitForURL(`**${known.path}`);
   });
 
   step('A login opens every tab of the board, though the list one asked for before it comes last', async () => {
     const board = await newBoard('read', { owner: false });
-    for (let i = 0; i < 14; i++) await post(board, `post ${i}`);
+    for (let i = 0; i < 13; i++) await post(board, `post ${i}`);
+    await post(board, 'Which?\n\n```options\nYes\n```');      // its button is for those who may post
     const p = await open(board), other = await open(board);
     await other.route(/\/messages/, async (r) => late(r, (await context.cookies()).length ? 0 : 1500));
     await p.route(/\/login$/, (r) => late(r, 400));      // the board has changed before the browser has the cookie
@@ -1037,8 +1132,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     for (const tab of [p, other]) await button(tab, 'Settings').waitFor();
     await sleep(2000);
     for (const tab of [p, other]) {
-      const has = [await button(tab, 'Settings').count(), await cards(tab), await button(tab, 'Delete').count()];
-      same('logged in, with its posts', has, [1, 14, 14]);
+      const has = [await button(tab, 'Settings').count(), await cards(tab), await button(tab, 'Delete').count(),
+        await button(tab, 'Yes').count()];
+      same('logged in, with its posts and the post\'s button', has, [1, 14, 14, 1]);
     }
   });
 
@@ -1048,8 +1144,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     for (let i = 0; i < 10; i++) await fetch(`${SERVER}${board.path}/login`, wrong);
     const p = await open(board);
     await button(p, 'Enter code').click();
+    const now = Date.now();       // three codes in a row, whatever the clock does while they are typed
     for (const steps of [-1, 0, 1]) {
-      await giveCode(p, board, steps);
+      await giveCode(p, board, steps, now);
       if (steps < 1) await until('the field', () => p.getByLabel('Authenticator code').inputValue(), '');
     }
     await button(p, 'Settings').waitFor();
@@ -1100,6 +1197,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await field.fill('1s');
     await button(p, 'Save').click();
     await until('asked', () => asked, ['This deletes 1 message now. Save?']);
+    await sleep(500);            // a page that took Cancel for yes has sent its change by now
     same('the board', await posts(board), ['old enough']);
     answer = true;
     await button(p, 'Save').click();
@@ -1132,6 +1230,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await button(p, 'Log out').waitFor();
     answer = false;
     await button(p, 'Delete all').click();
+    await sleep(500);
     same('the board', await posts(board), ['two', 'one']);
     answer = true;
     await button(p, 'Delete all').click();
@@ -1142,10 +1241,14 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
   step('Names are shown as the text they are: a board\'s, a file\'s, an option\'s', async () => {
     const markup = '<b onclick="x">x</b>', board = await newBoard('private', { display: '<b>x</b>' });
     await post(board, { file: file(`${markup}.bin`, 'x') });
+    await post(board, { image: picture(`${markup}.png`) });
+    await post(board, { video: { ...FILM, name: `${markup}.mp4` } });
+    await post(board, { text: file(`${markup}.md`, 'words') });
     await post(board, `Which?\n\n\`\`\`options\n${markup}\n\`\`\``);
     const p = await open(board);
-    await card(p, `${markup}.bin`).waitFor();
+    for (const ending of ['bin', 'png', 'mp4', 'md']) await card(p, `${markup}.${ending}`).waitFor();
     await button(p, markup).waitFor();
+    same('what a name made of itself', await p.locator('.content-container b').count(), 0);
     same('the board\'s name', await p.locator('.board-name').textContent(), '<b>x</b>');
     await button(p, 'Settings').click();
     await says(p, 'Settings — “<b>x</b>”');
@@ -1155,9 +1258,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await says(p, 'Board “<b>x</b>”');
   });
 
-  step('With the site\'s storage blocked the board and its theme work', async () => {
+  step('With the site\'s storage blocked the board, its theme and a book work', async () => {
     const block = () => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } });
     const board = await newBoard(), p = await open(board, { before: (p) => p.addInitScript(block) });
+    const reader = await read(board, 'plain_book', {}, { before: (p) => p.addInitScript(block) });
+    await until('the book', async () => (await inView(reader)).startsWith('Chapter 1|'));
+    await p.bringToFront();
     await p.getByLabel('Dark theme').click();
     await until('the theme', () => ground(p), 'dark');
     await endLogin();
@@ -1294,15 +1400,25 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     await both('at first', 'light');
     for (const tab of [p, other]) await tab.emulateMedia({ colorScheme: 'dark' });
     await both('the device turned dark', 'dark');
+    // A tab opened now, on a dark device with nothing chosen: dark before the page's script has run, and the switch says
+    // so once it has. After a choice, what was chosen shows from that first look.
+    const opened = async (theme) => {
+      let load;
+      const early = await context.newPage();
+      await early.emulateMedia({ colorScheme: 'dark' });
+      await early.route(/scripts\.js/, (r) => { load = () => r.fallback(); });
+      await early.goto(HOME, { waitUntil: 'commit' });
+      await early.locator('#toasts').waitFor({ state: 'attached' });
+      same('before the page\'s script', await ground(early), theme);
+      await until('the script is asked for', () => !!load);
+      load();
+      await until('its switch', () => early.getByLabel('Dark theme').getAttribute('aria-pressed'), String(theme === 'dark'));
+      await early.close();
+    };
+    await opened('dark');
     await toggle.click();
     await both('switched', 'light');
-    const early = await context.newPage();
-    await early.emulateMedia({ colorScheme: 'dark' });
-    await early.route(/scripts\.js/, () => {});
-    await early.goto(HOME, { waitUntil: 'commit' });
-    await early.locator('#toasts').waitFor({ state: 'attached' });
-    same('before the page\'s script', await ground(early), 'light');
-    await early.close();
+    await opened('light');
     await toggle.click();                         // back on the device's own: it is followed again
     await both('switched back', 'dark');
     for (const tab of [p, other]) await tab.emulateMedia({ colorScheme: 'light' });
@@ -1333,6 +1449,25 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     return before;
   };
   const lands = async (where, p, text) => { await until(where, async () => (await inView(p)).includes(text)); await settled(); };
+  // As lands, at the element with that id: its letters alone are in a link's own words too.
+  const landsOn = async (where, p, id) => {
+    await until(where, async () => (await inView(p)).split('|').includes(id));
+    await settled();
+  };
+  // The three touches of a finger that moves left along an element of a frame or of the page: only Chromium takes real
+  // ones from a driver.
+  const swipe = (at, selector) => at.evaluate(async (selector) => {
+    const el = document.querySelector(selector);
+    for (const [type, x] of [['touchstart', 300], ['touchmove', 200], ['touchmove', 100], ['touchend', 60]]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const touch = { screenX: x, screenY: 300, clientX: x, clientY: 300 };
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [touch] });
+      Object.defineProperty(event, 'changedTouches', { value: [touch] });
+      el.dispatchEvent(event);
+      // No wait after the last: a turn of a fixed layout takes the frame away, this script with it.
+      if (type !== 'touchend') await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }, selector);
   // Goes on by Next until `there` is true.
   const goOn = async (p, there) => {
     for (let turn = 0; turn < 150; turn++) {
@@ -1368,7 +1503,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     }
     // Its links: to the chapter's end, and by a drawing's link to the last chapter.
     await chapter(p).locator('#to-end').click();
-    await lands('its end', p, 'end');
+    await landsOn('its end', p, 'end');
     await turns('Next', p, key('ArrowRight'));
     same('the next chapter', (await inView(p)).startsWith('Chapter 2|'), true);
     await turns('back', p, key('ArrowLeft'));
@@ -1397,6 +1532,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     const fixed = await openBook('dark_book');
     const colours = () => [getComputedStyle(document.querySelector('p')).color, getComputedStyle(frameElement).backgroundColor];
     same('ink and paper', await chapter(fixed).evaluate(colours), ['rgb(0, 0, 0)', 'rgb(255, 255, 255)']);
+    // On a dark device too: the second page says it can be dark.
+    await fixed.emulateMedia({ colorScheme: 'dark' });
+    await fixed.keyboard.press('ArrowRight');
+    await until('ink and paper of the page that says light or dark', async () => (await Promise.all(fixed.frames().slice(1)
+      .map((frame) => frame.evaluate(() => document.querySelector('p')?.textContent.startsWith('Light or dark, by')
+        && [getComputedStyle(document.querySelector('p')).color, getComputedStyle(frameElement).backgroundColor])
+        .catch(() => null)))).filter(Boolean), [['rgb(0, 0, 0)', 'rgb(255, 255, 255)']]);
   });
 
   step('A book in Arabic turns from right to left', async () => {
@@ -1438,7 +1580,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     same('its pictures, as they are', pictures, Array(6).fill([10, 10]));
     for (const next of ['root-mark', 'alone']) {        // by each chapter's link to a picture near its end
       await chapter(p).getByRole('link', { name: 'To the titled picture' }).click();
-      await lands('the picture', p, 'title');
+      await landsOn('the picture', p, 'title');
       await goOn(p, async () => (await inView(p)).includes(next));
     }
     const here = await inView(p);
@@ -1447,19 +1589,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
       await sleep(500);
       same('the page it was on', await inView(p), here);
     }
-    // A drag along the player, then one beside it: the three touches of a finger, which only Chromium takes from a driver.
-    const drag = (at) => chapter(p).evaluate(async (at) => {
-      const el = at === 'the player' ? document.querySelector('#alone') : document.body;
-      for (const [type, x] of [['touchstart', 300], ['touchmove', 200], ['touchmove', 100], ['touchend', 60]]) {
-        const event = new Event(type, { bubbles: true, cancelable: true });
-        const touch = { screenX: x, screenY: 300, clientX: x, clientY: 300 };
-        Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [touch] });
-        Object.defineProperty(event, 'changedTouches', { value: [touch] });
-        el.dispatchEvent(event);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }, at);
-    await drag('the player');
+    // A drag along the player, then one beside it.
+    await swipe(chapter(p), '#alone');
     await sleep(700);
     same('a drag along the player leaves', await inView(p), here);
     if (engine === 'webkit') await sound().evaluate((el) => el.play());       // Playwright's paints no player here
@@ -1484,7 +1615,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     same('and the page is the same', await inView(p), here);
     await p.reload();
     await lands('where it was left', p, 'alone');
-    await turns('a drag beside it', p, () => drag('the page'));
+    await turns('a drag beside it', p, () => swipe(chapter(p), 'body'));
   }, [PHONE], TWO, { hasTouch: true, isMobile: true });
 
   step('Every page of a book shows, drawn, styled or damaged, to its end and back', async () => {
@@ -1502,8 +1633,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     }
     p = await openBook('damaged_book');
     const starts = [];
+    let shown;       // one per chapter's frame: a tap that came too soon is made again, on the same page
     await goOn(p, async () => {
-      starts.push(await chapter(p).evaluate(() => document.body.textContent.trim().slice(0, 9)));
+      let frame, text;
+      await until('a chapter\'s text', async () => !!(text = await (frame = chapter(p))
+        .evaluate(() => document.body.textContent.trim().slice(0, 9)).catch(() => '')));
+      if (frame !== shown) starts.push(text);
+      shown = frame;
       return starts.at(-1) === 'Chapter 6';
     });
     same('the damaged book', starts, ['This part', 'Chapter 2', 'This part', 'This part', 'Chapter 5', 'Chapter 6']);
@@ -1513,6 +1649,23 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     for (let i = 0; i < 3; i++) await turns('Next', p, () => p.keyboard.press('ArrowRight'));
     for (let i = 0; i < 3; i++) await turns('back', p, () => p.keyboard.press('ArrowLeft'));
     same('back at the first', await inView(p), first);
+    // Two taps on Next at once turn one page: the second page is what a single turn shows.
+    await turns('Next', p, () => p.keyboard.press('ArrowRight'));
+    const second = await inView(p);
+    await turns('back', p, () => p.keyboard.press('ArrowLeft'));
+    await button(p, 'Next page').evaluate((el) => { el.click(); el.click(); });
+    await until('two taps at once turn a page', () => inView(p), second);
+    await sleep(500);
+    same('and one only', await inView(p), second);
+    // On a small screen the pages are drawn small: a swipe turns them, on a page and beside it, and a tap lands where
+    // it was made.
+    await p.setViewportSize({ width: 800, height: 500 });
+    await sleep(500);
+    await turns('a swipe on the page', p, () => swipe(chapter(p), 'body'));
+    const third = await inView(p);
+    await turns('a swipe beside the page', p, () => swipe(p, 'foliate-view'));
+    await turns('a tap on the left third', p, () => p.mouse.click(200, 270));
+    same('the page before', await inView(p), third);
   });
 
   step('A book that can\'t be shown says why, one that did not load says to reload, and a reload helps', async () => {
@@ -1528,8 +1681,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
       const p = await openBook(name, {}, { site });
       same(name, [await p.locator('.reader-error:visible').count(), (await inView(p)).length > 0], [0, true]);
     }
-    for (const lost of [/\/file\//, /foliate\/epub\.js/]) {
-      const p = await openBook('plain_book', {}, { before: (p) => p.route(lost, (r) => r.abort()) });
+    const abort = (r) => r.abort();
+    for (const [lost, reply] of [[/\/file\//, abort], [/\/file\//, (r) => r.fulfill({ status: 404 })],
+      [/foliate\/epub\.js/, abort], [/foliate\/paginator\.js/, abort]]) {
+      const p = await openBook('plain_book', {}, { before: (p) => p.route(lost, reply) });
       await says(p, "This book couldn't be loaded. Reload the page to try again.");
       await p.unroute(lost);
       await p.reload();
@@ -1562,7 +1717,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
     context.on('page', (tab) => tabs.push(tab));
     await fetch(`${SERVER}/asked`, { headers: NO_WAIT });
     const titles = new Set();
-    let last;
+    let last, files = 0;
     await goOn(p, async () => {
       const frame = chapter(p);
       if (frame === last) return titles.size === 23;
@@ -1593,13 +1748,18 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
         same('what the tab knows', await tab.evaluate(() => document.referrer), '');
         await tab.close();
       }
-      // Each file, opened by its address, is no page.
+      // Each file, opened by its address, is no page, and a list for a player to fetch (by its first line) only as text.
       const types = await p.evaluate(() => Promise.all(window.addresses.splice(0).map((address) =>
-        fetch(address).then((answer) => answer.headers.get('content-type'), () => 'gone'))));
-      same(`the files of chapter ${titles.size}`, types.filter((type) => /html|xml|svg|script|pdf|mpegurl/.test(type)), []);
+        fetch(address).then(async (answer) => {
+          const type = answer.headers.get('content-type');
+          return (await answer.text()).startsWith('#EXTM3U') && !type.startsWith('text/') ? `a playlist as ${type}` : type;
+        }, () => 'gone'))));
+      files += types.length;
+      same(`the files of chapter ${titles.size}`, types.filter((type) => /html|xml|svg|script|pdf|mpegurl|playlist/.test(type)), []);
       return titles.size === 23;
     });
     await sleep(500);
+    same('a file was looked at for each chapter', files >= titles.size, true);
     same('ran', [await p.evaluate(() => window.wpHostile), said], [undefined, []]);
     // What the server was asked, for itself and for every other site: the reader's own page, scripts and book, the links
     // followed above, what this check asks itself, and what the browsers ask of their own accord.
@@ -1616,14 +1776,24 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '') => 
 
   // --- The run
   const answers = {};
+  // A call over 300 s is aborted with its browser left running, so none of its steps starts after 270 s (the longest step
+  // takes under 20 s, and a browser to close). The first step that was not run is named, for the next call to start from.
+  const latest = Date.now() + 270000;
   for (const engine of ENGINES) {
     browser = await page.context().browser().browserType()._playwright[engine].launch({ headless: true,
       proxy: { server: SERVER }, ...(engine === 'chromium' ? { channel: 'chromium', args: ['--no-sandbox'] } : {}) });
     const { failed } = answers[engine] = { steps: 0, failed: [] };
     const from = Date.now();
+    let before = FROM;
     try {
       for (const { name, act, widths, engines, visitor } of STEPS) {
         if (!engines.includes(engine) || !name.includes(ONLY)) continue;
+        if (before && !name.includes(before)) continue;
+        before = '';
+        if (Date.now() > latest) {
+          answers[engine].next = name;
+          break;
+        }
         for (const width of widths) {
           answers[engine].steps++;
           [made, threw, asked, answer] = [[], [], [], true];
