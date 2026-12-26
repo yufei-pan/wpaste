@@ -847,17 +847,22 @@ def read_text(path):
         content = file.read()
     return content[1:] if content.startswith('\ufeff') else content
 
-def delete_file_on_disk(index, message_id):
+def delete_file_on_disk(state, message_id):
     '''Remove a message's file from disk. Delete (and retention expiry) means
-    the content is gone and the space is back; there is no undo. The row is read once: the sweep, a list's build and
-    a delete can each remove the same expired row, and a membership check followed by a read let the second one raise
-    KeyError (a 500 for a request, a failed sweep of the board); a row already gone is not an error.
-    True when the file is gone; False when it could not be removed, and the caller then keeps its row, so that nothing
-    is left on the disk that no board shows.'''
-    row = index.get(message_id)
+    the content is gone and the space is back; there is no undo. Only a file in the board's own folder is removed
+    (path_in_board): where a row names any other path, as a garbled line of an index can, no file is touched. The row is
+    read once: the sweep, a list's build and a delete can each remove the same expired row, and a membership check
+    followed by a read let the second one raise KeyError (a 500 for a request, a failed sweep of the board); a row
+    already gone is not an error.
+    True when the row may go: its file is gone, or it names none of the board's. False when the file could not be
+    removed, and the caller then keeps the row, so that nothing is left on the disk that no board shows.'''
+    row = state.index.get(message_id)
     if row is None:
         return True
-    file_path = row[2]
+    file_path = path_in_board(state, row)
+    if file_path is None:
+        print(f"Message {message_id} names {row[2]!r}, which is not in its board's folder: no file is removed")
+        return True
     try:
         os.remove(file_path)
     except FileNotFoundError:
@@ -1259,7 +1264,7 @@ def _purge(state, message_id):
     '''Delete one post, its file and then its row (no permission check). False when the file could not be removed: then
     the row stays and no clock moves (each rebuild would purge, and move the clock, again).'''
     if message_id in state.index:
-        if not delete_file_on_disk(state.index, message_id):
+        if not delete_file_on_disk(state, message_id):
             return False
         del state.index[message_id]
         state.bump()
@@ -1685,8 +1690,9 @@ def _build_list(state, authed):
     for unix_time, id, row in live_rows(state):
         file_path, msg_type = row[2], row[3]
         if msg_type == 'text':
-            try:
-                content = read_text(file_path)
+            inside = path_in_board(state, row)
+            try:                          # a row that names no file of this board: an empty card, there to be deleted
+                content = '' if inside is None else read_text(inside)
             except OSError:               # purged since live_rows() looked, or the disk fails for a moment
                 unread |= not file_is_gone(file_path)
                 continue
@@ -2302,15 +2308,20 @@ def live_row(state, message_id):
     return row
 
 
-def confined_path(state, row):
-    '''The real path of a row's file when it lies inside the board's own folder and exists, else None. Both sides are
-    made absolute: commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path
-    against the code folder rather than the working directory the data lives in.'''
+def path_in_board(state, row):
+    '''The real path a row names when it lies inside the board's own folder, else None; whether a file is there it does
+    not say. A post's file is read or removed only at a path that comes from here. Both sides are made absolute:
+    commonpath() refuses to compare absolute with relative, and send_file() would resolve a relative path against the
+    code folder rather than the working directory the data lives in.'''
     base = os.path.realpath(state.base_dir)
     file_path = os.path.realpath(row[2])
-    if os.path.commonpath([base, file_path]) != base or not os.path.exists(file_path):
-        return None
-    return file_path
+    return file_path if os.path.commonpath([base, file_path]) == base else None
+
+
+def confined_path(state, row):
+    '''path_in_board, when a file is there too; else None.'''
+    file_path = path_in_board(state, row)
+    return file_path if file_path is not None and os.path.exists(file_path) else None
 
 
 # The WHATWG MIME Sniffing standard's JavaScript MIME type essences: with nosniff a browser runs a script only when it
@@ -2428,7 +2439,7 @@ def delete_all_messages(slug):
     state, perm, authed = resolve(slug, 'delete')
     left = 0
     for id in list(state.index):
-        if delete_file_on_disk(state.index, id):
+        if delete_file_on_disk(state, id):
             state.index.pop(id, None)
         else:
             left += 1
