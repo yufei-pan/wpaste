@@ -1,6 +1,6 @@
 '''html: Open shows an HTML post as the page it is, with its own styles, in a new tab. A viewer for the preview plugin.
 
-A file or a text post named .html or .htm, on a private or read board only: where a stranger may post nothing changes, and
+A file or a text post named .html or .htm, on a private or read board only: where a stranger may post, nothing changes, and
 the text viewer, asked after this one (viewers go by name), shows an HTML file's source. A paste has no such name (the page
 guesses what it is, the server doesn't know), so this viewer never takes one. The post goes out under the policy that an
 HTML file has at its own address (POST_CSP): what it holds shows, and it runs no script, sends no form and loads nothing.
