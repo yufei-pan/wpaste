@@ -668,6 +668,13 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
        Firefox 162 goes to the sound's page either way);
      - on the video's page, play the video and go on: "The end of the players." is reached. With `'preload'` out of
        `BOOK_CONTROLS`, Firefox never shows it;
+   - a drag along a player on the fixed-layout media book's first page, or along the video's picture, leaves the page
+     where it is (`tests/browser_check.js` drags the reflowable book's sound alone): in each engine dispatch the touches
+     as it does, and in Chromium drag for real too (CDP `Input.dispatchTouchEvent`). Without `onLoad`'s
+     `addEventListener(type, onPlayerTouch` line each of these drags turns the page;
+   - in the damaged book (`damaged.epub`), Previous from the last chapter turns back through the damaged pages, each one
+     page that says so, to the first, and a tap on the left third goes back a chapter from one (the check reads it
+     forward, and turns back once);
    - the page itself can't scroll (`document.scrollingElement`'s `scrollWidth` and `scrollHeight` are the window's) at
      320 x 568 and 844 x 390, with a long file name, the error line or a fixed-layout book, nor at 240 x 320, where
      the bar scrolls on its own;
@@ -962,7 +969,8 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    each at the latest version markdown-it's `dependencies` range allows. Fetch and check each tarball as in step 1 and
    write the file again: its three lines of preface, then for each package `==== <name> <version> (<licence>),
    <file name> ====`, a blank line and its licence file whole. The test's list of headings follows.
-4. Run `tests/markdown_shapes.js` as its header says (a copy beside `markdown-it.min.js`, `purify.min.js`, `render.js`
+4. Run `tests/markdown_shapes.js` (also after any change of `render.js`: the time limit on a parse is checked there
+   alone) as its header says (a copy beside `markdown-it.min.js`, `purify.min.js`, `render.js`
    and `style.css`, its `DIR` set to that folder, through the Playwright MCP's `browser_run_code_unsafe`; to run one
    engine at a time, shorten `ENGINES`: the Playwright container's memory is limited, and a call over 300 s is aborted
    by the tool while its browser keeps running, and on a busy host a call of a minute or more can lose the tool's
