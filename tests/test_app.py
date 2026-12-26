@@ -760,7 +760,7 @@ def test_an_action_button_holds_itself_and_the_board_until_its_post_answers_and_
     ACTION_TIMEOUT waiting for the answer's headers, whose body is never read) and at least ACTION_HOLD_MS (500:
     Windows' default double-click time) has passed since the tap, however the hold's promise settles; then the button
     takes taps again and the board refreshes, whatever the answer was (every answer of an action moves the board's
-    clock), unless a 401 has stopped polling (a login reloads the page). No answer (none came, a proxy's 502 to 504, the
+    clock), unless a 401 has stopped polling (until a login). No answer (none came, a proxy's 502 to 504, the
     deadline) says that it may have arrived; "Action failed" is a refusal. While any hold is open a poll fetches no list
     (the refresh at its end does), and a list already on its way at the tap waits where it is handed over to be drawn
     (fetchMessages), after its answer has come and before anything of it is drawn, and each later chunk of a long list
@@ -914,7 +914,7 @@ def test_a_401_stops_the_poll_for_good(client):
     """A 401 to the board's clock or its whole list (the session ended, or the board was made private elsewhere) stops
     the poll before it draws the locked panel, and stopping clears pollTimer, which `fetchMessages`'s `dropped` and the
     page's other readers of it check (a hold's end, the tab shown again, the network back or gone), so none of those
-    polls a board the page can't read until a login reloads the page. The loop of `checkForUpdates` reads it too
+    polls a board the page can't read until a login. The loop of `checkForUpdates` reads it too
     (`while (pollAgain && pollTimer)`): a poll a tick asked for during a hold (pollAgain) is not sent once a 401 has
     stopped the polling, where it would meet a second 401 or, on a server that fails, set the dot to offline over the
     locked panel. Four callers do not read it: an upload's end, a

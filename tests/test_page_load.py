@@ -103,7 +103,7 @@ def test_the_two_lists_of_the_first_poll(client):
     - Each answer is dropped (`dropped`: nothing drawn, taken into the page's state or said by the live dot) once it
       can no longer change the page: a short list's once a whole list was handed over (a failure of the short one then
       changes nothing the whole one doesn't), any list's once a 401 has locked the page (stopPolling, which nothing
-      but a 401 calls, clears pollTimer; a login reloads the page): a late 200 would otherwise draw cards and unlock
+      but a 401 calls, clears pollTimer until a login starts the polls again): a late 200 would otherwise draw cards and unlock
       the page (takeBoardState) while no poll runs, and a list's, the short one's too, once a newer whole list was asked
       for (`mine` against `listSeq`: a tab asks for its list again when another tab logs in, and the answer of one
       fetched before the browser had the cookie, drawn logged out, must not land after it; a short list takes the
@@ -121,7 +121,7 @@ def test_the_two_lists_of_the_first_poll(client):
     scripts = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
     assert not [line for line in scripts if 'await first' in line or 'const first' in line]
     assert [line for line in scripts if 'stopPolling()' in line] == [
-        'function stopPolling() {', 'stopPolling();', 'stopPolling();']
+        'function stopPolling() {', 'stopPolling();', 'stopPolling();', 'stopPolling();']      # a 401's two, startPolling's
     assert [line for line in scripts if 'pollTimer' in line] == [
         'let pollTimer = null;', 'if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }', 'if (!pollTimer) return;',
         '} while (pollAgain && pollTimer);', TICK,
@@ -343,9 +343,10 @@ def test_a_login_in_another_tab_fetches_the_list_again_and_the_older_answer_draw
     assert [line for line in scripts if 'listSeq' in line] == [
         'let listSeq = 0;', MINE_LINE, DROPPED_LINE]
     start = scripts.index("const LOGIN_KEY = 'wpaste-login:';")
-    assert scripts[start:start + 8] == [
+    assert scripts[start:start + 11] == [
         "const LOGIN_KEY = 'wpaste-login:';", "window.addEventListener('storage', function(e) {", STORAGE_GUARD,
-        'endWait();', CLEAR_CLOCK, 'fetchMessages();', 'checkForUpdates();', '});']
+        'drawLoggedIn();', '});', 'function drawLoggedIn() {',
+        'endWait();', CLEAR_CLOCK, 'fetchMessages();', 'checkForUpdates();', '}']
     assert [line for line in scripts if "addEventListener('storage'" in line] == [
         "window.addEventListener('storage', function(e) {"]
     start = scripts.index('function announceLogin(slug) {')
@@ -1583,7 +1584,8 @@ def test_the_page_sends_its_own_forms_by_script(client):
         "document.getElementById('codeForm').onsubmit = async function(e) {",
         "document.getElementById('settingsForm').onsubmit = async function(e) {"]
     assert all(scripts[i + 1] == 'e.preventDefault();' for i in handlers)
-    assert not re.search(r'\.submit\(|requestSubmit|formaction', page + script)
+    # Not requestSubmit(), which fires the submit event the form's handler takes.
+    assert not re.search(r'\.submit\(|formaction', page + script)
 
 
 def test_copy_selects_one_character_not_the_whole_text(client):
@@ -1652,7 +1654,8 @@ def test_while_a_dialog_is_open_a_paste_a_drop_or_a_copy_reaches_nothing_behind_
     copy = scripts.index("document.addEventListener('copy', function(e) {")
     assert scripts[copy + 8] == 'if (modalOpen() || inEditableField() || window.getSelection().toString().trim()) {'
     assert [line for line in scripts if 'postTransfer(' in line or 'upload(' in line] == [
-        'async function upload(formData, stop = new AbortController()) {', 'const sent = await upload(formData, sending.stop);',
+        'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
+        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());',
         'function postTransfer(transfer) {', 'upload(formData);', 'postTransfer(e.clipboardData);',
         'postTransfer(e.dataTransfer);']
 

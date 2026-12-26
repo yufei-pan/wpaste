@@ -344,7 +344,11 @@ function pulseLive() {
 	afterNextFrame().then(() => el.classList.add('pulse'));
 }
 
-pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);
+function startPolling() {
+	stopPolling();
+	pollTimer = setInterval(function() { rearm = true; checkForUpdates(); }, POLL_INTERVAL);
+}
+startPolling();
 
 // Background tabs get their timers throttled (to once a minute in Chrome), so
 // re-check as soon as the tab is visible again or the network comes back.
@@ -366,14 +370,19 @@ window.addEventListener('offline', function() { if (pollTimer) setConnState('off
 // afresh. The clock it drew is cleared first: until a whole list is handed over the poll fetches the list itself, as a
 // first poll does, so a fetch that fails is made again at each tick, where the list drawn logged out would otherwise
 // stand until the board's next change. With storage blocked nothing is written, and the tab goes on as before.
+// The tab that logs in to the board it shows does the same (openLoginModal): loaded again, it would lose what was typed
+// and picked.
 const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
 	if (!BOARD || e.key !== LOGIN_KEY + BOARD || !pollTimer) return;
+	drawLoggedIn();
+});
+function drawLoggedIn() {
 	endWait();
 	lastKnownUpdate = 0;
 	fetchMessages();
 	checkForUpdates();
-});
+}
 
 // ===========================================================================
 // Compose / upload
@@ -403,8 +412,9 @@ async function readLastByte(file) {
 // the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was from
 // one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner leaves no
 // sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as the
-// browser has said) is "Stopped". No time limit: a slow link may take any time.
-async function upload(formData, stop = new AbortController()) {
+// browser has said) is "Stopped". No time limit: a slow link may take any time. When the board asks for a code (its login
+// ended meanwhile), `again` sends the same once the code was right.
+async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	letLinkedGo();
@@ -442,7 +452,7 @@ async function upload(formData, stop = new AbortController()) {
 					400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',
 					413: 'Too large, or too many files at once', 507: "The server's disk is full",
 				}[xhr.status] || 'Upload failed');
-				if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
+				if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY, again);
 				if (unanswered(xhr.status)) lookAfresh();
 			}
 			resolve(xhr.status === 200);
@@ -462,8 +472,7 @@ function uploadField(file, picker = 'file') {
 	return ['image', 'video'].find((kind) => file.type.startsWith(kind + '/')) || picker;
 }
 
-// What was typed and picked stays until it has been sent (a login, asked for after a 401, loads the page again, which
-// empties the form in Chromium and WebKit; Firefox keeps it). Meanwhile the pickers and Clear take no tap, the text box
+// What was typed and picked stays until it has been sent. Meanwhile the pickers and Clear take no tap, the text box
 // takes the next message, which is then left in it, and the Send button is Stop (upload's `stop`), once a double tap is
 // over (ACTION_HOLD_MS): before that a tap on it does nothing, so a double tap on Send posts once. The form is freed that
 // long after the upload ended, however it ended: a tap meant for Stop that comes just too late sends nothing, and
@@ -487,7 +496,7 @@ document.getElementById('messageForm').addEventListener('submit', async function
 	for (const part of others) part.inert = true;
 	sending = { stop: new AbortController(), at: performance.now() };
 	const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	const sent = await upload(formData, sending.stop);
+	const sent = await upload(formData, sending.stop, () => this.requestSubmit());
 	clearTimeout(showStop);
 	if (sent) {
 		const typed = text.value;
@@ -747,7 +756,7 @@ function detectTextMode(content, message, open) {
 // the page: a short list once a whole one was handed over (the whole list
 // holds every card it would draw, and a failure of the short one tells nothing
 // the whole one hasn't), any list once a 401 has locked the page
-// (stopPolling: pollTimer is null from then until a login reloads the page),
+// (stopPolling: pollTimer is null from then until a login),
 // and a list once a newer whole list was asked for (listSeq: a login in
 // another tab fetches the list again, and the answer of one fetched before the
 // browser had the session cookie, drawn logged out, must not land after it; the
@@ -1211,7 +1220,7 @@ function drawPluginButtons(container, message) {
 // 401, cleared at once for its locked panel. When the hold ends the board
 // refreshes, whatever the answer was: every answer of an action moves the
 // board's clock, since it may have stored before it failed. But not once a 401
-// has stopped polling: the page then waits for a login, which reloads it, and
+// has stopped polling: the page then waits for a login, which starts it again, and
 // a refresh would draw a list and say "live" while nothing polls again.
 // 500 ms is Windows' default double-click time; Android's double-tap timeout
 // is 300 ms.
@@ -1669,7 +1678,8 @@ function announceLogin(slug) {
 	try { localStorage.setItem(LOGIN_KEY + slug, String(Date.now())); } catch (e) { /* storage blocked */ }
 }
 
-function openLoginModal(slug, display) {
+// `again`: what the visitor was doing when the board asked for the code, done once it was right.
+function openLoginModal(slug, display, again = () => {}) {
 	const node = document.createElement('div');
 	node.innerHTML = `
 		<h3 class="modal-title">Board “${esc(display || slug)}”</h3>
@@ -1690,8 +1700,12 @@ function openLoginModal(slug, display) {
 		const r = await post('/b/' + slug + '/login', fd);
 		if (r.ok) {
 			announceLogin(slug);
-			// This board again keeps the address's `#`, the post a link opened it at.
-			if (slug === BOARD) location.reload(); else window.location = '/b/' + slug;
+			if (!node.isConnected) return;       // a double tap on Log in: the first one's answer has done the rest
+			if (slug !== BOARD) { window.location = '/b/' + slug; return; }
+			closeModal();
+			startPolling();
+			drawLoggedIn();
+			again();
 			return;
 		}
 		const j = await r.json().catch(() => ({}));

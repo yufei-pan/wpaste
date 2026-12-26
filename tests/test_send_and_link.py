@@ -141,13 +141,14 @@ def test_the_page_goes_to_the_card_its_address_names_once_it_is_in_place(client)
 
 
 def test_a_login_on_the_board_itself_keeps_the_post_a_link_named(client):
-    '''A login to the board the page shows loads the page again as it was addressed, `#` and all; one to another board
-    goes to that board.'''
+    '''A login to the board the page shows draws that page logged in and leaves its address and its form as they are,
+    then does what asked for the code; one to another board goes to that board.'''
     scripts = page_code(client)
     at = scripts.index('announceLogin(slug);')
-    assert scripts[at - 1:at + 4] == [
-        'if (r.ok) {', 'announceLogin(slug);',
-        "if (slug === BOARD) location.reload(); else window.location = '/b/' + slug;", 'return;', '}']
+    assert scripts[at - 1:at + 9] == [
+        'if (r.ok) {', 'announceLogin(slug);', 'if (!node.isConnected) return;',
+        "if (slug !== BOARD) { window.location = '/b/' + slug; return; }",
+        'closeModal();', 'startPolling();', 'drawLoggedIn();', 'again();', 'return;', '}']
 
 
 def test_the_linked_card_is_ringed_for_two_seconds_and_stands_off_the_windows_edge(client):
@@ -229,8 +230,8 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
     scripts = page_code(client)
     assert [line for line in scripts if "'/message'" in line] == ["xhr.open('POST', api('/message'));"]
     assert [line for line in scripts if 'upload(' in line] == [
-        'async function upload(formData, stop = new AbortController()) {',
-        'const sent = await upload(formData, sending.stop);', 'upload(formData);']
+        'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
+        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());', 'upload(formData);']
     assert block(scripts, 'function showUpload(state, said, percent) {', 57) == [
         'function showUpload(state, said, percent) {',
         "document.getElementById('progress').className = 'progress active ' + state;",
@@ -241,7 +242,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         'const end = await (file.size ? file.slice(-1) : file).arrayBuffer();',
         "if (end.byteLength !== Math.min(file.size, 1)) throw new Error('not as picked');",
         '}',
-        'async function upload(formData, stop = new AbortController()) {',
+        'async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {',
         'letLinkedGo();',
         "showUpload('uploading', '0%', 0);",
         "const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };",
@@ -275,7 +276,7 @@ def test_everything_the_page_sends_goes_through_one_upload_that_says_how_it_ende
         "400: 'Nothing to send. If you picked a file, pick it again.', 401: 'Login required',",
         '413: \'Too large, or too many files at once\', 507: "The server\'s disk is full",',
         "}[xhr.status] || 'Upload failed');",
-        'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);',
+        'if (xhr.status === 401) openLoginModal(BOARD, BOARD_DISPLAY, again);',
         'if (unanswered(xhr.status)) lookAfresh();',
         '}',
         'resolve(xhr.status === 200);',
@@ -323,7 +324,7 @@ def test_the_form_sends_its_text_once_and_each_file_as_what_it_is_and_keeps_both
         'for (const part of others) part.inert = true;',
         'sending = { stop: new AbortController(), at: performance.now() };',
         "const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);",
-        'const sent = await upload(formData, sending.stop);',
+        'const sent = await upload(formData, sending.stop, () => this.requestSubmit());',
         'clearTimeout(showStop);',
         'if (sent) {',
         'const typed = text.value;',
