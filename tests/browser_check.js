@@ -8,12 +8,13 @@
 //        return (0, eval)(await (await fetch(SERVER + '/check')).text())(page, SERVER, ['chromium']); }
 //    A fourth argument runs the steps whose names hold it, a fifth starts from the first step whose name holds it.
 // It answers, for each engine, how many steps ran and each that failed: its name, the window's width, and what was seen.
-// A run that comes to 270 s starts no further step and names it as `next`: run again with that as the fifth argument.
-// `failed` empty and no `next` in every engine is a pass.
+// A run that comes to 240 s starts no further step and names it as `next`: run again with that as the fifth argument.
+// `failed` empty and no `next` in every engine is a pass; arguments that no step fits are a failure.
 // A step says what a person does and what they then see, never how the script does it, so that only a change a person
 // would notice fails it. Each has a browser context and boards of its own, and fails too when the page's script throws
-// (at an id it looks for that the page lacks, say). Where the server or the network has to fail, or be slow, the driver
-// stands in for that one request. A new step is first seen to fail, with the page broken in the way it guards.
+// (at an id it looks for that the page lacks, say) or the page's policy stops a script in it. Where the server or the
+// network has to fail, or be slow, the driver stands in for that one request. A new step is first seen to fail, with the
+// page broken in the way it guards.
 // The server is also the browser's proxy (gunicorn answers a proxy's requests as its own): so the page's address is
 // http://localhost:8000 wherever the server is, which a browser trusts as it does https (the clipboard works), and what
 // is asked of any other site ends at the server too.
@@ -202,7 +203,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('it says', await p.locator('.toast').count(), 0);
   });
 
-  step('Files picked go as what they are, whichever picker took them; Clear drops them', async () => {
+  step('Files picked go as what they are, whichever picker took them; Clear drops them', async (width, engine) => {
     const board = await newBoard(), p = await open(board);
     await p.getByLabel('Others').setInputFiles([file('gone.bin', 'x')]);
     await says(p, 'gone.bin');
@@ -210,7 +211,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the name', () => p.getByText('gone.bin').count(), 0);
     await p.getByLabel('Images').setInputFiles(picture('shot.png'));
     await p.getByLabel('Videos').setInputFiles(FILM);
-    await p.getByLabel('Others').setInputFiles([picture(), file('notes.md', '# Notes\n\nread **me**'), file('data.bin', 'x')]);
+    const notes = file('notes.md', '# Notes\n\nread **me**');
+    await p.getByLabel('Others').setInputFiles([picture(), notes, file('data.bin', Buffer.alloc(300000))]);
     await says(p, 'photo.png; notes.md; data.bin');
     // Everything the bar by the box says while they go: what it says as they are saved flashes by.
     await p.evaluate(() => {
@@ -218,10 +220,15 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       window.said = [];
       new MutationObserver(() => window.said.push(bar.textContent)).observe(bar, { childList: true, subtree: true });
     });
+    // A slow link, which only Chromium's driver can make: under a second for these files.
+    if (engine === 'chromium') await (await context.newCDPSession(p)).send('Network.emulateNetworkConditions',
+      { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 400000 });
     await send(p, 'with them');
     await p.locator('.message h1', { hasText: 'Notes' }).waitFor();
     await until('the picture', () => p.getByRole('img', { name: 'photo.png' }).evaluate((i) => i.naturalWidth), 40);
-    same('it said they are being saved', await p.evaluate(() => window.said.includes('Saving…')), true);
+    const said = await p.evaluate(() => window.said);
+    same('it said they are being saved', said.includes('Saving…'), true);
+    if (engine === 'chromium') same('it said how far they are', said.some((s) => /^[1-9]\d?%$/.test(s)), true);
     same('the film has its player\'s controls', await p.locator('.message video').evaluate((v) => v.controls), true);
     same('the board', (await posts(board)).sort(),
       ['file data.bin', 'image photo.png', 'image shot.png', 'text notes.md', 'video film.mp4', 'with them']);
@@ -1248,7 +1255,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const p = await open(board);
     for (const ending of ['bin', 'png', 'mp4', 'md']) await card(p, `${markup}.${ending}`).waitFor();
     await button(p, markup).waitFor();
-    same('what a name made of itself', await p.locator('.content-container b').count(), 0);
+    same('what a name made of itself', await p.locator('b').count(), 0);
     same('the board\'s name', await p.locator('.board-name').textContent(), '<b>x</b>');
     await button(p, 'Settings').click();
     await says(p, 'Settings — “<b>x</b>”');
@@ -1409,7 +1416,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       await early.route(/scripts\.js/, (r) => { load = () => r.fallback(); });
       await early.goto(HOME, { waitUntil: 'commit' });
       await early.locator('#toasts').waitFor({ state: 'attached' });
-      same('before the page\'s script', await ground(early), theme);
+      await until('before the page\'s script', () => ground(early), theme);
       await until('the script is asked for', () => !!load);
       load();
       await until('its switch', () => early.getByLabel('Dark theme').getAttribute('aria-pressed'), String(theme === 'dark'));
@@ -1433,18 +1440,28 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   };
   const openBook = async (...how) => read(await newBoard('read'), ...how);
   const chapter = (p) => p.frames().at(-1);
-  // What of a chapter's own text, pictures and players is within the window.
+  // What of a chapter's own text, pictures and players is within the window; 'nothing yet' while it loads. A damaged
+  // chapter's stand-in is a line of text with no element around it.
   const inView = (p) => chapter(p).evaluate(() => {
     const { left } = frameElement.getBoundingClientRect(), { innerWidth } = parent;
     const shows = (box) => left + box.right > 2 && left + box.left < innerWidth - 2 && box.height > 1;
-    const all = [...document.querySelectorAll('h1, p, div, text, img, audio, video')];
-    return all.filter((el) => [...el.getClientRects()].some(shows)).map((el) => el.id || el.textContent.trim().slice(0, 24)).join('|');
+    const all = [...document.querySelectorAll('h1, p, div, text, img, audio, video, body:not(:empty, :has(*))')];
+    return all.filter((el) => [...el.getClientRects()].some(shows))
+      .map((el) => el.id || el.textContent.trim().slice(0, 24) || el.localName).join('|') || 'nothing yet';
   }).catch(() => 'nothing yet');
   const settled = () => sleep(400);              // the reader takes the next turn once this one is all done, 0.1 s and more
+  // Another page is in view, or another chapter's. On a busy host the reader may still be at the turn before, and then
+  // drops what comes: what turned nothing for 3 s, five times what the slowest chapter here takes to load, is done again.
   const turns = async (what, p, act) => {
-    const before = await inView(p);
+    let before;
+    await until('a page shows', async () => (before = await inView(p)) !== 'nothing yet');
+    const frame = chapter(p), turned = async () => {
+      const now = await inView(p);
+      return now !== 'nothing yet' && (now !== before || chapter(p) !== frame);
+    };
     await act();
-    await until(`${what} turns the page`, async () => ![before, 'nothing yet'].includes(await inView(p)));
+    await until('', turned, true, 3000).catch(act);
+    await until(`${what} turns the page`, turned);
     await settled();
     return before;
   };
@@ -1472,10 +1489,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const goOn = async (p, there) => {
     for (let turn = 0; turn < 150; turn++) {
       if (await there()) return;
-      const before = await inView(p);
-      await button(p, 'Next page').click();
-      for (const end = Date.now() + 1500; [before, 'nothing yet'].includes(await inView(p)) && Date.now() < end;) await sleep(20);
-      await sleep(150);                          // a click that comes too soon is made again
+      await turns('Next', p, () => button(p, 'Next page').click());
     }
     throw new Error('the book did not get there');
   };
@@ -1624,7 +1638,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('a drawing with its style', await colour('fill', 'fill'), 'rgb(0, 128, 0)');
     const seen = [];
     await goOn(p, async () => { seen.push((await inView(p)).split('|')[0]); return seen.at(-1) === 'Chapter 6'; });
-    same('its pages', [...new Set(seen)].filter(Boolean), ['svg1', 'Chapter 2', 'svg3', 'svg4', 'svg5', 'Chapter 6']);
+    same('its pages', seen, ['svg1', 'Chapter 2', 'svg3', 'svg4', 'svg5', 'Chapter 6']);
     same('its scripts ran', await p.evaluate(() => window.wpHostile), undefined);
     p = await openBook('xml_stylesheet_book');
     for (let n = 1; n < 5; n++) {
@@ -1633,15 +1647,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     }
     p = await openBook('damaged_book');
     const starts = [];
-    let shown;       // one per chapter's frame: a tap that came too soon is made again, on the same page
-    await goOn(p, async () => {
-      let frame, text;
-      await until('a chapter\'s text', async () => !!(text = await (frame = chapter(p))
-        .evaluate(() => document.body.textContent.trim().slice(0, 9)).catch(() => '')));
-      if (frame !== shown) starts.push(text);
-      shown = frame;
-      return starts.at(-1) === 'Chapter 6';
-    });
+    await goOn(p, async () => { starts.push((await inView(p)).slice(0, 9)); return starts.at(-1) === 'Chapter 6'; });
     same('the damaged book', starts, ['This part', 'Chapter 2', 'This part', 'This part', 'Chapter 5', 'Chapter 6']);
     await turns('back', p, () => p.keyboard.press('ArrowLeft'));
     p = await openBook('fixed_layout_book', { pages: 10 });
@@ -1653,8 +1659,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await turns('Next', p, () => p.keyboard.press('ArrowRight'));
     const second = await inView(p);
     await turns('back', p, () => p.keyboard.press('ArrowLeft'));
-    await button(p, 'Next page').evaluate((el) => { el.click(); el.click(); });
-    await until('two taps at once turn a page', () => inView(p), second);
+    await turns('two taps at once', p, () => button(p, 'Next page').evaluate((el) => { el.click(); el.click(); }));
     await sleep(500);
     same('and one only', await inView(p), second);
     // On a small screen the pages are drawn small: a swipe turns them, on a page and beside it, and a tap lands where
@@ -1776,9 +1781,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
 
   // --- The run
   const answers = {};
-  // A call over 300 s is aborted with its browser left running, so none of its steps starts after 270 s (the longest step
-  // takes under 20 s, and a browser to close). The first step that was not run is named, for the next call to start from.
-  const latest = Date.now() + 270000;
+  // A call over 300 s is aborted with its browser left running, so none of its steps starts after 240 s (the longest one
+  // took 24 s at its two widths on a busy host, 2026-12-25, and there is a browser to close). The first step that was not
+  // run is named, for the next call to start from.
+  const latest = Date.now() + 240000;
   for (const engine of ENGINES) {
     browser = await page.context().browser().browserType()._playwright[engine].launch({ headless: true,
       proxy: { server: SERVER }, ...(engine === 'chromium' ? { channel: 'chromium', args: ['--no-sandbox'] } : {}) });
@@ -1799,6 +1805,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
           [made, threw, asked, answer] = [[], [], [], true];
           context = await browser.newContext({ viewport: { width, height: width === PHONE ? 760 : 800 }, ...visitor });
           context.setDefaultTimeout(LONG_WAIT);
+          await context.addInitScript(() => addEventListener('securitypolicyviolation', ({ effectiveDirective: rule }) => {
+            if (top === window && rule.startsWith('script')) throw new Error(`the policy stopped a script (${rule})`);
+          }));
           try {
             await Promise.race([act(width, engine), sleep(STEP_LIMIT).then(() => { throw new Error('it did not end'); })]);
             same('the page threw', threw, []);
@@ -1812,6 +1821,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     } finally {
       await browser.close();
     }
+    if (!answers[engine].steps && !answers[engine].next) failed.push('no step ran: none of this engine\'s has such a name');
     answers[engine].seconds = Math.round((Date.now() - from) / 1000);
   }
   return answers;
