@@ -388,7 +388,9 @@ nothing above the page and stays in its own box, off its card's buttons, and its
 in it can label the board's own fields and buttons, or stand in for them or for another post's names. Links from one
 place in a post to another, its labels and an inline SVG's gradients and arrowheads go on working, as do a link to the
 top of the page (`#top`) and one to another post's card (`#message-<id>`). The page also carries a policy (CSP) that
-lets the browser send no form at all from it, and lets no other site show the board in a frame.
+lets no script run in it but wpaste's own script files, whatever got into the page, lets the browser send no form at all
+from it, and lets no other site show the board in a frame. A script of your own (a visitor counter, say) that is pasted
+into `templates/index.html` won't run either: put it into a file in `static/js/` and link that.
 
 ## Plugins
 

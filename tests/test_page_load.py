@@ -4,6 +4,7 @@ tests/browser_check.js's.'''
 from collections import Counter
 import gzip
 import hashlib
+from html.parser import HTMLParser
 import os
 import re
 import shutil
@@ -438,22 +439,24 @@ def test_a_run_of_stars_beside_chinese_closes_nothing_after_an_opening_mark(clie
     assert not any(map(opening, '）」』】》〉〕”’)]}、。，,.!*~`-/ 结重aA1'))
 
 
-def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(client):
+@pytest.mark.parametrize('secure', [False, True])
+def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_none_of_them_async_or_deferred(
+        client, monkeypatch, secure):
     """A script with `async` or `defer`, or markdown-it.min.js, DOMPurify or render.js after scripts.js, would not be
     there when buildTextElement calls renderHTML, and every Markdown and HTML post would show as plain text, silently
     (the card's catch). render.js needs DOMPurify as it runs (its hook), and markdown-it only when renderHTML does, but
-    a reader of the page expects its libraries first. So the page's script tags, in order: the head's inline one (only
-    when secure cookies are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js, then the libraries,
+    a reader of the page expects its libraries first. So the page's script tags, in order: https.js (only when secure
+    cookies are preferred: it hops a plain-HTTP visitor to HTTPS) and theme.js in the head, then the libraries,
     render.js and scripts.js at the end of the body, each a plain blocking script."""
+    monkeypatch.setattr(wpaste, 'PREFER_SECURE_COOKIES', secure)
     page = client.get('/').get_data(as_text=True)
     tags = re.findall(r'<script\b[^>]*>', page)
     assert [t for t in tags if re.search(r'\b(async|defer|type)\b', t)] == []
-    sources = [re.search(r'\bsrc="/static/([^"?]+)\?v=[0-9a-f]{12}"', t).group(1) for t in tags if ' src=' in t]
-    assert sources == ['js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js', 'js/render.js',
-                       'js/vendor/qrcode.min.js', 'js/scripts.js']
-    inline = [m.start() for m in re.finditer(r'<script\b(?![^>]*\ssrc=)[^>]*>', page)]
-    # at most one, the head's, there only under secure_cookies; one in the body would run after the first frame
-    assert len(inline) == len(tags) - len(sources) <= 1 and all(at < page.index('<body') for at in inline)
+    sources = [re.search(r'\bsrc="/static/([^"?]+)\?v=[0-9a-f]{12}"', t).group(1) for t in tags]
+    assert sources == ['js/https.js'] * secure + [
+        'js/theme.js', 'js/vendor/purify.min.js', 'js/vendor/markdown-it.min.js', 'js/render.js',
+        'js/vendor/qrcode.min.js', 'js/scripts.js']
+    assert page.index('<script src="/static/js/theme.js') < page.index('<body')
     assert page.rindex('<script src="/static/js/scripts.js') > page.rindex('<script src="/static/js/render.js')
     assert page.rindex('<script src="/static/js/render.js') > page.rindex('<script src="/static/js/vendor/markdown-it')
     assert page.index('<body') < page.index('<script src="/static/js/vendor/purify.min.js')
@@ -617,18 +620,43 @@ def test_only_a_link_to_the_top_or_to_a_card_may_mean_a_place_outside_its_post(m
         '#top', '#Top', f'#message-{made}']
 
 
-def test_the_page_carries_a_policy_of_its_own(client):
-    """The page's policy takes from a post what `sanitize` might let through: no form is sent by the browser, no <base>
-    moves the page's addresses, no other site frames the board. On every page index draws (the default board, a board
-    logged in and out, one that doesn't exist; gzipped too), once, and on nothing else that index or the list answers:
-    the control, as a header put on every answer would replace the policies posts and plugins are sent with."""
-    assert wpaste.PAGE_CSP == "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
-    slug, _ = new_board(client)
+class Tags(HTMLParser):
+    """Each tag of a page with its attributes, and the text in its scripts."""
+    def __init__(self, page):
+        super().__init__()
+        self.tags, self.scripts = [], ''
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+
+    def handle_data(self, data):
+        self.scripts += data.strip() if self.cdata_elem == 'script' else ''
+
+
+@pytest.mark.parametrize('secure', [False, True])
+def test_the_page_carries_a_policy_of_its_own_and_no_script_that_it_refuses(client, monkeypatch, secure):
+    """The page's policy takes from a post what `sanitize` might let through: no script runs but the site's own files, no
+    form is sent by the browser, no <base> moves the page's addresses, no other site frames the board. On every page
+    index draws (the default board, a public board, one logged in and out, one that doesn't exist; gzipped too), once,
+    and on nothing else that index or the list answers: the control, as a header put on every answer would replace the
+    policies posts and plugins are sent with. So the page holds nothing that the policy would keep from running: each
+    script is a file of static/, and no attribute is a handler or an address that is a script."""
+    monkeypatch.setattr(wpaste, 'PREFER_SECURE_COOKIES', secure)
+    assert wpaste.PAGE_CSP == "script-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+    (slug, _), (public, _) = new_board(client), new_board(client, 'public')
     stranger = wpaste.app.test_client()
-    for r in (client.get('/'), client.get(f'/b/{slug}'), stranger.get(f'/b/{slug}'), client.get('/b/no-such-board'),
-              client.get('/', headers={'Accept-Encoding': 'gzip'})):
+    for who, path in ((client, '/'), (client, f'/b/{slug}'), (stranger, f'/b/{slug}'), (stranger, f'/b/{public}'),
+                      (client, '/b/no-such-board')):
+        r = who.get(path)
         assert r.status_code == 200 and r.content_type == 'text/html; charset=utf-8'
         assert r.headers.getlist('Content-Security-Policy') == [wpaste.PAGE_CSP]
+        page = Tags(r.get_data(as_text=True))
+        scripts = [attrs.get('src') or '' for tag, attrs in page.tags if tag == 'script']
+        assert len(scripts) == 6 + secure and all(src.startswith('/static/js/') for src in scripts) and not page.scripts
+        assert not [(name, value) for _, attrs in page.tags for name, value in attrs.items()
+                    if name.startswith('on') or (value or '').strip().lower().startswith('javascript:')], path
+    assert client.get('/', headers=GZ).headers.getlist('Content-Security-Policy') == [wpaste.PAGE_CSP]
     for r in (client.get('/', headers={'User-Agent': 'curl/8.5.0'}), client.get('/messages')):
         assert r.status_code == 200 and 'Content-Security-Policy' not in r.headers
 

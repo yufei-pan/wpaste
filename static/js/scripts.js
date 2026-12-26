@@ -1585,6 +1585,7 @@ async function deleteAllMessages() {
 	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete all failed');
 	checkForUpdates();
 }
+document.getElementById('deleteAllBtn').onclick = deleteAllMessages;
 
 // ===========================================================================
 // Modal infrastructure
