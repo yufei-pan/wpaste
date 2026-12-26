@@ -6,7 +6,9 @@ runs the page (what it makes of a post is tests/browser_check.js's): the pattern
 in Python's `re`, a backtracking engine as the browsers' are, though not the same one (it differs from JavaScript's on
 line ends and character classes: a carriage return never reaches the page's detection, as read_text in app.py reads a
 post's text with universal newlines, but a U+2028 does), and the answers of the rewritten patterns are compared with the ones they replaced.'''
+import glob
 import json
+import os
 import random
 import re
 import signal
@@ -538,8 +540,10 @@ def test_the_patterns_answer_for_a_text_as_they_did_before(name):
 
 def test_the_patterns_answer_for_the_repos_own_markdown_as_they_did_before():
     '''Real texts: the README, CLAUDE.md and the docs, each answered by every pattern alone and all together.'''
+    designs = [os.path.relpath(path, ROOT) for path in sorted(glob.glob(f'{ROOT}/docs/design/*.md'))]
+    assert designs
     patterns = list(zip(OLD[0] + OLD[1] + OLD[2], STRONG + WEAK + CODE))
-    for name in ('README.md', 'CLAUDE.md', 'docs/limitations.md', 'docs/lessons.md', 'docs/deps.md'):
+    for name in ('README.md', 'CLAUDE.md', 'docs/limitations.md', 'docs/lessons.md', 'docs/deps.md', *designs):
         with open(f'{ROOT}/{name}', encoding='utf-8') as f:
             text = f.read()
         for was, (is_now, every, body) in patterns:

@@ -36,7 +36,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   registry. The pitfalls: 3.39 loses the first row of a file that was empty when it opened it, as `open_for_rows`
   makes a missing one; before 3.39 a single-key delete came back after a reload, and the tombstones those versions
   wrote still reload as blank rows (CLAUDE.md, "TSVZ deletion"). It appends every change; wpaste has it write a board's
-  index anew by `if index.dirty: index.rewrite(force=True)`, and the registry never (CLAUDE.md, "Compaction"). Its
+  index anew by `if index.dirty: index.rewrite(force=True)`, and the registry never (`docs/design/compaction.md`). Its
   options that rewrite by themselves (`rewrite_interval` and two more) go away, and wpaste sets none: 5.29 prints a
   warning for each (the suite's files that touch the indexes pass with 5.29 and print none, 2026-12-26). A row deleted
   in the moment of a rewrite can leave `dirty` false (5.21 and 5.29): its line then waits for the rewrite after the
@@ -94,7 +94,7 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   538 posts (733,122 bytes of JSON, text drawn at random from CJK characters and English words) took a median of 72.5
   and 74.1 ms in two runs of 15 builds (2026-12-13, host load average about 13, `build_list` called directly): brotli-9
   33 ms of it (median 33.2 and 33.5), gzip-6 23 (made in the build then), the JSON 2, and the rest, reading the posts'
-  files and asking the plugins for buttons, about 13.5. A fetch that finds its list kept is in CLAUDE.md, List cache.
+  files and asking the plugins for buttons, about 13.5. A fetch that finds its list kept is in `docs/design/list-cache.md`.
 - **Quirks and pitfalls:** `compress_stream`, which does the work, releases the GIL around the encoder's loop (read in
   1.2.1's `python/_brotli.c`: `Py_BEGIN_ALLOW_THREADS`), so brotli's own time doesn't stop the server's other threads (a
   Python loop on the main thread kept 99% of its speed while quality 11 ran on another, measured 2026-12-12; the build's
@@ -990,6 +990,6 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
    and open SVGs, emphasis beside Chinese, code, diffs and JSON, HTML with Markdown in it), as each shows on a board only
    its owner posts to and on one where strangers may, and Hebrew and Arabic text, lists and code have steps of their own.
    A shape that a new version draws otherwise is added there.
-6. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`) and a few thousand other Markdown files with the old
+6. Render the repo's docs (`README.md`, `CLAUDE.md`, `docs/*.md`, `docs/design/*.md`) and a few thousand other Markdown files with the old
    and the new version, each through DOMPurify as `sanitize` runs it, and read every difference: a quirk above that
    changed is written here and in the README.
