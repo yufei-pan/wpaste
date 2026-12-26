@@ -2332,7 +2332,7 @@ def anyone_may_post(state):
 
 def send_post_file(state, row, mime=None):
     '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given
-    (with its parameters as given; a bare text type gets `; charset=utf-8`), else a text row as text/plain, else what
+    (with its parameters as given; a bare text type gets `; charset=utf-8`, XML none: it names its own), else a text row as text/plain, else what
     filetype sniffs, then what the name says, else octet-stream. With no `mime` given, an SVG on a board strangers may
     post to goes out as octet-stream too, a download: drawn as a picture, it takes a browser as long as its maker likes.
     Never under a JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
@@ -2364,9 +2364,10 @@ def send_post_file(state, row, mime=None):
     stat = os.stat(file_path)
     etag = f'{stat.st_mtime}-{stat.st_size}-{zlib.adler32((file_path + mime).encode())}'
     response = send_file(file_path, mimetype=mime, download_name=download_name, etag=etag)
-    if ';' in mime:
+    if ';' in mime or essence.endswith('xml'):
         # As given: Werkzeug's mimetype adds `; charset=utf-8` to any text type, so a charset given here went out with a
-        # second one after it (`text/plain; charset=utf-16; charset=utf-8`).
+        # second one after it (`text/plain; charset=utf-16; charset=utf-8`). And to XML, where it wins over the encoding
+        # the file itself names (an SVG in GBK drew blank); one that names none is UTF-8 anyway.
         response.content_type = mime
     response.headers['X-Content-Type-Options'] = 'nosniff'
     # PDF is exempt: browsers have refused to show a PDF under a restrictive

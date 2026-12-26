@@ -231,6 +231,20 @@ def test_an_svg_file_is_a_download_where_strangers_may_post(client, perm, sent):
     assert client.post(f'/b/{slug}/settings', data={'perm': other}).status_code == 200
     assert client.get(listed[0]['content']).headers['Content-Type'].split(';')[0] != sent
 
+@pytest.mark.parametrize('name, sent', [('x.svg', 'image/svg+xml'), ('x.xhtml', 'application/xhtml+xml'),
+                                        ('x.xml', None), ('x.txt', 'text/plain; charset=utf-8')])
+def test_an_xml_file_goes_out_with_no_charset(client, name, sent):
+    '''A charset in the header wins over the encoding the file names itself, and browsers drew an SVG in GBK blank.'''
+    slug, _ = new_board(client)
+    data = '<?xml version="1.0" encoding="GBK"?><svg xmlns="http://www.w3.org/2000/svg">\u4f60</svg>'.encode('gbk')
+    upload(client, 'file', data, name, prefix=f'/b/{slug}')
+    [m] = messages(client, prefix=f'/b/{slug}')
+    r = client.get(m['content'])
+    # The system's own list says which of XML's two types a .xml is.
+    assert r.data == data and r.headers['Content-Type'] in ([sent] if sent else ['text/xml', 'application/xml'])
+    if name == 'x.svg':
+        assert client.get(f'/b/{slug}/p/preview/{m["id"]}').headers['Content-Type'] == sent
+
 def test_on_the_default_board_an_svg_file_is_a_download_but_a_viewers_type_is_kept(client):
     '''The default board is one anyone may post to. A viewer plugin that passes a type of its own to send_post keeps it.'''
     row = uploaded_row(client, b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg')
