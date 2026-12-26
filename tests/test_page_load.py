@@ -480,6 +480,61 @@ def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name(
     assert {'form', 'input', 'button', 'label'} <= tags and not tags & {'iframe', 'object', 'embed', 'base', 'meta', 'link'}
 
 
+# --- what a stranger's post may do, at every change ----------------------------------------------------------------
+# tests/browser_check.js tries a post or two of each kind and is run by hand; these scans read the page's scripts whole,
+# so that an edit which lets a post act as the page is seen at once, whatever the post.
+def script_text(name):
+    with open(os.path.join(ROOT, 'static', 'js', name), encoding='utf-8') as f:
+        return f.read()
+
+
+def returned(source, function):
+    """What each `return` of a top-level function of `source` gives, up to its first `(`; comments aside."""
+    body = re.search(rf'^function {function}\(.*?^\}}', source, re.S | re.M)[0]
+    return re.findall(r'\breturn\b *([\w.]*)', '\n'.join(code_lines(body)))
+
+
+def test_every_post_that_is_drawn_goes_through_sanitize():
+    """A scan, not a step: it holds every way renderHTML can return, and what `sanitize` takes out of a post."""
+    render = script_text('render.js')
+    assert set(returned(render, 'renderHTML')) == {'sanitize'}
+    assert returned(render, 'sanitize') == ['DOMPurify.sanitize']
+    tags, attrs = re.search(r'DOMPurify\.sanitize\(html, \{ FORBID_TAGS: \[(.*?)\], FORBID_ATTR: \[(.*?)\] \}\)',
+                            render).groups()
+    assert {"'style'", "'form'"} <= set(tags.split(', ')) and {"'popover'", "'command'"} <= set(attrs.split(', '))
+
+
+# What a template of scripts.js holds that is the page's own, no visitor's text; everything else goes through esc().
+PAGE_OWN = {'val', "val === BOARD_PERM ? 'checked' : ''", 'label', 'desc', 'radios', 'BOARD_PERM', 'permLabel', 'actions',
+            'message.id', 'deletes', "deletes === 1 ? 'message' : 'messages'", 'messageIndex'}
+
+
+def test_what_a_template_puts_into_the_page_is_escaped():
+    """A scan, not a step: a step can name only the values it knows, and this holds a new one too. A board's name is any
+    text its maker chose, and a link to the board brings others to it."""
+    script = script_text('scripts.js')
+    values = re.findall(r'\$\{([^{}]*)\}', script)
+    assert len(values) == script.count('${')                    # none with braces of its own, which would be passed over
+    assert not [v for v in values if v not in PAGE_OWN and not re.fullmatch(r'esc\([^()]*\)', v)]
+
+
+def test_the_page_writes_no_markup_but_its_own_and_what_sanitize_gave():
+    """A scan, not a step: it holds every place that writes markup into the page, the ones no step comes to as well."""
+    for name in ('scripts.js', 'render.js', 'theme.js'):
+        code = '\n'.join(code_lines(script_text(name)))
+        assert not re.search(r'insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|srcdoc|document\.write',
+                             code), name
+        written = re.findall(r'(?:inner|outer)HTML\s*\+?=(?!=)\s*(.*)', code)
+        assert not [w for w in written if not re.match(r"'';|`|renderHTML\(|qr\.createImgTag\(", w)], name
+
+
+def test_a_picture_is_asked_onto_the_clipboard_in_the_tap_itself():
+    """Pinned as written, not a step: Safari on an iPhone refuses a write that is asked for after the tap
+    (webkit.org/blog/10855), which Playwright's WebKit lets pass."""
+    assert ("await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(view.el) })]);"
+            in code_lines(script_text('scripts.js')))
+
+
 PREFIX = 'user-content-M1-'          # what render.js puts before a name in the post `M1`
 
 

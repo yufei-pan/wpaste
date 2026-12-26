@@ -322,6 +322,21 @@ def test_the_book_files_pass_the_readers_hook():
             for name in FOLIATE_SHA256 if name.endswith('.js')}
     assert {name: n for name, n in made.items() if n} == {'epub.js': 2}
     assert 'const url = URL.createObjectURL(await this.book.loadBlob(src))' in lines      # the media overlay's audio
+    reader = foliate_source(os.path.join('..', 'reader.js'))
+    assert 'startMediaOverlay' not in reader and 'mediaOverlay' not in reader      # which would go round the hook
+
+
+def test_the_books_policy_lets_in_no_script_and_no_other_site(shipped, client):
+    """A scan, not a step of tests/browser_check.js: the hostile book tries what it tries, and this holds the whole
+    policy that each chapter's frame is written with."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    policy = re.search(r"^const BOOK_POLICY = \[\n(.*?)^\]\.join\('; '\);", script, re.S | re.M)[1]
+    assert directives('; '.join(re.findall(r'^\s*"([^"]*)",', policy, re.M))) == {
+        'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
+        'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'form-action': ["'none'"],
+        'base-uri': ["'none'"]}
+    assert 'doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`' in code_lines(
+        script)
 
 
 # Types the reader may not keep (INERT): a browser shows each as a document (a page, an XML tree, a PDF, a script's
@@ -344,14 +359,16 @@ def test_no_type_that_a_file_of_a_book_keeps_can_run_a_script(shipped, client):
     """reader.js's INERT, read by Python's `re` on samples: opened by its address in a tab of its own, a file of a type it
     passes is no page (reader.js, the comment above PAGES). What becomes of a book's files is tests/browser_check.js's."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    # What anyOf puts around the types, read with them: the anchors are its own.
+    before, after = re.search(r"const anyOf = types => new RegExp\(`(.*)\$\{types\.join\('\|'\)\}(.*)`\);", script).groups()
     fonts = re.search(r'const FONT_TYPES = \[(.*?)\];', script)[1]
     inert = re.search(r'const INERT = anyOf\(\[(.*?)\]\);', script, re.S)[1]
-    items = re.findall(r"^\s*'([^']*)',", inert, re.M) + re.findall(r"'([^']*)'", fonts)
+    items = re.findall(r"'([^']*)'", re.sub(r'//.*', '', inert)) + re.findall(r"'([^']*)'", fonts)
     assert len(items) == 6 and '...FONT_TYPES' in inert
-    kept = re.compile('^(?:' + '|'.join(items).replace('\\\\', '\\') + ')$')
-    assert all(kept.match(t) for t in ('text/plain', 'text/css', 'image/png', 'audio/mpeg', 'audio/mp4', 'video/webm',
-                                       'font/woff2', 'application/font-woff'))
-    assert not [t for t in NOT_KEPT + XML_SUFFIXED + NOT_A_TYPE_ALONE if kept.match(t)]
+    kept = re.compile(before + '|'.join(items).replace('\\\\', '\\') + after)
+    assert all(kept.search(t) for t in ('text/plain', 'text/css', 'image/png', 'audio/mpeg', 'audio/mp4', 'video/webm',
+                                        'font/woff2', 'application/font-woff'))
+    assert not [t for t in NOT_KEPT + XML_SUFFIXED + NOT_A_TYPE_ALONE if kept.search(t)]
 
 
 def test_the_frames_sandbox_is_pinned():
