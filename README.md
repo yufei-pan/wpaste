@@ -287,7 +287,7 @@ comment and one heading are not enough. What starts as a diff does, or as a comm
 `git log`, `git show` or `git format-patch`, or is JSON, is plain text whatever it
 holds, and a whole page (`<!doctype` or `<html` first) is never Markdown. On a private
 or Read-only board a paste that starts with `<`, ends with `>` and holds only HTML's
-elements or names with a hyphen is HTML, such as a log in a `<pre>`, but Markdown when a
+elements or names with a hyphen, at least one of them without, is HTML, such as a log in a `<pre>`, but Markdown when a
 fence, a heading, a list, a table or bold text follows a blank line in it and no
 `<pre>`, `<style>` or `<script>` is closed in it outside of a fence or a span of
 backticks (a report wrapped in `<details>`). A hostile post's Show Rendered can then

@@ -618,8 +618,9 @@ function isHTML(str) {
 	}
 	const doc = new DOMParser().parseFromString(s, 'text/html');
 	const elements = [...doc.head.querySelectorAll('*'), ...doc.body.querySelectorAll('*')];
-	// `<int>` in `vector<int>` parses as a made-up tag; real HTML uses known ones.
-	return elements.length > 0 && !elements.some((el) => el instanceof HTMLUnknownElement);
+	// `<int>` in `vector<int>` parses as a made-up tag; real HTML uses known ones. A name with a hyphen, a custom
+	// element's, passes too, but not alone: `<system-reminder>` around an agent's note is no HTML.
+	return elements.some((el) => !el.localName.includes('-')) && !elements.some((el) => el instanceof HTMLUnknownElement);
 }
 
 // These patterns run on every pasted text, on every page load and every poll that brings it, in the visitor's tab,

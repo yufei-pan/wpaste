@@ -559,11 +559,14 @@ HTML_SINKS = [
     'node.innerHTML = `',
     'panel.innerHTML = `',
     'ctx.innerHTML = `']
+# A paste is HTML with no element the browser doesn't know, and at least one of HTML's own: a name with a hyphen is a
+# custom element's, which the browser knows too, and a paste of such names alone is not HTML.
 IS_HTML = [
     'function isHTML(str) {', 'const s = str.trim();', "if (!s.startsWith('<')) {", 'return false;', '}',
     "const doc = new DOMParser().parseFromString(s, 'text/html');",
     "const elements = [...doc.head.querySelectorAll('*'), ...doc.body.querySelectorAll('*')];",
-    'return elements.length > 0 && !elements.some((el) => el instanceof HTMLUnknownElement);', '}']
+    "return elements.some((el) => !el.localName.includes('-')) && !elements.some((el) => el instanceof HTMLUnknownElement);",
+    '}']
 
 
 def test_on_a_board_anyone_may_post_to_nothing_parses_a_posts_raw_html_until_a_click(client):
