@@ -391,20 +391,21 @@ def test_every_change_is_written_before_the_clock_moves(plugin_dir, client, monk
     assert seen and all(seen)
 
 
-def test_a_page_load_loads_the_plugins_before_it_answers(plugin_dir, client, builds):
-    '''A server that has just started has loaded no plugins. The page load loads them, so the load's clock move comes
-    before the page's lists are asked for, and the first list has the buttons, is at the board's clock, and is kept.
-    (Only the request that wins the reload lock loads and waits for the import; one that finds a load under way goes
-    on at once with the plugins it has. This test has one request: the winner.)'''
+def test_after_a_start_the_first_short_list_has_the_buttons_and_so_has_the_whole_one(plugin_dir, client, builds):
+    '''A server that has just started has loaded no plugins, and a page load loads none. The page asks for its newest
+    posts first, alone: that request's own take() loads them before its list is built, so the list has the buttons and is
+    at the clock the load moved, and the whole list asked for next is the same build.'''
     plugin_dir.write('t', "def buttons(post, ctx):\n    return [{'label': 'Open', 'kind': 'page'}]\n")
     client.post('/message', data={'message': 'hi'})
-    assert wpaste.plugins.current().plugins == {}              # the test's host has not loaded yet, as at a start
     assert client.get('/').status_code == 200
-    assert list(wpaste.plugins.current().plugins) == ['t']
-    first = client.get('/messages').get_json()
-    assert first['messages'][0]['buttons'] == [{'plugin': 't', 'label': 'Open', 'kind': 'page', 'value': None}]
+    assert wpaste.plugins.current().plugins == {}              # the test's host has not loaded yet, as at a start
+    button = [{'plugin': 't', 'label': 'Open', 'kind': 'page', 'value': None}]
+    first = client.get('/messages?limit=12').get_json()
+    assert first['messages'][0]['buttons'] == button
     assert first['last_update'] == wpaste.default_board.last_update
-    assert client.get('/messages').get_json() == first and len(builds) == 1
+    whole = client.get('/messages').get_json()
+    assert whole['messages'][0]['buttons'] == button and whole['last_update'] == first['last_update']
+    assert len(builds) == 1
 
 
 def test_a_plugin_change_reaches_a_list_asked_for_on_its_own(plugin_dir, client, builds):

@@ -67,10 +67,11 @@ evidence.
   - A plugin's own page or action: one thread for each request that runs it.
   - The import: one that hangs holds one thread, and no plugin is reloaded until a restart. The site goes on with the
     plugins already loaded (none, at the first load after a start) and logs nothing. One request never gets an answer:
-    the first that needs the plugins after a start or a plugin change. That is a page load (it draws nothing until it is
-    reloaded), a poll or a list, or a plugin's page, file or action (the button says after 30 s that no answer came).
-    After such a list or plain poll the live dot reads "offline", or "connecting" at the page's first list, until the
-    next poll answers; after a poll that the server holds it stays "live".
+    the first that needs the plugins after a start or a plugin change. That is a poll or a list, or a plugin's page,
+    file or action (the button says after 30 s that no answer came). After a whole list or a plain poll the live dot
+    reads "offline" until the next poll answers; after a poll that the server holds it stays "live". Where it is the
+    newest posts, which a page asks for first, the page gives them up after 4 s without a word and asks for the whole
+    list, which answers: a page just opened reads "connecting" for those 4 s.
 
   To take the plugin out, run `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
@@ -86,6 +87,7 @@ evidence.
   its polls); undo words: "leave the plugin-hang entry's facts as approved".
   The words of an action's toast put right 2026-12-25.
   Corrected 2026-12-26 by chief's decision (C1492): accepted as described above.
+  The page-load clause ended 2026-12-26: a page load no longer loads plugins.
 
 ### While somebody means to disturb the site, a long upload or download of a visitor who is logged in to no board can be cut
 - Kind: known limitation.
