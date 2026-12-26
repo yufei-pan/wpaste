@@ -11,7 +11,6 @@ import json
 import math
 import os
 import random
-import re
 import runpy
 import shutil
 import socket
@@ -24,7 +23,6 @@ import tracemalloc
 import types
 import unicodedata
 import weakref
-from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 import pyotp
@@ -35,7 +33,7 @@ from werkzeug.exceptions import NotFound
 
 import app as wpaste
 import boards
-from conftest import ROOT, code_lines, messages, new_board, upload
+from conftest import ROOT, messages, new_board, upload
 from test_held_polls import real_gunicorn
 
 URLENCODED = 'application/x-www-form-urlencoded'
@@ -1409,42 +1407,6 @@ def test_another_sites_script_is_not_allowed_the_pages_header(client):
     r = client.options('/message', headers={'Origin': 'https://evil.example', 'Access-Control-Request-Method': 'POST',
                                             'Access-Control-Request-Headers': 'x-wpaste'})
     assert not [name for name in r.headers.keys() if name.lower().startswith('access-control')]
-
-
-def test_every_post_of_the_page_carries_its_header(client):
-    '''The server takes no POST of a browser without it. The page sends by `post` (its buttons and dialogs), `upload`
-    (every message: the form, a paste, a drop) and a plugin button's own fetch; no form of it, and no plugin's page,
-    sends anything by itself.'''
-    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    assert "const OURS = { 'X-Wpaste': '1' };" in lines
-    posts = [i for i, line in enumerate(lines) if re.search(r'''['"`]post['"`]''', line, re.I)]
-    header = "xhr.setRequestHeader('X-Wpaste', OURS['X-Wpaste']);"
-    assert [lines[i] for i in posts if 'headers: OURS' not in lines[i]
-            and not (lines[i].startswith('xhr.open(') and lines[i + 1] == header)] == []
-    assert len(posts) == 3 and len([line for line in lines if 'new XMLHttpRequest' in line]) == 1
-    # requestSubmit(), after a login, fires the submit event, which the form's handler sends by `upload`.
-    assert not [line for line in lines if re.search(r'sendBeacon|\.submit\(', line)]
-    root = Path(ROOT)
-    pages = [*root.glob('templates/*.html'), *root.glob('plugins/*/templates/*.html'), *root.glob('plugins/*/static/*.js')]
-    assert len(pages) >= 3 and not [p.name for p in pages if re.search(
-        r'''method\s*[=:]\s*['"]?post|XMLHttpRequest|sendBeacon''', p.read_text(), re.I)]
-
-
-def test_a_delete_that_was_not_done_says_why(client):
-    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    for url, failed in (('api(`/delete/${messageIndex}`)', 'Delete failed'), ("api('/delete_all')", 'Delete all failed')):
-        at = lines.index(f"const r = await post({url});")
-        assert lines[at + 2] == f"if (!r.ok) showToast((await r.json().catch(() => ({{}}))).message || '{failed}');"
-
-
-def test_the_login_dialog_sends_the_two_codes_before_in_front_of_the_next(client):
-    lines = code_lines(client.get('/static/js/scripts.js').get_data(as_text=True))
-    at = lines.index("fd.append('code', typed.length > 6 ? typed : before + typed);")
-    # Kept from one Log in to the next: outside the handler.
-    assert lines[at - 5:at - 3] == ["let before = '';", "document.getElementById('codeForm').onsubmit = async function(e) {"]
-    kept = lines.index('if (j.next_code) {')
-    assert at < kept < at + 14 and lines[kept + 1:kept + 4] == [
-        'if (!before.endsWith(typed)) before = (before + typed).slice(-12);', "input.value = ''; input.focus();", '}']
 
 
 # --- boards nobody uses, and what goes from the disk ------------------------------------------------------------------

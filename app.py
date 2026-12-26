@@ -1421,14 +1421,16 @@ def board_fields(slug, perm, authed):
 # ---------------------------------------------------------------------------
 # What the page takes away from every post drawn in it, whatever render.js's `sanitize` let through (each is enough
 # without the other):
+#   script-src 'self'       only a script file of this site runs: none written into the page, no `on...=` attribute, no
+#                           `javascript:` address. No post is sent as one (JAVASCRIPT_TYPES). The page's own are files
+#                           too (static/js), and its buttons get what they do there.
 #   form-action 'none'      the browser sends no form, to the board or anywhere else. The page's own forms are read by
 #                           scripts.js, which stops the browser's send and sends by fetch.
 #   base-uri 'none'         no <base> turns the page's relative addresses to another site.
 #   frame-ancestors 'self'  no other site shows the board in a frame, unseen over a page of its own, to take the clicks.
 # The template's two forms are `method="dialog"`, which outside a <dialog> sends nothing and starts no navigation: a
 # Send or Enter before scripts.js has run keeps what was typed (a refused send still stopped Chromium's script load).
-# No script-src yet: the page has an inline handler (Delete all) and, with PREFER_SECURE_COOKIES, an inline script.
-PAGE_CSP = "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+PAGE_CSP = "script-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 
 @app.route('/', defaults={'slug': None})

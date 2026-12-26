@@ -967,6 +967,19 @@ Entries before 2026-12-01: `docs/lessons-full-2026-11.md`.
 - Lesson: a setting whose change can delete at once can be asked beforehand what it would delete, by the one that reads
   it, on the same call with nothing written; the question to a person is the client's, so a program's call never waits.
 
+## 2026-12-26 The page runs no script but its own files
+- Changed: the page's policy (`PAGE_CSP`) has `script-src 'self'`: no script written into the page runs, no `on...=`
+  attribute, no `javascript:` address. The page's own two were moved out of its HTML: what Delete all does is bound in
+  `scripts.js`, and the hop to HTTPS (with `PREFER_SECURE_COOKIES`) is a file, `static/js/https.js`. An operator who
+  put a script of their own into `templates/index.html` has to move it to a file too.
+- Why we had to change: only `sanitize` and `esc` kept a post's or a name's markup from running as the page, under the
+  visitor's login, and anyone may post to a public board. One careless edit of either would have let it, so tests read
+  the scripts' text for such edits; they missed some, and stopped honest changes.
+- Original design was wrong because: the policy had left scripts out for the sake of one attribute and one inline script
+  of the page's own, and the tests then grew to hold what the policy would have.
+- Lesson: when a strict policy is held up by a few lines of the page's own, move those lines: a guard in the browser that
+  holds whatever gets in is worth more than any number of tests that look for the ways in.
+
 ## 2026-12-26 The server compacts its indexes by a clock of its own
 - Changed: `INDEX_REWRITE_INTERVAL` keeps its name, its default (20 h), its forms and its `0` (never), and now says how
   often the running server compacts: its first sweep and then one every interval take the lines of deleted posts and past

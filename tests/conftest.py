@@ -28,19 +28,6 @@ WHATWG_JAVASCRIPT_TYPES = (
     'text/x-ecmascript', 'text/x-javascript',
 )
 
-# The poll of the board's clock as the page sends it (scripts.js pollOnce): held (?wait=, with the deadline of a held
-# poll) or plain. Tests that pin the page's statements name it here, once.
-POLL_LINE = ("response = await fetchFresh(api(wait ? '/last-update?wait=' + lastKnownUpdate : '/last-update'), "
-             "wait ? POLL_TIMEOUT + WAIT_MAX : POLL_TIMEOUT, ctrl);")
-
-# fetchMessages' test of an answer that can no longer change the page (scripts.js): the page was locked by a 401, or it
-# is the short list's answer and a whole list was handed over, or a newer whole list was asked for (listSeq; a short
-# list takes the number of the whole list sent with it, so a whole list asked for after them drops both).
-DROPPED_LINE = 'const dropped = () => !pollTimer || (limit && lastKnownUpdate !== 0) || mine !== listSeq;'
-
-# drawCards' line that opens the page at the card a link names (scripts.js, showLinked), as the card is put in place.
-LINKED_LINE = "if (location.hash === '#' + entry.el.id) showLinked(entry.el);"
-
 WORKDIR = tempfile.mkdtemp(prefix='wpaste-test-')
 os.chdir(WORKDIR)
 with open('wpaste.config.json', 'w') as f:

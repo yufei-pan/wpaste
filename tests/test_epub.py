@@ -1,7 +1,7 @@
 '''The epub plugin: Open for a file post that is an EPUB by its first entry, or a zip named .epub, and the reader page
 it answers with. The tests load copies of the shipped preview, pdf and epub plugins into a plugin folder of their own
-(plugin_dir). What the reader does in a browser (paging, the place, the theme, a hostile book) is checked by hand in
-Chromium and WebKit; no test here runs its script.'''
+(plugin_dir). What the reader does in a browser (paging, the place, the theme, a hostile book) is
+tests/browser_check.js's; no test here runs its script.'''
 import hashlib
 import io
 import os
@@ -21,7 +21,6 @@ import app as wpaste
 import epub_books
 from conftest import code_lines, messages, new_board, upload
 from epub_books import INFO_ZIP_EXTRA, make_epub, plain_book
-from test_page_load import css_blocks
 
 OPEN = [{'plugin': 'preview', 'label': 'Open', 'kind': 'page', 'value': None}]
 PDF = b'%PDF-1.4\n%%EOF\n'
@@ -324,19 +323,21 @@ def test_the_book_files_pass_the_readers_hook():
     assert {name: n for name, n in made.items() if n} == {'epub.js': 2}
     assert 'const url = URL.createObjectURL(await this.book.loadBlob(src))' in lines      # the media overlay's audio
     reader = foliate_source(os.path.join('..', 'reader.js'))
-    assert 'startMediaOverlay' not in reader and 'mediaOverlay' not in reader
+    assert 'startMediaOverlay' not in reader and 'mediaOverlay' not in reader      # which would go round the hook
 
 
-def js_list(lines, start, end):
-    """The string items of a list in reader.js written one per line, from the line `start` to the line `end` (as
-    code_lines gives them), as JavaScript reads them (each item quoted, a backslash escaped by another); a line that is
-    no string, as the list writes it, is given as it is."""
-    block = lines[lines.index(start) + 1:lines.index(end)]
-    items = []
-    for line in block:
-        quoted = re.fullmatch(r"""(["'])(.*)\1,""", line)
-        items.append(quoted.group(2).replace('\\\\', '\\') if quoted else line)
-    return items
+def test_the_books_policy_lets_in_no_script_and_no_other_site(shipped, client):
+    """A scan, not a step of tests/browser_check.js: the hostile book tries what it tries, and this holds the whole
+    policy that each chapter's frame is written with."""
+    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
+    policy = re.sub(r'\s//.*', '', re.search(r"^const BOOK_POLICY = \[\n(.*?)^\]\.join\('; '\);", script, re.S | re.M)[1])
+    assert re.fullmatch(r'(?:\s*"[^"]*",)+\s*', policy)          # read whole: none is written another way, and passed over
+    assert directives('; '.join(re.findall(r'"([^"]*)"', policy))) == {
+        'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
+        'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'form-action': ["'none'"],
+        'base-uri': ["'none'"]}
+    assert 'doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`' in code_lines(
+        script)
 
 
 # Types the reader may not keep (INERT): a browser shows each as a document (a page, an XML tree, a PDF, a script's
@@ -351,324 +352,25 @@ NOT_KEPT = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/
 # Any type ending +xml is XML to a browser, which may show it as a document, whatever comes before.
 XML_SUFFIXED = ['image/x+xml', 'image/svg+xml', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'text/plain+xml',
                 'application/x-font-x+xml', 'text/css+xml']
-# No type alone: INERT passes none. What follows a `;` is cut before INERT sees a type, and the file's blob gets what
-# INERT passed (ON_BOOK_FILE's pin holds both), so that every browser reads the type that was checked.
+# No type alone: INERT passes none. (What follows a `;` is cut before INERT sees a type.)
 NOT_A_TYPE_ALONE = ['image/gif,text/html', 'image/gif x']
 
 
-# reader.js's part of the book's security boundary, as written (code_lines: no comment): the statements the hook rests
-# on, the lines that attach it, its function whole, the types a file keeps, and the function that parses a page. An edit
-# to any of it fails here, whatever it changes, and sends its writer to the browser check (docs/deps.md, "Updating it").
-BOUNDARY_LINES = [
-    "const PAGES = ['application/xhtml+xml', 'image/svg+xml', 'text/html'];",
-    "const XHTML_NS = 'http://www.w3.org/1999/xhtml';",
-    "const SVG_NS = 'http://www.w3.org/2000/svg';",
-    r"const FONT_TYPES = ['font/[a-z0-9.-]+', "
-    r"'application/(?:font-woff2?|font-sfnt|vnd\\.ms-opentype|x-font-[a-z0-9-]+)'];",
-    "const anyOf = types => new RegExp(`^(?:${types.join('|')})$`);",
-    "const FALLBACK = 'text/plain;charset=utf-8';",
-    'const DAMAGED = "This part of the book is damaged and can\'t be shown.";',
-]
-INERT_ITEMS = ['image/[a-z0-9.-]+', '(?:audio|video)/(?!.*mpegurl)[a-z0-9.-]+', '...FONT_TYPES,', 'text/css',
-               'text/plain']
-# Right after the book is opened, before any file of it becomes a blob: URL (the first chapter loads later).
-HOOK_ATTACHED = [
-    'await view.open(file);',
-    "if (!view.book.transformTarget) throw new Error('foliate-js gives no book.transformTarget');",
-    "view.book.transformTarget.addEventListener('data', onBookFile);",
-]
-ON_BOOK_FILE = [
-    'function onBookFile({ detail }) {',
-    'const data = detail.data = Promise.resolve(detail.data).catch(e => {',
-    "console.warn('wpaste epub: a file of the book could not be read', e);",
-    'return DAMAGED;',
-    '});',
-    "const essence = String(detail.type ?? '').split(';')[0].trim().toLowerCase();",
-    'const text = () => data.then(given => (given instanceof Blob ? given.text() : given ?? DAMAGED));',
-    "if (essence === 'image/svg+xml') {",
-    r"detail.data = text().then(svg => svg.replace(/^<\?xml\s[^>]*\?>/, ''));",
-    'detail.type = essence;',
-    '} else if (PAGES.includes(essence)) {',
-    'detail.data = text().then(page => `${essence}\\n${page}`);',
-    'detail.type = FALLBACK;',
-    '} else {',
-    'const type = INERT.test(essence) ? essence : FALLBACK;',
-    r"detail.type = !/^(?:audio|video)\//.test(type) ? type : data.then(async given =>",
-    "(given instanceof Blob && await given.slice(0, 7).text() === '#EXTM3U' ? FALLBACK : type));",
-    '}',
-    '}',
-]
-# A page of the book parsed (its type on the first line of its file) into a tree that loads nothing: parsePage, whole.
-PARSE_PAGE = [
-    'function parsePage(text) {',
-    'const type = PAGES.find(type => text.startsWith(`${type}\\n`));',
-    'if (!type) return null;',
-    "const parse = type => new DOMParser().parseFromString(text.slice(text.indexOf('\\n') + 1), type);",
-    "if (type !== 'text/html') {",
-    'const doc = parse(type);',
-    'let root = doc.documentElement;',
-    'const is = (namespace, name) => root?.namespaceURI === namespace && root.localName === name;',
-    "if ((is(XHTML_NS, 'html') || is(SVG_NS, 'svg')) && !doc.querySelector('parsererror')) {",
-    'const element = name => doc.createElementNS(XHTML_NS, name);',
-    'const links = [...doc.childNodes].map(styleSheetOf).filter(Boolean).map(({ href, media }) => {',
-    "const link = element('link');",
-    "link.setAttribute('rel', 'stylesheet');",
-    "link.setAttribute('href', href);",
-    "if (media) link.setAttribute('media', media);",
-    'return link;',
-    '});',
-    "if (root.localName === 'svg' && !view.isFixedLayout) {",
-    "const page = element('html');",
-    'root.replaceWith(page);',
-    "page.appendChild(element('body')).append(root);",
-    'root = page;',
-    '}',
-    "if (root.localName === 'html' && !doc.head) root.prepend(element('head'));",
-    "if (root.localName === 'html' && !doc.body) {",
-    "const body = element('body');",
-    'for (const node of [...root.childNodes]) if (node !== doc.head) body.append(node);',
-    'root.append(body);',
-    '}',
-    '(doc.head ?? root).prepend(...links);',
-    'return root;',
-    '}',
-    '}',
-    "const root = Reflect.get(Document.prototype, 'documentElement', parse('text/html'));",
-    "for (const el of root.querySelectorAll('noscript')) el.textContent = el.innerHTML;",
-    'return root;',
-    '}',
-]
-
-
-# The strip (reader.js, stripBookControls, run on a chapter's parsed tree before it goes into its frame): what no policy
-# stops is taken out, so that a book asks nothing of any site but by a link its reader follows. Every frame (one to
-# another site, though refused, opened a connection to it in Chromium); every <link> but to a file of the book (a
-# prerender or preconnect hint); every <meta http-equiv> (a refresh sent the frame to the reader's page, the board or
-# another site, which the page's frame-src refuses: Chromium put its error page in the chapter and paging stopped; and
-# one can have WebKit send requests that no policy stops); the book's own choice of referrer (a <meta name="referrer">,
-# in any case; a referrerpolicy attribute), since a chapter's document has the page's address, which a link opened in a
-# new tab would tell its site; and every ping, which the book's policy stops only where a browser applies it to pings
-# (Playwright's WebKit sent one from a chapter's frame, seen once, 2026-12-08; Safari unchecked). The book's srcset,
-# sizes, loading and preload are taken out too: a picture the browser picks or sizes, or a video that grows when played,
-# after foliate-js counted the chapter's pages moved them (a chapter's end out of reach, a swipe undone). And its
-# tabindex, the root's too, so that its text can't take the focus: the paginator scrolls back to the start of what a tap
-# focused. And a name that is a property of a document, on an img, form, embed or object, is taken out, and such an id
-# on an object: the element answered for the chapter document's own (<img name="close"> made doc.close() throw and the
-# chapter never loaded). The methods are Element's own, as a form's control hides the form's. All of it is the rule, so
-# it is pinned whole.
-BOOK_CONTROLS = "const BOOK_CONTROLS = ['referrerpolicy', 'ping', 'srcset', 'sizes', 'loading', 'preload', 'tabindex'];"
-ELEMENT_METHODS = 'const { getAttribute, removeAttribute } = Element.prototype;'
-STRIP_BOOK_CONTROLS = [
-    'function stripBookControls(root) {',
-    'for (const el of root.querySelectorAll(\'iframe, frame, link:not([href^="blob:"], [href^="data:"]), \'',
-    '+ \'meta[http-equiv], meta[name="referrer" i]\')) el.remove();',
-    'for (const attribute of BOOK_CONTROLS) {',
-    'for (const el of [root, ...root.querySelectorAll(`[${attribute}]`)]) removeAttribute.call(el, attribute);',
-    '}',
-    "for (const el of root.querySelectorAll('img, form, embed, object')) {",
-    'const hides = a => getAttribute.call(el, a) in document;',
-    "if (hides('name') || hides('id')) removeAttribute.call(el, 'name');",
-    "if (el.localName === 'object' && hides('id')) removeAttribute.call(el, 'id');",
-    '}',
-    '}',
-]
-# An HTML chapter's noscript holds text, as the frame's own parser (scripting on) reads it, not the elements DOMParser
-# (scripting off) makes of it.
-NOSCRIPT_AS_TEXT = "for (const el of root.querySelectorAll('noscript')) el.textContent = el.innerHTML;"
-# The one window.open of the reader (openOutside): a web or mail address only, no opener, no referrer.
-OPEN_OUTSIDE = ("if (['http:', 'https:', 'mailto:'].includes(url.protocol)) "
-                "window.open(url.href, '_blank', 'noopener,noreferrer');")
-# The lines of fillFrame that the scans of the whole script name: the one write into a chapter's frame (the doctype,
-# the book's policy, no-referrer and no look-up of a link's site, first), the parse of a page into a tree that loads
-# nothing (PARSE_PAGE), the strip called on it, and the one copy that puts the tree into the frame.
-POLICY_WRITE = ['doc.write(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${BOOK_POLICY}">`',
-                """+ '<meta name="referrer" content="no-referrer">"""
-                """<meta http-equiv="x-dns-prefetch-control" content="off">');"""]
-FILL_STRIP = 'if (parsed) stripBookControls(parsed);'
-# The copy into the frame. importNode, not adoptNode: WebKit loads no <source> of a sound or video moved from another
-# document.
-FILL_COPY = 'if (parsed) doc.replaceChild(doc.importNode(parsed, true), doc.documentElement);'
-# fillFrame, WHOLE, as code_lines gives it: the boundary function that puts a chapter into its frame. Any edit to its
-# code lines fails test_the_frame_fill_is_pinned and sends its writer to the browser check (docs/deps.md, "Updating
-# it"); a comment on a line of its own (or after a statement, with a space before and after its //), a blank line or
-# the indentation is no code line, and passes.
-FILL_FRAME = [
-    'async function fillFrame(frame, url) {',
-    "const svg = url.startsWith('data:');",
-    'let response = null;',
-    'try {',
-    'if (!svg) response = await fetch(url);',
-    "} catch (e) { console.warn('wpaste epub: a chapter could not be read', e); }",
-    "const essence = String(response?.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();",
-    "const media = { image: 'img', audio: 'audio', video: 'video' }[essence.split('/')[0]];",
-    "const text = svg ? `image/svg+xml\\n${decodeURIComponent(url.slice(url.indexOf(',') + 1))}`",
-    ": response && !media ? await response.text().catch(() => '') : '';",
-    'const doc = frame.contentDocument;',
-    'if (!doc) return;',
-    'const parsed = parsePage(text);',
-    FILL_STRIP,
-    'if (view.isFixedLayout) {',
-    "Object.assign(frame.style, { backgroundColor: '#fff', colorScheme: 'light' });",
-    "parsed?.style.setProperty('color-scheme', 'light', 'important');",
-    '}',
-    'doc.open();',
-    *POLICY_WRITE,
-    'try {',
-    FILL_COPY,
-    'else if (response) {',
-    "const root = doc.createElement('html');",
-    "const body = doc.createElement('body');",
-    "root.append(doc.createElement('head'), body);",
-    'if (media) {',
-    "body.style.margin = '0';",
-    'const el = body.appendChild(doc.createElement(media));',
-    'el.src = url;',
-    "if (media !== 'img') el.controls = true;",
-    '} else {',
-    "const pre = body.appendChild(doc.createElement('pre'));",
-    "pre.style.cssText = 'white-space: pre-wrap; overflow-wrap: break-word';",
-    'pre.textContent = text;',
-    '}',
-    'doc.replaceChild(root, doc.documentElement);',
-    '}',
-    '} finally {',
-    'doc.close();',
-    '}',
-    '}',
-]
-# Every DOMParser of reader.js: parsePage's and encrypted's (encryption.xml, never shown).
-DOM_PARSERS = [PARSE_PAGE[3],
-               "const entries = new DOMParser().parseFromString(xml, 'application/xml')"
-               ".getElementsByTagNameNS(ENC, 'EncryptedData');"]
-# What a chapter's document does: it clears the loading flag a frame later, then takes the keys, the links and the taps
-# (and, for a fixed layout, the swipe).
-ON_LOAD = [
-    'function onLoad({ detail: { doc, index } }) {',
-    'requestAnimationFrame(() => { loading = false; });',
-    "for (const player of doc.querySelectorAll('audio, video')) player.prepend('');",
-    "for (const type of ['touchstart', 'touchmove', 'touchend']) {",
-    'doc.documentElement.addEventListener(type, onPlayerTouch, { passive: true });',
-    '}',
-    "doc.addEventListener('keydown', onKey);",
-    "doc.addEventListener('click', e => onChapterLink(e, index));",
-    "doc.addEventListener('click', onChapterTap);",
-    "doc.addEventListener('touchstart', onTouchStart, { passive: true });",
-    "doc.addEventListener('touchmove', onTouchMove, { passive: false });",
-    "doc.addEventListener('touchend', onTouchEnd);",
-    '}',
-]
-
-
-def declarations(body):
-    """The declarations of a CSS block's body (css_blocks, comments out), each with its spaces made one."""
-    return [' '.join(d.split()) for d in body.split(';') if d.strip()]
-
-
-def top_level_function(script, name):
-    """The function `name` of a script, from its header to the brace that closes it (the first in column 0)."""
-    return re.search(r'^(?:async )?function ' + name + r'\b.*?^}$', script, re.M | re.S).group(0)
-
-
-def test_the_book_policy_is_pinned(shipped, client):
-    """The book's own policy, which each chapter's frame carries (BOOK_POLICY in reader.js, read out of it as text): no
-    script, no frame and no request but to the book's own files (no 'self': the board), each directive once, in any
-    order. The rest of the boundary exactly as written (BOUNDARY_LINES, HOOK_ATTACHED, ON_BOOK_FILE, PARSE_PAGE,
-    INERT_ITEMS), a tripwire for honest edits (an edit that changes a pinned line, a harmless one too, fails here and
-    sends its writer to the browser check): no file of a book is a page at its own address, where a browser gives it no
-    policy, so an XHTML or HTML page goes as text, which parsePage alone reads as a page, and an SVG file, a page or a
-    picture, is the one typed as a document, which epub.js gives a data: address (URL_LINE); a sound or video that is a
-    playlist by its first line goes as text too; onBookFile's first lines give a file the zip can't give, a
-    damaged entry, a stand-in of one line of text, before the rules read it. No other line names the hook, its function,
-    the page types or foliate-js's `transformTarget`; and why INERT's items are those (by `anyOf`, anchored): no script
-    can run from a file of one of those types (no document type, nothing ending +xml, nothing after the type),
-    text/plain in, and FALLBACK one of them. The rest of reader.js is the browser check's (docs/deps.md, "Updating
-    it")."""
+def test_no_type_that_a_file_of_a_book_keeps_can_run_a_script(shipped, client):
+    """reader.js's INERT, read by Python's `re` on samples: opened by its address in a tab of its own, a file of a type it
+    passes is no page (reader.js, the comment above PAGES). What becomes of a book's files is tests/browser_check.js's."""
     script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    lines = code_lines(script)
-    policy = js_list(lines, 'const BOOK_POLICY = [', "].join('; ');")
-    names = [part.split()[0] for part in policy]
-    assert len(names) == len(set(names))
-    assert directives('; '.join(policy)) == {
-        'default-src': ["'none'"], 'style-src': ['blob:', 'data:', "'unsafe-inline'"], 'img-src': ['blob:', 'data:'],
-        'font-src': ['blob:', 'data:'], 'media-src': ['blob:', 'data:'], 'form-action': ["'none'"],
-        'base-uri': ["'none'"]}
-    for line in BOUNDARY_LINES:
-        assert lines.count(line) == 1, line
-    assert lines.count(HOOK_ATTACHED[0]) == 1
-    at = lines.index(HOOK_ATTACHED[0])
-    assert lines[at:at + len(HOOK_ATTACHED)] == HOOK_ATTACHED
-    assert code_lines(top_level_function(script, 'onBookFile')) == ON_BOOK_FILE
-    assert code_lines(top_level_function(script, 'parsePage')) == PARSE_PAGE
-    assert [line for line in lines if 'onBookFile' in line] == [ON_BOOK_FILE[0], HOOK_ATTACHED[2]]
-    assert [line for line in lines if 'parsePage' in line] == [PARSE_PAGE[0], 'const parsed = parsePage(text);']
-    assert [line for line in lines if re.search(r'\bPAGES\b', line)] == [
-        BOUNDARY_LINES[0], ON_BOOK_FILE[10], PARSE_PAGE[1]]
-    assert [line for line in lines if 'transformTarget' in line] == HOOK_ATTACHED[1:]
-    assert js_list(lines, 'const INERT = anyOf([', ']);') == INERT_ITEMS
-    font_types = [item.replace('\\\\', '\\') for item in re.findall(r"'([^']*)'", BOUNDARY_LINES[3])]
-    inert = re.compile('^(?:' + '|'.join([item for item in INERT_ITEMS if item != '...FONT_TYPES,'] + font_types)
-                       + ')$')
-    assert all(inert.match(t) for t in ('text/plain', 'text/css', 'image/png', 'audio/mpeg', 'audio/mp4', 'video/webm',
+    # What anyOf puts around the types, read with them: the anchors are its own.
+    before, after = re.search(r"const anyOf = types => new RegExp\(`(.*)\$\{types\.join\('\|'\)\}(.*)`\);", script).groups()
+    fonts = re.search(r'const FONT_TYPES = \[(.*?)\];', script)[1]
+    inert = re.sub(r'//.*', '', re.search(r'const INERT = anyOf\(\[(.*?)\]\);', script, re.S)[1]) + fonts + ','
+    assert re.fullmatch(r"(?:\s*(?:'[^']*'|\.\.\.FONT_TYPES),)+\s*", inert)       # read whole, as the policy above
+    items = re.findall(r"'([^']*)'", inert)
+    assert len(items) == 6 and '...FONT_TYPES' in inert
+    kept = re.compile(before + '|'.join(items).replace('\\\\', '\\') + after)
+    assert all(kept.search(t) for t in ('text/plain', 'text/css', 'image/png', 'audio/mpeg', 'audio/mp4', 'video/webm',
                                         'font/woff2', 'application/font-woff'))
-    assert not [t for t in NOT_KEPT + XML_SUFFIXED + NOT_A_TYPE_ALONE if inert.match(t)]
-    assert inert.match(re.fullmatch(r"const FALLBACK = '([^';]*)(?:;[^']*)?';", BOUNDARY_LINES[5]).group(1))
-
-
-def test_the_frame_fill_is_pinned(shipped, client):
-    """fillFrame (reader.js), the one function that puts a chapter of a book into its frame, is part of the book's
-    security boundary, and is pinned WHOLE: its code lines, exactly as written (code_lines: no comment, and no
-    statement commented out on a line of its own), as onBookFile, parsePage, stripBookControls and onLoad are. Any
-    edit to its code lines, a harmless one too (a spelling, a renamed local, a moved line), fails here and sends its
-    writer to the browser check (docs/deps.md, "Updating it"); once that passes, FILL_FRAME changes to the new lines.
-    An edit to a comment on a line of its own (or after a statement, with a space before and after its //), a blank
-    line or the indentation changes no code line and passes. What the lines do, and what
-    that check must keep showing:
-    - the chapter's file is fetched and its text read (an SVG page's text is taken out of its data: address, which
-      nothing fetches) before the frame's document is opened, and nothing is awaited after the document is opened (it is
-      open for one synchronous run); a fetch that fails (its catch) leaves a blank frame, and so does a text that can't
-      be read (its catch);
-    - a page is parsed by DOMParser into a tree that loads and runs nothing (parsePage, pinned whole with the book's
-      policy: an HTML one's root read by Document's own getter, as a named element can answer .documentElement, and its
-      noscript holding text, as the frame's own parser, scripting on, reads it, not the elements DOMParser, scripting
-      off, makes of it, whose <link> would apply), the strip (stripBookControls) runs on that tree, and a copy of the
-      stripped tree goes into the frame (FILL_COPY, the only way a book's tree reaches it);
-    - the only write into the document is the doctype, BOOK_POLICY, no-referrer and no look-up of a link's site ahead
-      of a click, first, so the parser meets them before anything of the book (a write of the book's text would run its
-      markup through the live parser, where a <meta name="referrer"> met before a prerender hint sent the reader's whole
-      address, with no click);
-    - a fixed-layout page's frame is white, in the light scheme; a picture, sound or video chapter is shown by an
-      element made in the frame's document, with no margin around it, whose src is the one address fillFrame sets;
-    - the document is closed in `finally` (closing fires the load foliate-js waits for).
-    Beside the whole pin, scans of the whole script, tripwires for honest edits (they don't stop an edit that means to
-    get round them: the code is ours): two DOMParsers (parsePage's, encrypted's), one importNode, no adoptNode,
-    cloneNode, createDocument or loadDocument (no second path puts a tree in unstripped: foliate-js's own, which
-    `section.createDocument()` gives, would be one), one write, one `doc.open()`, fillFrame named only where it is
-    defined and handed out, the strip's call and its function whole, no other line naming a referrer, onLoad whole and
-    attached once before the first chapter loads. What the frame then shows (a picture, sound or text, the console's
-    words) is the browser check's."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    lines = code_lines(script)
-    assert code_lines(top_level_function(script, 'fillFrame')) == FILL_FRAME
-    assert [line for line in lines if 'DOMParser' in line] == DOM_PARSERS
-    assert not [line for line in lines if re.search(r'\b(?:adoptNode|cloneNode|createDocument|loadDocument)\b', line)]
-    assert [line for line in lines if 'importNode' in line] == [FILL_COPY]
-    assert [line for line in lines if re.search(r'\bwrite(?:ln)?\b', line)] == [POLICY_WRITE[0]]
-    assert lines.count('doc.open();') == 1
-    assert [line for line in lines if 'fillFrame' in line] == ['async function fillFrame(frame, url) {',
-                                                               'globalThis.wpasteFillFrame = fillFrame;']
-    # The strip, whole, and where it is called.
-    assert lines.count(BOOK_CONTROLS) == 1 and lines.count(ELEMENT_METHODS) == 1
-    assert code_lines(top_level_function(script, 'stripBookControls')) == STRIP_BOOK_CONTROLS
-    assert [line for line in lines if 'stripBookControls' in line] == [STRIP_BOOK_CONTROLS[0], FILL_STRIP]
-    # No other line of the script names a referrer (any case: not a policy set by property or attribute).
-    assert [line for line in lines if re.search('referrer', line, re.I)] == [
-        BOOK_CONTROLS, STRIP_BOOK_CONTROLS[2], POLICY_WRITE[1], OPEN_OUTSIDE]
-    # onLoad: its listeners, whole, attached once, before the first chapter loads (start's first init or goTo).
-    assert code_lines(top_level_function(script, 'onLoad')) == ON_LOAD
-    start = code_lines(top_level_function(script, 'start'))
-    assert lines.count("view.addEventListener('load', onLoad);") == 1
-    first_chapter = [i for i, line in enumerate(start) if re.search(r'\bview\.(?:init|goTo)\(', line)]
-    assert len(first_chapter) == 2 and start.index("view.addEventListener('load', onLoad);") < first_chapter[0]
+    assert not [t for t in NOT_KEPT + XML_SUFFIXED + NOT_A_TYPE_ALONE if kept.search(t)]
 
 
 def test_the_frames_sandbox_is_pinned():
@@ -709,10 +411,7 @@ def test_no_chapter_frame_is_sent_to_a_blob_address():
     the scan sees the spellings it lists, not a helper that takes the name as a variable, so it is the pinned digests
     and the update's diff read, docs/deps.md, "Updating it", that catch that form), and each renderer hands the frame
     and that address to the reader by its one pinned line (FILL_LINES), the only line of foliate-js naming
-    wpasteFillFrame. reader.js gives it fillFrame, once, and sets an address on one line only, inside fillFrame (the
-    src of the element it makes for a picture, sound or video: pinned with the fill, test_the_frame_fill_is_pinned). A
-    frame a chapter itself holds is taken out of it (stripBookControls, pinned there too). What the frame then shows is
-    the browser check's."""
+    wpasteFillFrame. That no frame moves as a book is read is tests/browser_check.js's."""
     for name in FOLIATE_SHA256:
         if not name.endswith('.js'):
             continue
@@ -720,12 +419,6 @@ def test_no_chapter_frame_is_sent_to_a_blob_address():
         assert not [line for line in lines if SETS_AN_ADDRESS.search(line)], name
         assert [line for line in lines if 'wpasteFillFrame' in line] == (
             [FILL_LINES[name].strip()] if name in FILL_LINES else []), name
-    script = foliate_source(os.path.join('..', 'reader.js'))
-    reader = code_lines(script)
-    assert [line for line in reader if 'wpasteFillFrame' in line] == ['globalThis.wpasteFillFrame = fillFrame;']
-    sets = [line for line in reader if SETS_AN_ADDRESS.search(line)]
-    assert len(sets) == 1 and sets == [line for line in code_lines(top_level_function(script, 'fillFrame'))
-                                       if SETS_AN_ADDRESS.search(line)]
 
 
 def test_the_address_scan_sees_each_way_to_set_one():
@@ -772,20 +465,9 @@ def test_the_font_book_obfuscates_a_well_formed_font():
         assert bytes(b ^ key[i % len(key)] for i, b in enumerate(z.read('OEBPS/font.ttf'))) != font
 
 
-# The key of an obfuscated font where the page has no Web Crypto: as many zeros as a SHA-1 has bytes.
-NO_WEB_CRYPTO = 'crypto.subtle ??= { digest: async () => new ArrayBuffer(20) };'
-
-
-def test_a_font_the_page_cant_restore_stops_no_book(shipped, client):
-    """foliate-js takes the SHA-1 of an IDPF-obfuscated font's key from crypto.subtle.digest, which a page over plain
-    HTTP off localhost doesn't have, and the whole book failed to open. The reader gives such a page a digest of zeros
-    before it opens the book, which leaves the font as it is (the text then shows in the next font), and foliate-js's
-    own files ask Web Crypto for nothing else (its bundled zip.js, which looks for other calls, does without them)."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    lines = code_lines(script)
-    # At the script's top level and before start() runs: foliate-js takes the key while the book opens.
-    assert lines.count(NO_WEB_CRYPTO) == 1 and f'\n{NO_WEB_CRYPTO}\n' in script
-    assert lines.index(NO_WEB_CRYPTO) < lines.index('start();')
+def test_the_library_asks_web_crypto_for_an_obfuscated_fonts_key_alone():
+    """A page over plain HTTP off localhost has no Web Crypto, and the reader gives it the one call that foliate-js's own
+    files make (its bundled zip.js, which looks for other calls, does without them)."""
     asked = [line for name in FOLIATE_SHA256 if name.endswith('.js') and not name.startswith('vendor/')
              for line in code_lines(foliate_source(name)) if 'crypto' in line]
     assert asked == ["const buffer = await globalThis.crypto.subtle.digest('SHA-1', data)"]
@@ -878,63 +560,6 @@ def test_the_nonce_comes_from_secrets(shipped, client, monkeypatch):
     monkeypatch.setattr(secrets, 'token_urlsafe', token)
     r, _ = reader(client, f'/p/preview/{m["id"]}')
     assert made == [(16, nonce_of(r))]
-
-
-def test_the_reader_page_holds_what_its_script_takes(shipped, client):
-    """Every element reader.js takes by its id is on the page, and the page keeps its shape: the doctype (standards
-    mode), the phone's viewport, the board's style sheet (the palette), the body's class (the reader's layout), and
-    its three lines for a book that can't be shown or didn't load, hidden until the script shows one."""
-    m = file_post(client, plain_book(), 'book.epub')
-    _, page = reader(client, f'/p/preview/{m["id"]}')
-    taken = set(re.findall(r"getElementById\('([^']+)'\)", client.get('/p/epub/static/reader.js').get_data(as_text=True)))
-    assert taken == {'book', 'place', 'prev', 'next', 'error', 'unloaded', 'encrypted'}
-    for element in taken:
-        assert len(re.findall(f' id="{element}"', page)) == 1, element
-    assert page.startswith('<!DOCTYPE html>\n')
-    assert '<meta name="viewport" content="width=device-width, initial-scale=1.0">' in page
-    assert '<link rel="stylesheet" href="/static/css/style.css">' in page
-    assert re.search(r'<body class="reader" data-', page)
-    assert re.findall(r'<p class="reader-error" id="([a-z]+)" hidden>', page) == ['error', 'unloaded', 'encrypted']
-
-
-# What comes over the network before the book is read (load, whole), and start's use of it.
-LOAD = [
-    'async function load() {',
-    'const [answer, cfi] = await Promise.all([',
-    "fetch(book), import('./foliate/epubcfi.js'), import('./foliate/view.js'), import('./foliate/vendor/zip.js'),",
-    "import('./foliate/epub.js'), import('./foliate/paginator.js'), import('./foliate/fixed-layout.js'),",
-    ']);',
-    "if (!answer.ok) throw new Error(`the book's address answered ${answer.status}`);",
-    'collapse = cfi.collapse;',
-    "return new File([await answer.blob()], 'book.epub');",
-    '}',
-]
-LOADED = ['let file;', 'try {', 'file = await load();', '} catch (error) {', 'fail(error, unloadedLine);', 'return;',
-          '}', 'try {', 'await view.open(file);']
-UNLOADED_LINE = "const unloadedLine = document.getElementById('unloaded');"
-UNLOADED = 'id="unloaded" hidden>This book couldn\'t be loaded. Reload the page to try again.</p>'
-
-
-def test_a_book_that_did_not_load_says_so(shipped, client):
-    """A lost connection is told from a book that can't be read: the reader fetches the book itself, and names every
-    module of foliate-js a book needs, before foliate-js opens it, and what fails there shows the line that says to
-    reload. So no module is imported on its own (one that failed left "Opening…" for ever), and the ones named are all
-    the shipped ones that another names by import() (view.js would ask for them later) and the two the reader uses."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    lines = code_lines(script)
-    assert code_lines(top_level_function(script, 'load')) == LOAD and lines.count('let collapse;') == 1
-    start = code_lines(top_level_function(script, 'start'))
-    at = start.index(LOADED[0])
-    assert start[at:at + len(LOADED)] == LOADED and lines.count(UNLOADED_LINE) == 1
-    assert 'line.hidden = false;' in code_lines(top_level_function(script, 'fail'))      # the line it is given
-    assert [line for line in lines if re.search(r'\bimport\b', line)] == LOAD[2:4]
-    named = set(re.findall(r"'\./foliate/([^']+)'", '\n'.join(LOAD)))
-    later = {os.path.normpath(os.path.join(os.path.dirname(name), m))
-             for name in FOLIATE_SHA256 if name.endswith('.js')
-             for m in re.findall(r"import\(\s*'([^']+)'", '\n'.join(code_lines(foliate_source(name))))}
-    assert named == (later & set(FOLIATE_SHA256)) | {'view.js', 'epubcfi.js'}
-    _, page = reader(client, f'/p/preview/{file_post(client, plain_book(), "book.epub")["id"]}')
-    assert UNLOADED in page
 
 
 def test_the_book_is_served_as_the_board_serves_it(shipped, client):
@@ -1289,174 +914,6 @@ def test_the_slow_test_book_has_a_slow_second_chapter():
     assert all(files.read(f'OEBPS/chapter{n}.xhtml').count(b'<p>') == 30 for n in (1, 3))
 
 
-# The reader's answers to a tap and to a player's touch, what holds them while a chapter loads, and what it does with
-# each page's range (code_lines: no comment). No test runs them: their test is the browser check by hand
-# (docs/deps.md, "Updating it").
-TAP_TURNS = ['if (at < 1 / 3) go(() => view.goLeft());',
-             'else if (at > 2 / 3) go(() => view.goRight());']
-# Nothing moves while the book opens, a chapter loads or a fixed-layout book's last turn is under way: go(), and what
-# sets the flags it reads.
-HELD = ['let loading = false, turning = false;', 'const held = () => loading || turning || !shown;']
-GO = [
-    'function go(move) {',
-    'if (held()) return;',
-    'const turn = move();',
-    'if (!view.isFixedLayout) return;',
-    'turning = true;',
-    'turn.finally(() => { turning = false; });',
-    '}',
-]
-WATCH_LOADS = [
-    'function watchLoads() {',
-    'const { renderer } = view;',
-    "const damaged = URL.createObjectURL(new Blob([`text/html\\n${DAMAGED}`], { type: FALLBACK }));",
-    'const snap = renderer.snap.bind(renderer);',
-    'renderer.snap = (vx, vy) => go(() => snap(vx, vy));',
-    'for (const section of view.book.sections) {',
-    'const load = section.load;',
-    'section.load = async () => {',
-    'loading = true;',
-    'let src = null;',
-    'try {',
-    'src = await load();',
-    '} catch (e) {',
-    "console.warn('wpaste epub: a chapter could not be loaded', e);",
-    '}',
-    'return src || damaged;',
-    '};',
-    '}',
-    '}',
-]
-WATCH_CALL = 'if (!view.isFixedLayout) watchLoads();'
-# Every line of the reader that calls a move of the book, in order: each goes through go() (the keys' through the
-# `go(turn);` after them), but start's own two, which must run while a flag may still be set.
-MOVE = re.compile(r'\bview\.(?:renderer\.)?(?:goLeft|goRight|prev|next|goTo|init|snap)\b')
-MOVES = [
-    "if (e.key === 'ArrowLeft' && !e.shiftKey) turn = () => view.goLeft();",
-    "else if (e.key === 'ArrowRight' && !e.shiftKey) turn = () => view.goRight();",
-    "else if (e.key === 'PageUp') turn = () => view.prev();",
-    "else if (e.key === 'PageDown') turn = () => view.next();",
-    "else if (e.key === ' ' && !control) turn = () => (e.shiftKey ? view.prev() : view.next());",
-    *TAP_TURNS,
-    'go(() => (dx < 0 ? view.goRight() : view.goLeft()));',
-    'requestAnimationFrame(() => go(() => view.goTo(target)));',
-    "try { await view.init({ lastLocation: place }); } catch (e) { console.warn('wpaste epub: the saved place', e); }",
-    "if (!shown) await view.goTo(Math.max(0, view.book.sections.findIndex(s => s.linear !== 'no')));",
-    "turnButtons[0].addEventListener('click', () => go(() => view.prev()));",
-    "turnButtons[1].addEventListener('click', () => go(() => view.next()));",
-]
-ON_PLAYER_TOUCH = [
-    'function onPlayerTouch(e) {',
-    "if (e.target.closest?.('audio[controls], video[controls]')) e.stopPropagation();",
-    '}',
-]
-PLACE_MAX = 'const PLACE_MAX = 4000;'
-KEEP_PLACE = [
-    'function keepPlace(cfi) {',
-    'if (cfi.length > PLACE_MAX) return;',
-    "try { localStorage.setItem(key, cfi); } catch (e) { /* blocked or full: the place isn't kept */ }",
-    '}',
-]
-ON_RELOCATE = [
-    'function onRelocate({ detail }) {',
-    'shown = true;',
-    'const { cfi, range } = detail;',
-    'const noBox = range?.getClientRects().length === 0;',
-    "const nothing = noBox && range.collapsed && range.endContainer.localName === 'body';",
-    'if (noBox) range.collapse(false);',
-    'if (!nothing) {',
-    'seen = range;',
-    'if (cfi) keepPlace(noBox ? collapse(cfi, true) : cfi);',
-    '} else if (seen?.startContainer.ownerDocument === range.startContainer.ownerDocument) {',
-    'range.setStart(seen.startContainer, seen.startOffset);',
-    'range.setEnd(seen.endContainer, seen.endOffset);',
-    '}',
-    "placeText.textContent = Number.isFinite(detail.fraction) ? `${Math.round(detail.fraction * 100)}%` : '';",
-    '}',
-]
-
-
-def test_nothing_moves_while_a_chapter_loads(shipped, client):
-    """Only the paginator's next() and prev() take its lock (goTo looks at it, the snap at the end of a touch does
-    neither), so a snap or a goTo loaded a second chapter beside one that was loading and took away the frame the first
-    waited on (a chapter skipped, or no turn until a reload). So every move of the reader and the snap go through go(),
-    which holds them until the first page shows and, in a reflowable book, from a section's load until a frame after its
-    document has loaded (onLoad, pinned whole with the frame fill). A load that gives no file, or throws, gives the
-    page that says this part of the book is damaged, so every load ends in a document (with no file the paginator showed
-    the chapter before again; its own catch loses its place in the book). The fixed-layout renderer has no lock: two
-    turns at once left the first one's pages up, behind the place the book was then at, so there a turn holds the next
-    until its promise is done."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    lines = code_lines(script)
-    for line in HELD:
-        assert lines.count(line) == 1, line
-    assert code_lines(top_level_function(script, 'go')) == GO
-    assert code_lines(top_level_function(script, 'watchLoads')) == WATCH_LOADS
-    assert [line for line in lines if re.search(r'\bloading\b', line) and line != BOOK_CONTROLS] == [
-        *HELD, 'loading = true;', 'requestAnimationFrame(() => { loading = false; });']
-    assert [line for line in lines if MOVE.search(line)] == MOVES
-    assert code_lines(top_level_function(script, 'onKey'))[-3:] == ['e.preventDefault();', 'go(turn);', '}']
-    # Installed once the book is open (there is a renderer), before the first chapter loads.
-    start = code_lines(top_level_function(script, 'start'))
-    assert lines.count(WATCH_CALL) == 1
-    first_chapter = [i for i, line in enumerate(start) if re.search(r'\bview\.(?:init|goTo)\(', line)]
-    assert start.index('await view.open(file);') < start.index(WATCH_CALL) < first_chapter[0]
-
-
-def test_a_book_in_a_right_to_left_language_is_read_the_way_its_pages_lie(shipped, client):
-    """foliate-js lays a reflowable book's pages by the book's language where a chapter says no direction (view.js), but
-    `book.dir`, which the keys, a tap and the bar's arrows go by, is the package's
-    page-progression-direction, mostly none: an Arabic or Hebrew book turned back on a tap on the left. The reader goes by the
-    language there, but not for a fixed-layout book, whose pages lie by `book.dir` alone. What the page does is checked by
-    hand (docs/deps.md)."""
-    start = code_lines(top_level_function(client.get('/p/epub/static/reader.js').get_data(as_text=True), 'start'))
-    assert start[start.index("if (view.book.dir === 'rtl') {") - 1] == \
-        "if (!view.isFixedLayout && view.language.direction === 'rtl') view.book.dir = 'rtl';"
-
-
-def test_a_players_touch_is_the_players(shipped, client):
-    """A touch on a player with controls stops at the chapter's root, before the listeners on its document (a drag
-    along a player turned the page; where the root's listeners are added is onLoad's, pinned whole with the frame
-    fill), and wherever a finger can drag (a touchscreen laptop too) the page takes no overscroll either way (Chromium
-    took a sideways drag on a player's controls as "back"; a drag down could bounce the page or reload it)."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    assert code_lines(top_level_function(script, 'onPlayerTouch')) == ON_PLAYER_TOUCH
-    css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
-    coarse = [body for depth, selector, body in css if (depth, selector) == (0, '@media (any-pointer: coarse)')]
-    assert any(selector == 'html' and 'overscroll-behavior: none' in declarations(body)
-               for block in coarse for _, selector, body in css_blocks(block))
-
-
-def test_the_page_hides_no_overflow(shipped, client):
-    """The reader's page (as html, body, :root or .reader) sets no overflow: body's `overflow: hidden`, which a
-    browser takes for the whole window, had Chromium leave a sound player on the page after its chapter's first
-    unpainted, and dead to a tap, at some window widths below about 480 px (the browser check: docs/deps.md, "Updating
-    it"). The page has nothing to scroll without it: the bar alone, where its buttons don't fit, scrolls."""
-    css = css_blocks(client.get('/p/epub/static/reader.css').get_data(as_text=True))
-    page = [d for _, selector, body in css if re.search(r'(?:^|,) *(?:html|body|:root|\.reader)(?![-\w])', selector)
-            for d in declarations(body)]
-    assert 'display: flex' in page and not [d for d in page if d.startswith('overflow')]
-    bar = [d for depth, selector, body in css if (depth, selector) == (0, '.reader-bar') for d in declarations(body)]
-    assert 'overflow: auto' in bar
-
-
-def test_a_place_with_no_box_is_kept(shipped, client):
-    """A range with no box is kept by its end, in storage and in the range foliate-js holds (for a turn of the
-    screen), and a page with nothing in view keeps the place before, in both. The empty text each player gets first,
-    for a player whose first child is its <source>, is onLoad's, pinned whole with the frame fill."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    assert code_lines(script).count('let seen = null;') == 1
-    assert code_lines(top_level_function(script, 'onRelocate')) == ON_RELOCATE
-
-
-def test_a_place_no_real_book_has_is_not_kept(shipped, client):
-    """A place carries ids of the book's whole, so its length is the book's to choose: one over PLACE_MAX isn't kept
-    (one of millions of characters filled the site's storage for every other book, and for the theme)."""
-    script = client.get('/p/epub/static/reader.js').get_data(as_text=True)
-    assert code_lines(script).count(PLACE_MAX) == 1
-    assert code_lines(top_level_function(script, 'keepPlace')) == KEEP_PLACE
-
-
 def test_the_paginator_does_what_the_reader_rests_on():
     """Lines of foliate-js's paginator that reader.js's touches, loads and places rest on, so that an update which
     changes one fails here and sends its writer to docs/deps.md ("Updating it"): the chapter's touches are heard on its
@@ -1482,27 +939,3 @@ def test_the_paginator_does_what_the_reader_rests_on():
         assert lines.count(line) == 1, line
     at = lines.index('this.snap(this.#touchState.vx, this.#touchState.vy)')
     assert 'requestAnimationFrame(() => {' in lines[at - 3:at]
-
-
-def test_reader_script_keeps_its_rules(shipped, client):
-    """A few lines of the reader's script, as text (no test runs it: its test is the browser check by hand, docs/deps.md,
-    "Updating it"), the scans for spellings a tripwire for honest edits: the two lines that touch storage each start
-    with a `try`; the one open() call (bare or a method: window.open, globalThis.open) names only web and mail
-    addresses and opens with no opener and no referrer, and external-link is handled by a function whose first
-    statement cancels foliate-js's own open; and no line parses markup into the reader's own page (innerHTML,
-    outerHTML, insertAdjacentHTML, createContextualFragment, setHTML, setHTMLUnsafe, parseHTMLUnsafe) or runs text
-    (eval, new Function), and none writes a document but fillFrame's one write of the book's policy into a chapter's
-    own frame (test_the_frame_fill_is_pinned). innerHTML is read once, in parsePage, from a DOMParser tree."""
-    lines = code_lines(client.get('/p/epub/static/reader.js').get_data(as_text=True))
-    storage = [line for line in lines if 'localStorage' in line]
-    assert len(storage) == 2 and all(line.startswith('try { ') for line in storage)
-    opened = [line for line in lines
-              if re.search(r'\bopen\(', line) and line not in ('await view.open(file);', 'doc.open();')]
-    assert opened == [OPEN_OUTSIDE]
-    assert "view.addEventListener('external-link', onExternalLink);" in lines
-    assert lines[lines.index('function onExternalLink(e) {') + 1] == 'e.preventDefault();'
-    sinks = (r'innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|parseHTMLUnsafe|'
-             r'document\.write|eval\(|new Function')
-    assert [line for line in lines if re.search(sinks, line)] == [NOSCRIPT_AS_TEXT]
-    assert [line for line in lines if re.search(r'\bwrite(?:ln)?\b', line)] == [POLICY_WRITE[0]]
-    assert lines.count('doc.open();') == 1

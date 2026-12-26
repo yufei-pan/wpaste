@@ -145,12 +145,13 @@ p.lead { font-style: italic; }
 
 
 def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:5f0d2c8e-0000-4000-8000-000000000001',
-               language='en'):
+               language='en', id_length=0):
     '''A small valid EPUB 3: a contents page, `chapters` chapters of `paragraphs` numbered paragraphs each (several
     pages each on a phone), a style sheet, and in the first chapter an SVG picture and links: to that chapter's end,
     to the next chapter, and, by an SVG link, to the last (each followed in the book by a tap, a click or Enter). The
     third chapter's numbered paragraphs have a tabindex, for the browser check's taps among them. `language` is the
-    book's own, which alone lays an Arabic one from the right: it names no page-progression-direction.'''
+    book's own, which alone lays an Arabic one from the right: it names no page-progression-direction. `id_length`: how
+    many letters the id of each paragraph gets, which a place in the book then holds.'''
     files = {'META-INF/container.xml': CONTAINER, 'OEBPS/style.css': STYLE, 'OEBPS/picture.svg': PICTURE}
     manifest = [('nav', 'nav.xhtml', 'application/xhtml+xml', 'nav'), ('css', 'style.css', 'text/css', None),
                 ('pic', 'picture.svg', 'image/svg+xml', None)]
@@ -164,7 +165,8 @@ def plain_book(title='A plain book', chapters=3, paragraphs=40, ident='urn:uuid:
         href = f'chapter{n}.xhtml'
         focus = ' tabindex="0"' if n == 3 else ''
         words = 'The quick brown fox jumps over the lazy dog. ' * 6
-        paras = '\n'.join(f'<p{focus}>Chapter {n}, paragraph {k}. {words}</p>' for k in range(1, paragraphs + 1))
+        ident_of = lambda k: f' id="{"x" * id_length}{k}"' if id_length else ''
+        paras = '\n'.join(f'<p{focus}{ident_of(k)}>Chapter {n}, paragraph {k}. {words}</p>' for k in range(1, paragraphs + 1))
         first = f'<p><img src="picture.svg" alt="a picture"/></p>\n{links}' if n == 1 else ''
         end = f'\n<p id="end">The end of chapter {n}.</p>' if n == 1 else ''
         files[f'OEBPS/{href}'] = xhtml(f'Chapter {n}', f'<h1>Chapter {n}</h1>\n<p class="lead">{escape(title)}</p>\n'
@@ -320,7 +322,7 @@ def hostile_book(origin='http://localhost:8000', board='', scripts=None,
     removed, in Chromium; Firefox sends no hint); and chapter 15's hint, the first of its document, reached the
     logging server with no Referer with the call removed too. What Referrer then hint checks is the other leak, the fill
     of 859e6ee (before the parse-first change, dba9186), which wrote an HTML chapter's text into the live frame
-    (test_the_frame_fill_is_pinned forbids any write of it): with that reader chapter 15's hint reached the logging
+    (as shipped, none is written there): with that reader chapter 15's hint reached the logging
     server with the reader's whole address as its Referer, with no click, in Chromium (opened first or after the other
     chapters); with the reader as shipped, none. A ping: Chromium and Firefox sent none, strip or none (the book's
     policy stops it, or the browser), so the Pings chapter's traps fired in no run of either; Playwright's WebKit sent

@@ -61,10 +61,11 @@ function canRead()   { return BOARD_AUTHED || ['read', 'append', 'public'].inclu
 function canPost()   { return BOARD_AUTHED || openBoard(); }
 function canDelete() { return BOARD_AUTHED || BOARD_PERM === 'public'; }
 
+// A text as it is written into markup, between tags or in a quoted attribute.
 function esc(s) {
 	const d = document.createElement('div');
 	d.textContent = s == null ? '' : String(s);
-	return d.innerHTML;
+	return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // ===========================================================================
@@ -554,9 +555,8 @@ for (const id of PICKERS) {
 // bound. The text itself is untouched: Copy gives it as it was posted. Each block of a Markdown post that holds such a
 // character, however short, takes its direction from its own text (`dir="auto"`): the blocks alone, so that text outside
 // every block turns none of them, and in an HTML post the HTML says it. This comment is the one place
-// that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py pins the
-// statements below it (the class literal, the bounds, buildTextElement) and checks RTL_CAPABLE against
-// Unicode 15.1, not this wording; docs/limitations.md says what the rule is for, what it measured and what the
+// that states the rule's scope (the characters, the bounds, what is counted, what stays outside); tests/test_page_load.py
+// checks RTL_CAPABLE against Unicode 15.1; docs/limitations.md says what the rule is for, what it measured and what the
 // operator sees.
 //
 // RTL_CAPABLE (Unicode 15.1, Python 3.13's unicodedata): every code point of the ranges below, which hold the
@@ -959,8 +959,8 @@ function showLinked(card) {
 	const page = document.documentElement;
 	const named = () => location.hash === '#' + card.id;
 	let at = null;
-	const hold = new ResizeObserver(() => {
-		if (!named()) return leaveLinked();
+	const go = () => {
+		if (!named()) return;       // the hold has been left, or is about to be (hashchange)
 		if (at === null && document.activeElement === document.body) {
 			card.tabIndex = -1;
 			card.focus({ preventScroll: true });
@@ -969,6 +969,15 @@ function showLinked(card) {
 		card.scrollIntoView();
 		at = scrollY;
 		page.style.minHeight = at + innerHeight + 'px';
+	};
+	// Each report is answered twice, at once and two frames on. A go-to changes which cards are near the screen, and WebKit
+	// draws or skips them (content-visibility) late in the next frame: a card drawn for a moment can take its height and
+	// give it back between two reports, so that the list is as tall as last reported, nothing more is said, and the linked
+	// card has moved. Two frames on, that has settled, and a scroll of the visitor's own has been heard first. Going to
+	// the card at every card drawn or skipped instead never ends there: each go-to has WebKit skip and draw some anew.
+	const hold = new ResizeObserver(() => {
+		go();
+		requestAnimationFrame(() => requestAnimationFrame(go));
 	});
 	const moved = () => {
 		if (at === null || Math.abs(scrollY - at) <= 1) return;
@@ -1577,6 +1586,7 @@ async function deleteAllMessages() {
 	if (!r.ok) showToast((await r.json().catch(() => ({}))).message || 'Delete all failed');
 	checkForUpdates();
 }
+document.getElementById('deleteAllBtn').onclick = deleteAllMessages;
 
 // ===========================================================================
 // Modal infrastructure
