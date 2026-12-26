@@ -1,18 +1,20 @@
 # Known limitations and deferrals
 
-Deferred entries are planned work; known limitations are approved by the repo's owner. Reviewers read this first and
-don't raise these again without new evidence.
+Deferred entries are planned work; known limitations are approved by the repo's owner. "The owner" is the repo's owner,
+and chief is the agent that decides for them. Reviewers read this first and don't raise these again without new
+evidence.
 
 ### Successful setups and logins are not throttled
 - Kind: known limitation.
 - What the operator sees: anyone may make boards, as many and as fast as the server answers, and each stays until its
-  owner or the operator deletes it. One that is never used costs its row in the registry and nothing else that could be
-  measured (400 of them). Boards in use cost more: 400 of them, loaded, took 400 threads and two thirds to four fifths
-  of a CPU core (an eighth once idle for ten minutes), and the slowest of 20 page loads took 50 to 470 ms, against 5 to
-  10 without them (2026-12-25, in a container on a busy host). So many boards in use slow every page of every board, and
-  with thousands the server reaches what its service may start (systemd's `TasksMax`) or hold in memory, and then
-  answers slowly or not at all. A restart doesn't help while they are there. What the operator does: stop the service,
-  `admin list`, `admin remove-board` for each board that isn't theirs, start. What logins leave behind: the next entry.
+  owner or the operator deletes it. One that is never used costs its row in the registry: 400 of them took no thread,
+  memory or CPU that could be measured. Boards in use cost more: 400 of them, loaded, took 400 threads and two thirds to
+  four fifths of a CPU core (an eighth once idle for ten minutes), and the slowest of 20 page loads took 50 to 470 ms,
+  against 5 to 10 without them (2026-12-25, in a container on a busy host). With that many boards in use, every page of
+  every board is slower, and with thousands the server reaches what its service may start (systemd's `TasksMax`) or hold
+  in memory, and then answers slowly or not at all. A restart doesn't help while they are there. What the operator does:
+  stop the service, `admin list`, `admin remove-board` for each board that isn't theirs, start. What logins leave
+  behind: the next entry.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number and is only as good as the client address:
   with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner too. The fix, if needed: a
@@ -27,10 +29,11 @@ don't raise these again without new evidence.
 - Kind: deferred.
 - What the operator sees: each setup, login, logout and change of settings adds a line of about 0.3 KB to the registry
   (`boards.nsv`), and the server never writes the file anew. Normal use takes years to make it large. After a flood of
-  logins or setups, a tool that reads it whole may refuse it: the `wpaste` command takes 16 MiB, some 50,000 logins. To
-  make it small again, stop the service, keep a copy of the file, and in the folder that holds it run, with the Python
-  the server runs with, `python -c "import TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which
-  leaves one line for each board (tried with TSVZ 5.21 and 5.29, 2026-12-26).
+  logins or setups, a tool that reads it whole may refuse it: the `wpaste` command, which reads a board's secret from
+  this file on the server's host, reads at most 16 MiB, some 50,000 logins. To make it small again, stop the service,
+  keep a copy of the file, and in the folder that holds it run, with the Python the server runs with, `python -c "import
+  TSVZ; TSVZ.TSVZed('boards.nsv', verbose=False).rewrite(force=True)"`, which leaves one line for each board (tried with
+  TSVZ 5.21 and 5.29, 2026-12-26).
 - Why: TSVZ writes a file anew over the old one, and a crash in the middle of that could cost a board its secret, which
   nothing brings back. The fix belongs in TSVZ: a rewrite that can lose no line is planned for its 5.31, and the server
   will then make the registry small by it, as it does the boards' indexes.
@@ -59,14 +62,14 @@ don't raise these again without new evidence.
     again at once, so each open tab of the board takes about two more threads a minute (four when it was opened after
     the hang), and one tab stops the whole site in half an hour to an hour (from the code, not timed). `wpaste-lists`,
     the one background thread that rebuilds lists after a change, stops at that list too, so no board's list is rebuilt
-    in the background any more: the next request for it builds it.
+    in the background any more: each list is then built by the first request that asks for it.
   - A plugin's own page or action: one thread for each request that runs it.
-  - The import: one thread, and every reload after it. The site goes on with the plugins already loaded (none, at the
-    first load after a start), takes up no later plugin change, and logs nothing. The request that started the load gets
-    no answer: the first one after a start or a plugin change that looks at the plugins, which is a page load (it draws
-    nothing until it is reloaded), a poll or a list (the live dot reads "offline", or "connecting" at the page's first
-    list, until the next poll answers; on a tab whose polls the server holds it stays "live"), or a plugin's page, file
-    or action (the button says after 30 s that no answer came).
+  - The import: one that hangs holds one thread, and no plugin is reloaded until a restart. The site goes on with the
+    plugins already loaded (none, at the first load after a start) and logs nothing. One request never gets an answer:
+    the first that needs the plugins after a start or a plugin change. That is a page load (it draws nothing until it is
+    reloaded), a poll or a list, or a plugin's page, file or action (the button says after 30 s that no answer came).
+    After such a poll or list the live dot reads "offline", or "connecting" at the page's first list, until the next
+    poll answers; on a tab whose polls the server holds it stays "live".
 
   To take the plugin out, run `admin plugins disable NAME` or remove its folder; then restart.
 - Why: plugins are trusted code like the core, where a hang does the same, and Python cannot stop a stuck thread. The
@@ -88,8 +91,8 @@ don't raise these again without new evidence.
 - What the operator sees: when all 96 places for uploads and downloads are taken, one transfer is ended for each new
   one, first those of visitors who are logged in to no board. So such a visitor's upload, on the public board too, can
   fail and must be sent again, and a download can stop part way. A browser that is logged in to one of the operator's
-  boards is spared on every board, the public one too, and an agent that sends a board's code is spared on that board,
-  as long as that board is older than those the others are logged in to.
+  boards is spared on every board, the public one too, and an agent that sends a board's code is spared on that board.
+  Both hold only while the oldest board they are logged in to is older than the others'.
 - Why: a visitor who is logged in to no board can't be told from a stranger. Log in to a board before anything big.
 - Revisit when: it happens without anybody meaning harm.
 - Approved: 2026-12-25, chief's decision (C1354), option "Known limitation (Recommended)"; undo words: "give visitors
@@ -125,8 +128,8 @@ don't raise these again without new evidence.
   page of every board, and a page's dot says "offline" now and then. The site is quick again 4 to 11 s after they stop.
   On boards of 19,000 files and of 35 MB of texts, another page's poll took 1 to 4 s, 6.6 at worst (2026-12-25, a busy
   host).
-- Why: one small server can always be slowed by somebody who means to. A bound on the requests that wait would hand out
-  lists that lack the newest post, to the one who has just sent it too.
+- Why: one small server can always be slowed by somebody who means to. A limit on how many requests may wait would mean
+  answering some with an old list, even the one who has just posted.
 - Revisit when: it is seen.
 - Approved: 2026-12-25, chief's decision (C1408), option "Known limitation (Recommended)".
 
@@ -153,8 +156,8 @@ don't raise these again without new evidence.
   or on localhost, in the book's. A text that needs its own font (a script the device has no font for) reads badly
   there.
 - Why: foliate-js undoes the obfuscation with a SHA-1 from the browser's Web Crypto, which a page served over plain HTTP
-  off localhost doesn't have; the reader gives it a key that leaves the font as it is, so the book opens. The font
-  itself would take a SHA-1 of our own, about 20 lines.
+  off localhost doesn't have; the reader gives it a key of zeros, which leaves the font scrambled, so the book still
+  opens. The font itself would take a SHA-1 of our own, about 20 lines.
 - Revisit when: an operator serving the board over plain HTTP reports it.
 - Approved: 2026-12-25, chief's decision (C1353), option "Known limitation (Recommended)"; it takes the place of the
   entry approved as C597; undo words: "unscramble such fonts with our own code".
@@ -167,8 +170,8 @@ don't raise these again without new evidence.
   address, which the reader offers no way to copy unless the book also shows it as a picture.) In the reader a book asks
   nothing of any site until a link in it is followed (2026-12-25, Chromium 160, WebKit 27.2 and Firefox 162; Safari
   itself unchecked).
-- Why: an `<img>` takes an SVG picture only as an SVG document, and a policy written into one doesn't hold in every
-  browser once it is opened by its address.
+- Why: an `<img>` can only show an SVG picture from a file that also runs as a page when opened by its address, and a
+  rule written into the file against that doesn't hold in every browser.
 - Revisit when: books from strangers are read on a board.
 - Approved: 2026-12-08, the user: "Known limitation (Recommended)". Corrected 2026-12-09, the user: "Correct the entry
   (Recommended)". Cut down to this on 2026-12-24 by the user's pick on frames and hint links, "Take them out
@@ -206,8 +209,9 @@ don't raise these again without new evidence.
   source (`shouldRemoveAllButCookiesFor` in `ResourceLoadStatisticsStore.cpp`, branches safari-7625 and safari-7626,
   which Safari 27.3 comes from; 2026-12-26), not timed in Safari. webkit.org/tracking-prevention still says 7, which the
   source keeps for a site reached from a tracker by a link that carries tracking data.
-- Revisit when: the owner loses a place to it, or a Safari has WebKit's change e5f3353 (2026-12-10), which ends this
-  deletion for every other site while Safari takes tracking data out of links (then the entry can go).
+- Revisit when: the owner loses a place to it, or a Safari has WebKit's change e5f3353 (2026-12-10): while Safari takes
+  tracking data out of links, it ends this deletion for every site but a tracker and one reached from a tracker by a
+  link with tracking data. Then the entry can go.
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
@@ -216,9 +220,9 @@ don't raise these again without new evidence.
   the book that its spine (its reading order) doesn't list, such as a picture, a PDF or a page left out, or to a `tel:`
   or `sms:` address. Links to the book's pages (one the spine marks `linear="no"` too), to a place in a page, and to web
   and mail addresses work.
-- Why: such links are rare, and the book's own error: EPUB 3.3 ("The spine element") requires every document of the book
-  that a link leads to in the spine. Opening one needs an address made outside foliate-js's hooked path, where the
-  reader gives each file its type (`onBookFile`).
+- Why: such links are rare, and the book's own error: EPUB 3.3 ("The spine element") requires that every document of the
+  book a link leads to is listed in the spine. Opening one needs an address made outside foliate-js's hooked path, where
+  the reader gives each file its type (`onBookFile`).
 - Revisit when: a real book needs it.
 - Approved: 2026-12-08, chief's decision (C601), option "Known limitation (Recommended)".
 
@@ -261,9 +265,9 @@ don't raise these again without new evidence.
 
 ### A text file that doesn't say its encoding can open in the wrong letters
 - Kind: known limitation.
-- What the operator sees: Open on a text file in an encoding other than UTF-8, or UTF-16 with a byte-order mark, shows
-  the letters of the encoding the browser picks. The ASCII in it shows right, but for a letter right after one past
-  ASCII, which a wrong guess can swallow. Download gives the bytes as they are.
+- What the operator sees: Open on a text file that is neither UTF-8 nor UTF-16 with a byte-order mark shows the letters
+  of the encoding the browser picks. The ASCII in it shows right, but for a letter right after one past ASCII, which a
+  wrong guess can swallow. Download gives the bytes as they are.
   - Chromium and Firefox guess from the text. On real sentences (Chromium 160 and Firefox 162, 2026-12-24) they were
     right on Chinese (GBK, Big5), Japanese (Shift JIS, EUC-JP), Korean, Russian, Greek, Polish and Windows-1252 texts,
     and wrong on German in the DOS code page 850 and on Vietnamese; Chromium also on Czech in ISO-8859-2 and a short
@@ -277,13 +281,14 @@ don't raise these again without new evidence.
   The first 8 KiB decide for the whole file. So some files show wrong letters in every browser: one that is plain ASCII
   there and holds another encoding's letters further on (each shows as �); a short text in another encoding that passes
   for broken UTF-8 (10 of 199,949 runs of 3 to 10 Chinese, Japanese or Korean letters); and a UTF-8 text with a broken
-  byte there and four or fewer whole characters past ASCII to each (the dashes and ticks of an English log, say).
+  byte there and at most four intact non-ASCII characters for each broken one (the dashes and ticks of an English log,
+  say).
 
   Some texts get no Open, only Download: UTF-16 without a mark, or broken after it; and one that is in another encoding,
-  or in broken UTF-8 with few characters past ASCII, and holds a control byte there that only binary files hold (a
-  terminal capture's bell or backspace). A binary file with no such byte there gets Open and shows garbage: 29 of some
-  127,000 on one host, 28 of them under 100 bytes, fuzzers' test inputs left out. (A file named `.html` or `.htm` on a
-  private or Read-only board opens as a page, not here.)
+  or in broken UTF-8 with few characters past ASCII, and holds a control byte there that usually means a binary file (a
+  terminal capture's bell or backspace is one). A binary file with no such byte there gets Open and shows garbage: 29 of
+  some 127,000 on one host, 28 of them under 100 bytes, fuzzers' test inputs left out. (A file named `.html` or `.htm`
+  on a private or Read-only board opens as a page, not here.)
 - Why: nothing in such a file says what it is; a guess of our own needs a detector, a new dependency for what Chromium
   and Firefox already do.
 - Revisit when: the owner meets a file on the board that they can't read this way.
@@ -327,12 +332,13 @@ don't raise these again without new evidence.
 ### A post made to be slow can hold a tab for a few seconds
 - Kind: known limitation.
 - What the operator sees: on a board anyone may post to, a text post of up to 64 KiB made to be slow holds each
-  visitor's tab while its card is drawn: up to 5 s in Playwright's WebKit (11 s at worst), 5 to 8 s in Chromium and
-  usually 3 s in Firefox (2026-12-22, a busy host, 390 px wide), where the nested lists of the entry above took 2.5 to
-  5.5, 1.1 to 2.4 and 1.1 to 2.3 s. One that is slow to read holds the tab about half a second and shows its source.
-  Several such posts add up. The board's owner can delete one. If the page is too slow for that, do it from a terminal:
-  `curl <the board's address>` lists each post with its id, and `curl -X POST <the board's address>/delete/<post id>`
-  removes it; on a board that isn't public, add `-H 'X-TOTP: <code>'` to both (README).
+  visitor's tab while its card is drawn: mostly up to 5 s in Playwright's WebKit (11 s in the worst run), 5 to 8 s in
+  Chromium and usually 3 s in Firefox (2026-12-22, a busy host, 390 px wide). On that busy host the nested lists of the
+  entry above took, in the same browser order, 2.5 to 5.5, 1.1 to 2.4 and 1.1 to 2.3 s. One that is slow to read holds
+  the tab about half a second and shows its source. Several such posts add up. The board's owner can delete one. If the
+  page is too slow for that, do it from a terminal: `curl <the board's address>` lists each post with its id, and `curl
+  -X POST <the board's address>/delete/<post id>` removes it; on a board that isn't public, add `-H 'X-TOTP: <code>'` to
+  both (README).
 - Why: it is the browser's own layout of one long paragraph. Real files rarely come near it: of 22,427 distinct Markdown
   files, the longer ones cut to 64 KiB, three have over 500 elements in a paragraph, at most 784, and show as source,
   and none has a word over 3,701 characters (2026-12-25). Ending it means not rendering strangers' Markdown, or folding
@@ -344,8 +350,8 @@ don't raise these again without new evidence.
 ### An options block after a badly formed code block in a list item may get the wrong buttons
 - Kind: known limitation.
 - What the operator sees: an options block that the page draws gets no buttons, or an example of the syntax that the
-  page draws as code gets some. It takes one of these code blocks in a list item above it: one left open, one closed by
-  a line outside the item, one with some of its fence lines up to three spaces in and others four or more, or a
+  page draws as code gets some. It happens below one of these code blocks in a list item: one left open, one closed by a
+  line outside the item, one with some of its fence lines up to three spaces in and others four or more, or a
   well-formed one that opens on the list mark's own line (`` 1. ```sh ``) and is closed up to three spaces in. In a post
   that the page shows as plain text (a `.txt` file), a line above the block that starts with three or more backticks or
   tildes hides it too, though the reader sees no code block there. The reader still sees every option and can type a
@@ -362,16 +368,17 @@ don't raise these again without new evidence.
 ### On a private or read board, some raw HTML in a Markdown post shows its source
 - Kind: known limitation.
 - What the operator sees: the source in place of the picture for an SVG, a video or a player that
-  - has no attribute, or has a backtick or another of its kind in it (the inner one is drawn);
+  - has no attribute, or holds a backtick, or a second element of its own kind (then only the inner one is drawn);
   - has a blank line or a comment line in it, and either text before it (on its line, or on the line above) or a word
     right before its closing tag;
   - stands in a list, its opening tag filling its line and its other lines not indented under the item.
 
-  One that was left open takes what follows with it, up to a line that starts with its closing tag. Form fields,
+  If one was left open and a later line starts with its closing tag, it takes in all the text between. Form fields,
   buttons, `<dialog>` and `<template>` show as the text they are. A line that starts with the tag of a block is HTML
   whatever follows, so "`<details>` blocks fold now." at a line's start, without the backticks, folds what comes after
-  it. A word with more after its name (`<a trip>`) is taken for a tag and gone. An `.svg` file shows as a picture. Of
-  17,139 Markdown files with tags none has such an SVG, one has buttons, and about 20 have such a word (2026-12-25).
+  it. Words in angle brackets whose first is a tag's name (`<a trip>`) are taken for the tag and disappear. An `.svg`
+  file shows as a picture. Of 17,139 Markdown files with tags none has such an SVG, one has buttons, and about 20 have
+  such a word (2026-12-25).
 - Why: to draw them, the tags of a whole post would have to be matched with each other, and then a tag named in a report
   hides what follows it.
 - Revisit when: the owner meets one of them in a post of their own.
@@ -382,8 +389,8 @@ don't raise these again without new evidence.
 - What the operator sees: on a private or read board, where only someone logged in posts, an HTML post, or raw HTML in a
   Markdown post, that leaves hundreds of formatting tags open holds or crashes the tab of everyone who opens the board,
   on every load. 7 KB of it took Chromium 160 about 4.5 s and Playwright's WebKit 27.2 about 1 s; 17 KB was not drawn in
-  60 s in Chromium and took WebKit 7 to 10 s; 45 KB of another kind crashed Chromium's tab (2026-12-13, on a public
-  board, which rendered raw HTML by the same code then).
+  60 s in Chromium and took WebKit 7 to 10 s; 45 KB of tags nested another way crashed Chromium's tab (2026-12-13, on a
+  public board, which rendered raw HTML by the same code then).
   On a board anyone may post to, no post does this: nothing parses its raw HTML before a click (HTML shows its source,
   Markdown shows raw HTML as text), and a click on Show Rendered holds, or crashes, only the tab of whoever clicked. But
   a board switched from public or append to read or private renders the strangers' posts already on it, for whoever may
@@ -392,10 +399,10 @@ don't raise these again without new evidence.
   <the board's address>/delete/<post id>` removes it (`<code>` is a code from the board's authenticator).
 - Why: on a board only its owner may post to, a post that holds the tab is the owner's own. The cost is the browser's
   own HTML parser, which makes each tag left open anew in every block. A bound ahead of it needs a scan of our own that
-  mirrors the parser's rules: a prototype of about 60 lines cut 0.36% of 41,466 real HTML files.
-- Revisit when: a permission level that lets a visitor who is not logged in post is missing from `openBoard()`
-  (`static/js/scripts.js`; public and append today, and a test holds it to `can()` in `boards.py`), or Chromium fixes
-  its parser (https://issues.chromium.org/issues/597027015, reported 2026-12-14, open on 2026-12-26).
+  mirrors the parser's rules: a prototype of about 60 lines would have left 0.36% of 41,466 real HTML files unrendered.
+- Revisit when: a new permission level lets visitors post without logging in and `openBoard()` (`static/js/scripts.js`;
+  public and append today, and a test holds it to `can()` in `boards.py`) doesn't list it, or Chromium fixes its parser
+  (https://issues.chromium.org/issues/597027015, reported 2026-12-14, open on 2026-12-26).
 - Approved: 2026-12-13, chief's decision C697 (option 1 of the question, not the user's words; undo words: "also show
   source on a Read-only board"), as the user's pick of the same day implies, "Open boards show source (Recommended)":
   "On a public or append board an HTML post shows its source (Show Rendered renders it on a click) and Markdown shows
@@ -403,11 +410,11 @@ don't raise these again without new evidence.
 
 ### On a private or read board, raw HTML a logged-in poster writes can hold a WebKit tab past the right-to-left rule
 - Kind: known limitation.
-- What the operator sees: the same boards and the same tabs as in the entry above, in WebKit alone: a Markdown or HTML
-  post whose own markup turns long text round (`dir`), or puts it beside an inline element that holds a right-to-left
-  character. The rule of the next entry doesn't count such text. 8,000 characters of `1` and `!` alternating in it took
-  Playwright's WebKit 27.2 about 2 s, 16,000 took 30 to 35 s (13 s at 1280 px wide), and Chromium 160 at most 0.12 s
-  (2026-12-15, 390 px wide).
+- What the operator sees: on a private or read board, a Markdown or HTML post holds the tab of everyone who opens the
+  board in WebKit, on every load, when its own markup sets a direction (`dir`) on long text, or puts long text beside an
+  inline element that holds a right-to-left character. The workaround of the next entry doesn't count such text. 8,000
+  characters of `1` and `!` alternating in it took Playwright's WebKit 27.2 about 2 s, 16,000 took 30 to 35 s (13 s at
+  1280 px wide), and Chromium 160 at most 0.12 s (2026-12-15, 390 px wide).
 - Why: as above, such a post is a poster's own; counting more of a poster's markup met the next shape each time it was
   tried.
 - Revisit when: a board where strangers post renders raw HTML, or a real post meets it.
@@ -416,13 +423,13 @@ don't raise these again without new evidence.
 
 ### WebKit's line breaking of mixed-direction text
 - Kind: deferred.
-- What the operator sees: with the workaround, long text that holds a right-to-left character wraps mid-word (the next
-  entry). Without it, a text post of letters alternating between a left-to-right and a right-to-left script holds every
-  WebKit tab that shows it, on any board: `a` and the Arabic letter U+0628 took Playwright's WebKit 27.2 5.7 s at 4,000
-  characters, 44 s at 8,000, and were not drawn in 45 s at 64 KiB, the longest text post (2026-12-14, 390 px wide; real
-  Safari was not checked; Chromium 160 took 0.5 s at 64 KiB). The workaround is a class, `break-anywhere`, which
-  `buildTextElement` sets on the text that the comment above `RTL_CAPABLE` in `static/js/scripts.js` names. With it
-  these take 0.05, 0.07 and 0.3 s, and the slowest shape found that takes the class 0.7 s.
+- What the operator sees: a text post of letters alternating between a left-to-right and a right-to-left script would,
+  without a workaround, hold every WebKit tab that shows it, on any board: `a` and the Arabic letter U+0628 took
+  Playwright's WebKit 27.2 5.7 s at 4,000 characters, 44 s at 8,000, and were not drawn in 45 s at 64 KiB, the longest
+  text post (2026-12-14, 390 px wide; real Safari was not checked; Chromium 160 took 0.5 s at 64 KiB). The workaround is
+  a class, `break-anywhere`, which `buildTextElement` sets on the text that the comment above `RTL_CAPABLE` in
+  `static/js/scripts.js` names. With it these take 0.05, 0.07 and 0.3 s, and the slowest shape found that takes the
+  class 0.7 s. Long text that holds a right-to-left character then wraps mid-word (the next entry).
 - Why: the fault is WebKit's, and so is the proper fix (https://bugs.webkit.org/show_bug.cgi?id=336117, open on
   2026-12-26): the time its line breaking takes grows about with the cube of the text's length, or faster.
   `line-break: anywhere` is the only CSS found that wraps a long word and is fast, and no rule we could state tells the
@@ -433,9 +440,9 @@ don't raise these again without new evidence.
   (`MIXED_MAX_PLAIN`, `MIXED_MAX_RENDERED`), the lines of `buildTextElement` that set the class, `.break-anywhere` in
   `static/css/style.css`, and what the docs say of them; `RTL_CAPABLE` stays, for `dir`. In Chromium the class speeds
   one shape too, a Markdown table cell of 43,500 letters of `a` and U+0628 alternating (2.1 s without it, 0.47 s with
-  it, Chromium 160): draw that there before taking the class out. The buttons' `max-width: 100%` is for another WebKit
-  bug (https://bugs.webkit.org/show_bug.cgi?id=336291, fixed in WebKit on 2026-12-17, after Safari 27.3); it changes
-  nothing else and can stay.
+  it, Chromium 160): draw that there before taking the class out. The download and plugin buttons' `max-width: 100%` is
+  for another WebKit bug (https://bugs.webkit.org/show_bug.cgi?id=336291, fixed in WebKit on 2026-12-17, after Safari
+  27.3); it changes nothing else and can stay.
 
 ### A text post that holds that much right-to-left text wraps mid-word
 - Kind: known limitation.
@@ -443,13 +450,14 @@ don't raise these again without new evidence.
   letter, mark or punctuation sign of Arabic, Hebrew and the like, or an invisible direction mark such as U+200F; the
   comment above `RTL_CAPABLE` in `static/js/scripts.js` lists them) wraps after any character, mid-word, from end to end
   (in Chromium and WebKit; Firefox not measured): long Arabic or Hebrew prose, but also a chat with a kaomoji that has
-  an Arabic letter for an arm, or code or a report that quotes one such character. In a Markdown post the blocks that
-  hold one do (a paragraph, a whole list, a code block, a table, which then no longer scrolls sideways), and in an HTML
-  post all of it, once that comes to more than 500 characters. It stays legible, though Chinese or Japanese punctuation
-  may start a line. In WebKit, Arabic letters at such a break also change shape: the letter before the break takes its
-  final form, the letter after the break its initial form (seen in one Arabic word, 2026-12-14; Chromium keeps the whole
-  word's forms). Copy gives the text as it was posted, and a post with no such character is not touched. Of 569 posts on
-  a live board, most of them Chinese, none wrapped so (2026-12-15).
+  an Arabic letter for an arm, or code or a report that quotes one such character. In a Markdown post, the blocks that
+  hold one (a paragraph, a whole list, a code block, a table, which then no longer scrolls sideways) wrap so once
+  together they pass 500 characters; an HTML post that holds one wraps so all through once it passes 500. It stays
+  legible, though Chinese or Japanese punctuation may start a line. In WebKit, Arabic letters at such a break also
+  change shape: the letter before the break takes its final form, the letter after the break its initial form (seen in
+  one Arabic word, 2026-12-14; Chromium keeps the whole word's forms). Copy gives the text as it was posted, and a post
+  with no such character is not touched. Of 569 posts on a live board, most of them Chinese, none wrapped so
+  (2026-12-15).
   On a private or read board, a Markdown post whose raw HTML leaves such a character outside every block (a `<br>`, then
   a line holding it with no blank line before) is counted whole: an English note of 3,043 characters with one Arabic
   line after a `<br>` wraps so all through, where with a blank line before that line it would not at all.
