@@ -59,8 +59,9 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   - An HTML report with headings, a table, a picture, an inline style, a table of contents, a link to `#top`, a label
     and its checkbox, and an inline SVG with a gradient, a clip and an arrowhead looks as it did before the change, its
     links jump to their places and the label ticks its box; posted twice, each copy keeps to itself.
-  - An uploaded HTML file opened by its address shows what it holds and loads no style sheet, font or picture from
-    another site; a video and a sound opened by theirs play.
+  - An uploaded HTML file opened by its address, and by Open on a private board (`plugins/html`), shows what it holds,
+    runs no script, sends no form, follows no `<meta http-equiv="refresh">` and loads no style sheet, font, picture or
+    frame from the board or another site; a video and a sound opened by their address play.
   - Send tapped before scripts.js has run keeps the text in its box.
   - A link in a post to the page's own address, path and all, ending in `#` and the id of one of its buttons (a bare
     `#id` gets the post's prefix and reaches none) leaves the focus on no button, and a click on that button still

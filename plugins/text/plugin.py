@@ -9,9 +9,10 @@ English (docs/limitations.md). No Open: a head with a NUL character (a binary fi
 another encoding with a control byte that only a binary file holds, and one that doesn't read as UTF-16 after its mark.
 Only the head is read, since can_preview is asked for every post on every list build, so a file that is text in its
 first 8 KiB and binary after gets Open too, and shows its bytes as text. Text posts show whole in their card and get no
-Open. An HTML or JavaScript file shows its source (an SVG too, where the picture viewer, which is asked first, doesn't
-take it: on a board anyone may post to, or when it is off): the post's bytes go out as text/plain, with nosniff and the
-sandbox policy (send_post_file), so nothing in it runs, whatever encoding the browser picks.'''
+Open here (one named .html may, from the HTML viewer). A JavaScript file shows its source, and so do an HTML file and an
+SVG where the HTML and the picture viewer, which are asked first, don't take them: on a board anyone may post to, or when
+they are off. The post's bytes go out as text/plain, with nosniff and the sandbox policy (send_post_file), so nothing in
+it runs, whatever encoding the browser picks.'''
 import codecs
 import re
 

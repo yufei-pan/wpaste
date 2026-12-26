@@ -79,7 +79,8 @@ for a moment; one that breaks off on the way is refused (`400`), and one that fi
 no half-written post (of several in one POST, those stored before it stay). A text
 over 64 KiB (a paste, or a text file sent as text) is kept
 as a file, shown by its name with Download and, when the text viewer reads its start
-(see Plugins), Open (which shows it as plain text), so the board's list no longer
+(see Plugins), Open (which shows it as plain text, or an HTML file on a private or
+Read-only board as the page it is), so the board's list no longer
 carries a new huge text; texts stored before keep showing whole. **Messages
 are deleted after 4 hours** (`RETENTION_TIME`), on private boards too, until the config or the board's own Settings say otherwise; there `0` means
 never. Retention is enforced by a background sweep every minute, so it also
@@ -304,8 +305,8 @@ seconds to draw, or crash the tab, in Chromium (a known limitation,
 `docs/limitations.md`). A post of lines of 49 nested `- ` or of blocks of quotes 99 deep
 takes 1.6 to 2.7 times as long to draw as a dense table of the same 64 KiB (a known
 limitation, `docs/limitations.md`). A file that isn't UTF-8 (or holds a NUL byte), or is
-over 64 KiB, is kept as a file instead: a download, with Open when the text viewer reads
-it. Pasted text (`message`) is stored with the line ends that were typed (a browser
+over 64 KiB, is kept as a file instead: a download, with Open when a viewer shows it (see
+Plugins). Pasted text (`message`) is stored with the line ends that were typed (a browser
 sends each as CR LF; what `curl` sends, and a `text` file, is stored as it is) and shown
 by what it looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other
 upload parts are `image`, `video` and `file`; a picture or a video that doesn't start as
@@ -391,9 +392,10 @@ lets the browser send no form at all from it, and lets no other site show the bo
 ## Plugins
 
 Plugins put buttons on posts and answer pages and actions for them, kept apart from wpaste's core and swapped without
-a restart. Six ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
+a restart. Seven ship with wpaste: `preview` puts an **Open** button on every post a viewer plugin can show, and opens
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
-book in a reader page of its own; `picture` shows a picture on its own, which the browser lets you see at its full size (an
+book in a reader page of its own; `html` shows an HTML post on a private or Read-only board as the page it is, with its
+own styles; `picture` shows a picture on its own, which the browser lets you see at its full size (an
 image post, or, on a private or read-only board, a file named `.svg`, whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
 blocks into buttons that post a reply.
 
@@ -450,10 +452,24 @@ colour; a picture a book offers in several files (`srcset`, `<picture>`) shows t
 less sharp on a dense screen; an SVG picture or page of the book opened in a tab of its own can contact the sites it
 names; and, above, Safari's deletion of saved places.
 
+The HTML viewer gives Open to a post named `.html` or `.htm` on a private or Read-only board: a file, or a text file
+that arrived as a text post, whose card shows it without its style sheet. Open shows the page as its author made it, with
+its styles, its inline SVG and its `data:` pictures and fonts, under the policy that every uploaded file is served under
+(above): it runs no script, sends no form and loads nothing (but for a browser's own hint). So an HTML report whose charts
+are drawn by a script shows without them, and one that names a style sheet or a picture at another address shows without
+those; keep them in the file.
+A link works, but for one that asks for a new tab (`target="_blank"`), which does nothing when tapped. A phone lays out a
+page without `<meta name="viewport" content="width=device-width">` about 980 px wide and shows it small, as it does on any
+site. UTF-8 shows in its own letters whether the page names it or not; another encoding is the one that the page's own
+`<meta>` or byte-order mark names, and where nothing names it (or a UTF-8 page holds a broken byte and no `<meta>` names
+UTF-8) the browser picks one. A PDF or a picture that bears such a name opens as what it is. On a board anyone may post
+to, an HTML file's Open shows its source (the text viewer) and an HTML text post gets none; a paste has no name, so it
+gets none on any board.
+
 The text viewer gives Open to a file post whose first 8 KiB are text: a log, CSV or JSON file dropped on the page, or a
-text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it is, so an HTML file shows its source
-and runs nothing. UTF-8, and UTF-16 that starts with a byte-order mark (what Windows PowerShell 5.1 writes when it
-redirects output to a file), show in their own letters. A text in another encoding (Windows-1252, GBK, Shift JIS)
+text over 64 KiB that wpaste stored as a file. Open shows it as plain text, as it is, so an HTML file that the HTML
+viewer doesn't take (above) shows its source and runs nothing. UTF-8, and UTF-16 that starts with a byte-order mark (what
+Windows PowerShell 5.1 writes when it redirects output to a file), show in their own letters. A text in another encoding (Windows-1252, GBK, Shift JIS)
 doesn't say which, so the browser picks one, and can show wrong letters: Chromium and Firefox guess it from the text,
 WebKit (Safari) takes the device's own default, which goes by its language or region (Windows-1252 for English), and is
 right only when that is the file's encoding (a known limitation, `docs/limitations.md`). No Open, only the file link,
@@ -761,7 +777,7 @@ def preview(post, ctx):
 - In a text post, the parts that hold a right-to-left character (Arabic, Hebrew and the like, or a direction mark) wrap after any character, mid-word, once those parts come to more than a bound (a plain post is one part, so a plain post over 1,600 characters that holds a single such character, such as the kaomoji `(๑•̀ㅂ•́)و✧` in a chat, wraps so from end to end), because WebKit's line breaking of text that runs in both directions takes time that grows about with the cube of its length, or faster ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked), and *Copy* still gives the text as it was posted (`docs/limitations.md` has the measurements and says where the exact rule is); it leaves three cases, each a known limitation in `docs/limitations.md`: raw HTML that a logged-in poster writes on a private or read board (markup that sets a direction, or long text beside such a letter in an inline element) can still hold WebKit for seconds; a text file of such letters opened with *Open* holds the tab of whoever opened it; and 64 KiB of Latin letters alternating with Devanagari, Bengali, Thai or Arabic-Indic digits takes WebKit about a second at desktop width (up to about 2 s)
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
-- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
+- Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, HTML reports as the pages they are, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
 - A plain-text view and headless posting for `curl`
 
 ![A private board's settings](etc/screenshot-private-board.png)
