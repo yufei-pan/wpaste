@@ -820,11 +820,12 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   over RATIO (4) in WebKit, up to 13, and one of nested quotes in Firefox, 4.5, and passed when run again (the rerun
   decides). The slowest shapes are lines of nested lists, alone or before padded table cells, and nested quotes: in four
   or five rounds, each shape taken in turn with the dense table (`table rows`), the median of the rounds' ratios is at
-  most 3.0 in WebKit (the lists; nested quotes had two such rounds there, 1.7 and 5.7), 3.7 in Firefox and 2.9 in
-  Chromium. Images nested in each other's alt texts around nested brackets, which 15.2.1 mended, take 0.1 to 0.2 times
-  the table, where 15.2.0 took 3.8 to 9.7 times in the same rounds (6.8 to 9.4 s; timed outside the check, which leaves
-  a shape so slow at 16 KiB out at 64). Every listed shape gives the same HTML on both versions, so figures here dated
-  2026-12-21 and 2026-12-22, measured on 15.2.0, hold for what the browser does with it.
+  most 3.0 for lists or quotes alone (WebKit's quotes had only two such rounds, 1.7 and 5.7), and 2.6 to 3.7 for lists
+  before the padded table cells (3.7 in Firefox). Images nested in each other's alt texts around nested brackets,
+  which 15.2.1 mended, take 0.1 to 0.2 times the table, where 15.2.0 took 3.8 to 9.7 times in the same rounds (6.8 to
+  9.4 s; timed outside the check, which leaves a shape so slow at 16 KiB out at 64). Every listed shape gives the same
+  HTML on both versions, so figures here dated 2026-12-21 and 2026-12-22, measured on 15.2.0, hold for what the
+  browser does with it.
   What render.js and style.css add to it (emphasis beside Chinese and tags that are text, below; code that reads from the
   left) made two kinds of the 116 shapes slower, by more than the runs' own spread: `**重。` repeated, now emphasis, takes
   37 to 67 ms in the three engines, where it was 7 to 16 ms of stars, and code spans in one word, each isolated now, take

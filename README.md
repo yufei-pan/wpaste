@@ -308,7 +308,7 @@ or holds nothing but a tag and doesn't go on with a paragraph, is HTML whatever 
 A post of formatting tags that the browser rebuilds in every block can take tens of
 seconds to draw, or crash the tab, in Chromium (a known limitation,
 `docs/limitations.md`). A post of lines of 49 nested `- ` or of blocks of quotes 99 deep
-takes up to 4 times as long to draw as a dense table of the same 64 KiB (a known
+takes up to about 3 times as long to draw as a dense table of the same 64 KiB (a known
 limitation, `docs/limitations.md`). A file that isn't UTF-8 (or holds a NUL byte), or is
 over 64 KiB, is kept as a file instead: a download, with Open when a viewer shows it (see
 Plugins). Pasted text (`message`) is stored with the line ends that were typed (a browser
@@ -528,17 +528,18 @@ in the post, as code when the post renders as Markdown.
 
 Where the rule and the page can differ. The rule reads Markdown's fences in every text post, whatever the page draws: in
 a post the page shows as plain text (a `.txt` file, or a paste with no Markdown sign) the lines show as text and get the
-same buttons, and a line there that looks like a fence still opens or closes one for the rule. A code fence inside a
-list item is read by its own indentation, as at the top level (a fence line counts when it is indented up to three
-spaces), where the page reads it from the item's own indent. The two agree on a list's code block that is closed inside
-its item and whose fence lines are all indented up to three spaces, or all four or more. They can differ on one that is
-left open, that a line outside the item closes, or that has a fence line of each kind: then the lines after it can get
-buttons the page draws as code, or none for a block the page draws (a known limitation, `docs/limitations.md`). In a
-quote the start needs column 0, so a block inside a quote is none. An HTML block is not parsed: its lines are read like
-any others, so a block inside one still gets buttons and a fence line inside one still hides what follows, though on a
-private or Read-only board the page draws those lines as HTML. On a board anyone may post to (the default board, or a
-board at the Public or Append level) the page shows an HTML post's source and a Markdown post's raw HTML as text, so
-those lines show there.
+same buttons, and a line there that looks like a fence still opens or closes one for the rule. The rule sees a fence
+only at a line's start, so in a list item it reads one by that line's indentation, as at the top level (a fence line
+counts when it is indented up to three spaces), where the page reads it from the item's own indent. The two agree on a
+list's code block that opens on a line of its own, is closed inside its item and whose fence lines are all indented up
+to three spaces, or all four or more. They can differ on one that opens on the list mark's own line (`` - ```sh ``) and
+is closed up to three spaces in, on one that is left open, that a line outside the item closes, or that has a fence line
+of each kind: then the lines after it can get buttons the page draws as code, or none for a block the page draws (a
+known limitation, `docs/limitations.md`). In a quote the start needs column 0, so a block inside a quote is none. An
+HTML block is not parsed: its lines are read like any others, so a block inside one still gets buttons and a fence line
+inside one still hides what follows, though on a private or Read-only board the page draws those lines as HTML. On a
+board anyone may post to (the default board, or a board at the Public or Append level) the page shows an HTML post's
+source and a Markdown post's raw HTML as text, so those lines show there.
 
 A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named board) with the option in the form field
 `value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that
@@ -782,7 +783,7 @@ def preview(post, ctx):
 - Live updates across every open browser
 - Long boards open fast: the page asks for its list as soon as its script runs, and for the newest posts on their own beside it, so the first screenful shows before the whole list has come; the server keeps each board's list, compressed, until the board changes or its oldest post expires; the page shows the first screenful of posts before it draws the rest, its scripts and styles stay in the browser's cache until they change, pictures load as you scroll to them, videos ask the browser for only their length and size until played, and the browser skips drawing posts off screen; a text over 64 KiB is kept as a file, and the page, the list and the scripts are compressed
 - Arabic and Hebrew read from the right: the text box, each line of a plain post and each top-level block of a Markdown one take their direction from their first letter. Code in a Markdown post reads from the left, and each line of a code block takes its own direction
-- A long text post that holds right-to-left letters (Arabic, Hebrew) wraps after any character, mid-word, because Safari's engine can freeze on text that runs in both directions ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked): a plain post of more than 1,600 characters with a single such letter, from end to end, and the blocks of a Markdown post that hold one once they come to more than 500. *Copy* still gives the text as it was posted. What can still be slow, and when this goes: `docs/limitations.md`
+- A long text post that holds right-to-left characters (Arabic, Hebrew, or an invisible direction mark such as U+200F) wraps after any character, mid-word, because Safari's engine can freeze on text that runs in both directions ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked): a plain post of more than 1,600 characters with a single such character, from end to end; the blocks of a Markdown post that hold one, once they come to more than 500 characters; and an HTML post all through, once it passes 500. *Copy* still gives the text as it was posted. What can still be slow, and when this goes: `docs/limitations.md`
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, HTML reports as the pages they are, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
