@@ -430,6 +430,8 @@ function onKey(e) {
 	// Space and Enter on a button or a link do what that does (a bar button turns
 	// the page itself), and Shift+arrow extends a selection.
 	const control = e.target.closest?.('a[href], button, input, select, textarea');
+	// Space plays or stops the player that has the focus, and the arrows seek in it.
+	if (/^( |Arrow)/.test(e.key) && e.target.closest?.('audio[controls], video[controls]')) return;
 	let turn;
 	if (e.key === 'ArrowLeft' && !e.shiftKey) turn = () => view.goLeft();
 	else if (e.key === 'ArrowRight' && !e.shiftKey) turn = () => view.goRight();

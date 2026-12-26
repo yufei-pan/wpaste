@@ -413,7 +413,8 @@ load, over a connection that is lost, says so, and a reload tries again.
 
 The reader pages by a tap on the left or right third of the page, a swipe, the left and right arrow keys, Page Up and
 Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,
-so that its slider drags: swipe beside the player to turn the page. A link to a page of the book goes there, by a tap,
+so that its slider drags: swipe beside the player to turn the page. So are Space and the arrow keys while a player has
+the focus: they play and seek (Page Up and Page Down turn the page all the same). A link to a page of the book goes there, by a tap,
 a click or Enter; a link to an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no
 referrer (that page can't reach the reader's tab, nor learn its address); any other link does nothing when tapped or
 clicked (one to `//host` too). A link opened in a new tab by a middle click, or the browser's menu, goes to its own
