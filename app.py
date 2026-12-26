@@ -2333,9 +2333,10 @@ def anyone_may_post(state):
 
 def send_post_file(state, row, mime=None):
     '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given
-    (with its parameters as given; a bare text type gets `; charset=utf-8`, XML none: it names its own), else a text row as text/plain, else what
-    filetype sniffs, then what the name says, else octet-stream. With no `mime` given, an SVG on a board strangers may
-    post to goes out as octet-stream too, a download: drawn as a picture, it takes a browser as long as its maker likes.
+    (with its parameters as given; a bare text type gets `; charset=utf-8`, XML none: it names its own), else a text row
+    as text/plain, else what filetype sniffs, then what the name says, else octet-stream. With no `mime` given, an SVG
+    on a board strangers may post to goes out as octet-stream too, a download: drawn as a picture, it takes a browser as
+    long as its maker likes.
     Never under a JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
     file_path = confined_path(state, row)
     if file_path is None:

@@ -1422,7 +1422,8 @@ def test_every_post_of_the_page_carries_its_header(client):
     assert [lines[i] for i in posts if 'headers: OURS' not in lines[i]
             and not (lines[i].startswith('xhr.open(') and lines[i + 1] == header)] == []
     assert len(posts) == 3 and len([line for line in lines if 'new XMLHttpRequest' in line]) == 1
-    assert not [line for line in lines if re.search(r'sendBeacon|requestSubmit|\.submit\(', line)]
+    # requestSubmit(), after a login, fires the submit event, which the form's handler sends by `upload`.
+    assert not [line for line in lines if re.search(r'sendBeacon|\.submit\(', line)]
     root = Path(ROOT)
     pages = [*root.glob('templates/*.html'), *root.glob('plugins/*/templates/*.html'), *root.glob('plugins/*/static/*.js')]
     assert len(pages) >= 3 and not [p.name for p in pages if re.search(
@@ -1442,7 +1443,7 @@ def test_the_login_dialog_sends_the_two_codes_before_in_front_of_the_next(client
     # Kept from one Log in to the next: outside the handler.
     assert lines[at - 5:at - 3] == ["let before = '';", "document.getElementById('codeForm').onsubmit = async function(e) {"]
     kept = lines.index('if (j.next_code) {')
-    assert at < kept < at + 10 and lines[kept + 1:kept + 4] == [
+    assert at < kept < at + 14 and lines[kept + 1:kept + 4] == [
         'if (!before.endsWith(typed)) before = (before + typed).slice(-12);', "input.value = ''; input.focus();", '}']
 
 

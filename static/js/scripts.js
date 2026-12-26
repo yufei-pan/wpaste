@@ -423,8 +423,8 @@ async function readLastByte(file) {
 // the request. No answer doesn't say whether the post was stored: the page can't tell a connection lost after it was from
 // one lost before (of a small post Firefox says nothing until about 50 ms after it has gone, so one lost sooner leaves no
 // sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as the
-// browser has said) is "Stopped". No time limit: a slow link may take any time. When the board asks for a code (its login
-// ended meanwhile), `again` sends the same once the code was right.
+// browser has said) is "Stopped". No time limit: a slow link may take any time. When the board asks for a code (its
+// login has ended), `again` sends the same once the code was right.
 async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.

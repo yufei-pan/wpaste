@@ -415,10 +415,11 @@ The reader pages by a tap on the left or right third of the page, a swipe, the l
 Page Down, and Space (Shift+Space back). A swipe that starts on a sound or video player with controls is the player's,
 so that its slider drags: swipe beside the player to turn the page. So are Space and the arrow keys while a player has
 the focus: they play and seek (Page Up and Page Down turn the page all the same). In a book that is read from the right
-(Arabic, Hebrew, much Japanese) the next page is to the left, for the bar's two arrows as for all of these. A link to a page of the book goes there, by a tap,
-a click or Enter; a link to an `http:`, `https:` or `mailto:` address opens in a new tab, with no opener and no
-referrer (that page can't reach the reader's tab, nor learn its address); any other link does nothing when tapped or
-clicked (one to `//host` too). A link opened in a new tab by a middle click, or the browser's menu, goes to its own
+(Arabic, Hebrew, much Japanese) the next page is to the left, for the bar's two arrows as for all of these. A link to a
+page of the book goes there, by a tap, a click or Enter; a link to an `http:`, `https:` or `mailto:` address opens in a
+new tab, with no opener and no referrer (that page can't reach the reader's tab, nor learn its address); any other link
+does nothing when tapped or clicked (one to `//host` too). A link opened in a new tab by a middle click, or the
+browser's menu, goes to its own
 address instead (the reader sees clicks only): a link relative to the book (most are) opens a Not Found page, a
 root-relative one (`/messages`, say, the public board's list as JSON) opens that path of the site, shown with your
 login, and `//host` opens that host; each is a GET, which changes no post or setting beyond what any visit to the board
@@ -656,8 +657,8 @@ abort`):
   locked panel at once), so a double tap runs your action once, and one that slips runs no other. When no answer comes
   (the connection broke, a proxy answered 502, 503 or 504 in the server's place, or 30 seconds have passed), the page
   says that it may have arrived and to check the list before trying again, and the buttons take taps again, even if your
-  action finishes later; a tap then runs it again, so answer well within that. A page of your own that posts (to its own action, say) does it by a script's fetch with the
-  header `X-Wpaste`: the server takes no form's POST.
+  action finishes later; a tap then runs it again, so answer well within that. A page of your own that posts (to its own
+  action, say) does it by a script's fetch with the header `X-Wpaste`: the server takes no form's POST.
 - `can_preview(post, ctx)` and `preview(post, ctx)`, both, for a viewer (`REQUIRES = ['preview']`): `can_preview`
   returns `True` when you show this post; anything else is no, a truthy value of another type too (the bytes you
   read, a string). It runs for every post each time a board's list is built, so it must be cheap, as `buttons` must,
