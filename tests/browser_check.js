@@ -1450,6 +1450,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const writers = (p) => p.locator('.message-meta').evaluateAll((all) => all.map((head) => head.firstChild.textContent)
     .map((first) => (/^(text|image|video|file)$/.test(first) ? '' : first)));
 
+  step('Names, Replies and Reactions are off in Settings, and ticked there they come to the board', async () => {
+    const board = await newBoard(), p = await open(board);
+    await post(board, 'a post');
+    await openSettings(p);
+    const three = p.getByRole('checkbox', { name: /^(Names|Replies|Reactions)$/ });
+    same('as they stand', await three.evaluateAll((all) => all.map((el) => el.checked)), [false, false, false]);
+    for (const name of ['Names', 'Replies', 'Reactions']) await p.getByRole('checkbox', { name, exact: true }).check();
+    await button(p, 'Save').click();
+    await yourName(p).waitFor();
+    await button(card(p, 'a post'), 'Reply').waitFor();
+    await button(card(p, 'a post'), 'React').waitFor();
+  });
+
   step('A name typed once goes with everything this browser posts, and stands first on the card', async () => {
     const board = await chat(), p = await open(board), other = await open(board);
     await yourName(p).fill('李 Ann');
@@ -1688,6 +1701,35 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     }
   }, BOTH);
 
+  step('A reply set while another send goes stays for the next one, whether that one arrives or fails', async () => {
+    const board = await chat('replies'), p = await open(board);
+    await post(board, 'the first');
+    await post(board, 'the second');
+    const reply = (to) => button(card(p, to).last(), 'Reply').click();
+    for (const [text, end] of [['arrives', (r) => r.continue()], ['fails', (r) => r.abort()]]) {
+      await reply('the first');
+      const slow = await stand(p, /\/message$/, async (r) => { await sleep(500); await end(r); });
+      await send(p, text);
+      await reply('the second');
+      await (text === 'arrives' ? card(p, text).waitFor() : says(p, 'No answer. It may have arrived'));
+      await slow();
+      same(`above the box once it ${text}`, await answering(p), `${ARROW}“the second”`);
+      await again();
+    }
+    same('what the first answered', await card(p, 'arrives').locator('.answers').textContent(), `${ARROW}“the first”`);
+  });
+
+  step('What is quoted and who wrote it are text, whatever was typed', async () => {
+    const markup = '<b>x</b>', board = await chat('names,replies', 'private');
+    await said(board, '', 'an answer', await said(board, markup, `\`${markup}\``));
+    const p = await open(board);
+    await until('the answered line', () => p.locator('.message > .answers').textContent(), `${ARROW}${markup}: “${markup}”`);
+    same('who wrote it', await writers(p), ['', markup]);
+    await button(p.locator('.message').last(), 'Reply').click();
+    same('above the box', await answering(p), `${ARROW}${markup}: “\`${markup}\`”`);
+    same('drawn as markup', await p.locator('.answers b, .msg-name b').count(), 0);
+  });
+
   step('An answer button\'s reply answers its question, and the line says when the answered post is gone', async () => {
     const board = await chat('names,replies', 'public', { owner: false }), p = await open(board);
     const question = await said(board, 'Claude', 'Ship it?\n\n```options\nYes\n```');
@@ -1797,6 +1839,27 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const focused = (p) => p.evaluate(() => {
     const el = document.activeElement;
     return el === document.body ? 'nothing' : el.getAttribute('aria-label') || el.textContent.trim() || el.id;
+  });
+
+  step('A browser is somebody else on each board', async () => {
+    const by = [];
+    for (const board of [await chat('reactions'), await chat('reactions')]) {
+      await post(board, 'a post');
+      const p = await open(board), at = card(p, 'a post');
+      await offer(at);
+      await button(at, '🎉').click();
+      await until('the reactions', () => reactions(at), ['🎉 1*']);
+      by.push((await call(board, '/messages')).messages[0].reactions[0].by[0]);
+    }
+    same('the same on both', by[0] === by[1], false);
+  });
+
+  step('What ＋ has opened stays open while others react to that post', async () => {
+    const board = await chat('reactions'), id = await post(board, 'a post'), p = await open(board), at = card(p, 'a post');
+    await button(at, 'React').click();
+    await reacts(board, id, '🎉');
+    await until('the reactions', () => reactions(at), ['🎉 1']);
+    same('what it offers', await offered(at), EMOJI);
   });
 
   step('A double tap on ＋ at the screen\'s end gives nothing, and a key gives what it is pressed on at once', async () => {

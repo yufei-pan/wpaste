@@ -74,6 +74,27 @@ def test_a_switch_that_is_no_text_leaves_the_plugin_its_name(client, plugin_dir,
     assert {'name': 'odd', 'label': 'odd', 'on': True} in switches(client, slug)
 
 
+def test_the_three_features_come_first_and_off_and_no_plugin_takes_their_names(client, plugin_dir):
+    '''A plugin named as a feature has no switch: its buttons stay whatever the feature is turned to.'''
+    plugin_dir.write('names', BUTTONS.format(switch="SWITCH = 'Mine'", label='mine'))
+    slug, _ = new_board(client)
+    assert switches(client, slug) == [{'name': n, 'label': n.capitalize(), 'on': False} for n in boards.FEATURES]
+    assert boards.FEATURES == ('names', 'replies', 'reactions')
+    client.post(f'/b/{slug}/message', data={'message': 'a post'})
+    for form in ({}, {'on': 'names'}, {'off': 'names'}):
+        assert switch(client, slug, **form).status_code == 200 and labels(client, slug) == ['mine', 'act']
+
+
+def test_a_plugin_whose_name_begins_another_turns_off_alone(client, plugin_dir):
+    for name in ('view', 'view-er'):
+        plugin_dir.write(name, BUTTONS.format(switch='', label=name))
+    slug, _ = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'a post'})
+    for off, left in (('view-er', 'view'), ('view', 'view-er')):
+        assert switch(client, slug, on='view,view-er').status_code == 200
+        assert switch(client, slug, off=off).status_code == 200 and labels(client, slug) == [left, 'act']
+
+
 def test_the_shipped_plugins_switches_say_what_they_do(client):
     slug, _ = new_board(client)
     assert [(s['name'], s['label'], s['on']) for s in switches(client, slug) if s['name'] not in boards.FEATURES] == [
@@ -229,6 +250,25 @@ def test_a_switch_moves_the_clock_and_the_kept_list_follows(client, two):
     assert state.lists[False].clock == state.last_update and labels(stranger, slug) == ['plain']
 
 
+def test_a_switch_that_lands_while_a_list_is_built_leaves_that_list_out_of_date(client, monkeypatch):
+    '''The switches are read after the list's clock, or the list would be kept as of a change it lacks.'''
+    slug = board_with(client, 'names')
+    send(client, slug, name='Ann')
+    state, real, landed = wpaste.boards.state(slug), wpaste.switches_of, []
+
+    def a_switch_lands(of):
+        on = real(of)
+        if not landed:
+            landed.append(1)
+            wpaste.boards.set_switches(of, [], ['names'])
+            state.bump()
+        return on
+    before = state.last_update
+    monkeypatch.setattr(wpaste, 'switches_of', a_switch_lands)
+    answer = client.get(f'/b/{slug}/messages').get_json()
+    assert landed and answer['last_update'] == before != state.last_update
+
+
 def test_a_replaced_load_is_freed_though_a_board_had_a_plugin_off(client, two):
     '''A board's view of the plugins holds the load it is a view of, and lets it go with the request.'''
     slug, _ = new_board(client)
@@ -282,7 +322,7 @@ def test_a_post_carries_the_name_it_was_sent_with_whatever_it_is(client):
 @pytest.mark.parametrize('sent, stored', [
     ('  Ben \t\r\n  Smith ', 'Ben Smith'), ('\u202eevil\x1b[31m\u200b', 'evil[31m'), (' \u200b ', ''), ('', ''),
     ('n' * 63 + ' tail', 'n' * 63), ('李' * 200, '李' * 64), ('👩\u200d💻 dev', '👩\u200d💻 dev'), ('a \u200b b', 'a b'),
-    ('<b>x</b>', '<b>x</b>'), (r'a\tb', r'a\tb'), ('\N{NO-BREAK SPACE}a\N{IDEOGRAPHIC SPACE}b', 'a b')])
+    ('<b>x</b>', '<b>x</b>'), (r'a\tb', r'a\tb'), ('\N{NO-BREAK SPACE}a\N{IDEOGRAPHIC SPACE}b', 'a b'), ('a\nb', 'a b')])
 def test_a_name_is_stored_as_one_short_line_with_nothing_hidden_in_it(client, sent, stored):
     slug = board_with(client, 'names')
     [post] = send(client, slug, name=sent)
@@ -325,6 +365,15 @@ def test_only_the_start_of_a_name_is_read_and_none_of_it_is_kept_on_the_disk(cli
         [post] = client.post(f'/b/{slug}/message', data={'message': 'x', 'name': long}, content_type=kind).get_json()['posts']
         assert post['name'] == 'n' * wpaste.AUTHOR_MAX
         assert len(forms[-1].words['name']) == wpaste.WORD_MAX and forms[-1].files == {}
+
+
+@pytest.mark.parametrize('kind', ['multipart/form-data', 'application/x-www-form-urlencoded'])
+def test_a_paste_that_is_kept_as_a_file_carries_its_name_and_reply_too(client, kind):
+    slug = board_with(client, 'names', 'replies')
+    [question] = send(client, slug)
+    r = client.post(f'/b/{slug}/message', data={'message': 'x' * 70_000, 'name': 'Ben', 'reply': question['id']}, content_type=kind)
+    [post] = r.get_json()['posts']
+    assert (post['type'], post['name'], post['reply']) == ('file', 'Ben', question['id'])
 
 
 def test_a_name_alone_posts_nothing(client):
@@ -569,6 +618,14 @@ def test_what_the_list_shows_of_who_reacted_makes_no_id_that_shows_the_same(clie
     made = (shown + '_' * 22)[:22]
     assert react(client, slug, post, '💩', made).get_json()['mark'] == mark(made) != shown
     assert [r['by'] for r in messages(client, f'/b/{slug}')[0]['reactions']] == [[shown], [mark(made)]]
+
+
+def test_a_reaction_leaves_what_its_post_carries(client):
+    slug = board_with(client, 'names', 'replies', 'reactions')
+    [question] = send(client, slug)
+    [post] = send(client, slug, name='Ben', reply=question['id'])
+    react(client, slug, post), react(client, slug, post, '💩'), react(client, slug, post, on='0')
+    assert cells(slug, post) == ['Ben', question['id'], f'💩 {who(1)}']
 
 
 def test_the_same_reaction_sent_twice_changes_nothing_more(client):
