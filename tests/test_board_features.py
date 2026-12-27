@@ -492,6 +492,7 @@ def test_a_short_list_has_the_words_of_a_post_it_leaves_out(client):
     ('**@somebody: see `a.txt`** now', '@somebody: see a.txt now'), ('`src/**/*.py` and `t/**`', 'src/**/*.py and t/**'),
     ('```npm i``` failed', 'npm i failed'), ('run `ls *`', 'run ls *'),
     # All else stays as typed.
+    ('def f(**kwargs): return g(**kwargs)',) * 2, ('src/**/*.js and test/**/*.js',) * 2, ('**/node_modules/**',) * 2,
     ('2 ** 8 and 2 ** 3', '2 ** 8 and 2 ** 3'), ('an open `tick and **star', 'an open `tick and **star'),
     ('We moved it to C#', 'We moved it to C#'), ('~/.bashrc has the old PATH', '~/.bashrc has the old PATH'),
     ('__init__.py is missing', '__init__.py is missing'), ('|x| < 1 holds', '|x| < 1 holds'), ('| a | b |', '| a | b |'),

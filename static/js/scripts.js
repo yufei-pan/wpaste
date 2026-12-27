@@ -1046,8 +1046,9 @@ function drawFeatures(entry, message) {
 		el.textContent = 'Reply';
 		el.onclick = () => {
 			// What the line above the box says, as near to the server's words (quote() in app.py) as the card allows: of a
-			// pasted text its first line as shown, of anything else its file's name; and the name the card shows now.
-			const text = message.type === 'text' && isPaste(message) ? firstLine(content.innerText) : message.filename;
+			// pasted text its first line as shown (as typed where it shows a picture alone), of anything else its file's name;
+			// and the name the card shows now.
+			const text = message.type === 'text' && isPaste(message) ? firstLine(content.innerText.trim() || message.content) : message.filename;
 			setReply({ id: message.id, name: entry.parts.name?.el?.textContent, text: text });
 			document.getElementById('messageForm').scrollIntoView({ block: 'nearest' });
 			document.getElementById('message').focus({ preventScroll: true });
@@ -1122,6 +1123,16 @@ function reactionButton(emoji, says, mine, may) {
 	return el;
 }
 
+// Where the opening scrolled the page, something else stands where ＋ did, an emoji or the card's Delete, and the second tap
+// of a double tap would press it: until then no tap on the list counts. A key's click has no `detail`: it goes to what has
+// the focus, however far the page has scrolled.
+let scrolledUntil = 0;
+document.getElementById('messages').addEventListener('click', (e) => {
+	if (!e.detail || performance.now() >= scrolledUntil) return;
+	e.preventDefault();
+	e.stopPropagation();
+}, true);
+
 function reactionRow(entry, may) {
 	const row = document.createElement('div');
 	row.className = 'reactions';
@@ -1132,7 +1143,6 @@ function reactionRow(entry, may) {
 	more.setAttribute('aria-label', 'React');
 	more.setAttribute('aria-expanded', 'false');
 	all.className = 'all';
-	let scrolledUntil = 0;      // until when a tap on what ＋ opened counts for nothing
 	const open = (yes) => {
 		all.replaceChildren(...(yes ? document.body.dataset.reactions.split(' ') : []).map((emoji) => {
 			const given = row.querySelector(`.given [value="${emoji}"]`);
@@ -1142,15 +1152,13 @@ function reactionRow(entry, may) {
 		if (!yes) return;
 		const from = scrollY;
 		all.scrollIntoView({ block: 'nearest' });         // at the screen's end it would open unseen
-		// Scrolled, an emoji stands where ＋ did, and the second tap of a double tap would give it.
 		if (scrollY !== from) scrolledUntil = performance.now() + ACTION_HOLD_MS;
 	};
 	row.append(more, all);
 	row.onclick = (e) => {
 		const el = e.target.closest('button');
 		if (el === more) open(!all.firstChild);
-		// A key's click has no `detail`: it goes to what has the focus, however far the page has scrolled.
-		else if (el && !(e.detail && all.contains(el) && performance.now() < scrolledUntil)) react(entry, row, el, () => open(false));
+		else if (el) react(entry, row, el, () => open(false));
 	};
 	return row;
 }

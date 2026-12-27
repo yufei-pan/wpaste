@@ -2001,6 +2001,25 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the reactions', () => reactions(at), ['💩 1*']);
   }, BOTH);
 
+  step('Right after ＋ has scrolled the page no tap on a card counts, as something else then stands where ＋ did', async () => {
+    const board = await chat('reactions');
+    for (let i = 0; i < 4; i++) await post(board, `older ${i}\nline\nline`);
+    await reacts(board, await post(board, `a post${'\nline'.repeat(30)}`), '👍');
+    const p = await open(board), at = card(p, 'a post'), more = button(at, 'React');
+    await until('the posts', () => cards(p), 5);
+    await more.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - innerHeight + 2));
+    await sleep(300);
+    const stood = (await more.boundingBox()).y;
+    await tap(more);
+    await tap(button(at, '👍 1'));
+    same('the opening scrolled', (await more.boundingBox()).y < stood - 40, true);
+    await sleep(700);
+    same('what a tap right after gave', await reactions(at), ['👍 1']);
+    same('what it offers', await offered(at), EMOJI);
+    await tap(button(at, '👍 1'));
+    await until('what a later tap gave', () => reactions(at), ['👍 2*']);
+  }, BOTH);
+
   step('The focus stays on a reaction through a tap and the lists that follow, and the reply\'s × gives it to the text box', async () => {
     const board = await chat('reactions,replies'), id = await post(board, 'a post'), p = await open(board), at = card(p, 'a post');
     const press = async (on) => { await on.focus(); await p.keyboard.press('Enter'); };     // a key goes to what has the focus
