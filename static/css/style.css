@@ -278,6 +278,7 @@ kbd {
     box-shadow: var(--shadow);
     padding: 1.1rem;
     margin-bottom: 2.25rem;
+    scroll-margin: 0.75rem;      /* a card's Reply brings it onto the screen */
 }
 
 /* The visitor's name, on a board that has names: a line above the text box, quieter than it. */
@@ -493,10 +494,11 @@ textarea#message::placeholder { color: var(--muted); }
     padding: 0.65rem 1.1rem;
     border-bottom: 1px solid var(--border);
 }
-/* Who wrote it, as they call themselves. A long name takes lines of its own, and the type and the time the next. */
+/* Who wrote it, as they call themselves: what a reader looks for first, so the heaviest on the card. A long name takes
+   lines of its own, and the type and the time the next. */
 .msg-name {
-    font-size: 0.92rem;
-    font-weight: 600;
+    font-size: 0.95rem;
+    font-weight: 700;
     min-width: 0;
     overflow-wrap: anywhere;
 }
