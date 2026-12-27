@@ -503,19 +503,20 @@ textarea#message::placeholder { color: var(--muted); }
     overflow-wrap: anywhere;
 }
 .message-meta:has(.msg-name) { flex-wrap: wrap; row-gap: 0.1rem; }
-/* The post that this one answers, on one line: under the head line of its card, and above the text box. */
+/* The post that this one answers, on one line: under the head line of its card, and above the text box. Its parts are
+   items side by side, so that the words clip themselves: right-to-left words then lose their end, not their beginning. */
 .answers {
-    display: block;
+    display: flex;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: pre;            /* the blanks at the ends of its items */
     font-size: 0.85rem;
     color: var(--muted);
     text-decoration: none;
 }
 .message > .answers { padding: 0.65rem 1.1rem 0; margin-bottom: -0.35rem; }
 /* A long name leaves room for the words. */
-.answers .whose { display: inline-block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.answers .whose { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.answers .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.answers:hover { color: var(--accent); }
 a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts an outer ring */
 .reply-to {

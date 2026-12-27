@@ -385,6 +385,17 @@ def test_a_reply_names_the_post_it_answers_with_who_wrote_it_and_its_first_words
     assert replies(client, slug)['to the text'] == {'id': question['id'], 'text': "the new version is up"}
 
 
+def test_the_words_of_an_answered_post_are_worked_out_once_however_many_answer_it(client, monkeypatch):
+    slug = board_with(client, 'replies')
+    [question] = send(client, slug, message='a question')
+    for i in range(3):
+        send(client, slug, message=f'answer {i}', reply=question['id'])
+    real, worked = wpaste.quote, []
+    monkeypatch.setattr(wpaste, 'quote', lambda message: worked.append(1) or real(message))
+    said = replies(client, slug)
+    assert [said[f'answer {i}']['text'] for i in range(3)] == ['a question'] * 3 and len(worked) == 1
+
+
 def test_a_short_list_has_the_words_of_a_post_it_leaves_out(client):
     slug = board_with(client, 'replies')
     [old] = send(client, slug, message='an old one')
@@ -394,11 +405,26 @@ def test_a_short_list_has_the_words_of_a_post_it_leaves_out(client):
 
 
 @pytest.mark.parametrize('text, words', [
-    ('plain words', 'plain words'), ('\n  \n---\n## **A title** \nmore', 'A title'), ('> quoted\ttwice', 'quoted twice'),
-    ('| a | b |\n|---|---|', 'a | b'), ('- [ ] to do', '[ ] to do'), ('```\ncode()\n```', 'code()'), ('***', '***'),
-    ('\n' * 2000 + 'far down', '…'), ('w' * 100, 'w' * 100), ('w' * 101, 'w' * 99 + '…'), ('<b>x</b>', '<b>x</b>'),
-    ('> -> *b*', 'b'), ('李' * 400, '李' * 99 + '…'), ('\u3000全角\u3000空格', '全角 空格')])
-def test_the_first_words_of_a_text_are_its_first_line_without_blanks_and_marks(client, text, words):
+    # The line: the first that is not blank, no fence and not made of signs alone.
+    ('plain words', 'plain words'), ('\n  \n---\n## **A title** \nmore', 'A title'), ('* * *\n===\n|:--|--:|\nafter', 'after'),
+    ('```python\nprint("hi")\n```', 'print("hi")'), ('```\ncode()\n```', 'code()'), ('~~~ log\na line\n~~~', 'a line'),
+    ('````md\ninside', 'inside'), ('```options\n- yes\n- no\n```\nShip it?', 'yes'), ('---\ntitle: notes\n---', 'title: notes'),
+    ('***', '***'), ('```\n```', '```'), ('\n' * 2000 + 'far down', '…'),
+    # Marks at its start go only where a blank follows them.
+    ('> quoted\ttwice', 'quoted twice'), ('- [ ] to do', '[ ] to do'), ('> - ## deep', 'deep'), ('+ one more', 'one more'),
+    ('> -> *b*', '-> *b*'), ('-5 °C on the roof tonight', '-5 °C on the roof tonight'), ('-1', '-1'),
+    ('>100 errors since the restart', '>100 errors since the restart'), ('#1 priority', '#1 priority'), ('*nix only', '*nix only'),
+    # A closed pair of ** or of backticks shows without its marks, wherever it stands.
+    ('**Done:** the build passed', 'Done: the build passed'), ('`make install` failed again', 'make install failed again'),
+    ('**@somebody: see `a.txt`** now', '@somebody: see a.txt now'), ('`src/**/*.py` and `t/**`', 'src/**/*.py and t/**'),
+    ('```npm i``` failed', 'npm i failed'), ('run `ls *`', 'run ls *'),
+    # All else stays as typed.
+    ('2 ** 8 and 2 ** 3', '2 ** 8 and 2 ** 3'), ('an open `tick and **star', 'an open `tick and **star'),
+    ('We moved it to C#', 'We moved it to C#'), ('~/.bashrc has the old PATH', '~/.bashrc has the old PATH'),
+    ('__init__.py is missing', '__init__.py is missing'), ('|x| < 1 holds', '|x| < 1 holds'), ('| a | b |', '| a | b |'),
+    ('<b>x</b>', '<b>x</b>'), ('w' * 100, 'w' * 100), ('w' * 101, 'w' * 99 + '…'), ('李' * 400, '李' * 99 + '…'),
+    ('\u3000全角\u3000空格', '全角 空格')])
+def test_the_first_words_of_a_text_are_its_first_line_that_says_something(client, text, words):
     slug = board_with(client, 'replies')
     [post] = send(client, slug, message=text)
     [answer] = send(client, slug, message='an answer', reply=post['id'])

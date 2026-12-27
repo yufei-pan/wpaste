@@ -1497,7 +1497,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const said = async (board, name, message, reply = '') =>
     (await call(board, '/message', { message, name, reply })).posts[0].id;
   // What the line above the text box says; none when it is not there.
-  const answering = async (p) => (await p.locator('#replyTo').isVisible() ? (await p.locator('#replyTo').innerText()).trim().replace(/\s*×$/, '') : '');
+  const answering = async (p) => (await p.locator('#replyTo').isVisible() ? p.locator('#replyTo .answers').textContent() : '');
+  const ARROW = '↩\uFE0E ';       // what begins it, and the line on the answering card: an arrow that no phone draws as an emoji
 
   step('Reply puts the post above the text box, the next send answers it, and a tap on the answered line goes there', async (width) => {
     const board = await chat('names,replies');
@@ -1506,13 +1507,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const p = await open(board);
     await until('the posts', () => cards(p), 15);
     await (await reached(button(card(p, 'I tried it'), 'Reply'))).click();
-    same('above the box', await answering(p), "↩ Ann: “the new version is up I tried it a few times”");
+    same('above the box', await answering(p), `${ARROW}Ann: “the new version is up”`);
     for (const at of [p.locator('#replyTo'), box(p)]) await until('it is on the screen', () => onScreen(at));
     await p.keyboard.type('which ones?');       // the cursor is there
     await button(p, 'Send message').click();
     const line = card(p, 'which ones?').getByRole('link', { name: /^↩/ });
     await line.waitFor();
-    same('the answered line', await line.textContent(), "↩ Ann: “the new version is up”");
+    same('the answered line', await line.textContent(), `${ARROW}Ann: “the new version is up”`);
     same('above the box', await answering(p), '');
     same('it is one line', (await line.boundingBox()).height < 40, true);
     await again();
@@ -1539,7 +1540,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await said(board, 'Ann', 'the question');
     await yourName(p).fill('Ben');
     const reply = () => button(card(p, 'the question').last(), 'Reply').click();
-    const answers = (text) => card(p, text).getByRole('link').filter({ hasText: '↩ Ann: “the question”' });
+    const answers = (text) => card(p, text).getByRole('link').filter({ hasText: `${ARROW}Ann: “the question”` });
     await reply();
     await hand(p.locator('h2'), 'drop', [file('answer.bin', 'x')]);
     await answers('answer.bin').waitFor();
@@ -1548,7 +1549,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const lost = await stand(p, /\/message$/, (r) => r.abort());
     await send(p, 'typed answer');
     await says(p, 'No answer. It may have arrived');
-    same('above the box', await answering(p), '↩ Ann: “the question”');
+    same('above the box', await answering(p), `${ARROW}Ann: “the question”`);
     await lost();
     await again();
     await button(p, 'Send message').click();
@@ -1598,21 +1599,21 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     };
     await reply('the first');
     await meets(() => send(p, 'typed answer'), 'the second');
-    await until('what it carries', () => carries(card(p, 'typed answer')), ['Ben', '↩ “the first”']);
-    await until('above the box', () => answering(p), '↩ “the second”');       // the next one's, as it was pressed
+    await until('what it carries', () => carries(card(p, 'typed answer')), ['Ben', `${ARROW}“the first”`]);
+    await until('above the box', () => answering(p), `${ARROW}“the second”`);       // the next one's, as it was pressed
     await button(p, 'Answer no post').click();
     await again();
     await meets(() => send(p, 'typed alone'), 'the first');
     await until('what it carries', () => carries(card(p, 'typed alone')), ['Ben']);
-    await until('above the box', () => answering(p), '↩ “the first”');
+    await until('above the box', () => answering(p), `${ARROW}“the first”`);
     await again();
     await meets(() => hand(p.locator('h2'), 'drop', [file('dropped.bin', 'x')]));
-    await until('what it carries', () => carries(card(p, 'dropped.bin')), ['Ben', '↩ “the first”']);
+    await until('what it carries', () => carries(card(p, 'dropped.bin')), ['Ben', `${ARROW}“the first”`]);
     await until('above the box', () => answering(p), '');
     await reply('the second');
     await again();
     await meets(() => send(p, 'typed again'));
-    await until('what it carries', () => carries(card(p, 'typed again')), ['Ben', '↩ “the second”']);
+    await until('what it carries', () => carries(card(p, 'typed again')), ['Ben', `${ARROW}“the second”`]);
     await until('above the box', () => answering(p), '');
     // The login ends while a reply is being written: the line is still there after it.
     await reply('the second');
@@ -1622,17 +1623,79 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await button(p, 'Enter code').click();
     await giveCode(p, board);
     await card(p, 'once more').waitFor();
-    await until('above the box', () => answering(p), '↩ “the second”');
+    await until('above the box', () => answering(p), `${ARROW}“the second”`);
   });
+
+  step('Above the text box Reply says of a post what its card can: a file\'s name, or a pasted text\'s first line', async () => {
+    const board = await chat('replies');
+    await post(board, { text: file('notes.md', '# Notes\n\nfirst line of the file') });
+    await post(board, { file: file('data.bin', 'x') });
+    await post(board, `**${'😀'.repeat(120)}**`);
+    await post(board, '\n# The title\n\n**more** under it\nand more');
+    await post(board, 'long\n'.repeat(20000));          // over 64 KiB: a file, though pasted
+    const p = await open(board);
+    await until('the posts', () => cards(p), 5);
+    const line = async (has) => {
+      await button(card(p, has).last(), 'Reply').click();
+      return (await answering(p)).replace(/“[\w]{8}\.txt”$/, '“(its id).txt”');
+    };
+    same('a text file', await line('notes.md'), `${ARROW}“notes.md”`);
+    same('a file', await line('data.bin'), `${ARROW}“data.bin”`);
+    same('a long line, cut between characters', await line('😀'), `${ARROW}“${'😀'.repeat(99)}…”`);
+    same('a paste shown as Markdown', await line('under it'), `${ARROW}“The title”`);
+    same('a paste that is a file', await line('.txt'), `${ARROW}“(its id).txt”`);
+  });
+
+  step('Reply names a post\'s writer as its card does now', async () => {
+    const board = await chat('names,replies');
+    await said(board, 'Ann', 'a question');
+    const p = await open(board), at = card(p, 'a question');
+    const line = async (names) => {
+      await call(board, '/settings', { [names ? 'on' : 'off']: 'names' });
+      await until('who wrote it', () => writers(p), [names ? 'Ann' : '']);
+      await button(at, 'Reply').click();
+      return answering(p);
+    };
+    await until('who wrote it', () => writers(p), ['Ann']);
+    same('with names turned off', await line(false), `${ARROW}“a question”`);
+    await p.reload();                       // a card whose button was made while names were off
+    same('and on again', await line(true), `${ARROW}Ann: “a question”`);
+  });
+
+  step('A quote of right-to-left words shows their beginning, on the card and above the text box', async () => {
+    const board = await chat('names,replies'), name = 'Ann '.repeat(15).trim();    // long enough to take its share of the line
+    for (const words of ['שלום לכולם, ' + 'זאת ההודעה הארוכה שלי '.repeat(5), 'left to right, ' + 'and so it goes on '.repeat(5)]) {
+      await said(board, '', `an answer to ${words.slice(0, 4)}`, await said(board, name, words));
+    }
+    const p = await open(board);
+    // Whether the first letter of the quoted words, and the last, can be seen.
+    const ends = (at) => at.locator('.words').evaluate((el) => {
+      const text = el.firstChild, boxes = [el, el.closest('.answers')].map((box) => box.getBoundingClientRect());
+      return [0, text.length - 1].map((i) => {
+        const range = document.createRange();
+        range.setStart(text, i);
+        range.setEnd(text, i + 1);
+        const letter = range.getBoundingClientRect();
+        return boxes.every((box) => letter.left >= box.left - 1 && letter.right <= box.right + 1);
+      });
+    });
+    for (const start of ['שלום', 'left']) {
+      const answer = card(p, `an answer to ${start}`);
+      await until('what shows on the card', () => ends(answer.locator('.answers')), [true, false]);
+      await button(card(p, start).last(), 'Reply').click();
+      await until('what shows above the box', () => ends(p.locator('#replyTo')), [true, false]);
+      same('the line is one', (await p.locator('#replyTo .answers').boundingBox()).height < 40, true);
+    }
+  }, BOTH);
 
   step('An answer button\'s reply answers its question, and the line says when the answered post is gone', async () => {
     const board = await chat('names,replies', 'public', { owner: false }), p = await open(board);
     const question = await said(board, 'Claude', 'Ship it?\n\n```options\nYes\n```');
     await button(p, 'Yes').click();
     const line = card(p, `re ${question}: Yes`).locator('.answers');
-    await until('the answered line', () => line.textContent(), '↩ Claude: “Ship it?”');
+    await until('the answered line', () => line.textContent(), `${ARROW}Claude: “Ship it?”`);
     await button(card(p, 'Ship it?').last(), 'Delete').click();
-    await until('the answered line', () => line.textContent(), '↩ a message that is gone');
+    await until('the answered line', () => line.textContent(), `${ARROW}a message that is gone`);
     same('a link', await card(p, `re ${question}: Yes`).getByRole('link', { name: /^↩/ }).count(), 0);
   });
 
@@ -1847,7 +1910,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await said(board, 'Ben', 'an answer', question);
     await reacts(board, question, '🎉');
     const p = await open(board);
-    await card(p, 'an answer').getByRole('link').filter({ hasText: '↩ Ann: “a question”' }).waitFor();
+    await card(p, 'an answer').getByRole('link').filter({ hasText: `${ARROW}Ann: “a question”` }).waitFor();
     same('the reactions', await reactions(card(p, 'a question').last()), ['🎉 1']);
     const can = async () => [await button(p, 'Reply').count(), await button(p, 'React').count(), await button(p, '🎉 1').count()];
     same('Reply, ＋ and what was given, to tap', await can(), [0, 0, 0]);
@@ -1866,11 +1929,11 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const shows = async () => [await yourName(p).isVisible(), await writers(p), await p.locator('.message .answers').allTextContents(),
       await button(p, 'Reply').count(), !!await answering(p), await reactions(p), await button(p, 'React').count(),
       await button(p, 'Show Rendered').count(), await p.evaluate(() => window.first === document.querySelector('.message'))];
-    await until('with all', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, true, ['🎉 1'], 2, 1, true]);
+    await until('with all', shows, [true, ['Ben', 'Ann'], [`${ARROW}Ann: “a question”`], 2, true, ['🎉 1'], 2, 1, true]);
     await call(board, '/settings', { off: 'names' });
-    await until('without names', shows, [false, ['', ''], ['↩ “a question”'], 2, true, ['🎉 1'], 2, 1, true]);
+    await until('without names', shows, [false, ['', ''], [`${ARROW}“a question”`], 2, true, ['🎉 1'], 2, 1, true]);
     await call(board, '/settings', { off: 'reactions' });
-    await until('without reactions too', shows, [false, ['', ''], ['↩ “a question”'], 2, true, [], 0, 1, true]);
+    await until('without reactions too', shows, [false, ['', ''], [`${ARROW}“a question”`], 2, true, [], 0, 1, true]);
     await call(board, '/settings', { off: 'replies' });
     await until('with none', shows, [false, ['', ''], [], 0, false, [], 0, 1, true]);
     // Then a card is as it was before any of this: nothing of it is left there, hidden or empty.
@@ -1881,7 +1944,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await call(board, '/settings', { on: 'reactions' });
     await until('with reactions alone', shows, [false, ['', ''], [], 0, false, ['🎉 1'], 2, 1, true]);
     await call(board, '/settings', { on: ALL });
-    await until('with all again', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, false, ['🎉 1'], 2, 1, true]);
+    await until('with all again', shows, [true, ['Ben', 'Ann'], [`${ARROW}Ann: “a question”`], 2, false, ['🎉 1'], 2, 1, true]);
     same('the buttons in their order', (await p.locator('.message').first().locator('.buttons-container').innerText()).split('\n').slice(0, 4),
       ['🎉 1', '＋', 'Reply', 'Copy']);
   });

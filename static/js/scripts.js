@@ -439,7 +439,14 @@ document.getElementById('messageForm').addEventListener('reset', () => { if (!se
 // strangers typed: text, each in its own direction (<bdi>).
 function quoted({ name, text }) {
 	const own = (said, of) => { const el = document.createElement('bdi'); el.className = of; el.textContent = said; return el; };
-	return ['↩ ', ...(name ? [own(name, 'whose'), ': '] : []), ...(text === null ? ['a message that is gone'] : ['“', own(text, 'words'), '”'])];
+	// U+FE0E: an iPhone shows the arrow alone as an emoji.
+	return ['↩\uFE0E ', ...(name ? [own(name, 'whose'), ': '] : []), ...(text === null ? ['a message that is gone'] : ['“', own(text, 'words'), '”'])];
+}
+
+// The first line of a text that has something on it, cut between characters where the server cuts (QUOTE_MAX in app.py).
+function firstLine(text) {
+	const line = Array.from(text.split('\n').map((one) => one.replace(/\s+/g, ' ').trim()).find(Boolean) || '…');
+	return line.length > 100 ? line.slice(0, 99).join('') + '…' : line.join('');
 }
 
 // The bar under the text box: how far an upload is, then how it ended (a failure takes the bar's place, style.css).
@@ -1038,7 +1045,10 @@ function drawFeatures(entry, message) {
 		const el = document.createElement('button');
 		el.textContent = 'Reply';
 		el.onclick = () => {
-			setReply({ id: message.id, name: message.name, text: content.textContent.trim().slice(0, 100) || message.filename });
+			// What the line above the box says, as near to the server's words (quote() in app.py) as the card allows: of a
+			// pasted text its first line as shown, of anything else its file's name; and the name the card shows now.
+			const text = message.type === 'text' && isPaste(message) ? firstLine(content.innerText) : message.filename;
+			setReply({ id: message.id, name: entry.parts.name?.el?.textContent, text: text });
 			document.getElementById('messageForm').scrollIntoView({ block: 'nearest' });
 			document.getElementById('message').focus({ preventScroll: true });
 		};

@@ -370,8 +370,9 @@ curl -H 'X-TOTP: 123456' -d 'on=names,replies' -d 'off=preview' https://host/b/m
 
 - `/messages` then says `features`, those of `names`, `replies` and `reactions` that are on (absent when none is). A post's
   `reply` is `{"id": ..., "name": ..., "text": ...}`: the answered post's writer (absent when it has none), and its first
-  words, at most 100 characters of the first line that says something, or of anything but a pasted text its file's name;
-  `text` is `null` when that post is gone. Its `reactions` are `[{"emoji": ..., "by": [...]}, ...]`, with the mark of each
+  words, or for anything but a pasted text its file's name, whole; `text` is `null` when that post is gone. A text's first
+  words are at most 100 characters of its first line that is not blank, a code fence or signs alone, without the marks it
+  begins with (`#`, `>`, `-`, `*`, `+`, each with a blank after it) and without those of its `**` and backtick pairs. Its `reactions` are `[{"emoji": ..., "by": [...]}, ...]`, with the mark of each
   who gave it (below).
 - `POST /b/<board>/react/<post id>` gives a reaction (`on=1`) or takes it back (`on=0`); it says what is to be, so the same
   sent twice does no harm. `me` is who gives it: 22 letters, digits, `-` or `_` that the sender makes up once at random and

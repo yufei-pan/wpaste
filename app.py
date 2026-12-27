@@ -1750,10 +1750,13 @@ def _build_list(state, authed):
             message["reactions"] = list_reactions(reactions)
         messages.append(message)
         oldest = unix_time              # newest first: the last listed is the oldest
-    listed = {message["id"]: message for message in messages}
+    listed, quotes = {message["id"]: message for message in messages}, {}
     for message in messages:            # here, where every post of the board is at hand: a short list has not all of them
         if "reply" in message:
-            message["reply"].update(quote(listed.get(message["reply"]["id"])))
+            answered = message["reply"]["id"]
+            if answered not in quotes:      # worked out once, however many answer it
+                quotes[answered] = quote(listed.get(answered))
+            message["reply"].update(quotes[answered])
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
     body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
@@ -1768,19 +1771,32 @@ def _build_list(state, authed):
 # What a reply shows of the post it answers is one line: at most this many characters, about what the widest card has room
 # for. They are looked for in this much of a text: far more than what may stand before its first words (blank lines, a rule).
 QUOTE_MAX, QUOTE_LOOKED_AT = 100, 1000
+# A line with no words of its own: blank, a fence's, or signs alone, as a rule is, or the ruled line of a table.
+NO_WORDS = re.compile(r'`{3,}[^`]*|~{3,}.*|[#>*+_~\-=|`: ]*')                          # fullmatch
+# The marks a line may begin with, each with its blank: a heading's, a quote's, a list item's, several in a row.
+LINE_MARKS = re.compile(r'^(?:(?:#+|>+|[-*+]) )+')
+# A closed pair of backticks, or of ** with no blank inside it. What backticks hold is as typed, so it is taken first.
+PAIR = re.compile(r'(?<!`)(`+)([^`]+)\1(?!`)|\*\*(?! )(.+?)(?<! )\*\*')
+
+
+def unpaired(line):
+    '''`line` without the marks of its closed pairs of backticks and of **, which Markdown does not show.'''
+    return PAIR.sub(lambda pair: pair[2] if pair[1] else unpaired(pair[3]), line)
 
 
 def quote(message):
     '''What a reply shows of the post it answers (`message`, as the list has it): `name`, its writer's, when it has one,
     and `text`: of a pasted text its first words, of anything else its file's name, as its card shows; None when the post
-    is gone. A text's first words are its first line that holds more than blanks and the signs Markdown puts around a
-    line, without them.'''
+    is gone. A text's first words are its first line that is not blank, no fence and not made of signs alone, without the
+    marks it begins with where a blank follows each, and without those of its closed pairs of ** and of backticks; all
+    else stays as typed. Every post that answers one gets these words, so they are worked out here alone.'''
     if message is None:
         return {"text": None}
     words = message["filename"]
     if message["type"] == 'text' and words == f"{message['id']}.txt":
         lines = [' '.join(line.split()) for line in message["content"][:QUOTE_LOOKED_AT].split('\n')]
-        words = next(filter(None, [line.lstrip('#>*_~-|` ').rstrip('#*_~-|` ') for line in lines] + lines), '…')
+        line = next((line for line in lines if not NO_WORDS.fullmatch(line)), None)
+        words = next(filter(None, lines), '…') if line is None else unpaired(LINE_MARKS.sub('', line))
         if len(words) > QUOTE_MAX:
             words = words[:QUOTE_MAX - 1] + '…'
     return {"text": words, **({"name": message["name"]} if "name" in message else {})}
