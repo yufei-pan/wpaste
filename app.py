@@ -2319,6 +2319,14 @@ JAVASCRIPT_TYPES = frozenset({
 })
 
 
+# What a browser shows when it opens a post by its address on a board strangers may post to: pictures, sounds, videos, PDFs
+# and plain text, each in a viewer of the browser's own. Everything else is a download there, so that on such a board no
+# file's address opens as a page (HTML, an SVG, any XML). The list is of what may be shown, not of what is a page: that one
+# would have to name every type that some browser takes for a page, and a type comes from the host's own table of extensions
+# too. A `+` names the format a type is written in (image/svg+xml), so a type with one is not taken for a picture.
+SHOWN_OF_STRANGERS = re.compile(r'(?:image|audio|video)/[^+]+|application/pdf|text/plain')
+
+
 # What a post's own bytes may do when they are opened as a page (an uploaded HTML or SVG file, at the board's address):
 #   sandbox                      no script, no form, and an origin of its own, so it can never act as wpaste (read or
 #                                change boards with the visitor's login).
@@ -2343,8 +2351,8 @@ def media_essence(content_type):
 
 
 def anyone_may_post(state):
-    '''Whether strangers may post on this board (the rule the page's openBoard() mirrors). There a post's SVG is never
-    drawn: how long that takes a browser is up to its maker.'''
+    '''Whether strangers may post on this board (the rule the page's openBoard() mirrors). There no post opens as a page,
+    HTML or an SVG (SHOWN_OF_STRANGERS), and the page fetches nothing that a post's text names (render.js, sanitize).'''
     perm = PUBLIC_PERM if state.slug is None else (boards.meta(state.slug) or {}).get('perm')
     return can(perm, 'post', False)
 
@@ -2352,10 +2360,9 @@ def anyone_may_post(state):
 def send_post_file(state, row, mime=None):
     '''The one way a post's bytes are sent (get_file, and a plugin's ctx.send_post): inline, under `mime` when given
     (with its parameters as given; a bare text type gets `; charset=utf-8`, XML none: it names its own), else a text row
-    as text/plain, else what filetype sniffs, then what the name says, else octet-stream. With no `mime` given, an SVG
-    on a board strangers may post to goes out as octet-stream too, a download: drawn as a picture, it takes a browser as
-    long as its maker likes.
-    Never under a JavaScript type (JAVASCRIPT_TYPES). send_file gives ranges and ETags.'''
+    as text/plain, else what filetype sniffs, then what the name says, else octet-stream. With no `mime` given, a board
+    strangers may post to sends as octet-stream, a download, whatever is not in SHOWN_OF_STRANGERS.
+    Never under a JavaScript type (JAVASCRIPT_TYPES): as text/plain then. send_file gives ranges and ETags.'''
     file_path = confined_path(state, row)
     if file_path is None:
         abort(404, description="Message not found.")
@@ -2363,7 +2370,8 @@ def send_post_file(state, row, mime=None):
     # (ESC, BEL, DEL: a 500 on every download of that post; Werkzeug itself refuses a newline). The page and the
     # listing still show the name as stored.
     download_name = safe_name(row[4])
-    if mime is None:
+    given = mime is not None
+    if not given:
         if row[3] == 'text':
             # Whatever its bytes or name suggest: sniffing would serve text that
             # starts %PDF- as a PDF (no sandbox), BM or PK.. as an image or a zip.
@@ -2374,11 +2382,11 @@ def send_post_file(state, row, mime=None):
             # the type written in it; behind `./` a name is only ever a path.
             guessed = mimetypes.guess_type('./' + download_name)[0]
             mime = kind.mime if kind else (guessed or 'application/octet-stream')
-            if media_essence(mime) == 'image/svg+xml' and anyone_may_post(state):
-                mime = 'application/octet-stream'
     essence = media_essence(mime)
     if essence in JAVASCRIPT_TYPES:
         mime = essence = 'text/plain'
+    elif not given and not SHOWN_OF_STRANGERS.fullmatch(essence) and anyone_may_post(state):
+        mime = essence = 'application/octet-stream'
     # The type is part of the ETag: once another viewer shows a post, the same bytes go out at the same address under
     # another type, and a browser that has them under the old one must get them anew, not a 304.
     stat = os.stat(file_path)
@@ -2637,7 +2645,7 @@ class Ctx:
         return response if response is not None else finish_plugin_answer(InternalServerError().get_response())
 
     def anyone_may_post(self):
-        '''Whether strangers may post to this post's board: there a viewer draws no SVG of a post.'''
+        '''Whether strangers may post to this post's board: there a viewer sends none under a page's type, HTML's or an SVG's.'''
         return anyone_may_post(self._state)
 
     def send_post(self, mime=None):

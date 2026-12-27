@@ -49,9 +49,8 @@ def test_open_shows_a_picture_as_itself_and_runs_nothing(shipped, client, field,
 @pytest.mark.parametrize('perm, drawn', [('private', True), ('read', True), ('append', False), ('public', False),
                                           (None, False)])
 def test_no_viewer_draws_an_svg_where_anyone_may_post(shipped, client, perm, drawn):
-    """A stranger's post may hold a Markdown picture of any post's viewer address (`![](.../p/preview/<id>)`), which the
-    page draws with no click, and how long drawing an SVG takes a browser is up to its maker. So where anyone may post
-    (an append or a public board, and the public board, None here) the picture viewer takes no SVG, and Open shows its
+    """A browser opens an SVG as a page, and how long drawing it takes is up to its maker. So where anyone may post (an
+    append or a public board, and the public board, None here) the picture viewer takes no SVG, and Open shows its
     source; a binary file gets no Open there. An SVG in another encoding is a text too: its source goes out with no
     charset, for the browser to read. A private or a read board draws it, until it is opened to strangers. A picture the
     server knows shows as a picture on every board."""

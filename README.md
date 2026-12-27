@@ -391,9 +391,14 @@ fonts), and a style sheet, font, picture, video or sound at another address, on
 the board or another site, does not, so put them into the file. A video or sound
 opened by its address plays, where the browser plays its kind (under
 `MEDIA_CSP`, which keeps the board's origin and still runs nothing). On a board
-anyone may post to, an SVG file is sent as a download, never drawn; a private or
-read-only board shows it. A post whose type would be JavaScript (`.js`, `.mjs`)
-is sent as plain text, so no upload can run as a script on wpaste's pages.
+anyone may post to, a file's address shows only pictures (but no SVG), sounds,
+videos, PDFs and plain text; any other file, an HTML page or an SVG too, is a
+download there, so that on such a board no file's address opens as a page. Open
+still shows the source of one (see Plugins), and a private or read-only board
+shows it as before. So does a board that you have closed to strangers, with what
+they posted before: their HTML files open as pages, and their texts' pictures
+load. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as plain
+text, so no upload can run as a script on wpaste's pages.
 
 A post the board draws (Markdown, HTML) is cleaned in the browser first (by DOMPurify), so that it can't act as the
 page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing), opens
@@ -483,7 +488,8 @@ content="width=device-width">` about 980 px wide and shows it small, as it does 
 letters whether the page names it or not; another encoding is the one that the page's own `<meta>` or byte-order mark
 names, and where nothing names it (or a UTF-8 page holds a broken byte and no `<meta>` names UTF-8) the browser picks
 one. The first 1 MiB decides. A PDF or a picture that bears such a name opens as what it is. On a board anyone may post
-to, an HTML file's Open shows its source (the text viewer) and an HTML text post gets none; a paste has no such name, so
+to, an HTML file is a download at its own address, its Open shows its source (the text viewer), and an HTML text post gets
+no Open; a paste has no such name, so
 this viewer never takes one.
 
 The text viewer gives Open to a file post whose first 8 KiB are text: a log, CSV or JSON file dropped on the page, or a
@@ -697,7 +703,7 @@ this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` he
 imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
 reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
 answers Open with a viewer's `preview`), `anyone_may_post()` (whether strangers may post to the post's board: there
-draw no SVG a post holds, since how long that takes a browser is up to its maker), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
+send no post under the type of a page, HTML or an SVG, or a stranger's opens under the board's address), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
 `mime` when given, its parameters as given (`'text/plain; charset=utf-16'`; a bare text type gets `charset=utf-8`), else
 as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
 a text to the post's board, and returns the new post's id, or `None` for a blank text).

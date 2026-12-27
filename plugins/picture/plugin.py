@@ -4,8 +4,8 @@ the preview plugin.
 An image post (the server stores only what it knows as a picture as one), or, on a private or read board only, a file
 named .svg, which the server doesn't know and the page shows as a picture by the same rule. The post goes out inline, under
 its own type, sandboxed, so a script in an SVG doesn't run. Asked before the text viewer (viewers go by name), which would
-show an SVG's source; on a board anyone may post to it is the text viewer that shows it, so that no picture of a post draws
-a stranger's SVG there (how long that takes a browser is up to its maker).'''
+show an SVG's source; on a board anyone may post to it is the text viewer that shows it: a browser opens an SVG as a page,
+and there no page of a stranger's opens as one (and how long it takes to draw is up to its maker).'''
 REQUIRES = ['preview']
 
 

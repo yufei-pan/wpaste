@@ -309,3 +309,15 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
   permission changes; what fetches is found by trying every tag, attribute and style property the cleaner lets through, in
   each browser, not by a list from memory; and where one thing can be written in many ways, as an address in CSS, the list
   is of what stays, not of what goes.
+
+## 2026-12-26 A stranger's file opens only as what can't be a page
+- Changed: on a board anyone may post to, `/file/<id>` (and `/image`, `/video`) shows a picture, a sound, a video, a PDF
+  or plain text; any other type, HTML and JSON as well as the SVG of before, is sent as `application/octet-stream`, a
+  download. A private or Read-only board sends each type as before, and so does a viewer that names a type.
+- Why we had to change: the owner asked for it: on a board anyone may post to, a file's address shows only what a browser
+  shows in a viewer of its own.
+- Original design was wrong because: it asked only what such a page may do there (no script, no form), not whether the
+  board should show one at all.
+- Lesson: where strangers may post, what they send is shown only as types that a browser gives a viewer of its own, by a
+  list of those, not of the types that are pages, which grows with every browser and with the host's own table of
+  extensions; everything else is saved.

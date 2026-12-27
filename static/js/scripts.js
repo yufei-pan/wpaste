@@ -1132,8 +1132,7 @@ function buildMessage(message, time) {
 		// On an open board only the download: drawing one takes the browser
 		// as long as its maker likes, in every visitor's tab, with no click
 		// (as raw HTML there, above). The server sends it there as a plain
-		// download too (send_post_file), so no post's picture draws an SVG
-		// of this board.
+		// download too (send_post_file).
 		if (!open && /\.svg$/i.test(message.filename || '')) {
 			const svg = document.createElement('img');
 			svg.loading = 'lazy';

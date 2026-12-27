@@ -214,24 +214,49 @@ def test_a_video_or_sound_keeps_the_boards_origin_to_load_itself_again(client):
             response = wpaste.send_post_file(wpaste.default_board, row, asked)
             assert response.headers['Content-Security-Policy'] == csp, asked
 
-@pytest.mark.parametrize('perm, sent', [('private', 'image/svg+xml'), ('read', 'image/svg+xml'),
-                                        ('append', 'application/octet-stream'), ('public', 'application/octet-stream')])
-def test_an_svg_file_is_a_download_where_strangers_may_post(client, perm, sent):
-    '''A browser draws an SVG as a picture, for as long as its maker likes, only when it comes as image/svg+xml: on a
-    board anyone may post to it comes as octet-stream, a download, so no post's picture draws it in a visitor's tab.
-    The board's permission is read as the file is asked for.'''
-    slug, _ = new_board(client, perm)
-    for name in ('x.svg', 'Y.SVG', 'z.svgz'):
-        upload(client, 'file', b'<svg xmlns="http://www.w3.org/2000/svg"/>', name, prefix=f'/b/{slug}')
-    listed = messages(client, prefix=f'/b/{slug}')
-    for m in listed:
-        r = client.get(m['content'])
-        assert r.headers['Content-Type'].split(';')[0] == sent, m['filename']
-        assert r.headers['Content-Disposition'].startswith('inline; filename=' + m['filename'])
-        assert r.headers['X-Content-Type-Options'] == 'nosniff'
-    other = 'read' if sent == 'application/octet-stream' else 'append'
-    assert client.post(f'/b/{slug}/settings', data={'perm': other}).status_code == 200
-    assert client.get(listed[0]['content']).headers['Content-Type'].split(';')[0] != sent
+# A file's name, its bytes, the type it goes out as on a board only its owner posts to, and whether it does where strangers
+# may post too. `None`: whatever the host's own table says of such a name.
+SENT = [('x.html', b'<p>hi</p>', 'text/html', False), ('X.HTM', b'<p>hi</p>', 'text/html', False),
+        ('x.xhtml', b'<html/>', 'application/xhtml+xml', False), ('x.xml', b'<x/>', None, False),
+        ('x.svg', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml', False),
+        ('Y.SVG', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml', False),
+        ('z.svgz', b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml', False),
+        ('page.mht', b'MIME-Version: 1.0', 'message/rfc822', False), ('x.css', b'p {}', 'text/css', False),
+        ('x.json', b'{}', 'application/json', False), ('x.bin', b'x', 'application/octet-stream', False),
+        ('x.html', PNG, 'image/png', True), ('x.gif', b'GIF89a' + bytes(20), 'image/gif', True),
+        ('x.mp4', b'\0\0\0\x18ftypmp42', 'video/mp4', True), ('x.mp3', b'ID3' + bytes(20), 'audio/mpeg', True),
+        ('x.pdf', b'%PDF-1.4\n%%EOF', 'application/pdf', True), ('x.txt', b'<p>hi</p>', 'text/plain', True),
+        ('x.js', b'alert(1)', 'text/plain', True)]
+
+@pytest.mark.parametrize('perm, strangers', [('private', False), ('read', False), ('append', True), ('public', True),
+                                             (None, True)])
+def test_where_strangers_may_post_only_what_is_no_page_is_shown_by_its_address(client, perm, strangers):
+    '''An HTML file, an SVG and any other XML a browser opens as a page, under the board's own address. Where anyone may post
+    (None: the default board) such a file is a download, and so is every type but a picture's, a sound's, a video's, a PDF's
+    and plain text's; its name and the rest of its answer stay, and what the bytes are goes before the name.'''
+    prefix = f'/b/{new_board(client, perm)[0]}' if perm else ''
+    for name, data, own, shown in SENT:
+        upload(client, 'file', data, name, prefix)
+        m = messages(client, prefix)[0]
+        for address in (m['content'], m['content'].replace('/file/', '/image/')):
+            r = client.get(address)
+            if strangers and not shown:
+                assert r.headers['Content-Type'] == 'application/octet-stream', name
+            else:
+                assert (r.mimetype == own) if own else r.mimetype.endswith('/xml'), name
+            assert r.data == data and r.headers['Content-Disposition'].startswith('inline; filename=' + name)
+            assert r.headers['X-Content-Type-Options'] == 'nosniff'
+    client.post(prefix + '/message', data={'message': '<!doctype html><p>a page</p>'})
+    text = client.get(f'{prefix}/text/{messages(client, prefix)[0]["id"]}')
+    assert text.headers['Content-Type'] == 'text/plain; charset=utf-8'
+
+def test_the_boards_level_as_a_file_is_asked_for_decides_how_it_is_sent(client):
+    slug, _ = new_board(client)
+    upload(client, 'file', b'<p>hi</p>', 'x.html', prefix=f'/b/{slug}')
+    address = messages(client, prefix=f'/b/{slug}')[0]['content']
+    for perm, sent in (('read', 'text/html'), ('append', 'application/octet-stream'), ('private', 'text/html')):
+        assert client.post(f'/b/{slug}/settings', data={'perm': perm}).status_code == 200
+        assert client.get(address).mimetype == sent, perm
 
 @pytest.mark.parametrize('name, sent', [('x.svg', 'image/svg+xml'), ('x.xhtml', 'application/xhtml+xml'),
                                         ('x.xml', None), ('x.txt', 'text/plain; charset=utf-8')])

@@ -1160,6 +1160,29 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('its opener', await tab.evaluate(() => opener), null);
   });
 
+  step('A page a stranger sent is saved at its address, not shown; a picture, a sound and a text are shown there', async () => {
+    for (const perm of ['private', 'public']) {
+      const board = await newBoard(perm), p = await open(board);
+      const address = async (what) => `${HOME}${board.path}/file/${await post(board, { file: what })}`;
+      const page = await address(file('page.html', '<h1>A page</h1>')), q = await context.newPage();
+      if (perm === 'private') {
+        await q.goto(page);
+        await q.getByRole('heading', { name: 'A page' }).waitFor();
+      } else {
+        const saved = await brings('download', q, () => q.goto(page).catch(() => {}));       // which says that it went to no page
+        same('saved as', saved.suggestedFilename(), 'page.html');
+        const source = await brings('popup', p, () => card(p, 'page.html').getByRole('link', { name: 'Open' }).click());
+        await says(source, '<h1>A page</h1>');
+      }
+      await q.goto(await address(picture()));
+      await until('the picture', () => q.locator('img').evaluate((i) => i.naturalWidth), 40);
+      await q.goto(await address(await book('wav', { seconds: 1 }, 'tone.wav')));
+      await until('the sound', () => q.evaluate(() => document.querySelector('video, audio')?.duration), 1);
+      await q.goto(await address(file('notes.txt', '<h1>as it is</h1>')));
+      await says(q, '<h1>as it is</h1>');
+    }
+  });
+
   // --- A board
   step('A board shows what others post by itself, one after the other, at once', async () => {
     const board = await newBoard('read', { owner: false });
