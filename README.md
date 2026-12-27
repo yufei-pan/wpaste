@@ -380,8 +380,8 @@ curl -H 'X-TOTP: 123456' -d 'on=names,replies' -d 'off=preview' https://host/b/m
   the base64url of its SHA-256, and every `200` answers the caller's, `{"success": true, "mark": "..."}`, by which a client
   knows its own. It needs what a post needs. `404` when the post is gone or the board has reactions off, `400` for an emoji
   that is not in the set, a `me` or `on` it can't read, and a post that has its 100.
-- `/b/<board>/settings` takes `on` and `off`, names joined by commas, from the owner; every switch that is not named stays
-  as it is, and a name it doesn't know is a `400` that changes nothing.
+- `/b/<board>/settings` takes `on` and `off`, names joined by commas, or a field for each, from the owner; every switch
+  that is not named stays as it is, and a name it doesn't know is a `400` that changes nothing.
 
 The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be

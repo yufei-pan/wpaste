@@ -165,6 +165,30 @@ def test_a_switch_nobody_knows_or_one_turned_both_ways_is_refused_whole_and_name
     assert wpaste.boards.meta(slug) == before and wpaste.boards.state(slug).last_update == clock
 
 
+def test_a_field_sent_more_than_once_names_all_it_names(client, two):
+    '''As `curl -d on=names -d on=replies` sends it.'''
+    slug, _ = new_board(client)
+    assert switch(client, slug, on=['names', 'replies,reactions'], off=['said', 'plain']).status_code == 200
+    assert [s['on'] for s in switches(client, slug)] == [True, True, True, False, False]
+    r = switch(client, slug, on=['said', 'names'], off=['said'])
+    assert r.status_code == 400 and repr('said') in r.get_json()['message']
+
+
+def test_the_switches_are_read_from_a_load_that_is_held(client, two, monkeypatch):
+    '''A reload lets the load before it go once nobody holds it, and empties it: whoever walks it holds it.'''
+    slug, _ = new_board(client)
+    real = wpaste.plugins.take
+
+    def replaced_at_once():
+        registry = real()
+        two.write('late', '')
+        real()                      # the next request finds the change and loads anew
+        return registry
+    monkeypatch.setattr(wpaste.plugins, 'take', replaced_at_once)
+    assert {'plain', 'said'} <= {s['name'] for s in switches(client, slug)}
+    assert switch(client, slug, off='said').status_code == 200
+
+
 def test_dry_run_turns_nothing_off(client, two):
     slug, _ = new_board(client)
     r = switch(client, slug, off='said', dry_run='1')

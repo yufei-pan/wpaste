@@ -3188,7 +3188,8 @@ def board_switches(slug):
     that have a switch.'''
     on = switches_of(slug)
     named = [(name, name.capitalize()) for name in FEATURES]
-    named += [(plugin.name, plugin.switch) for plugin in plugins.take().plugins.values() if plugin.switch]
+    registry = plugins.take()       # held while it is walked: a reload empties a load that nobody holds (_drop_load)
+    named += [(plugin.name, plugin.switch) for plugin in registry.plugins.values() if plugin.switch]
     return [{"name": name, "label": label, "on": on(name)} for name, label in named]
 
 
@@ -3226,8 +3227,10 @@ def board_settings(slug):
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Auto-delete takes a number with s, m, h or d after "
                                 "it (30m, 4h, 7d), or 0 for never."}), 400
-    # Which features and plugins to turn on, and which off, by name, joined by commas; every other stays as it is.
-    on, off = ([name.strip().lower() for name in form.get(field, '').split(',') if name.strip()] for field in ('on', 'off'))
+    # Which features and plugins to turn on, and which off, by name, joined by commas, in one field or several; every other
+    # stays as it is.
+    on, off = ([name.strip().lower() for name in ','.join(form.getlist(field)).split(',') if name.strip()]
+               for field in ('on', 'off'))
     if on or off:
         known = [switch['name'] for switch in board_switches(cslug)]
         for name in on + off:
