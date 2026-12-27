@@ -14,6 +14,7 @@ import app as wpaste
 import boards
 from conftest import messages, new_board, upload
 from test_app import PNG, backdate
+from test_compaction import as_a_restart_reads, lines
 
 
 def switch(client, slug, **form):
@@ -141,21 +142,11 @@ def test_the_switches_outlive_a_restart_under_the_header_of_before(client, two):
     slug, _ = new_board(client)
     switch(client, slug, off='said')
     other, _ = new_board(client)
-    text, end = '', time.monotonic() + 10
-    while other not in text and time.monotonic() < end:         # TSVZ writes a moment later
-        time.sleep(0.02)
-        with open(wpaste.REGISTRY_FILE, encoding='utf-8') as f:
-            text = f.read()
-    assert text.split('\n')[0].split('\0') == boards.REGISTRY_HEADER == [
-        'slug', 'secret', 'perm', 'retention', 'tokens', 'created', 'display']
-    with open('again.nsv', 'w', encoding='utf-8') as f:
-        f.write(text)
-    again = boards.Boards(boards_dir='boards', registry_file='again.nsv', max_sessions=7)
-    try:
-        assert again.meta(slug) == wpaste.boards.meta(slug) and again.meta(slug)['switches'] == '-said'
-        assert again.meta(other)['switches'] == ''
-    finally:
-        again.registry.close()
+    header = ['slug', 'secret', 'perm', 'retention', 'tokens', 'created', 'display']
+    rows = as_a_restart_reads(wpaste.boards.registry, header)
+    assert rows[slug][7:] == ['-said'] and rows[other][7:] == [] and rows[slug] == list(wpaste.boards.registry[slug])
+    with open(wpaste.REGISTRY_FILE, encoding='utf-8') as f:
+        assert f.readline().rstrip('\n').split('\0') == header == boards.REGISTRY_HEADER
 
 
 @pytest.mark.parametrize('form, says', [
@@ -471,3 +462,224 @@ def test_what_a_plugins_action_posts_answers_the_post_it_was_tapped_on(client):
     assert r.status_code == 204
     assert replies(client, slug)[f're {question["id"]}: Yes'] == {'id': question['id'], 'text': 'Ship?'}
     assert 'name' not in messages(client, f'/b/{slug}')[0]
+
+
+# --- reactions ---------------------------------------------------------------------------------------------------------
+def who(i):
+    return f'visitor-{i}'.ljust(22, '_')
+
+
+def react(client, slug, post, emoji='👍', me=who(1), on='1'):
+    return client.post(f'/b/{slug}/react/{post["id"]}', data={'emoji': emoji, 'me': me, 'on': on})
+
+
+def given(client, slug, post):
+    '''The post's reactions as the list has them: {emoji: how many}.'''
+    [listed] = [m for m in messages(client, f'/b/{slug}') if m['id'] == post['id']]
+    return {r['emoji']: len(r['by']) for r in listed.get('reactions', [])}
+
+
+def test_a_reaction_is_given_and_taken_back_by_who_gave_it(client):
+    slug = board_with(client, 'names', 'reactions')
+    [post] = send(client, slug, name='Ann')
+    [other] = send(client, slug, message='another')
+    assert 'reactions' not in messages(client, f'/b/{slug}')[0]
+    for emoji, me in (('💩', who(1)), ('👍', who(1)), ('👍', who(2))):
+        assert react(client, slug, post, emoji, me).get_json() == {'success': True}
+    listed = messages(client, f'/b/{slug}')
+    assert listed[1]['reactions'] == [{'emoji': '👍', 'by': ['visitor-', 'visitor-']}, {'emoji': '💩', 'by': ['visitor-']}]
+    assert listed[1]['name'] == 'Ann' and 'reactions' not in listed[0]
+    assert cells(slug, post) == ['Ann', '', f'💩 {who(1)};👍 {who(1)} {who(2)}']
+    # What the list shows of who gave one takes none back, nor does anybody else.
+    assert react(client, slug, post, me='visitor-', on='0').status_code == 400
+    assert react(client, slug, post, me=who(3), on='0').status_code == 200 and given(client, slug, post)['👍'] == 2
+    assert react(client, slug, post, me=who(1), on='0').status_code == 200
+    assert given(client, slug, post) == {'👍': 1, '💩': 1}
+    react(client, slug, post, me=who(2), on='0'), react(client, slug, post, '💩', on='0')
+    assert 'reactions' not in messages(client, f'/b/{slug}')[1] and cells(slug, post) == ['Ann']
+
+
+def test_the_same_reaction_sent_twice_changes_nothing_more(client):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    state = wpaste.boards.state(slug)
+    clock = state.last_update
+    for on, count in (('1', {'👍': 1}), ('0', {})):
+        assert react(client, slug, post, on=on).status_code == 200 and state.last_update != clock
+        clock = state.last_update
+        assert react(client, slug, post, on=on).status_code == 200 and state.last_update == clock
+        assert given(client, slug, post) == count
+
+
+def test_every_reaction_there_is_is_listed_in_the_pages_order_and_one_that_left_the_set_last(client, monkeypatch):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    for emoji in reversed(wpaste.REACTIONS):
+        assert react(client, slug, post, emoji).status_code == 200
+    assert list(given(client, slug, post)) == wpaste.REACTIONS == '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩'.split()
+    assert f'data-reactions="{" ".join(wpaste.REACTIONS)}"' in client.get(f'/b/{slug}').text
+    monkeypatch.setattr(wpaste, 'REACTIONS', [emoji for emoji in wpaste.REACTIONS if emoji != '👍'])
+    wpaste.boards.state(slug).bump()
+    assert list(given(client, slug, post))[-1] == '👍' and react(client, slug, post, '👍').status_code == 400
+
+
+@pytest.mark.parametrize('sent, counts_as', [('❤', '❤️'), (' 👍 ', '👍'), ('👍\ufe0f', '👍'), ('👍🏽', None), ('x', None),
+                                             ('', None), ('👍👍', None), ('👍;💩', None), ('🦄', None)])
+def test_only_what_the_page_offers_can_be_given(client, sent, counts_as):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    r = react(client, slug, post, sent)
+    assert r.status_code == (200 if counts_as else 400) and given(client, slug, post) == ({counts_as: 1} if counts_as else {})
+    if not counts_as:
+        assert '💩' in r.get_json()['error']
+
+
+@pytest.mark.parametrize('form', [{'on': ''}, {'on': 'yes'}, {'me': ''}, {'me': who(1)[:-1]}, {'me': who(1) + 'x'},
+                                  {'me': who(1)[:-1] + ' '}, {'me': who(1)[:-1] + ';'}, {'me': 'é' * 22}])
+def test_a_reaction_that_says_not_what_or_not_who_is_refused(client, form):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    r = react(client, slug, post, **form)
+    assert r.status_code == 400 and next(iter(form)) in r.get_json()['error'] and cells(slug, post) == []
+
+
+def test_a_post_takes_a_hundred_reactions_of_all_kinds_together(client):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    for i in range(100):
+        assert react(client, slug, post, wpaste.REACTIONS[i % 16], who(i)).status_code == 200
+    r = react(client, slug, post, '🎉', who(100))
+    assert r.status_code == 400 and '100' in r.get_json()['error'] and sum(given(client, slug, post).values()) == 100
+    assert react(client, slug, post, '👍', who(0)).status_code == 200            # there already
+    assert react(client, slug, post, '👍', who(0), on='0').status_code == 200    # makes room
+    assert react(client, slug, post, '🎉', who(100)).status_code == 200
+
+
+def test_only_who_may_post_reacts_and_only_where_the_feature_is_on(client):
+    slug, _ = new_board(client, 'read')
+    [post] = send(client, slug)
+    assert react(client, slug, post).status_code == 404                         # off
+    switch(client, slug, on='reactions')
+    stranger = wpaste.app.test_client()
+    assert react(stranger, slug, post).status_code == 401
+    assert react(client, slug, post).status_code == 200 and given(stranger, slug, post) == {'👍': 1}
+    switch(client, slug, perm='append')
+    assert react(stranger, slug, post, me=who(2)).status_code == 200
+    assert react(client, slug, {'id': 'AAAAAAAA'}).status_code == 404
+    assert client.post(f'/react/{post["id"]}', data={}).status_code == 404      # the public board has none
+    form = wpaste.app.test_client(use_cookies=False)
+    form.environ_base.pop('HTTP_X_WPASTE')
+    r = form.post(f'/b/{slug}/react/{post["id"]}', data={'emoji': '👍', 'me': who(3), 'on': '1'}, headers={'Origin': 'https://x.test'})
+    assert r.status_code == 403                                                 # a form of another site
+    switch(client, slug, off='reactions')
+    assert given(client, slug, post) == {} and react(client, slug, post).status_code == 404
+    switch(client, slug, on='reactions')
+    assert given(client, slug, post) == {'👍': 2}
+
+
+def test_an_expired_post_takes_no_reaction(client):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    client.post(f'/b/{slug}/settings', data={'retention': '1h'})
+    backdate(wpaste.boards.state(slug), post['id'], 4000, bump=False)
+    assert react(client, slug, post).status_code == 404 and messages(client, f'/b/{slug}') == []
+
+
+def run_together(*work, seconds=20):
+    '''Each in a thread of its own; False when one of them has not ended by then.'''
+    threads = [threading.Thread(target=one, daemon=True) for one in work]
+    for thread in threads:
+        thread.start()
+    end = time.monotonic() + seconds
+    for thread in threads:
+        thread.join(max(0, end - time.monotonic()))
+    return not any(thread.is_alive() for thread in threads)
+
+
+def test_reactions_given_at_the_same_moment_are_all_kept(client, monkeypatch):
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    real = wpaste.read_reactions
+    monkeypatch.setattr(wpaste, 'read_reactions', lambda cell: (real(cell), time.sleep(0.002))[0])
+    clients = [wpaste.app.test_client() for _ in range(20)]
+    switch(client, slug, perm='append')
+    assert run_together(*[lambda c=c, i=i: react(c, slug, post, me=who(i)) for i, c in enumerate(clients)])
+    monkeypatch.undo()
+    assert given(client, slug, post) == {'👍': 20}
+
+
+def test_a_reaction_asks_the_registry_nothing_while_it_holds_the_boards_rows(client, monkeypatch):
+    '''A deletion of the board holds the registry's lock while it waits for the one that rows are written under: a
+    reaction that takes the two the other way round stops every board of the server for good.'''
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    state, rows, registry, asked, holds = wpaste.boards.state(slug), threading.Lock(), wpaste.boards._lock, [], []
+
+    class Rows:
+        def __enter__(self):
+            rows.acquire()
+            holds.append(threading.get_ident())
+
+        def __exit__(self, *_):
+            holds.clear()
+            rows.release()
+
+    class Registry:
+        def __enter__(self):
+            asked.append(threading.get_ident() in holds)
+            return registry.__enter__()
+
+        def __exit__(self, *raised):
+            return registry.__exit__(*raised)
+    monkeypatch.setattr(state, 'rows', Rows())
+    monkeypatch.setattr(wpaste.boards, '_lock', Registry())
+    for on in '10':
+        assert react(client, slug, post, on=on).status_code == 200
+    assert asked and not any(asked)
+
+
+def test_a_reaction_after_the_deletion_of_its_board_or_its_post_writes_nothing(client, monkeypatch):
+    for gone in ('board', 'post'):
+        slug = board_with(client, 'reactions')
+        [post] = send(client, slug)
+        state, real = wpaste.boards.state(slug), wpaste.live_row
+
+        def then_gone(*args):
+            row = real(*args)
+            wpaste.boards.delete(slug) if gone == 'board' else wpaste._purge(state, post['id'])
+            return row
+        monkeypatch.setattr(wpaste, 'live_row', then_gone)
+        assert react(client, slug, post).status_code == 404
+        monkeypatch.undo()
+        assert gone == 'board' or post['id'] not in state.index
+
+
+def test_what_a_post_carries_outlives_a_compaction_and_a_restart(client):
+    '''Under the header the index always had, beside a post that carries nothing, and one with a cell in the middle empty.'''
+    slug = board_with(client, 'names', 'replies', 'reactions')
+    [first] = send(client, slug, name='Ann')
+    [bare] = send(client, slug, message='nothing with it')
+    [answer] = send(client, slug, message='an answer', reply=first['id'])
+    for i in range(30):
+        react(client, slug, first, wpaste.REACTIONS[i % 3], who(i)), react(client, slug, answer, me=who(0), on=str((i + 1) % 2))
+    react(client, slug, answer, '💩')
+    state, listed = wpaste.boards.state(slug), messages(client, f'/b/{slug}')
+    before = {mid: list(state.index[mid]) for mid in state.index}
+    assert [len(before[post['id']]) for post in (first, bare, answer)] == [8, 5, 8] and before[answer['id']][5] == ''
+    grown = len(lines(state.index))
+    wpaste.compact(state.index)
+    assert grown > 60 and len(lines(state.index)) < 10          # a line or two for each post
+    assert messages(client, f'/b/{slug}') == listed
+    header = ['id', 'unix_time', 'path', 'type', 'filename']
+    with open(state.index._fileName, encoding='utf-8') as f:
+        assert f.readline().rstrip('\n').split('\t') == header
+    assert as_a_restart_reads(state.index, header) == before
+
+
+def test_the_public_board_and_a_board_never_switched_store_rows_as_before(client):
+    slug, _ = new_board(client)
+    for prefix, index in (('', wpaste.default_board.index), (f'/b/{slug}', wpaste.boards.state(slug).index)):
+        [post] = client.post(f'{prefix}/message', data={'message': 'x', 'name': 'Ann', 'reply': 'AAAAAAAA'}).get_json()['posts']
+        assert len(index[post['id']]) == 5 and set(post) == {'id', 'type', 'filename'}
+        assert set(messages(client, prefix)[0]) == {'id', 'content', 'timestamp', 'type', 'filename', 'buttons'}
+    assert len(wpaste.boards.registry[slug]) == 7

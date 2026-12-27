@@ -21,9 +21,10 @@
    scripts.js takes to draw the same again and keep it current; none for the default board or a board that doesn't
    exist. tojson is safe in a single-quoted attribute.
    features: which of the board's features are on (board_fields), for what they add to the compose box.
+   data-reactions: what a post can be given on a board (REACTIONS), as its owner may turn that on while the page is open.
    data-wait: the most the server holds a poll of /last-update, in s (app.py, WAIT_MAX); none when it holds none.
    scripts.js asks for held polls only when it is there. #}
-<body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
+<body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}' data-reactions="{{ reactions|join(' ') }}"{% endif %}>
   <div class="container">
     <header class="topbar">
       <div class="brand">

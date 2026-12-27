@@ -9,7 +9,7 @@ let BOARD_AUTHED = false;
 let BOARD_LOCKED = false;       // private board we cannot currently read
 let BOARD_DISPLAY = BOARD;
 let BOARD_RETENTION = '';
-let BOARD_FEATURES = [];        // what the board's owner has turned on: `names`, `replies` (board_fields in app.py)
+let BOARD_FEATURES = [];        // what its owner has turned on: names, replies, reactions (board_fields in app.py)
 function has(feature) { return BOARD_FEATURES.includes(feature); }
 
 // A named board's state, from the page (data-board-state, the state the
@@ -993,9 +993,9 @@ function drawCards(state, cards, ms) {
 	return true;
 }
 
-// What the board's features add to a card, as of this list: its writer's name, the post it answers, and Reply for who may
-// post. Each part is made anew only when what it shows has changed, so a list that changes nothing in it leaves it alone,
-// and is taken out when the feature is turned off.
+// What the board's features add to a card, as of this list: its writer's name, the post it answers, its reactions, and for
+// who may post Reply and ＋. Each part is made anew only when what it shows has changed, so a list that changes nothing in
+// it leaves it alone (what ＋ has opened stays open), and is taken out when the feature is turned off.
 function drawFeatures(entry, message) {
 	const part = (name, shows, make) => {
 		const key = JSON.stringify(shows || '');
@@ -1011,6 +1011,7 @@ function drawFeatures(entry, message) {
 		return el;
 	});
 	const content = entry.el.querySelector('.content-container');       // the first: no element of the post itself
+	const buttons = entry.deleteButton.parentNode;
 	part('answers', message.reply, (post) => {
 		const el = document.createElement(post.text === null ? 'div' : 'a');
 		el.className = 'answers';
@@ -1027,8 +1028,95 @@ function drawFeatures(entry, message) {
 			document.getElementById('messageForm').scrollIntoView({ block: 'nearest' });
 			document.getElementById('message').focus({ preventScroll: true });
 		};
-		entry.deleteButton.parentNode.prepend(el);
+		buttons.querySelector('.copy-button').before(el);
 		return el;
+	});
+	const may = has('reactions') && canPost();
+	part('reactions', (may || message.reactions) && { may: may }, () => {
+		const el = reactionRow(entry, may);
+		buttons.prepend(el);
+		return el;
+	});
+	part('given', message.reactions && { may: may, all: message.reactions }, ({ all }) => {
+		const el = document.createElement('span');
+		el.className = 'given';
+		el.append(...all.map(({ emoji, by }) => reactionButton(emoji, `${emoji} ${by.length}`, by.includes(whoReacts().slice(0, 8)), may)));
+		entry.parts.reactions.el.prepend(el);
+		return el;
+	});
+}
+
+// ===========================================================================
+// Reactions: a button for each emoji a post has been given, with how many gave
+// it, and ＋, which opens all that can be given (REACTIONS in app.py), inside
+// the card, as a card cuts what hangs over its edge. A tap gives one, or takes
+// one's own back. Who may not post sees them and can't tap.
+// ===========================================================================
+// Who gives them: what this browser made up for itself, for this board alone, so nobody can tell it is the same one on
+// another board. The server shows everybody its first 8 characters, and takes a reaction back only for who has it all.
+let reactsAs = '';
+function whoReacts() {
+	const key = 'wpaste-reacts-as:' + BOARD;
+	try { reactsAs = localStorage.getItem(key) || reactsAs; } catch (e) { /* storage blocked: as long as the page */ }
+	if (!reactsAs) {
+		// Not crypto.randomUUID, which a page over plain HTTP doesn't have.
+		const bytes = crypto.getRandomValues(new Uint8Array(16));
+		reactsAs = btoa(String.fromCharCode(...bytes)).slice(0, 22).replace(/\+/g, '-').replace(/\//g, '_');
+		try { localStorage.setItem(key, reactsAs); } catch (e) { /* storage blocked */ }
+	}
+	return reactsAs;
+}
+
+function reactionButton(emoji, says, mine, may) {
+	const el = document.createElement(may ? 'button' : 'span');
+	el.className = 'reaction';
+	el.textContent = says;
+	if (may) el.value = emoji;
+	if (may) el.setAttribute('aria-pressed', String(mine));
+	return el;
+}
+
+function reactionRow(entry, may) {
+	const row = document.createElement('div');
+	row.className = 'reactions';
+	if (!may) return row;
+	const more = document.createElement('button'), all = document.createElement('div');
+	more.className = 'reaction';
+	more.textContent = '＋';
+	more.setAttribute('aria-label', 'React');
+	more.setAttribute('aria-expanded', 'false');
+	all.className = 'all';
+	const open = (yes) => {
+		all.replaceChildren(...(yes ? document.body.dataset.reactions.split(' ') : []).map((emoji) => {
+			const given = row.querySelector(`.given [value="${emoji}"]`);
+			return reactionButton(emoji, emoji, given?.getAttribute('aria-pressed') === 'true', true);
+		}));
+		more.setAttribute('aria-expanded', String(yes));
+		if (yes) all.scrollIntoView({ block: 'nearest' });         // at the screen's end it would open unseen
+	};
+	row.append(more, all);
+	row.onclick = (e) => {
+		const el = e.target.closest('button');
+		if (el === more) open(!all.firstChild);
+		else if (el) react(entry, row, el, () => open(false));
+	};
+	return row;
+}
+
+// The tapped one shows at once what it will be; nothing else changes and nothing moves before the hold is over (holdTap),
+// so a double tap is one, and no neighbour comes under its second tap. The list that follows brings the count.
+function react(entry, row, el, ended) {
+	const on = el.getAttribute('aria-pressed') !== 'true';
+	el.setAttribute('aria-pressed', String(on));
+	const body = new FormData();
+	for (const [field, value] of Object.entries({ emoji: el.value, on: on ? '1' : '0', me: whoReacts() })) body.append(field, value);
+	let taken = false;
+	holdTap(row, api('/react/' + entry.message.id), body, async (response) => {
+		taken = response.ok;
+		if (!taken) showToast((await response.json().catch(() => ({}))).error || 'Action failed');
+	}, () => {
+		ended();
+		if (!taken) el.setAttribute('aria-pressed', String(!on));
 	});
 }
 
@@ -1351,10 +1439,10 @@ function drawPluginButtons(container, message) {
 // 500 ms is Windows' default double-click time; Android's double-tap timeout
 // is 300 ms.
 //
-// ACTION_TIMEOUT bounds the wait for the answer's headers (its body is never
-// read). An action is plugin code the visitor waits on: one that stores a
-// paste answers in a few ms, and the README asks writers to answer well within
-// 30 s. A tap still unanswered by then is a hung action or a POST lost with the
+// ACTION_TIMEOUT bounds the wait for the answer (for its headers alone where
+// it is a plugin's, whose body is never read). An action is plugin code the
+// visitor waits on: one that stores a paste answers in a few ms, and the
+// README asks writers to answer well within 30 s. A tap still unanswered by then is a hung action or a POST lost with the
 // device's connection, which fetch sets no deadline for: the button would stay
 // disabled and the board undrawn. So it counts as no answer (NO_ANSWER, which
 // holds for one that succeeds later too): its hold ends and the board redraws
@@ -1369,27 +1457,36 @@ async function actionHoldsEnded() {
 }
 
 function runPluginAction(el, button, id) {
-	const row = el.parentNode;
-	row.inert = el.disabled = true;
-	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
 	if (has('names')) body.append('name', yourName.value);
+	el.disabled = true;
+	holdTap(el.parentNode, pluginUrl(button, id), body,
+		(response) => showToast(response.ok ? 'Sent' : 'Action failed'),        // what it posted may be off screen
+		() => { el.disabled = false; });
+}
+
+// What a tap on one of a card's buttons POSTs, under a hold (above): `row`, the buttons beside it, takes no tap
+// meanwhile. `answered` is handed the server's answer when there is one but a 401, and `ended` is called as the hold ends.
+function holdTap(row, url, body, answered, ended) {
+	row.inert = true;
+	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const ctrl = new AbortController();
 	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
-	const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
-		.finally(() => clearTimeout(deadline))
+	const hold = fetch(url, { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
 		.then(response => {
 			if (response.status === 401) openLoginModal(BOARD, BOARD_DISPLAY);
 			else if (unanswered(response.status)) throw new Error('HTTP ' + response.status);
-			else showToast(response.ok ? 'Sent' : 'Action failed');       // what it posted may be off screen
+			else return answered(response);
 		})
 		.catch(error => { console.error('Error:', error); showToast(NO_ANSWER); lookAfresh(); })
+		.finally(() => clearTimeout(deadline))
 		.then(() => minimum);
 	actionHolds.add(hold);
 	hold.finally(() => {
 		actionHolds.delete(hold);
-		row.inert = el.disabled = false;
+		row.inert = false;
+		ended();
 		if (pollTimer) checkForUpdates();
 	});
 }

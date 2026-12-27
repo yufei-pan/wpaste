@@ -1513,7 +1513,7 @@ def index(slug):
     board_state = board_fields(cslug, perm, authed) if m else None
     page = render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
                            board_state=board_state, features=(board_state or {}).get('features', ()),
-                           author_max=AUTHOR_MAX,
+                           author_max=AUTHOR_MAX, reactions=REACTIONS,
                            display=((m and m['display']) or cslug), perm=perm, authed=authed,
                            can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
                            locked=bool(m) and not can(perm, 'read', authed),
@@ -1740,11 +1740,13 @@ def _build_list(state, authed):
         post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
         message = {"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
                    "buttons": message_buttons(registry, state, row, post, can_post)}
-        author, reply = said_cells(row)
+        author, reply, reactions = said_cells(row)
         if author and on('names'):
             message["name"] = author
         if reply and on('replies'):
             message["reply"] = {"id": reply}
+        if reactions and on('reactions'):
+            message["reactions"] = list_reactions(reactions)
         messages.append(message)
         oldest = unix_time              # newest first: the last listed is the oldest
     listed = {message["id"]: message for message in messages}
@@ -1988,15 +1990,16 @@ def carried(state, name, reply):
 
 
 def said_cells(row):
-    '''The cells a post's row may have after its file's name: its writer's name, and the id of the post it answers. A row
-    that ends before one of them has it empty, as TSVZ leaves out the empty cells at a row's end.'''
-    return (list(row) + ['', ''])[5:7]
+    '''The cells a post's row may have after its file's name: its writer's name, the id of the post it answers, and its
+    reactions (read_reactions). A row that ends before one of them has it empty, as TSVZ leaves out the empty cells at a
+    row's end.'''
+    return (list(row) + ['', '', ''])[5:8]
 
 
 def store_post(state, msg_type, extension, name, save, author='', reply=''):
     '''Store one post on a board and move its clock; its id. The one way anything is stored: `save(path)` writes its
     file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None,
-    with what it carries (said_cells).
+    with what it carries (said_cells; no reaction yet).
     When the file can't be written (a full disk), or the board was deleted meanwhile, nothing of it stays.'''
     folder = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
     with state.rows:                    # against Boards.delete: a deleted board's folder is not made again
@@ -2114,6 +2117,70 @@ def store_form(state, form):
     posts = [{"id": file_id, "type": row[3], "filename": row[4],
               **{key: cell for key, cell in zip(form.WORDS, said_cells(row)) if cell}} for file_id, row in rows if row]
     return jsonify({"success": True, "message": "Message saved successfully.", "posts": posts})
+
+
+# ---------------------------------------------------------------------------
+# Reactions, on a board whose owner has turned them on
+# ---------------------------------------------------------------------------
+# What can be given, in the order the page offers and shows it. The page takes the list from here (index.html).
+REACTIONS = '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩'.split()
+# The most one post takes, of all kinds together: far more than a group gives one (an estimate). Each one given or taken
+# back writes the post's row again, 2 KB when it is full, until the index is next compacted.
+REACTIONS_MAX = 100
+# Who gave one: what a browser made up for itself, 16 random bytes as base64url. The list shows everybody the first 8 of
+# its characters, enough for a browser to know its own by; one is taken back only by who has all 22.
+REACTS_AS, REACTS_AS_SHOWN = re.compile(r'[A-Za-z0-9_-]{22}'), 8
+
+
+def read_reactions(cell):
+    '''A post's reactions, {emoji: [who gave it, ...]}, from its row's cell: `<emoji> <who> <who>;<emoji> <who>`.'''
+    return {emoji: by for emoji, *by in (one.split(' ') for one in cell.split(';') if one)}
+
+
+def list_reactions(cell):
+    '''A post's reactions as the list has them, in the order of REACTIONS; one that has left it stays, last.'''
+    given, order = read_reactions(cell), {emoji: i for i, emoji in enumerate(REACTIONS)}
+    return [{"emoji": emoji, "by": [who[:REACTS_AS_SHOWN] for who in given[emoji]]}
+            for emoji in sorted(given, key=lambda emoji: order.get(emoji, len(order)))]
+
+
+@app.route('/b/<slug>/react/<message_id>', methods=['POST'])
+def react(slug, message_id):
+    '''Give a post a reaction (`on` 1) or take it back (`on` 0), as `me`, for whoever may post. It says what is to be, not
+    what to change, so the same sent twice does no harm.'''
+    form = request.form     # first, as board_settings
+    state, _, _ = resolve(slug, 'post')
+    # Before the lock below: live_row asks for the board's retention, under the registry's lock, and a deletion of the
+    # board holds that one while it waits for this.
+    if not switches_of(state.slug)('reactions') or live_row(state, message_id) is None:
+        abort(404)
+    refused = lambda error: (jsonify({"success": False, "error": error}), 400)
+    plain = lambda emoji: emoji.strip().replace('\ufe0f', '')     # some keyboards leave out the mark that asks for colour
+    emoji = {plain(emoji): emoji for emoji in REACTIONS}.get(plain(form.get('emoji', '')))
+    me, on = form.get('me', '').strip(), form.get('on', '').strip()
+    if emoji is None:
+        return refused(f"emoji must be one of {' '.join(REACTIONS)}")
+    if on not in ('0', '1'):
+        return refused("on must be 1 to give the reaction, 0 to take it back")
+    if not REACTS_AS.fullmatch(me):
+        return refused("me must be 22 letters, digits, - or _, made up once and kept")
+    with state.rows:                    # one change of a post's reactions at a time, and none on a board that is gone
+        row = None if state.deleted else state.index.get(message_id)
+        if row is None:
+            abort(404)
+        author, reply, cell = said_cells(row)
+        given = read_reactions(cell)
+        if (me in given.get(emoji, ())) == (on == '1'):
+            return jsonify({"success": True})
+        if on == '0':
+            given[emoji].remove(me)
+        elif sum(map(len, given.values())) < REACTIONS_MAX:
+            given.setdefault(emoji, []).append(me)
+        else:
+            return refused(f"This post has {REACTIONS_MAX} reactions, the most it takes.")
+        state.index[message_id] = [*row[1:5], author, reply, ';'.join(' '.join([e, *by]) for e, by in given.items() if by)]
+    state.bump()
+    return jsonify({"success": True})
 
 
 @app.route('/last-update', methods=['GET'], defaults={'slug': None})

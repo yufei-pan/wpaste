@@ -1424,9 +1424,22 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'Enter the current code');
     await giveCode(p, board);
     await card(p, 'sent').waitFor();
+    // A name, and who gives a reaction, last as long as the page.
+    await call(board, '/settings', { on: 'names,reactions' });
+    await p.getByLabel('Your name').fill('Ann');
+    for (const text of ['one', 'two']) {
+      await again();
+      await send(p, text);
+      await card(p, text).locator('.msg-name', { hasText: 'Ann' }).waitFor();
+    }
+    await button(card(p, 'two'), 'React').click();
+    await button(card(p, 'two'), '🎉').click();
+    await button(card(p, 'two'), '🎉 1').click();
+    await until('the reactions', () => reactions(card(p, 'two')), []);
   });
 
-  // --- Boards that are more like a chat: names, replies
+  // --- Boards that are more like a chat: names, replies, reactions
+  const ALL = 'names,replies,reactions';
   const chat = async (features = 'names', perm = 'append', whose) => {
     const board = await newBoard(perm, whose);
     await call(board, '/settings', { on: features });
@@ -1525,7 +1538,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await said(board, 'Ann', 'the question');
     await yourName(p).fill('Ben');
     const reply = () => button(card(p, 'the question').last(), 'Reply').click();
-    const answers = (text) => card(p, text).getByRole('link', { name: '↩ Ann: “the question”' });
+    const answers = (text) => card(p, text).getByRole('link').filter({ hasText: '↩ Ann: “the question”' });
     await reply();
     await hand(p.locator('h2'), 'drop', [file('answer.bin', 'x')]);
     await answers('answer.bin').waitFor();
@@ -1569,33 +1582,138 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('a link', await card(p, `re ${question}: Yes`).getByRole('link', { name: /^↩/ }).count(), 0);
   });
 
-  step('Who may not post on a board sees who answered whom, and no Reply', async () => {
-    const board = await chat('names,replies', 'read', { owner: false });
-    await said(board, 'Ben', 'an answer', await said(board, 'Ann', 'a question'));
+  // Somebody else's reaction, or with on '0' the end of it.
+  const reacts = (board, id, emoji, i = 0, on = '1') => call(board, `/react/${id}`, { emoji, on, me: `somebody${i}`.padEnd(22, '-') });
+  // A card's reactions as they stand there, each of this browser's own with a star; and all that ＋ offers, when it is open.
+  const reactions = (at) => at.locator('.given > *').evaluateAll((all) =>
+    all.map((el) => el.textContent + (el.getAttribute('aria-pressed') === 'true' ? '*' : '')));
+  const offered = (at) => at.locator('.all > *').allTextContents();
+  const EMOJI = '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩'.split(' ');
+
+  step('＋ offers what can be given, a tap gives it, a second tap takes one\'s own back, and every page shows it at once', async () => {
+    // As long as a phone's screen has room for, so that ＋ stands at its end.
+    const board = await chat('reactions'), id = await post(board, `a post${'\nline'.repeat(9)}`), p = await open(board), other = await open(board);
+    const at = card(p, 'a post'), there = card(other, 'a post');
+    await button(at, 'React').click();
+    same('what it offers', await offered(at), EMOJI);
+    same('it is on the screen', await onScreen(at.locator('.all')), true);
+    await post(board, 'meanwhile');
+    await card(p, 'meanwhile').waitFor();
+    same('what it offers once a list has come', await offered(at), EMOJI);
+    await button(at, '💩').click();
+    await until('the reactions', () => reactions(at), ['💩 1*'], SOON);
+    same('what it offers after a pick', await offered(at), []);
+    await until('in the other tab', () => reactions(there), ['💩 1*'], SOON);
+    await reacts(board, id, '💩');
+    await reacts(board, id, '👍');
+    for (const tab of [at, there]) await until('the reactions', () => reactions(tab), ['👍 1', '💩 2*']);
+    await button(at, '💩 2').click();
+    await until('the reactions', () => reactions(at), ['👍 1', '💩 1']);
+    await button(at, '👍 1').click();
+    await until('the reactions', () => reactions(at), ['👍 2*', '💩 1']);
+    await p.reload();
+    await until('the reactions after a reload', () => reactions(at), ['👍 2*', '💩 1']);
+    await button(at, 'React').click();
+    same('its own, among what it offers', await at.locator('.all [aria-pressed=true]').allTextContents(), ['👍']);
+    await button(at, 'React').click();
+    same('what it offers once closed', await offered(at), []);
+  }, BOTH);
+
+  step('A double tap on a reaction is one tap, also on the last one, and nothing else comes under it', async () => {
+    const board = await chat(ALL, 'public', { owner: false }), p = await open(board);
+    const id = await said(board, 'Ann', 'a post'), at = card(p, 'a post');
+    await said(board, '', 'an answer', id);
+    await at.last().waitFor();
+    const tapTwice = async (what, between) => {
+      const b = await what.boundingBox(), twice = async () => { await p.mouse.down(); await p.mouse.up(); };
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await twice();
+      await sleep(between);
+      await twice();
+    };
+    const still = async () => Math.round((await button(at.last(), 'Reply').boundingBox()).y);
+    for (const between of [0, 250]) {
+      await button(at.last(), 'React').click();
+      const before = await still();
+      await tapTwice(at.last().locator('.all > *').last(), between);
+      same('what is below has not moved', await still(), before);
+      same('the tapped one shows', await at.last().locator('.all [aria-pressed=true]').allTextContents(), ['💩']);
+      await until('the reactions', () => reactions(at.last()), ['💩 1*']);
+      await sleep(600);
+      await tapTwice(button(at.last(), '💩 1'), between);
+      same('it still stands there', await reactions(at.last()), ['💩 1']);
+      await until('the reactions', () => reactions(at.last()), []);
+      await sleep(600);
+    }
+    same('the board', await posts(board), ['an answer', 'a post']);
+    same('above the box', await answering(p), '');
+  }, BOTH);
+
+  step('A reaction that is not taken says why and shows as it was', async () => {
+    const board = await chat('reactions', 'private'), id = await post(board, 'a post'), p = await open(board), at = card(p, 'a post');
+    await reacts(board, id, '👍');
+    await until('the reactions', () => reactions(at), ['👍 1']);
+    const ends = [[(r) => r.fulfill({ status: 400, json: { error: 'It is full.' } }), 'It is full.'],
+      [(r) => r.fulfill({ status: 404, body: '<p>none</p>' }), 'Action failed'], [(r) => r.abort(), 'No answer. It may have arrived']];
+    for (const [reply, words] of ends) {
+      const refused = await stand(p, /\/react\//, reply);
+      await Promise.all([says(p, words), button(at, '👍 1').click()]);
+      await refused();
+      await until('the reactions', () => reactions(at), ['👍 1']);
+      await until('it takes a tap again', () => at.locator('.reactions').evaluate((el) => el.inert), false);
+    }
+    await endLogin();
+    await button(at, '👍 1').click();
+    await says(p, 'Enter the current code');
+    await giveCode(p, board);
+    await until('the reactions', () => reactions(at), ['👍 1']);
+    await button(at, '👍 1').click();
+    await until('the reactions', () => reactions(at), ['👍 2*']);
+  });
+
+  step('Who may not post on a board sees who answered whom and what they gave, and can do neither', async () => {
+    const board = await chat(ALL, 'read', { owner: false });
+    const question = await said(board, 'Ann', 'a question');
+    await said(board, 'Ben', 'an answer', question);
+    await reacts(board, question, '🎉');
     const p = await open(board);
-    await card(p, 'an answer').getByRole('link', { name: '↩ Ann: “a question”' }).waitFor();
-    same('Reply', await button(p, 'Reply').count(), 0);
+    await card(p, 'an answer').getByRole('link').filter({ hasText: '↩ Ann: “a question”' }).waitFor();
+    same('the reactions', await reactions(card(p, 'a question').last()), ['🎉 1']);
+    const can = async () => [await button(p, 'Reply').count(), await button(p, 'React').count(), await button(p, '🎉 1').count()];
+    same('Reply, ＋ and what was given, to tap', await can(), [0, 0, 0]);
     await call(board, '/settings', { perm: 'append' });
-    await until('Reply', () => button(p, 'Reply').count(), 2);
+    await until('Reply, ＋ and what was given, to tap', can, [2, 2, 1]);
   });
 
   step('What is turned on or off shows on an open page by itself, and leaves the cards as they are', async () => {
-    const board = await chat('names,replies'), p = await open(board);
-    await said(board, 'Ben', '**A title**', await said(board, 'Ann', 'a question'));
+    const board = await chat(ALL), p = await open(board);
+    const titled = await said(board, 'Ben', '**A title**', await said(board, 'Ann', 'a question'));
+    await reacts(board, titled, '🎉');
     await card(p, 'A title').waitFor();
     await button(p, 'Show Raw').click();
     await p.evaluate(() => { window.first = document.querySelector('.message'); });
     await button(p, 'Reply').first().click();
     const shows = async () => [await yourName(p).isVisible(), await writers(p), await p.locator('.message .answers').allTextContents(),
-      await button(p, 'Reply').count(), !!await answering(p), await button(p, 'Show Rendered').count(),
-      await p.evaluate(() => window.first === document.querySelector('.message'))];
-    await until('with both', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, true, 1, true]);
+      await button(p, 'Reply').count(), !!await answering(p), await reactions(p), await button(p, 'React').count(),
+      await button(p, 'Show Rendered').count(), await p.evaluate(() => window.first === document.querySelector('.message'))];
+    await until('with all', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, true, ['🎉 1'], 2, 1, true]);
     await call(board, '/settings', { off: 'names' });
-    await until('without names', shows, [false, ['', ''], ['↩ “a question”'], 2, true, 1, true]);
+    await until('without names', shows, [false, ['', ''], ['↩ “a question”'], 2, true, ['🎉 1'], 2, 1, true]);
+    await call(board, '/settings', { off: 'reactions' });
+    await until('without reactions too', shows, [false, ['', ''], ['↩ “a question”'], 2, true, [], 0, 1, true]);
     await call(board, '/settings', { off: 'replies' });
-    await until('with neither', shows, [false, ['', ''], [], 0, false, 1, true]);
-    await call(board, '/settings', { on: 'names,replies' });
-    await until('with both again', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, false, 1, true]);
+    await until('with none', shows, [false, ['', ''], [], 0, false, [], 0, 1, true]);
+    // Then a card is as it was before any of this: nothing of it is left there, hidden or empty.
+    same('the card\'s parts', await p.locator('.message').first().evaluate((el) => [...el.children].map((part) => part.className)),
+      ['message-meta', 'content-container', 'buttons-container']);
+    same('its buttons', await p.locator('.message').first().locator('.buttons-container > *').evaluateAll((all) =>
+      all.map((el) => el.className)), ['copy-button', 'copy-link-button', 'plugin-buttons', 'delete-button', 'show-raw-button']);
+    await call(board, '/settings', { on: 'reactions' });
+    await until('with reactions alone', shows, [false, ['', ''], [], 0, false, ['🎉 1'], 2, 1, true]);
+    await call(board, '/settings', { on: ALL });
+    await until('with all again', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, false, ['🎉 1'], 2, 1, true]);
+    same('the buttons in their order', (await p.locator('.message').first().locator('.buttons-container').innerText()).split('\n').slice(0, 4),
+      ['🎉 1', '＋', 'Reply', 'Copy']);
   });
 
   // --- How it looks
@@ -1609,13 +1727,21 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await post(board, '<svg width="3000" height="20"><rect width="3000" height="20"/></svg><p>wide</p>');
     for (const name of ['n'.repeat(240), NASTY]) await post(board, { file: file(`${name}.bin`, 'x') });
     await post(board, `Which?\n\n\`\`\`options\n${NASTY}\n${'o'.repeat(200)}\n\`\`\``);
+    await call(board, '/settings', { on: ALL });
+    for (const name of ['W'.repeat(64), NASTY]) {
+      const id = await said(board, name, 'a post by a long name');
+      await said(board, name, 'an answer', await said(board, name, NASTY, id));
+      for (const [i, emoji] of EMOJI.entries()) await reacts(board, id, emoji, i);
+    }
     const p = await open(board);
-    await until('the posts', () => cards(p), 7);
+    await until('the posts', () => cards(p), 13);
+    await button(p.locator('.message').nth(1), 'React').click();
+    await button(p.locator('.message').nth(1), 'Reply').click();
     await p.getByText('How to use').click();
     same('the page is as wide as', await wide(p), width);
     same('what sticks out of its card', await p.evaluate(() => {
       const right = (el) => el.getBoundingClientRect().right;
-      return [...document.querySelectorAll('.message :is(button, .plugin-button, .content-container > a)')]
+      return [...document.querySelectorAll('.message :is(button, .plugin-button, .content-container > a, .msg-name, .answers)')]
         .filter((el) => right(el) > right(el.closest('.message'))).map((el) => el.textContent.slice(0, 20));
     }), []);
     // The table and the drawing, and on a phone the list: what can't wrap.
@@ -1651,7 +1777,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     let choosers = 0;
     p.on('filechooser', () => { choosers++; });
     await until('the first post is on the screen', () => onScreen(card(p, 'the first post').locator('pre')));
-    same('and starts above', (await card(p, 'the first post').boundingBox()).y < 450, true);
+    const starts = (await card(p, 'the first post').boundingBox()).y;
+    same('and starts above', starts < 450, true);
+    const full = await chat(ALL), q = await open(full);
+    await post(full, 'the first post');
+    await card(q, 'the first post').waitFor();
+    same('with a name\'s field it starts a line lower', (await card(q, 'the first post').boundingBox()).y - starts < 55, true);
     const height = async () => Math.round((await box(p).boundingBox()).height), folded = await height();
     await box(p).focus();
     await until('the box opens', async () => await height() > folded);
@@ -1692,10 +1823,18 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       const board = await newBoard();
       await post(board, '# Title\n\n> a quote with `code` and [a link](https://example.com)\n\n```options\nYes\n```');
       await post(board, { file: file('data.bin', 'x') });
-      await post(board, '<p>dark ink</p><p style="color:#222">on no ground</p>');
+      const last = await post(board, '<p>dark ink</p><p style="color:#222">on no ground</p>');
+      await call(board, '/settings', { on: ALL });
+      await said(board, 'Ann', 'an answer', last);
+      await said(board, 'Ben', 'one that lost its question', 'AAAAAAAA');
+      await reacts(board, last, '👍');
       const p = await open(board);
       await p.emulateMedia({ colorScheme });
-      await until('the posts', () => cards(p), 3);
+      await until('the posts', () => cards(p), 5);
+      await button(card(p, 'on no ground'), '👍 1').click();
+      await until('the reaction', () => button(card(p, 'on no ground'), '👍 2').count(), 1);
+      await button(p, 'React').first().click();
+      await button(p, 'Reply').first().click();
       await p.getByText('How to use').click();
       await stand(p, /\/message$/, (r) => r.abort());
       await send(p, 'x');

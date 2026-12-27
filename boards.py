@@ -72,7 +72,7 @@ def can(perm, action, authed):
 # ---------------------------------------------------------------------------
 # The core's own features, in the order Settings shows them. Each is off until a board's owner turns it on; a plugin that
 # has a switch is on until they turn it off.
-FEATURES = ('names', 'replies')
+FEATURES = ('names', 'replies', 'reactions')
 
 def is_on(cell, name):
     '''Whether the feature or plugin `name` is on, by the board's cell of switches: what differs from the default, joined
