@@ -127,6 +127,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   };
   // The event (a new tab, a download) that something done brings.
   const brings = async (event, where, act) => (await Promise.all([where.waitForEvent(event), act()]))[0];
+  // A thing far away on a long board, scrolled to until it stands still: WebKit draws the cards on the way there late, and
+  // moves it while they come. (The driver's own scroll takes a card that is not drawn yet for one on the screen.)
+  const reached = async (at) => {
+    let y;
+    await until('it stands still', async () => {
+      const before = y;
+      await at.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await sleep(300);
+      y = (await at.boundingBox()).y;
+      return y === before;
+    });
+    return at;
+  };
   const onScreen = async (at) => {
     const b = await at.boundingBox(), v = at.page().viewportSize();
     return !!b && b.x >= -1 && b.y >= -1 && b.x + b.width <= v.width + 1 && b.y + b.height <= v.height + 1;
@@ -1413,7 +1426,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await card(p, 'sent').waitFor();
   });
 
-  // --- Boards that are more like a chat: names
+  // --- Boards that are more like a chat: names, replies
   const chat = async (features = 'names', perm = 'append', whose) => {
     const board = await newBoard(perm, whose);
     await call(board, '/settings', { on: features });
@@ -1467,19 +1480,122 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('who wrote it', await writers(q), ['']);
   });
 
+  // A post by somebody, which may answer another.
+  const said = async (board, name, message, reply = '') =>
+    (await call(board, '/message', { message, name, reply })).posts[0].id;
+  // What the line above the text box says; none when it is not there.
+  const answering = async (p) => (await p.locator('#replyTo').isVisible() ? (await p.locator('#replyTo').innerText()).trim().replace(/\s*×$/, '') : '');
+
+  step('Reply puts the post above the text box, the next send answers it, and a tap on the answered line goes there', async (width) => {
+    const board = await chat('names,replies');
+    await said(board, 'Ann', "\nthe new version is up\n\nI tried it a few times");
+    for (let i = 0; i < 14; i++) await said(board, '', `post ${i}\n${'line\n'.repeat(12)}`);
+    const p = await open(board);
+    await until('the posts', () => cards(p), 15);
+    await (await reached(button(card(p, 'I tried it'), 'Reply'))).click();
+    same('above the box', await answering(p), "↩ Ann: “the new version is up I tried it a few times”");
+    for (const at of [p.locator('#replyTo'), box(p)]) await until('it is on the screen', () => onScreen(at));
+    await p.keyboard.type('which ones?');       // the cursor is there
+    await button(p, 'Send message').click();
+    const line = card(p, 'which ones?').getByRole('link', { name: /^↩/ });
+    await line.waitFor();
+    same('the answered line', await line.textContent(), "↩ Ann: “the new version is up”");
+    same('above the box', await answering(p), '');
+    same('it is one line', (await line.boundingBox()).height < 40, true);
+    await again();
+    await line.click();
+    await until('the answered post is on the screen', () => onScreen(card(p, 'I tried it').locator('pre').first()));
+    same('it is ringed', await card(p, 'I tried it').evaluate((el) => (el.classList.contains('linked') || new Promise((go) => setTimeout(() => go(el.classList.contains('linked')), 200)))), true);
+    // The one after it answers nothing, nor does one whose reply was dropped, by the line's × or by Clear.
+    await send(p, 'and another thing');
+    await card(p, 'and another thing').waitFor();
+    for (const drop of ['Answer no post', 'Clear']) {
+      await (await reached(button(card(p, 'which ones?'), 'Reply'))).click();
+      await button(p, drop).click();
+      same(`above the box after ${drop}`, await answering(p), '');
+      await again();
+      await send(p, `after ${drop}`);
+      await card(p, `after ${drop}`).waitFor();
+    }
+    same('the answered lines', await p.locator('.message > .answers').count(), 1);
+  }, BOTH);
+
+  step('A drop answers too; when a send fails the reply is back above the box, and goes after a login', async () => {
+    const board = await chat('names,replies', 'private'), p = await open(board);
+    await said(board, 'Ann', 'the question');
+    await yourName(p).fill('Ben');
+    const reply = () => button(card(p, 'the question').last(), 'Reply').click();
+    const answers = (text) => card(p, text).getByRole('link', { name: '↩ Ann: “the question”' });
+    await reply();
+    await hand(p.locator('h2'), 'drop', [file('answer.bin', 'x')]);
+    await answers('answer.bin').waitFor();
+    same('above the box', await answering(p), '');
+    await reply();
+    const lost = await stand(p, /\/message$/, (r) => r.abort());
+    await send(p, 'typed answer');
+    await says(p, 'No answer. It may have arrived');
+    same('above the box', await answering(p), '↩ Ann: “the question”');
+    await lost();
+    await again();
+    await button(p, 'Send message').click();
+    await answers('typed answer').waitFor();
+    same('above the box', await answering(p), '');
+    await again();
+    // The login has ended: one drop as a reply and one that is none, both sent again once the code was right.
+    await reply();
+    await endLogin();
+    // Both are on their way at once, and the one that is no reply is refused first, so it is sent again first too.
+    await stand(p, /\/message$/, async (r) => { await sleep(r.request().postData().includes('late') ? 600 : 300); await r.continue(); });
+    await hand(p.locator('h2'), 'drop', [], { 'text/plain': 'late answer' });
+    await hand(p.locator('h2'), 'drop', [], { 'text/plain': 'beside it' });
+    await says(p, 'Enter the current code');
+    await sleep(800);
+    await giveCode(p, board);
+    await answers('late answer').waitFor();
+    await card(p, 'beside it').waitFor();
+    same('the other one answers', await card(p, 'beside it').locator('.answers').count(), 0);
+    await until('above the box', () => answering(p), '');
+    await until('who wrote them', () => writers(p).then((all) => all.sort()), ['Ann', 'Ben', 'Ben', 'Ben', 'Ben']);
+  });
+
+  step('An answer button\'s reply answers its question, and the line says when the answered post is gone', async () => {
+    const board = await chat('names,replies', 'public', { owner: false }), p = await open(board);
+    const question = await said(board, 'Claude', 'Ship it?\n\n```options\nYes\n```');
+    await button(p, 'Yes').click();
+    const line = card(p, `re ${question}: Yes`).locator('.answers');
+    await until('the answered line', () => line.textContent(), '↩ Claude: “Ship it?”');
+    await button(card(p, 'Ship it?').last(), 'Delete').click();
+    await until('the answered line', () => line.textContent(), '↩ a message that is gone');
+    same('a link', await card(p, `re ${question}: Yes`).getByRole('link', { name: /^↩/ }).count(), 0);
+  });
+
+  step('Who may not post on a board sees who answered whom, and no Reply', async () => {
+    const board = await chat('names,replies', 'read', { owner: false });
+    await said(board, 'Ben', 'an answer', await said(board, 'Ann', 'a question'));
+    const p = await open(board);
+    await card(p, 'an answer').getByRole('link', { name: '↩ Ann: “a question”' }).waitFor();
+    same('Reply', await button(p, 'Reply').count(), 0);
+    await call(board, '/settings', { perm: 'append' });
+    await until('Reply', () => button(p, 'Reply').count(), 2);
+  });
+
   step('What is turned on or off shows on an open page by itself, and leaves the cards as they are', async () => {
-    const board = await chat(), p = await open(board);
-    await call(board, '/message', { message: '**A title**', name: 'Ben' });
+    const board = await chat('names,replies'), p = await open(board);
+    await said(board, 'Ben', '**A title**', await said(board, 'Ann', 'a question'));
     await card(p, 'A title').waitFor();
     await button(p, 'Show Raw').click();
     await p.evaluate(() => { window.first = document.querySelector('.message'); });
-    const shows = async () => [await yourName(p).isVisible(), await writers(p), await button(p, 'Show Rendered').count(),
+    await button(p, 'Reply').first().click();
+    const shows = async () => [await yourName(p).isVisible(), await writers(p), await p.locator('.message .answers').allTextContents(),
+      await button(p, 'Reply').count(), !!await answering(p), await button(p, 'Show Rendered').count(),
       await p.evaluate(() => window.first === document.querySelector('.message'))];
-    await until('with names', shows, [true, ['Ben'], 1, true]);
+    await until('with both', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, true, 1, true]);
     await call(board, '/settings', { off: 'names' });
-    await until('without', shows, [false, [''], 1, true]);
-    await call(board, '/settings', { on: 'names' });
-    await until('with names again', shows, [true, ['Ben'], 1, true]);
+    await until('without names', shows, [false, ['', ''], ['↩ “a question”'], 2, true, 1, true]);
+    await call(board, '/settings', { off: 'replies' });
+    await until('with neither', shows, [false, ['', ''], [], 0, false, 1, true]);
+    await call(board, '/settings', { on: 'names,replies' });
+    await until('with both again', shows, [true, ['Ben', 'Ann'], ['↩ Ann: “a question”'], 2, false, 1, true]);
   });
 
   // --- How it looks

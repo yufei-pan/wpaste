@@ -9,7 +9,7 @@ let BOARD_AUTHED = false;
 let BOARD_LOCKED = false;       // private board we cannot currently read
 let BOARD_DISPLAY = BOARD;
 let BOARD_RETENTION = '';
-let BOARD_FEATURES = [];        // what the board's owner has turned on: `names` (board_fields in app.py)
+let BOARD_FEATURES = [];        // what the board's owner has turned on: `names`, `replies` (board_fields in app.py)
 function has(feature) { return BOARD_FEATURES.includes(feature); }
 
 // A named board's state, from the page (data-board-state, the state the
@@ -416,6 +416,25 @@ yourName.addEventListener('input', () => {
 	try { localStorage.setItem(NAME_KEY, yourName.value); } catch (e) { /* storage blocked */ }
 });
 
+// The post that the next one sent answers, where the board has replies on: { id, name, text }. A card's Reply sets it, and
+// a line above the text box says so. Clear and the line's × drop it.
+let replyTo = null;
+function setReply(post) {
+	replyTo = post;
+	const line = document.getElementById('replyTo');
+	line.hidden = !post;
+	if (post) line.firstChild.replaceChildren(...quoted(post));
+}
+document.querySelector('#replyTo button').addEventListener('click', () => setReply(null));
+document.getElementById('messageForm').addEventListener('reset', () => { if (!sending) setReply(null); });
+
+// `↩ Ann: “the new version is up…”`: a post that another answers, by who wrote it and its first words. Both are what
+// strangers typed: text, each in its own direction (<bdi>).
+function quoted({ name, text }) {
+	const own = (said, of) => { const el = document.createElement('bdi'); el.className = of; el.textContent = said; return el; };
+	return ['↩ ', ...(name ? [own(name, 'whose'), ': '] : []), ...(text === null ? ['a message that is gone'] : ['“', own(text, 'words'), '”'])];
+}
+
 // The bar under the text box: how far an upload is, then how it ended (a failure takes the bar's place, style.css).
 function showUpload(state, said, percent) {
 	document.getElementById('progress').className = 'progress active ' + state;
@@ -441,13 +460,22 @@ async function readLastByte(file) {
 // sign that it went: Firefox 162, 2026-12-25). Only a Stop while the post is still going (not `gone`, as far as the
 // browser has said) is "Stopped". No time limit: a slow link may take any time. When the board asks for a code (its
 // login has ended), `again` sends the same once the code was right.
+// It goes with the visitor's name and as the answer to the post that Reply was pressed on (replyTo), whatever it is: the
+// next send takes that, and it is back above the text box when the send fails. One sent again stays what it was.
 async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	letLinkedGo();
 	if (has('names')) formData.set('name', yourName.value);
+	if (has('replies') && !formData.has('reply')) formData.set('reply', replyTo ? replyTo.id : '');
+	const answered = replyTo && replyTo.id === formData.get('reply') ? replyTo : null;
+	if (answered) setReply(null);
 	showUpload('uploading', '0%', 0);
-	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
+	const fail = (said) => {
+		showUpload('upload-failed', said, 0);
+		showToast(said);
+		if (answered && !replyTo) setReply(answered);
+	};
 	try {
 		const read = Promise.all(Array.from(formData, ([, part]) => typeof part === 'string' || readLastByte(part)));
 		await Promise.race([read, new Promise((_, reject) => { stop.signal.onabort = reject; })]);
@@ -965,20 +993,41 @@ function drawCards(state, cards, ms) {
 	return true;
 }
 
-// What the board's features add to a card, as of this list: its writer's name. Each part is made anew only when what it
-// shows has changed, so a list that changes nothing in it leaves it alone, and is taken out when the feature is turned off.
+// What the board's features add to a card, as of this list: its writer's name, the post it answers, and Reply for who may
+// post. Each part is made anew only when what it shows has changed, so a list that changes nothing in it leaves it alone,
+// and is taken out when the feature is turned off.
 function drawFeatures(entry, message) {
 	const part = (name, shows, make) => {
 		const key = JSON.stringify(shows || '');
 		if (key === (entry.parts[name]?.key || '""')) return;
 		entry.parts[name]?.el?.remove();
-		entry.parts[name] = { key: key, el: shows && make(shows) };
+		entry.parts[name] = { key: key, el: shows ? make(shows) : null };
 	};
 	part('name', message.name, (name) => {
 		const el = document.createElement('bdi');
 		el.className = 'msg-name';
 		el.textContent = name;
 		entry.el.firstChild.prepend(el);        // the card's head line
+		return el;
+	});
+	const content = entry.el.querySelector('.content-container');       // the first: no element of the post itself
+	part('answers', message.reply, (post) => {
+		const el = document.createElement(post.text === null ? 'div' : 'a');
+		el.className = 'answers';
+		if (post.text !== null) el.href = '#message-' + post.id;       // goes there as any link to a card does (showLinked)
+		el.append(...quoted(post));
+		content.before(el);
+		return el;
+	});
+	part('reply', has('replies') && canPost(), () => {
+		const el = document.createElement('button');
+		el.textContent = 'Reply';
+		el.onclick = () => {
+			setReply({ id: message.id, name: message.name, text: content.textContent.trim().slice(0, 100) || message.filename });
+			document.getElementById('messageForm').scrollIntoView({ block: 'nearest' });
+			document.getElementById('message').focus({ preventScroll: true });
+		};
+		entry.deleteButton.parentNode.prepend(el);
 		return el;
 	});
 }
@@ -1921,6 +1970,7 @@ function applyPermUI() {
 	const compose = document.getElementById('messageForm');
 	if (compose) compose.style.display = (canPost() && !BOARD_LOCKED) ? '' : 'none';
 	yourName.style.display = has('names') ? '' : 'none';
+	if (replyTo && !has('replies')) setReply(null);
 	const delAll = document.getElementById('deleteAllBtn');
 	if (delAll) delAll.style.display = (canDelete() && !BOARD_LOCKED) ? '' : 'none';
 	const panel = document.getElementById('lockedPanel');

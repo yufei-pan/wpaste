@@ -13,7 +13,7 @@ import pytest
 import app as wpaste
 import boards
 from conftest import messages, new_board, upload
-from test_app import PNG
+from test_app import PNG, backdate
 
 
 def switch(client, slug, **form):
@@ -369,3 +369,105 @@ def test_the_curl_view_and_a_posts_bytes_say_nothing_of_a_name(client):
     [post] = send(client, slug, name='Ann')
     assert 'Ann' not in client.get(f'/b/{slug}', headers={'User-Agent': 'curl/8'}).text
     assert client.get(f'/b/{slug}/text/{post["id"]}').data == b'words'
+
+
+# --- replies -----------------------------------------------------------------------------------------------------------
+def replies(client, slug, query=''):
+    '''Each listed post's reply, by the post's first line; None for a post that answers nothing.'''
+    return {m['content'].split('\n')[0]: m.get('reply') for m in client.get(f'/b/{slug}/messages{query}').get_json()['messages']}
+
+
+def test_a_reply_names_the_post_it_answers_with_who_wrote_it_and_its_first_words(client):
+    slug = board_with(client, 'names', 'replies')
+    [question] = send(client, slug, message="the new version is up\nand more", name='Ann')
+    [picture] = client.post(f'/b/{slug}/message', data={'image': (io.BytesIO(PNG), 'a.png')}).get_json()['posts']
+    [post] = send(client, slug, message='to the text', reply=f' {question["id"]}\n')
+    assert post['reply'] == question['id'] and cells(slug, post) == ['', question['id']]
+    send(client, slug, message='to the picture', reply=picture['id'], name='Ben')
+    send(client, slug, message='to nothing', reply='')
+    said = replies(client, slug)
+    assert said['to the text'] == {'id': question['id'], 'name': 'Ann', 'text': "the new version is up"}
+    assert said['to the picture'] == {'id': picture['id'], 'text': 'a.png'} and said['to nothing'] is None
+    switch(client, slug, off='names')
+    assert replies(client, slug)['to the text'] == {'id': question['id'], 'text': "the new version is up"}
+
+
+def test_a_short_list_has_the_words_of_a_post_it_leaves_out(client):
+    slug = board_with(client, 'replies')
+    [old] = send(client, slug, message='an old one')
+    send(client, slug, message='between')
+    send(client, slug, message='an answer', reply=old['id'])
+    assert replies(client, slug, '?limit=1') == {'an answer': {'id': old['id'], 'text': 'an old one'}}
+
+
+@pytest.mark.parametrize('text, words', [
+    ('plain words', 'plain words'), ('\n  \n---\n## **A title** \nmore', 'A title'), ('> quoted\ttwice', 'quoted twice'),
+    ('| a | b |\n|---|---|', 'a | b'), ('- [ ] to do', '[ ] to do'), ('```\ncode()\n```', 'code()'), ('***', '***'),
+    ('\n' * 2000 + 'far down', '…'), ('w' * 100, 'w' * 100), ('w' * 101, 'w' * 99 + '…'), ('<b>x</b>', '<b>x</b>'),
+    ('> -> *b*', 'b'), ('李' * 400, '李' * 99 + '…'), ('\u3000全角\u3000空格', '全角 空格')])
+def test_the_first_words_of_a_text_are_its_first_line_without_blanks_and_marks(client, text, words):
+    slug = board_with(client, 'replies')
+    [post] = send(client, slug, message=text)
+    [answer] = send(client, slug, message='an answer', reply=post['id'])
+    assert replies(client, slug)['an answer'] == {'id': post['id'], 'text': words}
+
+
+@pytest.mark.parametrize('parts, words', [
+    ({'text': (io.BytesIO(b'# Title'), 'notes.md')}, 'notes.md'), ({'message': 'x' * 70_000}, '{id}.txt')])
+def test_a_post_that_shows_as_a_file_is_quoted_by_its_name(client, parts, words):
+    slug = board_with(client, 'replies')
+    [post] = client.post(f'/b/{slug}/message', data=parts, content_type='multipart/form-data').get_json()['posts']
+    send(client, slug, message='an answer', reply=post['id'])
+    assert replies(client, slug)['an answer']['text'] == words.format(id=post['id'])
+
+
+def test_a_reply_says_when_the_post_it_answers_is_gone(client, monkeypatch):
+    '''Deleted, expired (which moves no clock by itself), of another board, or never there: it can be answered all the
+    same, as it may go while the answer is typed.'''
+    slug, other = board_with(client, 'replies'), board_with(client, 'replies')
+    posts = [send(client, slug, message=text)[0]['id'] for text in ('deleted', 'expires')]
+    posts += [send(client, other, message='elsewhere')[0]['id'], 'AAAAAAAA']
+    for i, post in enumerate(posts):
+        send(client, slug, message=f'answer {i}', reply=post)
+    assert [replies(client, slug)[f'answer {i}']['text'] for i in range(4)] == ['deleted', 'expires', None, None]
+    client.post(f'/b/{slug}/delete/{posts[0]}')
+    assert replies(client, slug)['answer 0'] == {'id': posts[0], 'text': None}
+    client.post(f'/b/{slug}/settings', data={'retention': '1h'})
+    assert replies(client, slug)['answer 1']['text'] == 'expires'
+    state = wpaste.boards.state(slug)
+    backdate(state, posts[1], 3590)
+    assert replies(client, slug)['answer 1']['text'] == 'expires'
+    now = time.time
+    monkeypatch.setattr(wpaste.time, 'time', lambda: now() + 20)
+    assert replies(client, slug)['answer 1'] == {'id': posts[1], 'text': None}
+
+
+@pytest.mark.parametrize('sent', ['nope', 'AAAAAAA', 'AAAAAAAAA', 'AAAA AAA', 'AAAAAAA0', '../../..', '#message-AAAAAAAA', 'x' * 2000])
+def test_a_reply_to_what_is_no_id_is_refused_and_stores_nothing(client, sent):
+    slug = board_with(client, 'replies')
+    r = client.post(f'/b/{slug}/message', data={'message': 'x', 'reply': sent, 'file': (io.BytesIO(b'x'), 'a.bin')})
+    assert r.status_code == 400 and r.get_json()['success'] is False and 'id' in r.get_json()['error']
+    assert messages(client, f'/b/{slug}') == []
+
+
+def test_a_reply_is_taken_and_shown_only_while_the_board_has_replies(client):
+    slug, _ = new_board(client)
+    [question] = send(client, slug)
+    for reply in (question['id'], 'no id at all'):              # off: ignored, whatever it holds
+        [post] = send(client, slug, message='an answer', reply=reply)
+        assert 'reply' not in post and cells(slug, post) == []
+    switch(client, slug, on='replies')
+    [post] = send(client, slug, message='a reply', reply=question['id'])
+    assert replies(client, slug)['a reply'] == {'id': question['id'], 'text': 'words'}
+    switch(client, slug, off='replies')
+    assert set(replies(client, slug).values()) == {None} and cells(slug, post) == ['', question['id']]
+
+
+def test_what_a_plugins_action_posts_answers_the_post_it_was_tapped_on(client):
+    slug = board_with(client, 'replies')
+    [question] = send(client, slug, message='Ship?\n\n```options\nYes\n```')
+    # The field is the page's own to send, never the tap's.
+    r = client.post(f'/b/{slug}/p/options/{question["id"]}', data={'value': 'Yes', 'reply': 'AAAAAAAA', 'name': 'Ann'})
+    assert r.status_code == 204
+    assert replies(client, slug)[f're {question["id"]}: Yes'] == {'id': question['id'], 'text': 'Ship?'}
+    assert 'name' not in messages(client, f'/b/{slug}')[0]

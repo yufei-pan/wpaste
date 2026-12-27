@@ -77,6 +77,9 @@
       {# `form=""`: no field of the form's, which is emptied after each send, and Enter in it sends nothing. #}
       <input id="yourName" class="your-name" form="" placeholder="Your name" aria-label="Your name" maxlength="{{ author_max }}"
              title="Shown with what you post, and kept in this browser" autocomplete="nickname" spellcheck="false"{% if 'names' not in features %} style="display: none"{% endif %}>
+
+      {# The post that the next one answers: setReply() in scripts.js writes it. #}
+      <div id="replyTo" class="reply-to" hidden><span class="answers"></span><button type="button" aria-label="Answer no post" title="Answer no post">×</button></div>
       <textarea id="message" name="message" dir="auto" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">

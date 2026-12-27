@@ -457,7 +457,7 @@ class PostForm:
     form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds nothing, so
     the post answers "nothing to post". `spool` is that temp file, the caller's, who closes it.'''
     UPLOADS = ('text', 'image', 'video', 'file')
-    WORDS = ('name',)
+    WORDS = ('name', 'reply')
 
     def __init__(self, spool):
         self.message = ''
@@ -819,13 +819,14 @@ if not os.path.exists(BASE_DIR):
 os.makedirs(BOARDS_DIR, exist_ok=True)      # before the registry is opened below: it may lie in this folder
 
 
-ID_LENGTH = 8       # of a post's id, in every version there was; path_in_board leans on it
+# A post's id, in every version there was; path_in_board leans on its length.
+ID_LENGTH, ID_LETTERS = 8, 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
+POST_ID = re.compile(f'[{ID_LETTERS}]{{{ID_LENGTH}}}')       # fullmatch
 
 def generate_random_id(index, length=ID_LENGTH):
-    letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789'
-    randStr = ''.join(random.choice(letters) for i in range(length))
+    randStr = ''.join(random.choice(ID_LETTERS) for i in range(length))
     while randStr in index:
-        randStr = ''.join(random.choice(letters) for i in range(length))
+        randStr = ''.join(random.choice(ID_LETTERS) for i in range(length))
     return randStr
 
 # Function to validate if file is an image
@@ -1739,11 +1740,17 @@ def _build_list(state, authed):
         post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
         message = {"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
                    "buttons": message_buttons(registry, state, row, post, can_post)}
-        [author] = said_cells(row)
+        author, reply = said_cells(row)
         if author and on('names'):
             message["name"] = author
+        if reply and on('replies'):
+            message["reply"] = {"id": reply}
         messages.append(message)
         oldest = unix_time              # newest first: the last listed is the oldest
+    listed = {message["id"]: message for message in messages}
+    for message in messages:            # here, where every post of the board is at hand: a short list has not all of them
+        if "reply" in message:
+            message["reply"].update(quote(listed.get(message["reply"]["id"])))
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
     body, ends = list_body(answer)
     # A post expires by time without moving the clock: past the oldest listed post's expiry the list is built again,
@@ -1753,6 +1760,27 @@ def _build_list(state, authed):
     fresh_until = 0 if unread else oldest + retention if retention and oldest is not None else math.inf
     return BoardList(begun=begun, clock=clock, fresh_until=fresh_until, answer=answer, body=body, ends=ends,
                      br=None if len(body) < COMPRESS_MIN else brotli.compress(body, quality=BROTLI_QUALITY))
+
+
+# What a reply shows of the post it answers is one line: at most this many characters, about what the widest card has room
+# for. They are looked for in this much of a text: far more than what may stand before its first words (blank lines, a rule).
+QUOTE_MAX, QUOTE_LOOKED_AT = 100, 1000
+
+
+def quote(message):
+    '''What a reply shows of the post it answers (`message`, as the list has it): `name`, its writer's, when it has one,
+    and `text`: of a pasted text its first words, of anything else its file's name, as its card shows; None when the post
+    is gone. A text's first words are its first line that holds more than blanks and the signs Markdown puts around a
+    line, without them.'''
+    if message is None:
+        return {"text": None}
+    words = message["filename"]
+    if message["type"] == 'text' and words == f"{message['id']}.txt":
+        lines = [' '.join(line.split()) for line in message["content"][:QUOTE_LOOKED_AT].split('\n')]
+        words = next(filter(None, [line.lstrip('#>*_~-|` ').rstrip('#*_~-|` ') for line in lines] + lines), '…')
+        if len(words) > QUOTE_MAX:
+            words = words[:QUOTE_MAX - 1] + '…'
+    return {"text": words, **({"name": message["name"]} if "name" in message else {})}
 
 
 def list_is_current(entry, state):
@@ -1944,19 +1972,28 @@ def clean_author(name):
     return ' '.join(terminal_unsafe('\n\t').sub('', name).split())[:AUTHOR_MAX].rstrip()
 
 
-def carried(state, name):
-    '''What a new post carries of what it was sent with, as store_post takes it: only what its board has turned on.'''
-    on = switches_of(state.slug)
-    return {'author': clean_author(name)} if on('names') else {}
+def carried(state, name, reply):
+    '''What a new post carries of what it was sent with, as store_post takes it: its writer's name and the id of the post
+    it answers, each only where its board has that feature on. Whether the answered post is still there is not asked: it
+    may go while the answer is typed. What can't be an id is refused before anything is stored.'''
+    on, said = switches_of(state.slug), {}
+    if on('names'):
+        said['author'] = clean_author(name)
+    if on('replies'):
+        said['reply'] = reply.strip()
+        if said['reply'] and not POST_ID.fullmatch(said['reply']):
+            abort(make_response(jsonify({"success": False,
+                                         "error": "reply takes the id of a post, eight letters and digits"}), 400))
+    return said
 
 
 def said_cells(row):
-    '''The cells a post's row may have after its file's name: its writer's name. A row that ends before one of them has
-    it empty, as TSVZ leaves out the empty cells at a row's end.'''
-    return (list(row) + [''])[5:6]
+    '''The cells a post's row may have after its file's name: its writer's name, and the id of the post it answers. A row
+    that ends before one of them has it empty, as TSVZ leaves out the empty cells at a row's end.'''
+    return (list(row) + ['', ''])[5:7]
 
 
-def store_post(state, msg_type, extension, name, save, author=''):
+def store_post(state, msg_type, extension, name, save, author='', reply=''):
     '''Store one post on a board and move its clock; its id. The one way anything is stored: `save(path)` writes its
     file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None,
     with what it carries (said_cells).
@@ -1974,7 +2011,7 @@ def store_post(state, msg_type, extension, name, save, author=''):
             if state.deleted:
                 abort(404)
             state.index[file_id] = [str(datetime.now().timestamp()), path, msg_type, name or f"{file_id}{extension}",
-                                    author]
+                                    author, reply]
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -2028,7 +2065,7 @@ def post_message(slug):
 
 def store_form(state, form):
     '''Store what a /message's form (PostForm) holds on the board, and answer.'''
-    said = carried(state, form.words.get('name', ''))       # the same for each post it makes
+    said = carried(state, *(form.words.get(field, '') for field in form.WORDS))     # the same for each post it makes
     ids = []        # the new posts, in the order they are stored: a POST that stores nothing must not answer success
     if pasted := store_paste(state, form.message, **said):
         ids.append(pasted)
@@ -2075,7 +2112,7 @@ def store_form(state, form):
     # client then knows when the board has taken none of that.
     rows = [(file_id, state.index.get(file_id)) for file_id in ids]
     posts = [{"id": file_id, "type": row[3], "filename": row[4],
-              **{key: cell for key, cell in zip(('name',), said_cells(row)) if cell}} for file_id, row in rows if row]
+              **{key: cell for key, cell in zip(form.WORDS, said_cells(row)) if cell}} for file_id, row in rows if row]
     return jsonify({"success": True, "message": "Message saved successfully.", "posts": posts})
 
 
@@ -2732,11 +2769,12 @@ class Ctx:
 
     def post_text(self, text):
         '''In an action only: store `text` as a paste on the post's board (store_paste). The new post's id, or None
-        when the text is blank. It carries the name of who tapped, which the page sends beside the button's value, where
-        the board has names. A page answers a GET, which passes with read permission, so it may not write.'''
+        when the text is blank. It carries the name of who tapped, which the page sends beside the button's value, and is
+        a reply to the post it was tapped on, each where the board has that on. A page answers a GET, which passes with
+        read permission, so it may not write.'''
         if not self._in_action:
             raise RuntimeError('post_text is for an action only: a page answers a GET, which needs read permission')
-        return store_paste(self._state, text, **carried(self._state, request.form.get('name', '')))
+        return store_paste(self._state, text, **carried(self._state, request.form.get('name', ''), self._post.id))
 
 
 # The core's CSP for a plugin answer that sets none. Each directive is one rule of the design: scripts only from

@@ -501,6 +501,40 @@ textarea#message::placeholder { color: var(--muted); }
     overflow-wrap: anywhere;
 }
 .message-meta:has(.msg-name) { flex-wrap: wrap; row-gap: 0.1rem; }
+/* The post that this one answers, on one line: under the head line of its card, and above the text box. */
+.answers {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.85rem;
+    color: var(--muted);
+    text-decoration: none;
+}
+.message > .answers { padding: 0.65rem 1.1rem 0; margin-bottom: -0.35rem; }
+/* A long name leaves room for the words. */
+.answers .whose { display: inline-block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+a.answers:hover { color: var(--accent); }
+a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts an outer ring */
+.reply-to {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+    padding-left: 1em;
+}
+.reply-to[hidden] { display: none; }
+.reply-to .answers { flex: 1; min-width: 0; }
+.reply-to button {
+    font: inherit;
+    line-height: 1;
+    padding: 0.4em 0.7em;
+    border: none;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+.reply-to button:hover { color: var(--ink); }
 .msg-type {
     font-family: var(--mono);
     font-size: 0.68rem;
