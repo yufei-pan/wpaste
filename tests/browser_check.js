@@ -775,6 +775,71 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('pictures', await card(p, 'drawing.svg').locator('img').count(), 0);
   });
 
+  // What the server was asked since the last look, for itself or for another site: the addresses that match.
+  const asksFor = async (of) => (await (await fetch(`${SERVER}/asked`, { headers: NO_WAIT })).json())
+    .filter((one) => of.test(one)).map((one) => one.split(' ')[1].replace(HOME, '')).sort();
+  step('A picture in a stranger\'s text is a link: nothing is asked for before a tap, and a tap goes there', async () => {
+    const theirs = await newBoard('read'), away = 'http://other.example';       // another board of this site, and another site
+    const ours = `${theirs.path}/image/${await post(theirs, { image: picture() })}`;
+    const long = `${away}/${'long'.repeat(60)}.png`, shown = `${long.slice(0, 200)}…`;      // an address too long to show
+    const markdown = `**a report** ![a chart](${away}/chart.png) ![](${away}/bare.png) ![ours](${ours}) `
+      + `[![the build](${away}/badge.png)](${away}/builds) ![](data:image/png;base64,${PNG.toString('base64')}) `
+      + `![](${long}) <img src="${away}/raw.png">`;
+    const page = `<h2>A page</h2><img src="${away}/img.png" alt="a photo"><img srcset="${away}/srcset.png 1x" alt="a wide one">
+      <picture><source srcset="${away}/source.png"><img src="${away}/unused.png" alt="a view"></picture><img src="${ours}">
+      <video controls src="${away}/film.mp4" poster="${away}/poster.png"></video><audio src="${away}/tone.wav"></audio>
+      <video controls><source src="${away}/other.webm">no player</video><table background="${away}/table.png"></table>
+      <svg width="40" height="20"><image width="9" height="9" href="${away}/svg.png"/><rect width="9" height="9" fill="red"/></svg>
+      <svg width="40" height="20"><linearGradient id="g"><stop stop-color="lime"/></linearGradient>
+      <circle r="9" fill="url(#g)"/><circle r="9" mask="url(${away}/mask.png#a)"/></svg>
+      <input type="image" src="${away}/input.png">
+      <p style="background: url(${away}/style.png)">a</p><p style="background: u\\72l(${away}/spelt.png)">b</p>
+      <p style="background: image-set('${away}/set.png' 1x)">c</p><p style="color: rgb(255, 0, 0); font-family: 'A B'">d</p>
+      <p style="background: image-set('#' 0.1x, '${away}/second.png' 1x)">e</p>`;
+    const of = /other\.example|\/image\//, now = async () => { await sleep(700); return asksFor(of); };
+    for (const perm of ['append', 'public', 'private']) {
+      const board = await newBoard(perm);
+      const id = await post(board, { text: file('page.html', page) });
+      await post(board, markdown);
+      await asksFor(of);
+      const p = await open(board), report = card(p, 'a report'), at = card(p, 'page.html');
+      await until('the posts', () => cards(p), 2);
+      if (perm === 'private') {            // what its owner posts shows as it always did
+        const all = ['badge', 'bare', 'chart', 'img', 'input', 'mask', 'poster', 'raw', 'second', 'set', 'source', 'spelt',
+          'srcset', 'style', 'svg', 'table'];
+        same('asked for', [...new Set(await now())].filter((one) => !/\.(mp4|wav|webm)$/.test(one)),
+          [ours, ...all.map((name) => `${away}/${name}.png`), long].sort());
+        // Opened to strangers while the page is: what comes from then on is a link, and what is there stays.
+        await call(board, '/settings', { perm: 'public' });
+        await p.locator('.perm-badge', { hasText: 'public' }).waitFor();
+        await post(board, `**another** ![a late one](${away}/late.png)`);
+        await p.getByRole('link', { name: 'a late one' }).waitFor();
+        same('asked for', await now(), []);
+        same('the pictures that were there', await report.locator('img').count(), 7);
+        continue;
+      }
+      same('asked for', await now(), []);
+      const links = (card) => card.locator('.content-container a').evaluateAll((all) => all.map((a) => [a.textContent, a.href]));
+      same('its links', await links(report), [['a chart', `${away}/chart.png`], [`${away}/bare.png`, `${away}/bare.png`],
+        ['ours', HOME + ours], ['the build', `${away}/builds`], [shown, long], [`${away}/raw.png`, `${away}/raw.png`]]);
+      same('it reads', await report.locator('.content-container').innerText(),
+        `a report a chart ${away}/bare.png ours the build Picture ${shown} <img src="${away}/raw.png">`);
+      await button(report, 'Copy').click();
+      same('what Copy gives', /<img/.test((await clipboard(p)).html), false);
+      await button(at, 'Show Rendered').click();
+      await at.getByRole('heading', { name: 'A page' }).waitFor();
+      same('asked for, once it is shown', await now(), []);
+      same('its links', await links(at), [['a photo', `${away}/img.png`], ['a view', `${away}/unused.png`],
+        [ours, HOME + ours], ...['film.mp4', 'tone.wav', 'other.webm'].map((name) => [`${away}/${name}`, `${away}/${name}`])]);
+      same('its words', await Promise.all(['a wide one', 'no player'].map((words) => at.getByText(words).count())), [1, 1]);
+      same('its own colours', [await at.locator('rect').getAttribute('fill'), await at.getByText('d', { exact: true })
+        .evaluate((el) => getComputedStyle(el).color)], ['red', 'rgb(255, 0, 0)']);
+      same('its own gradient', await at.locator('circle').first().getAttribute('fill'), `url(#user-content-${id}-g)`);
+      await report.getByRole('link', { name: 'a chart' }).click();
+      await until('a tap goes there', async () => p.url(), `${away}/chart.png`);
+    }
+  }, [DESK], EVERY);
+
   // A report that would act as the page: twice, as two posts made from one template.
   const QUOTED = '<img src="/x" onerror="alert(1)">';       // a script that runs where the post is not cleaned
   const REPORT = `<h1>Report</h1><style>body { display: none }</style>${QUOTED}

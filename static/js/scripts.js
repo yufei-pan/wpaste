@@ -707,9 +707,9 @@ function looksLikeMarkdown(str) {
 // (.own-colours in style.css).
 const OWN_COLOURS = '[style*="color" i], [style*="background" i], [color], [bgcolor], svg';
 
-// `rawHTML`, `id` and `ms`: renderHTML's, whether a Markdown post's raw HTML is kept (the card's `view.rawHTML`), the
+// `trusted`, `id` and `ms`: renderHTML's, whether the post may keep raw HTML and pictures (the card's `view.trusted`), the
 // post's id, which its ids and names are prefixed with, and how long its parse may run.
-function buildTextElement(content, mode, rawHTML, id, ms) {
+function buildTextElement(content, mode, trusted, id, ms) {
 	if (mode === 'plain') {
 		const pre = document.createElement('pre');
 		pre.textContent = content;
@@ -723,7 +723,7 @@ function buildTextElement(content, mode, rawHTML, id, ms) {
 	if (mode !== 'html') {
 		div.classList.add('markdown-body');
 	}
-	div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);
+	div.innerHTML = renderHTML(content, mode, trusted, id, ms);
 	if (div.querySelector(OWN_COLOURS)) div.classList.add('own-colours');
 	// Each block's direction, and the units and the bounds they are counted against: the comment above RTL_CAPABLE.
 	if (mode !== 'html') {
@@ -1058,8 +1058,9 @@ function fileLink(message) {
 // not built again when the board's permission changes) nothing parses a
 // post's raw HTML until a click: an HTML post shows its source, Show Rendered
 // renders it (and a hostile one then holds the tab: the visitor asked), and
-// Markdown shows raw HTML as text, Show Rendered too (`view.rawHTML`, which
-// Copy's rendering follows).
+// Markdown shows raw HTML as text, Show Rendered too. Nor is anything fetched
+// that a post's text names: a picture there is a link to it, before a click
+// and after (`view.trusted`, which Copy's rendering follows).
 function buildMessage(message, time) {
 	const messageElement = document.createElement('div');
 	messageElement.classList.add('message');
@@ -1071,7 +1072,7 @@ function buildMessage(message, time) {
 
 	const open = openBoard();
 	const textMode = message.type === 'text' ? detectTextMode(message.content, message, open) : 'plain';
-	const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, rawHTML: !open };
+	const view = { el: null, mode: open && textMode === 'html' ? 'plain' : textMode, trusted: !open };
 
 	if (message.type === 'text') {
 		if (!isPaste(message)) {
@@ -1080,7 +1081,7 @@ function buildMessage(message, time) {
 			contentContainer.appendChild(textName);
 		}
 		try {
-			view.el = buildTextElement(message.content, view.mode, view.rawHTML, message.id, MARKDOWN_MS);
+			view.el = buildTextElement(message.content, view.mode, view.trusted, message.id, MARKDOWN_MS);
 		} catch (e) {
 			// Rendering can throw: markdown-it may not have loaded (an old browser, a blocked file), and anyone may post to
 			// a public board (a parse that ran past MARKDOWN_MS, a paragraph of too many parts; marked, before 2026-12-12,
@@ -1205,7 +1206,7 @@ function buildMessage(message, time) {
 		showRawButton.onclick = function() {
 			const isCurrentlyRaw = view.mode === 'plain';
 			const newMode = isCurrentlyRaw ? textMode : 'plain';
-			const newElement = buildTextElement(message.content, newMode, view.rawHTML, message.id);
+			const newElement = buildTextElement(message.content, newMode, view.trusted, message.id);
 			contentContainer.replaceChild(newElement, view.el);
 			view.el = newElement;
 			view.mode = newMode;
@@ -1358,7 +1359,7 @@ function copyFormats(formats) {
 function messageFormats(message, view) {
 	if (message.type === 'text') {
 		const formats = { 'text/plain': message.content };
-		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.rawHTML, message.id);
+		if (view.mode !== 'plain') formats['text/html'] = renderHTML(message.content, view.mode, view.trusted, message.id);
 		return formats;
 	}
 	return { 'text/plain': messageRawUrl(message) || '' };

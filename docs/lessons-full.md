@@ -294,3 +294,18 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
   the board's own page (`GET /b/<board>`) tells it too, with no limit, and has to.
 - Lesson: a limit guards an answer only where no other address gives the same one without it; and one that counts a
   visitor's requests also counts those their browser makes by itself, so it can shut out a visitor it was not meant for.
+
+## 2026-12-26 A picture in a stranger's text is a link
+- Changed: on a board anyone may post to, a picture in a post's text (Markdown, or HTML after Show Rendered) is a link to
+  the picture, whichever site it is on, and so is a sound or a video there; nothing else in the text has the browser fetch
+  anything. Copy's HTML of such a post says the same. A picture sent as a picture shows as before, and so does everything
+  on a private or Read-only board.
+- Why we had to change: the owner asked for it: where anyone may post, a visitor's browser asks for what a post's text
+  names only when the visitor taps it.
+- Original design was wrong because: the cleaning asked only what a post could do to the page; what a post has the browser
+  ask for is a second question, answered at the same place.
+- Lesson: what a stranger's text names is fetched by nobody who has not asked for it: it becomes a link where the text is
+  cleaned, by the board's permission as that post is drawn, since a page keeps the policy it was loaded with while the
+  permission changes; what fetches is found by trying every tag, attribute and style property the cleaner lets through, in
+  each browser, not by a list from memory; and where one thing can be written in many ways, as an address in CSS, the list
+  is of what stays, not of what goes.

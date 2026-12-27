@@ -3,8 +3,8 @@
 // not every such shape), each made at 16 KiB and at 64 KiB (TEXT_POST_MAX, the most a text post holds; one shape is a
 // short text, as its comment says) and drawn as the page draws a post under each of its renderers (`RENDERERS`):
 // render.js's own `renderHTML`, for a paste and for a `.md` file (mode 'markdown-file', whose line ends are no breaks),
-// each with its `rawHTML` argument true (raw HTML kept for DOMPurify, as on a board only its owner may post to) and
-// false (raw HTML shown as text, which is what a stranger's Markdown gets on a board anyone may post to). render.js is loaded with addScriptTag (so what is timed is what the page runs, options included), then the
+// each with its `trusted` argument true (raw HTML kept for DOMPurify, as on a board only its owner may post to) and
+// false (raw HTML shown as text and a picture as a link, which a stranger's Markdown gets on a board anyone may post to). render.js is loaded with addScriptTag (so what is timed is what the page runs, options included), then the
 // post goes into a `.markdown-body` in a card of the page's structure (`PAGE`), 390 px wide, with static/css/style.css
 // loaded, and its layout is forced, as the layout of what a post draws can hold a tab however quick its parse. In
 // WebKit, Chromium and Firefox. Copy this file, static/js/vendor/markdown-it.min.js, static/js/vendor/purify.min.js,
@@ -107,6 +107,9 @@ async (page) => {
             'refs, long address of &': (n) => fill('[a] ', n, '[a]: /' + '&'.repeat(n >> 1) + '\n\n'),
             'refs, long title of "': (n) => fill('[a] ', n, '[a]: /x (' + '"'.repeat(n >> 1) + ')\n\n'),
             'ref images, long address': (n) => fill('![a] ', n, '[a]: /' + '&'.repeat(n >> 1) + '\n\n'),
+            // a picture with no words, which a stranger's Markdown shows as a link in the words of its address (render.js,
+            // ADDRESS_SHOWN): markdown-it writes each `"` of it as three characters. `ب` is two bytes of the post's 64 KiB
+            'a picture with no words, a long address': (n) => fill('"', n - 1, '**x** ب ![](<', '>)'),
             // images in each other's alt texts, around brackets in each other, as deep as markdown-it's maxNesting lets
             // through, around many lines: 15.2.0 read the lines again for each image and, in it, for each bracket, and
             // looked each bracket's text up among the definitions
@@ -202,7 +205,7 @@ async (page) => {
             '> x 9, then code spans in one word': (n) => fill('`a`' + 'b'.repeat(130), n, '>'.repeat(9)),
           };
           // A post as the page draws it (buildTextElement, buildMessage): render.js's renderHTML, with the renderer's
-          // `mode` and `rawHTML` (`RENDERERS`), into a `.markdown-body`, put in the card and laid out (reading `offsetHeight`).
+          // `mode` and `trusted` (`RENDERERS`), into a `.markdown-body`, put in the card and laid out (reading `offsetHeight`).
           // Gives the time (`ms`) and what it threw ('' when nothing).
           const box = document.querySelector('.content-container');
           const run = (s, raw) => {

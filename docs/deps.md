@@ -55,10 +55,14 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `@types/trusted-types`). Run with the options of `sanitize` in `static/js/render.js`, each one's reason beside it.
   The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and its own name prefix (`SANITIZE_NAMED_PROPS`, not used)
   puts nothing on what refers to a name, so our `uponSanitizeAttribute` hook prefixes both with the post's own id
-  (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. At an update the
-  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls. At an
-  update or a change of `sanitize`, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's styles, run
-  `tests/browser_check.js` (its head says how; what a post must not do to the page is one of its steps), and by hand, on
+  (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. It also keeps whatever has a browser fetch
+  something, which on a board anyone may post to is made a link or taken out (`LOADS`, `CALLS` with `FETCHES`, and our
+  `uponSanitizeElement` hook, which puts a link in a picture's place: read in 3.4.17, its walk goes on past an element that a
+  hook took out, and comes to what stands there now and cleans that too). At an update the
+  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls, or fetch
+  something. At an update or a change of `sanitize`, of either hook, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's styles, run
+  `tests/browser_check.js` (its head says how; what a post must not do to the page, and what
+  a stranger's must not fetch, are steps of it), and by hand, on
   a throwaway server, in Chromium, WebKit and Firefox:
   - An uploaded HTML file opened by its address, and by Open on a private board (`plugins/html`), shows what it holds,
     runs no script, sends no form, follows no `<meta http-equiv="refresh">` and loads no style sheet, font, picture or

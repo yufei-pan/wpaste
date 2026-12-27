@@ -284,7 +284,15 @@ and in an HTML post alike, is outside these limits. On a board anyone may post t
 default board, or a board at the Public or Append level) none of it is parsed before a click: an HTML post (a
 `.html` or `.htm` file sent as a `text` part, or a paste that starts with `<` and does
 not look like Markdown, which takes in a PHP or an XML paste) shows its source, and
-Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. On every board a paste
+Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. A picture in a
+post's text is a link there, in its own words (`![a chart](https://...)` reads "a chart") or
+else its address, so that no site it names is asked for anything until somebody follows
+the link; one inside a link (a badge) leaves its words in that link. So is
+a sound or a video of an HTML post after Show Rendered, which then shows no background
+picture and no picture in an SVG, and an element whose style might fetch something (it names
+an address, or calls a function other than those of colours, sums, moves and the like)
+without that style. A picture sent as a picture shows on every board. On
+every board a paste
 is Markdown when it has a fence, a link to an `http://`,
 `https://`, `/`, `#`, `./` or `../` address, a table separator row, or `**bold**` at a line's start or after a space or
 `(`, or two weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
@@ -776,7 +784,7 @@ def preview(post, ctx):
 ![The public board](etc/screenshot-board.png)
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
-- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
+- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file and a picture named in a post's text is a link
 - Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too, when the paste brings no other text, and cells from Excel or a paragraph from Word, which bring a picture of themselves, are pasted as the text they are. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended (when no answer comes, the post may still have arrived, and the page says to look before sending again; a connection that breaks just then can leave the post there twice; a file that can't be read, such as a folder, stops the send before anything has gone), *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (when the board asks for a code first, as its login has ended, the page sends it once the code was right)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)
