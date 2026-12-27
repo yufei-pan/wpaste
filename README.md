@@ -215,9 +215,9 @@ itself:
   tapped, or says that it is gone. What an answer button posts is a reply to its question.
 - *Reactions*: ＋ on a card offers 👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩, and the card shows what has been given and
   how often. Whoever may post may give each of them once to a post; a second tap takes one's own back. "One's own" is this
-  browser's on this board, whoever sits at it, and another browser of the same person's is somebody else. A post takes 100
-  in all. Each one given or taken back is a change of the board, for which every open page fetches the list again, as for a
-  post.
+  browser's on this board, whoever sits at it, and another browser of the same person's is somebody else: a count is of
+  browsers, not of people. A post takes 100 in all. Each one given or taken back is a change of the board, for which every
+  open page fetches the list again, as for a post.
 
 The other switches are the plugins' that put buttons on posts (see Plugins), each on until it is turned off: *Answer
 buttons*, and *Open for PDFs, books, HTML pages, pictures and text*. What a board had while a feature was on stays with its
@@ -278,8 +278,8 @@ curl -H 'X-TOTP: 123456' https://host/b/myboard/messages | jq '.messages | lengt
 curl -H 'X-TOTP: 123456' 'https://host/b/myboard/messages?limit=20' | jq '.truncated'
 ```
 
-The plain-text view is for a terminal, so it replaces what a terminal acts on with `_`, in names and in text bodies
-alike: control characters (ESC, BEL and the rest), format characters such as U+202E (which flips the text after it)
+The plain-text view shows the posts alone, none of a board's names, replies or reactions (below). It is for a terminal,
+so it replaces what a terminal acts on with `_`, in names and in text bodies alike: control characters (ESC, BEL and the rest), format characters such as U+202E (which flips the text after it)
 and U+200B, lone surrogates, and the line and paragraph separators. Three characters that shape ordinary text stay
 (the zero-width joiner of emoji such as a woman technologist, the zero-width non-joiner of Persian and Indic text, and
 the soft hyphen), and so do spaces of every kind. The flags of England, Scotland and Wales are built from invisible tag
@@ -488,7 +488,7 @@ the board does. The bar has the file's name, a link back to the board, previous 
 until the first page shows), and Download. It keeps your place in that browser only, in its local storage under
 `wpaste-epub:<board>:<post id>` (the board's slug, empty for the public board); nothing goes to the server, and in a
 browser set to block site data a book opens at its start. Safari deletes what a site's scripts stored (a place, a theme
-choice) after 30 days of use with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking
+choice, the name you typed for boards that have names, which reactions on a board are yours) after 30 days of use with no click, tap or key press on the site (scrolling doesn't count; WebKit's tracking
 prevention, as its source had it on 2026-12-24); a web app added to the Home Screen is exempt for its own site. The
 reader follows the board's theme as it changes; the pages of a fixed-layout book keep their own colours, the light ones
 where a page has light and dark (its bar follows).
@@ -752,8 +752,8 @@ answers Open with a viewer's `preview`), `anyone_may_post()` (whether strangers 
 draw no SVG a post holds, since how long that takes a browser is up to its maker), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
 `mime` when given, its parameters as given (`'text/plain; charset=utf-16'`; a bare text type gets `charset=utf-8`), else
 as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
-a text to the post's board, and returns the new post's id, or `None` for a blank text; where the board has names and
-replies on, that post carries the name of who tapped and answers the post it was tapped on).
+a text to the post's board, and returns the new post's id, or `None` for a blank text; where the board has names on, that
+post carries the name of who tapped, and where it has replies on, it answers the post it was tapped on).
 
 A page of your own can take the board's theme: load `/static/js/theme.js` as a blocking script in its `<head>`, before
 any stylesheet, and `/static/css/style.css` for the palette (`--bg`, `--surface`, `--ink`, `--muted`, `--accent`,

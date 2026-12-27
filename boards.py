@@ -15,9 +15,9 @@ Storage:
 Registry row (mirrors the project-wide TSVZ "offset" gotcha: the value list
 INCLUDES the key at element [0], but writes assign only the trailing columns):
     header = [slug, secret, perm, retention, tokens, created, display]
-    write:  registry[slug] = [secret, perm, retention, tokens, created, display]
+    write:  registry[slug] = [secret, perm, retention, tokens, created, display, switches]
     read:   registry[slug][1]=secret [2]=perm [3]=retention [4]=tokens
-            [5]=created [6]=display
+            [5]=created [6]=display [7]=switches
 A row may have one cell more, [7]: the board's switches (is_on). The header line keeps its seven names, as the wpaste
 command (another repo) reads no registry whose first line it doesn't know; TSVZ takes a row that is longer than it.
 '''
