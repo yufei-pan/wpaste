@@ -1860,8 +1860,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const reactions = (at) => at.locator('.given > *').evaluateAll((all) =>
     all.map((el) => el.textContent + (el.getAttribute('aria-pressed') === 'true' ? '*' : '')));
   const offered = (at) => at.locator('.all > *').allTextContents();
-  // Opens ＋ and waits until a tap on what it offers counts: it counts for nothing for half a second where the opening
-  // scrolled the page.
+  // Opens ＋ and waits until a tap counts: none on the list does for half a second where the opening scrolled the page.
   const offer = async (at) => { await button(at, 'React').click(); await sleep(600); };
   // Two taps at one place, `between` ms apart, on whatever is there at each.
   const tapTwice = async (what, between) => {
@@ -1897,7 +1896,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the reactions', () => reactions(at), ['👍 2*', '💩 1']);
     await p.reload();
     await until('the reactions after a reload', () => reactions(at), ['👍 2*', '💩 1']);
-    await button(at, 'React').click();
+    await offer(at);
     same('its own, among what it offers', await at.locator('.all [aria-pressed=true]').allTextContents(), ['👍']);
     await button(at, 'React').click();
     same('what it offers once closed', await offered(at), []);
@@ -2084,9 +2083,11 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'No answer. It may have arrived');
     await until('the reactions', () => reactions(at), ['👍 1']);
     await lost();
-    await until('it takes a tap again', () => at.locator('.reactions').evaluate((el) => el.inert), false);
+    const taps = () => until('it takes a tap again', () => at.locator('.reactions').evaluate((el) => el.inert), false);
+    await taps();
     await button(at, '👍 1').click();
     await until('the reactions', () => reactions(at), ['👍 1*']);
+    await taps();           // the answer has come, which says the mark
     await p.reload();
     await until('the reactions after a reload', () => reactions(at), ['👍 1*']);
   });
