@@ -288,6 +288,15 @@ app = Flask(__name__)
 # (its own repo) has TEXT_MAX, the same bound: it sends text over it as a file, named `stdin.txt` when it came from
 # stdin. Change both together.
 TEXT_POST_MAX = 64 * 1024
+# The most a picture may have and be shown on the page, in bytes: every visitor's browser fetches and draws a picture that
+# comes near the screen, with no tap. One over it is stored as a file, whole, which the page shows by its name with Open and
+# Download. Nearly every picture is under it: a phone's photo has 6 to 21 MB, one in a phone's 200-megapixel mode 40 to 57,
+# the finest JPEG of a 61-megapixel camera 35 to 52, and a screenshot of a 4K screen, as a PNG, can't have more than 25, or
+# about 33 with an alpha channel (reviews' measurements, read 2026-12-26). And up to it the page still answers: while a noise
+# picture of 50 MB came and was drawn, the longest that a tap waited was 1 s, of 100 MB 1.3 s and of 200 MB 3 s, against 0.1
+# to 0.3 s with none (Chromium 160 and WebKit 27.2, 2026-12-26, a busy host). An SVG is a file whatever its size
+# (validate_image).
+PICTURE_MAX = 50 * 1024 * 1024
 # C0, DEL and C1 control characters: replaced (safe_name) in the name a download is sent under.
 CONTROL_CHARS = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
@@ -1974,12 +1983,12 @@ def store_form(state, form):
             name = upload.filename
             msg_type, extension = field, name_extension(name)
             if field == 'image':
-                # Keep what the sniffer can't confirm as an image (e.g. SVG) as
-                # a plain file rather than refusing it.
+                # Keep what the sniffer can't confirm as an image (e.g. SVG), and
+                # one too large to show, as a plain file rather than refusing it.
                 image_extension = validate_image(upload.stream)
                 if image_extension:
                     extension = f".{image_extension}"
-                else:
+                if not image_extension or upload.stream.size > PICTURE_MAX:
                     msg_type = 'file'
             elif field == 'video' and not looks_like_video(upload.stream):
                 msg_type = 'file'

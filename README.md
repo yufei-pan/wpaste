@@ -291,7 +291,7 @@ the link; one inside a link (a badge) leaves its words in that link. So is
 a sound or a video of an HTML post after Show Rendered, which then shows no background
 picture and no picture in an SVG, and an element whose style might fetch something (it names
 an address, or calls a function other than those of colours, sums, moves and the like)
-without that style. A picture sent as a picture shows on every board. On
+without that style. A picture of at most 50 MB sent as a picture shows on every board. On
 every board a paste
 is Markdown when it has a fence, a link to an `http://`,
 `https://`, `/`, `#`, `./` or `../` address, a table separator row, or `**bold**` at a line's start or after a space or
@@ -324,7 +324,8 @@ Plugins). Pasted text (`message`) is stored with the line ends that were typed (
 sends each as CR LF; what `curl` sends, and a `text` file, is stored as it is) and shown
 by what it looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other
 upload parts are `image`, `video` and `file`; a picture or a video that doesn't start as
-one is kept as a file (an SVG, a playlist). A file's name is stored at most 255 bytes of
+one is kept as a file (an SVG, a playlist), and so is a raster picture over 50 MB, which
+the page doesn't fetch by itself: its card has Open and Download. A file's name is stored at most 255 bytes of
 UTF-8 (what ext4, XFS and btrfs allow one name, so a download saves under it); a longer
 one is cut, keeping its extension (`report-….md` still shows as Markdown, `….tar.gz`
 still unpacks). A file name must be sent in UTF-8, as browsers do: a part whose name
@@ -418,7 +419,8 @@ a restart. Seven ship with wpaste: `preview` puts an **Open** button on every po
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
 book in a reader page of its own; `html` shows a post named `.html` or `.htm` on a private or Read-only board as the page it
 is, with its own styles; `picture` shows a picture on its own, which the browser lets you see at its full size (an
-image post, or, on a private or read-only board, a file named `.svg`, whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
+image post, a file that is a picture, as one over 50 MB is kept, or, on a private or read-only board, a file named `.svg`,
+whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
 blocks into buttons that post a reply.
 
 The EPUB reader gives Open to a file post that is an EPUB book: a zip whose first entry is the `mimetype` file,

@@ -1098,6 +1098,24 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('a broken picture is left', await card(p, 'camera.png').locator('img').count(), 0);
   });
 
+  step('A picture too large for the page is not fetched by it: it shows as a file, and Open shows it', async () => {
+    const board = await newBoard('public', { owner: false }), p = await open(board), most = 1024 * 1024;     // the check's server's
+    let fetched = 0;
+    p.on('request', (r) => { fetched += r.url().includes('/file/'); });
+    for (const [name, size] of [['at-most.png', most], ['over.png', most + 1]]) {
+      await p.getByLabel('Images').setInputFiles({ ...picture(name), buffer: Buffer.concat([PNG, Buffer.alloc(size - PNG.length)]) });
+      await button(p, 'Send message').click();
+      await card(p, name).waitFor();
+      await again();
+    }
+    await until('the one', () => p.getByRole('img', { name: 'at-most.png' }).evaluate((i) => i.naturalWidth), 40);
+    same('the other', [await card(p, 'over.png').locator('img').count(), fetched], [0, 0]);
+    const tab = await brings('popup', p, () => card(p, 'over.png').getByRole('link', { name: 'Open' }).click());
+    await until('it opened', () => tab.locator('img').evaluate((i) => i.naturalWidth), 40);
+    const saved = await brings('download', p, () => card(p, 'over.png').getByRole('link', { name: 'over.png' }).click());
+    same('saved as', saved.suggestedFilename(), 'over.png');
+  });
+
   step('A card says when it was posted, in the visitor\'s own words and time zone', async () => {
     const board = await newBoard();
     await post(board, 'now');

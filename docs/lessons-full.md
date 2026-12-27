@@ -321,3 +321,14 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
 - Lesson: where strangers may post, what they send is shown only as types that a browser gives a viewer of its own, by a
   list of those, not of the types that are pages, which grows with every browser and with the host's own table of
   extensions; everything else is saved.
+
+## 2026-12-26 A picture over 50 MB is stored as a file
+- Changed: an `image` part of a `/message` over `PICTURE_MAX` (50 MiB) is stored under the type `file`, whole and under its
+  name, and the answer's `posts` says so. The page shows it as a file card, with Download and with Open, which shows the
+  picture in a tab of its own (the picture viewer now takes every file that is a picture). Posts stored before keep their
+  type.
+- Why we had to change: the owner asked for it: a very large picture shows as a file, which a tap opens.
+- Original design was wrong because: only the size of a whole post was bounded, by what the disk and the longest upload
+  allow, and what the page does by itself with a part of it was given no bound of its own.
+- Lesson: what a page fetches for every visitor without being asked has a bound of its own, in bytes, checked where it comes
+  in and set above what nearly every real one has; one over it is kept whole, a tap away.
