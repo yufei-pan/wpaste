@@ -9,6 +9,8 @@ let BOARD_AUTHED = false;
 let BOARD_LOCKED = false;       // private board we cannot currently read
 let BOARD_DISPLAY = BOARD;
 let BOARD_RETENTION = '';
+let BOARD_FEATURES = [];        // what the board's owner has turned on: `names` (board_fields in app.py)
+function has(feature) { return BOARD_FEATURES.includes(feature); }
 
 // A named board's state, from the page (data-board-state, the state the
 // server drew the page in) or from a /messages answer: the same fields in
@@ -21,6 +23,7 @@ function takeBoardState(state) {
 	BOARD_AUTHED = !!state.authed;
 	BOARD_DISPLAY = state.display || BOARD;
 	BOARD_RETENTION = state.retention || '';
+	BOARD_FEATURES = state.features || [];
 	BOARD_LOCKED = !canRead();
 }
 takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
@@ -388,8 +391,8 @@ window.addEventListener('offline', function() { if (pollTimer) setConnState('off
 // loaded again, it would lose what was typed and picked.
 const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
-	if (!BOARD || e.key !== LOGIN_KEY + BOARD) return;
-	drawLoggedIn();
+	if (e.key === NAME_KEY) yourName.value = e.newValue || '';
+	if (BOARD && e.key === LOGIN_KEY + BOARD) drawLoggedIn();
 });
 function drawLoggedIn() {
 	startPolling();
@@ -403,6 +406,15 @@ function drawLoggedIn() {
 // Compose / upload
 // ===========================================================================
 const PICKERS = ['image', 'video', 'file'];      // the pickers' ids, each also an upload field
+
+// The visitor's name, one for the browser, shown with what they post where the board has names on (upload,
+// runPluginAction). Kept as it is typed; with storage blocked it lasts as long as the page.
+const NAME_KEY = 'wpaste-name';
+const yourName = document.getElementById('yourName');
+try { yourName.value = localStorage.getItem(NAME_KEY) || ''; } catch (e) { /* storage blocked */ }
+yourName.addEventListener('input', () => {
+	try { localStorage.setItem(NAME_KEY, yourName.value); } catch (e) { /* storage blocked */ }
+});
 
 // The bar under the text box: how far an upload is, then how it ended (a failure takes the bar's place, style.css).
 function showUpload(state, said, percent) {
@@ -433,6 +445,7 @@ async function upload(formData, stop = new AbortController(), again = () => uplo
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	letLinkedGo();
+	if (has('names')) formData.set('name', yourName.value);
 	showUpload('uploading', '0%', 0);
 	const fail = (said) => { showUpload('upload-failed', said, 0); showToast(said); };
 	try {
@@ -939,6 +952,7 @@ function drawCards(state, cards, ms) {
 			}
 		}
 		entry.deleteButton.style.display = state.deleteDisplay;
+		drawFeatures(entry, message);
 		if (entry.el === state.next) {
 			state.next = state.next.nextSibling;
 		} else {
@@ -949,6 +963,24 @@ function drawCards(state, cards, ms) {
 	}
 	drawing = null;
 	return true;
+}
+
+// What the board's features add to a card, as of this list: its writer's name. Each part is made anew only when what it
+// shows has changed, so a list that changes nothing in it leaves it alone, and is taken out when the feature is turned off.
+function drawFeatures(entry, message) {
+	const part = (name, shows, make) => {
+		const key = JSON.stringify(shows || '');
+		if (key === (entry.parts[name]?.key || '""')) return;
+		entry.parts[name]?.el?.remove();
+		entry.parts[name] = { key: key, el: shows && make(shows) };
+	};
+	part('name', message.name, (name) => {
+		const el = document.createElement('bdi');
+		el.className = 'msg-name';
+		el.textContent = name;
+		entry.el.firstChild.prepend(el);        // the card's head line
+		return el;
+	});
 }
 
 // The card a link names (`#message-<id>`; the ids are /message's answer), once it is in place: scrolled to, marked for
@@ -1218,7 +1250,7 @@ function buildMessage(message, time) {
 
 	messageElement.appendChild(buttonsContainer);
 	return { el: messageElement, message: message, view: view, deleteButton: deleteButton,
-		pluginButtons: pluginButtons, buttonsKey: JSON.stringify(message.buttons || []) };
+		pluginButtons: pluginButtons, buttonsKey: JSON.stringify(message.buttons || []), parts: {} };
 }
 
 // ===========================================================================
@@ -1293,6 +1325,7 @@ function runPluginAction(el, button, id) {
 	const minimum = new Promise(resolve => setTimeout(resolve, ACTION_HOLD_MS));
 	const body = new FormData();
 	if (button.value != null) body.append('value', button.value);
+	if (has('names')) body.append('name', yourName.value);
 	const ctrl = new AbortController();
 	const deadline = setTimeout(() => ctrl.abort(), ACTION_TIMEOUT);
 	const hold = fetch(pluginUrl(button, id), { method: 'POST', headers: OURS, body: body, signal: ctrl.signal })
@@ -1887,6 +1920,7 @@ function renderLocked() {
 function applyPermUI() {
 	const compose = document.getElementById('messageForm');
 	if (compose) compose.style.display = (canPost() && !BOARD_LOCKED) ? '' : 'none';
+	yourName.style.display = has('names') ? '' : 'none';
 	const delAll = document.getElementById('deleteAllBtn');
 	if (delAll) delAll.style.display = (canDelete() && !BOARD_LOCKED) ? '' : 'none';
 	const panel = document.getElementById('lockedPanel');

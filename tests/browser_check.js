@@ -1382,10 +1382,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await post(board, { image: picture(`${markup}.png`) });
     await post(board, { video: { ...FILM, name: `${markup}.mp4` } });
     await post(board, { text: file(`${markup}.md`, 'words') });
-    await post(board, `Which?\n\n\`\`\`options\n${markup}\n\`\`\``);
+    await call(board, '/settings', { on: 'names' });
+    await call(board, '/message', { message: `Which?\n\n\`\`\`options\n${markup}\n\`\`\``, name: markup });
     const p = await open(board);
     for (const ending of ['bin', 'png', 'mp4', 'md']) await card(p, `${markup}.${ending}`).waitFor();
     await button(p, markup).waitFor();
+    same('who wrote it', await p.locator('.msg-name').allTextContents(), [markup]);
     same('what a name made of itself', await p.locator('b').count(), 0);
     same('the board\'s name', await p.locator('.board-name').textContent(), '<b>x</b>');
     await openSettings(p);
@@ -1409,6 +1411,75 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'Enter the current code');
     await giveCode(p, board);
     await card(p, 'sent').waitFor();
+  });
+
+  // --- Boards that are more like a chat: names
+  const chat = async (features = 'names', perm = 'append', whose) => {
+    const board = await newBoard(perm, whose);
+    await call(board, '/settings', { on: features });
+    return board;
+  };
+  const yourName = (p) => p.getByLabel('Your name');
+  // Who wrote each post, by its card's head line: what stands there before the kind of post.
+  const writers = (p) => p.locator('.message-meta').evaluateAll((all) => all.map((head) => head.firstChild.textContent)
+    .map((first) => (/^(text|image|video|file)$/.test(first) ? '' : first)));
+
+  step('A name typed once goes with everything this browser posts, and stands first on the card', async () => {
+    const board = await chat(), p = await open(board), other = await open(board);
+    await yourName(p).fill('李 Ann');
+    await yourName(p).press('Enter');            // sends nothing, though the box holds something
+    await send(p, 'typed');
+    await card(p, 'typed').waitFor();
+    await again();
+    same('the name after a send', await yourName(p).inputValue(), '李 Ann');
+    await box(p).fill('dropped again');
+    await button(p, 'Clear').click();
+    same('the name after Clear', await yourName(p).inputValue(), '李 Ann');
+    await p.locator('h2').click();
+    await hand(p.locator('body'), 'paste', [], { 'text/plain': 'pasted' });
+    await card(p, 'pasted').waitFor();
+    await hand(p.locator('h2'), 'drop', [file('dropped.bin', 'x')]);
+    await card(p, 'dropped.bin').waitFor();
+    await until('who wrote them', () => writers(p), ['李 Ann', '李 Ann', '李 Ann']);
+    // The browser's own name: in its other tab too, and after a reload. A post of somebody with none has none.
+    await until('the name in the other tab', () => yourName(other).inputValue(), '李 Ann');
+    await yourName(other).fill('');
+    await send(other, 'by nobody');
+    await until('who wrote them', () => writers(p), ['', '李 Ann', '李 Ann', '李 Ann']);
+    await yourName(other).fill('Ben');
+    await p.reload();
+    same('the name after a reload', await yourName(p).inputValue(), 'Ben');
+    await post(board, 'Ship?\n\n```options\nYes\n```');
+    await button(p, 'Yes').click();
+    await until('who wrote them', () => writers(p), ['Ben', '', '', '李 Ann', '李 Ann', '李 Ann']);
+    same('the board', (await posts(board)).slice(-4), ['by nobody', 'file dropped.bin', 'pasted', 'typed']);
+  }, BOTH);
+
+  step('A board without names has no field for one and sends none', async () => {
+    const board = await newBoard('append'), named = await chat(), p = await open(named);
+    await yourName(p).fill('Ann');
+    const q = await open(board), sent = [];
+    q.on('request', (r) => { if (r.method() === 'POST') sent.push(r.postData()); });
+    same('the field shows', await yourName(q).isVisible(), false);
+    await send(q, 'a post');
+    await card(q, 'a post').waitFor();
+    same('a name was sent', sent.some((body) => body.includes('Ann')), false);
+    same('who wrote it', await writers(q), ['']);
+  });
+
+  step('What is turned on or off shows on an open page by itself, and leaves the cards as they are', async () => {
+    const board = await chat(), p = await open(board);
+    await call(board, '/message', { message: '**A title**', name: 'Ben' });
+    await card(p, 'A title').waitFor();
+    await button(p, 'Show Raw').click();
+    await p.evaluate(() => { window.first = document.querySelector('.message'); });
+    const shows = async () => [await yourName(p).isVisible(), await writers(p), await button(p, 'Show Rendered').count(),
+      await p.evaluate(() => window.first === document.querySelector('.message'))];
+    await until('with names', shows, [true, ['Ben'], 1, true]);
+    await call(board, '/settings', { off: 'names' });
+    await until('without', shows, [false, [''], 1, true]);
+    await call(board, '/settings', { on: 'names' });
+    await until('with names again', shows, [true, ['Ben'], 1, true]);
   });
 
   // --- How it looks

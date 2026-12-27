@@ -280,6 +280,20 @@ kbd {
     margin-bottom: 2.25rem;
 }
 
+/* The visitor's name, on a board that has names: a line above the text box, quieter than it. */
+.your-name {
+    display: block;
+    width: 100%;
+    margin-bottom: 0.6rem;
+    padding: 0.4em 1em;
+    font: inherit;
+    color: var(--ink);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+.your-name::placeholder { color: var(--muted); }
+
 textarea#message {
     width: 100%;
     resize: vertical;
@@ -479,6 +493,14 @@ textarea#message::placeholder { color: var(--muted); }
     padding: 0.65rem 1.1rem;
     border-bottom: 1px solid var(--border);
 }
+/* Who wrote it, as they call themselves. A long name takes lines of its own, and the type and the time the next. */
+.msg-name {
+    font-size: 0.92rem;
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.message-meta:has(.msg-name) { flex-wrap: wrap; row-gap: 0.1rem; }
 .msg-type {
     font-family: var(--mono);
     font-size: 0.68rem;

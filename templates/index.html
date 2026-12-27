@@ -20,6 +20,7 @@
    data-board-state: a named board's state as /messages answers it (board, perm, authed, display, retention), which
    scripts.js takes to draw the same again and keep it current; none for the default board or a board that doesn't
    exist. tojson is safe in a single-quoted attribute.
+   features: which of the board's features are on (board_fields), for what they add to the compose box.
    data-wait: the most the server holds a poll of /last-update, in s (app.py, WAIT_MAX); none when it holds none.
    scripts.js asks for held polls only when it is there. #}
 <body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
@@ -73,6 +74,9 @@
 
     {# Hidden as applyPermUI() in scripts.js hides it, by an inline display: none that its updater clears. #}
     <form id="messageForm" class="compose" method="dialog" enctype="multipart/form-data"{% if not can_post %} style="display: none"{% endif %}>
+      {# `form=""`: no field of the form's, which is emptied after each send, and Enter in it sends nothing. #}
+      <input id="yourName" class="your-name" form="" placeholder="Your name" aria-label="Your name" maxlength="{{ author_max }}"
+             title="Shown with what you post, and kept in this browser" autocomplete="nickname" spellcheck="false"{% if 'names' not in features %} style="display: none"{% endif %}>
       <textarea id="message" name="message" dir="auto" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">

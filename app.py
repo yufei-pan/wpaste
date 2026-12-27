@@ -376,6 +376,9 @@ PART_HEADERS_MAX = 16 * 1024
 FORM_PARTS_MAX = 2000
 # A form stays in memory up to this size, then goes to the temp file: Werkzeug's own figure for one file of a form.
 SPOOL_MEMORY = 500 * 1024
+# What is read of a word that a post is sent with (PostForm.WORDS): a name is stored at most 256 bytes long
+# (AUTHOR_MAX characters), and four times that leaves room for the blanks and signs that are taken out of it.
+WORD_MAX = 1024
 
 
 def body_is_left(environ):
@@ -449,14 +452,17 @@ class FormPart:
 class PostForm:
     '''The form of a /message, read off the connection into one temp file, so neither its size, nor how many parts it
     has, nor what is in them costs memory or open files. `message` is the pasted text: a str, or a FormPart when it is
-    over TEXT_POST_MAX (it will be a file). `files` holds the uploads by field. Every other part is read past, not
-    kept. A form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds
-    nothing, so the post answers "nothing to post". `spool` is that temp file, the caller's, who closes it.'''
+    over TEXT_POST_MAX (it will be a file). `files` holds the uploads by field, `words` what the post is sent with beside
+    them, by field (WORDS), the first of each and its first WORD_MAX bytes. Every other part is read past, not kept. A
+    form that can't be read as one (a part's header that isn't UTF-8, a multipart body that stops short) holds nothing, so
+    the post answers "nothing to post". `spool` is that temp file, the caller's, who closes it.'''
     UPLOADS = ('text', 'image', 'video', 'file')
+    WORDS = ('name',)
 
     def __init__(self, spool):
         self.message = ''
         self.files = MultiDict()
+        self.words = {}
         self._pasted = False                    # the first `message` counts, any other is read past
         self._held, self._browser = b'', 'Origin' in request.headers
         self._spool = spool
@@ -468,6 +474,7 @@ class PostForm:
                 self._read_urlencoded()
         except ValueError:
             self.message, self.files = '', MultiDict()
+        self.words = {field: data.decode('utf-8', 'replace') for field, data in self.words.items()}
 
     def _read_multipart(self, boundary):
         decoder = MultipartDecoder(boundary, BODY_PIECE + PART_HEADERS_MAX, max_parts=FORM_PARTS_MAX)
@@ -480,11 +487,14 @@ class PostForm:
             while not isinstance(event := decoder.next_event(), (NeedData, Epilogue)):
                 if isinstance(event, (Field, File)):
                     start, done = self._spool.tell(), None      # done: takes the part once whole; None: it is read past
-                    paste = isinstance(event, Field) and event.name == 'message' and not self._pasted
+                    field = isinstance(event, Field) and self._takes(event.name)
+                    paste = field == 'message'
                     if paste:
                         done = self._take_paste
                     elif isinstance(event, File) and event.name in self.UPLOADS:
                         done = functools.partial(self._take_file, event.name, clean_name(event.filename))
+                elif isinstance(event, Data) and field in self.words:
+                    self._write(field, event.data)
                 elif isinstance(event, Data) and done:
                     if paste:
                         self._write_paste(event.data, last=not event.more_data)
@@ -496,8 +506,8 @@ class PostForm:
                         done(FormPart(self._spool, start, self._spool.tell() - start))
 
     def _read_urlencoded(self):
-        '''name=value&name=value..., `+` a space and %XX a byte. Only `message` means anything here.'''
-        name, ours, held = b'', None, b''       # ours: whether this pair is the paste; None until its `=` has come
+        '''name=value&name=value..., `+` a space and %XX a byte. Only `message` and the WORDS mean anything here.'''
+        name, ours, held = b'', None, b''       # ours: this pair's field when it counts (_takes); None until its `=` has come
         pairs = 0
         for piece in itertools.chain(body_pieces(PASTE_MAX), (b'&',)):
             for i, run in enumerate(piece.split(b'&')):
@@ -506,7 +516,8 @@ class PostForm:
                     if pairs > FORM_PARTS_MAX:
                         raise RequestEntityTooLarge()
                     if ours:
-                        self._write_paste(unquote_to_bytes(held), last=True)
+                        self._write(ours, unquote_to_bytes(held), last=True)
+                    if ours == 'message':
                         self._take_paste(FormPart(self._spool, 0, self._spool.tell()))
                     name, ours, held = b'', None, b''
                 if ours is None:
@@ -514,13 +525,26 @@ class PostForm:
                     name = (name + before)[:64]         # `message` with every letter as %XX is 21 bytes
                     if not equals:
                         continue
-                    ours = unquote_plus(name.decode('latin-1')) == 'message' and not self._pasted
+                    ours = self._takes(unquote_plus(name.decode('latin-1')))
                 if ours:
                     held += run.replace(b'+', b' ')
                     cut = held.find(b'%', max(0, len(held) - 2))        # an escape that the next piece finishes
                     cut = len(held) if cut < 0 else cut
-                    self._write_paste(unquote_to_bytes(held[:cut]))
+                    self._write(ours, unquote_to_bytes(held[:cut]))
                     held = held[cut:]
+
+    def _takes(self, field):
+        '''The field's name when it counts: the paste or one of the WORDS, the first of each. Else ''.'''
+        if field in self.WORDS and field not in self.words:
+            self.words[field] = b''
+            return field
+        return field if field == 'message' and not self._pasted else ''
+
+    def _write(self, field, data, last=False):
+        if field == 'message':
+            self._write_paste(data, last)
+        else:
+            self.words[field] += data[:WORD_MAX - len(self.words[field])]
 
     def _write_paste(self, data, last=False):
         '''A browser sends every line end of a form's field as CR LF, whatever was typed: LF again, before the text is
@@ -1425,12 +1449,17 @@ def render_plaintext(slug):
 
 def board_fields(slug, perm, authed):
     '''A board's state as the page draws it (the strip, the compose box, Delete all, Settings): what /messages
-    answers beside the messages, and what a named board's page carries for scripts.js. The retention goes only to a
-    visitor who can read the board, as /messages would answer it; anyone else learns no more than /access tells.'''
+    answers beside the messages, and what a named board's page carries for scripts.js. The retention, and the features its
+    owner has turned on (there only when there is one), go only to a visitor who can read the board, as /messages would
+    answer them; anyone else learns no more than /access tells.'''
     meta = boards.meta(slug) if slug else None
-    return {"board": slug, "perm": perm, "authed": authed,
-            "display": (meta['display'] if meta else None),
-            "retention": (meta['retention'] if meta and can(perm, 'read', authed) else None)}
+    fields = {"board": slug, "perm": perm, "authed": authed,
+              "display": (meta['display'] if meta else None),
+              "retention": (meta['retention'] if meta and can(perm, 'read', authed) else None)}
+    features = [name for name in FEATURES if meta and is_on(meta['switches'], name)]
+    if features and can(perm, 'read', authed):
+        fields["features"] = features
+    return fields
 
 
 # ---------------------------------------------------------------------------
@@ -1480,8 +1509,10 @@ def index(slug):
     # The template draws the board's strip, compose box, Delete all and locked panel from these, by the server's own
     # matrix, so the first frame is already right; scripts.js then draws the same from data-board-state, a named
     # board's fields as /messages answers them.
+    board_state = board_fields(cslug, perm, authed) if m else None
     page = render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
-                           board_state=(board_fields(cslug, perm, authed) if m else None),
+                           board_state=board_state, features=(board_state or {}).get('features', ()),
+                           author_max=AUTHOR_MAX,
                            display=((m and m['display']) or cslug), perm=perm, authed=authed,
                            can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
                            locked=bool(m) and not can(perm, 'read', authed),
@@ -1688,7 +1719,7 @@ def _build_list(state, authed):
     if perm is None or not can(perm, 'read', authed):
         return None
     registry = plugins.current().on_board(state.slug)   # once: the whole list is built with one version of the plugins
-    can_post = can(perm, 'post', authed)
+    on, can_post = switches_of(state.slug), can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
     messages, oldest, unread = [], None, False
@@ -1706,8 +1737,12 @@ def _build_list(state, authed):
             content = "Content type not supported."
         # A text post's Post carries the text already read, so a plugin's post.text() reads nothing again.
         post = (make_post(state, id, row, text=content if msg_type == 'text' else None) if with_buttons else None)
-        messages.append({"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
-                         "buttons": message_buttons(registry, state, row, post, can_post)})
+        message = {"id": id, "content": content, "timestamp": int(unix_time), "type": msg_type, "filename": row[4],
+                   "buttons": message_buttons(registry, state, row, post, can_post)}
+        [author] = said_cells(row)
+        if author and on('names'):
+            message["name"] = author
+        messages.append(message)
         oldest = unix_time              # newest first: the last listed is the oldest
     answer = {"messages": messages, "last_update": clock, **board_fields(state.slug, perm, authed)}
     body, ends = list_body(answer)
@@ -1899,9 +1934,32 @@ def clean_name(name):
     return cut_utf8(stem, NAME_MAX_BYTES - len(ext)) + ext
 
 
-def store_post(state, msg_type, extension, name, save):
+# A writer's name is stored at most this many characters long: a display name's bound (boards.DISPLAY_MAX).
+AUTHOR_MAX = 64
+
+
+def clean_author(name):
+    '''The name somebody typed for themselves, as stored: without the characters that act on a terminal or hide things on
+    a line (terminal_unsafe), each run of blanks one space, none at its ends, cut to AUTHOR_MAX characters.'''
+    return ' '.join(terminal_unsafe('\n\t').sub('', name).split())[:AUTHOR_MAX].rstrip()
+
+
+def carried(state, name):
+    '''What a new post carries of what it was sent with, as store_post takes it: only what its board has turned on.'''
+    on = switches_of(state.slug)
+    return {'author': clean_author(name)} if on('names') else {}
+
+
+def said_cells(row):
+    '''The cells a post's row may have after its file's name: its writer's name. A row that ends before one of them has
+    it empty, as TSVZ leaves out the empty cells at a row's end.'''
+    return (list(row) + [''])[5:6]
+
+
+def store_post(state, msg_type, extension, name, save, author=''):
     '''Store one post on a board and move its clock; its id. The one way anything is stored: `save(path)` writes its
-    file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None.
+    file (<id><extension>, under today's folder), and then it gets its row, under `name`, or <id><extension> for None,
+    with what it carries (said_cells).
     When the file can't be written (a full disk), or the board was deleted meanwhile, nothing of it stays.'''
     folder = os.path.join(state.base_dir, datetime.now().strftime("%Y-%m-%d"))
     with state.rows:                    # against Boards.delete: a deleted board's folder is not made again
@@ -1915,7 +1973,8 @@ def store_post(state, msg_type, extension, name, save):
         with state.rows:                # and its row comes before the deletion, or not at all
             if state.deleted:
                 abort(404)
-            state.index[file_id] = [str(datetime.now().timestamp()), path, msg_type, name or f"{file_id}{extension}"]
+            state.index[file_id] = [str(datetime.now().timestamp()), path, msg_type, name or f"{file_id}{extension}",
+                                    author]
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -1926,22 +1985,22 @@ def store_post(state, msg_type, extension, name, save):
     return file_id
 
 
-def store_paste(state, text):
-    '''Store a pasted text on a board (store_post). The one way a paste is stored: /message and a plugin action's
-    ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is stored as a file post (named `<id>.txt`
+def store_paste(state, text, **said):
+    '''Store a pasted text on a board (store_post), with what it carries (`said`: carried). The one way a paste is stored:
+    /message and a plugin action's ctx.post_text both come here. A text over TEXT_POST_MAX bytes of UTF-8 is stored as a file post (named `<id>.txt`
     too), else as a text post. /message gives one that long as the FormPart it came in, which is never in memory whole.
     Returns the new post's id, or None (and stores nothing) when the text is blank.'''
     if isinstance(text, FormPart):
         if not any(piece.strip() for piece in iter(functools.partial(text.read, BODY_PIECE), b'')):
             return None
         text.seek(0)
-        return store_post(state, 'file', '.txt', None, FileStorage(text).save)
+        return store_post(state, 'file', '.txt', None, FileStorage(text).save, **said)
     if not text.strip():
         return None
     # Text is stored and read as UTF-8 whatever the server's locale, and measured in those bytes.
     data = text.encode('utf-8')
     return store_post(state, 'text' if len(data) <= TEXT_POST_MAX else 'file', '.txt', None,
-                      FileStorage(io.BytesIO(data)).save)
+                      FileStorage(io.BytesIO(data)).save, **said)
 
 
 @app.errorhandler(OSError)
@@ -1969,8 +2028,9 @@ def post_message(slug):
 
 def store_form(state, form):
     '''Store what a /message's form (PostForm) holds on the board, and answer.'''
+    said = carried(state, form.words.get('name', ''))       # the same for each post it makes
     ids = []        # the new posts, in the order they are stored: a POST that stores nothing must not answer success
-    if pasted := store_paste(state, form.message):
+    if pasted := store_paste(state, form.message, **said):
         ids.append(pasted)
 
     # A text file sent as a `text` part keeps its name, so the page can show it
@@ -1989,7 +2049,7 @@ def store_form(state, form):
         msg_type = 'text' if is_text else 'file'
         if msg_type == 'text':
             extension = extension or '.txt'
-        ids.append(store_post(state, msg_type, extension, name, upload.save))
+        ids.append(store_post(state, msg_type, extension, name, upload.save, **said))
 
     for field in ('image', 'video', 'file'):
         for upload in form.files.getlist(field):
@@ -2007,13 +2067,15 @@ def store_form(state, form):
                     msg_type = 'file'
             elif field == 'video' and not looks_like_video(upload.stream):
                 msg_type = 'file'
-            ids.append(store_post(state, msg_type, extension, name, upload.save))
+            ids.append(store_post(state, msg_type, extension, name, upload.save, **said))
 
     if not ids:
         return jsonify({"success": False, "error": "nothing to post"}), 400
-    # What each was stored as, by its row (a post deleted meanwhile has none, and is left out).
+    # What each was stored as, by its row (a post deleted meanwhile has none, and is left out), what it carries too: a
+    # client then knows when the board has taken none of that.
     rows = [(file_id, state.index.get(file_id)) for file_id in ids]
-    posts = [{"id": file_id, "type": row[3], "filename": row[4]} for file_id, row in rows if row]
+    posts = [{"id": file_id, "type": row[3], "filename": row[4],
+              **{key: cell for key, cell in zip(('name',), said_cells(row)) if cell}} for file_id, row in rows if row]
     return jsonify({"success": True, "message": "Message saved successfully.", "posts": posts})
 
 
@@ -2670,10 +2732,11 @@ class Ctx:
 
     def post_text(self, text):
         '''In an action only: store `text` as a paste on the post's board (store_paste). The new post's id, or None
-        when the text is blank. A page answers a GET, which passes with read permission, so it may not write.'''
+        when the text is blank. It carries the name of who tapped, which the page sends beside the button's value, where
+        the board has names. A page answers a GET, which passes with read permission, so it may not write.'''
         if not self._in_action:
             raise RuntimeError('post_text is for an action only: a page answers a GET, which needs read permission')
-        return store_paste(self._state, text)
+        return store_paste(self._state, text, **carried(self._state, request.form.get('name', '')))
 
 
 # The core's CSP for a plugin answer that sets none. Each directive is one rule of the design: scripts only from

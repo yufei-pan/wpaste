@@ -1,10 +1,12 @@
 '''What a board's owner turns on or off there, in Settings: the core's features, each off until it is turned on, and the
 plugins that put buttons on posts, each on until it is turned off.'''
 import gc
+import io
 import sys
 import threading
 import time
 import weakref
+from urllib.parse import urlencode
 
 import pytest
 
@@ -227,3 +229,143 @@ def test_a_replaced_load_is_freed_though_a_board_had_a_plugin_off(client, two):
     del view
     gc.collect()
     assert load() is None and not [name for name in sys.modules if name.startswith(prefix)]
+
+
+# --- names -------------------------------------------------------------------------------------------------------------
+def board_with(client, *features, perm=None):
+    slug, _ = new_board(client, perm)
+    assert switch(client, slug, on=','.join(features)).status_code == 200
+    return slug
+
+
+def send(client, slug, **form):
+    '''A paste, or what else `form` says; the answer's posts.'''
+    r = client.post(f'/b/{slug}/message', data={'message': 'words', **form} if 'data' not in form else form['data'])
+    assert r.status_code == 200, r.get_json()
+    return r.get_json()['posts']
+
+
+def cells(slug, post):
+    '''What the post's row holds after its file's name.'''
+    return list(wpaste.boards.state(slug).index[post['id']])[5:]
+
+
+def test_a_post_carries_the_name_it_was_sent_with_whatever_it_is(client):
+    '''A paste and every file of the same form; the answer says what was stored, and the list what to show.'''
+    slug = board_with(client, 'names')
+    posts = send(client, slug, name='Zoé 李', text=(io.BytesIO(b'# x'), 'a.md'), image=(io.BytesIO(PNG), 'a.png'),
+                 video=(io.BytesIO(b'\0\0\0\x18ftypisom'), 'a.mp4'), file=(io.BytesIO(b'x'), 'a.bin'))
+    assert [(p['type'], p['name']) for p in posts] == [(t, 'Zoé 李') for t in ('text', 'text', 'image', 'video', 'file')]
+    listed = messages(client, f'/b/{slug}')
+    assert len(listed) == 5 and {m['name'] for m in listed} == {'Zoé 李'}
+    [post] = send(client, slug)
+    assert 'name' not in post and 'name' not in messages(client, f'/b/{slug}')[0] and cells(slug, post) == []
+
+
+@pytest.mark.parametrize('sent, stored', [
+    ('  Ben \t\r\n  Smith ', 'Ben Smith'), ('\u202eevil\x1b[31m\u200b', 'evil[31m'), (' \u200b ', ''), ('', ''),
+    ('n' * 63 + ' tail', 'n' * 63), ('李' * 200, '李' * 64), ('👩\u200d💻 dev', '👩\u200d💻 dev'), ('a \u200b b', 'a b'),
+    ('<b>x</b>', '<b>x</b>'), (r'a\tb', r'a\tb'), ('\N{NO-BREAK SPACE}a\N{IDEOGRAPHIC SPACE}b', 'a b')])
+def test_a_name_is_stored_as_one_short_line_with_nothing_hidden_in_it(client, sent, stored):
+    slug = board_with(client, 'names')
+    [post] = send(client, slug, name=sent)
+    assert post.get('name', '') == stored and cells(slug, post) == ([stored] if stored else [])
+
+
+@pytest.mark.parametrize('multipart', [True, False])
+@pytest.mark.parametrize('fields', [
+    [('message', 'hi & 100%\r\nmore'), ('name', 'K & é')], [('name', 'K & é'), ('message', 'hi & 100%\r\nmore')],
+    [('name', 'K & é'), ('message', 'hi & 100%\r\nmore'), ('name', 'other'), ('message', 'second')]])
+def test_the_name_comes_in_either_kind_of_form_in_any_order_and_the_first_counts(client, multipart, fields):
+    slug = board_with(client, 'names')
+    kinds = {'data': '--b\r\n' + '\r\n--b\r\n'.join(f'Content-Disposition: form-data; name="{k}"\r\n\r\n{v}' for k, v in fields)
+             + '\r\n--b--\r\n', 'content_type': 'multipart/form-data; boundary=b'} if multipart else {
+        'data': urlencode(fields), 'content_type': 'application/x-www-form-urlencoded'}
+    r = client.post(f'/b/{slug}/message', **kinds)
+    [post] = r.get_json()['posts']
+    assert post['name'] == 'K & é'
+    assert client.get(f'/b/{slug}/text/{post["id"]}').data == b'hi & 100%\r\nmore'
+
+
+@pytest.mark.parametrize('piece', [1, 2, 3, 7, 64])
+@pytest.mark.parametrize('multipart', [True, False])
+def test_a_form_in_pieces_of_any_size_gives_the_same_name_and_text(client, monkeypatch, multipart, piece):
+    slug, name = board_with(client, 'names'), 'Ann é+ %41'
+    fields = {'name': name, 'message': 'the % text + é'}
+    monkeypatch.setattr(wpaste, 'BODY_PIECE', piece)
+    r = client.post(f'/b/{slug}/message', data=fields,
+                    content_type='multipart/form-data' if multipart else 'application/x-www-form-urlencoded')
+    [post] = r.get_json()['posts']
+    assert post['name'] == name and messages(client, f'/b/{slug}')[0]['content'] == 'the % text + é'
+
+
+def test_only_the_start_of_a_name_is_read_and_none_of_it_is_kept_on_the_disk(client, monkeypatch):
+    slug, forms = board_with(client, 'names'), []
+    real = wpaste.PostForm
+    monkeypatch.setattr(wpaste, 'PostForm', lambda spool: forms.append(real(spool)) or forms[-1])
+    long = 'n' * 300_000
+    for kind in ('multipart/form-data', 'application/x-www-form-urlencoded'):
+        [post] = client.post(f'/b/{slug}/message', data={'message': 'x', 'name': long}, content_type=kind).get_json()['posts']
+        assert post['name'] == 'n' * wpaste.AUTHOR_MAX
+        assert len(forms[-1].words['name']) == wpaste.WORD_MAX and forms[-1].files == {}
+
+
+def test_a_name_alone_posts_nothing(client):
+    slug = board_with(client, 'names')
+    r = client.post(f'/b/{slug}/message', data={'name': 'Ann', 'message': ' '})
+    assert r.status_code == 400 and r.get_json() == {'success': False, 'error': 'nothing to post'}
+
+
+def test_a_name_is_taken_and_shown_only_while_the_board_has_names(client):
+    slug, _ = new_board(client)
+    for prefix in (f'/b/{slug}', ''):                       # off: ignored, on the public board always
+        r = client.post(f'{prefix}/message', data={'message': 'x', 'name': 'Ann'})
+        assert set(r.get_json()['posts'][0]) == {'id', 'type', 'filename'} and 'name' not in messages(client, prefix)[0]
+    switch(client, slug, on='names')
+    [post] = send(client, slug, name='Ann')
+    named = lambda: [m.get('name') for m in messages(client, f'/b/{slug}')]
+    assert named() == ['Ann', None]
+    switch(client, slug, off='names')
+    assert named() == [None, None] and cells(slug, post) == ['Ann']        # it stays in the row, and shows again
+    switch(client, slug, on='names')
+    assert named() == ['Ann', None]
+
+
+def test_what_a_plugins_action_posts_carries_the_name_of_who_tapped(client):
+    slug = board_with(client, 'names')
+    [question] = send(client, slug, message='Ship?\n\n```options\nYes\n```', name='Claude')
+    for name in ({'name': ' Ann '}, {}):
+        assert client.post(f'/b/{slug}/p/options/{question["id"]}', data={'value': 'Yes', **name}).status_code == 204
+    said = [(m['content'], m.get('name')) for m in messages(client, f'/b/{slug}')]
+    assert said[:2] == [(f're {question["id"]}: Yes', None), (f're {question["id"]}: Yes', 'Ann')]
+
+
+def test_the_features_that_are_on_are_told_to_who_may_read_and_to_nobody_else(client):
+    '''With none on nothing is told at all: the answer has the keys it always had.'''
+    fields = {'messages', 'last_update', 'board', 'perm', 'authed', 'display', 'retention'}
+    slug, _ = new_board(client)
+    of = lambda who: who.get(f'/b/{slug}/messages').get_json()
+    assert set(of(client)) == fields and set(client.get('/messages').get_json()) == fields
+    switch(client, slug, on='names')
+    assert of(client)['features'] == ['names'] and set(of(client)) == fields | {'features'}
+    stranger = wpaste.app.test_client()
+    page = lambda: stranger.get(f'/b/{slug}').text
+    assert 'features' not in page() and stranger.get(f'/b/{slug}/access').get_json().keys() == {
+        'ok', 'slug', 'exists', 'action', 'perm', 'authed', 'display'}
+    switch(client, slug, perm='read')
+    assert '"features":["names"]' in page().replace(' ', '') and of(stranger)['features'] == ['names']
+
+
+def test_the_page_draws_the_name_field_where_the_board_has_names(client):
+    shown = lambda path: 'style="display: none"' not in client.get(path).text.split('id="yourName"')[1].split('>')[0]
+    slug, _ = new_board(client)
+    assert not shown(f'/b/{slug}') and not shown('/')
+    switch(client, slug, on='names')
+    assert shown(f'/b/{slug}') and not shown('/')
+
+
+def test_the_curl_view_and_a_posts_bytes_say_nothing_of_a_name(client):
+    slug = board_with(client, 'names')
+    [post] = send(client, slug, name='Ann')
+    assert 'Ann' not in client.get(f'/b/{slug}', headers={'User-Agent': 'curl/8'}).text
+    assert client.get(f'/b/{slug}/text/{post["id"]}').data == b'words'
