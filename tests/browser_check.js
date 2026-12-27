@@ -1523,6 +1523,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await send(p, 'and another thing');
     await card(p, 'and another thing').waitFor();
     for (const drop of ['Answer no post', 'Clear']) {
+      await p.getByText('Sent', { exact: true }).waitFor({ state: 'hidden' });        // it goes by itself, and Clear moves up then
       await (await reached(button(card(p, 'which ones?'), 'Reply'))).click();
       await button(p, drop).click();
       same(`above the box after ${drop}`, await answering(p), '');
