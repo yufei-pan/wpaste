@@ -1,6 +1,8 @@
 '''What a board's owner turns on or off there, in Settings: the core's features, each off until it is turned on, and the
 plugins that put buttons on posts, each on until it is turned off.'''
+import base64
 import gc
+import hashlib
 import io
 import sys
 import threading
@@ -469,6 +471,11 @@ def who(i):
     return f'visitor-{i}'.ljust(22, '_')
 
 
+def mark(me):
+    '''What the list shows of who gave a reaction: the start of their id's SHA-256, as base64url.'''
+    return base64.urlsafe_b64encode(hashlib.sha256(me.encode()).digest()).decode()[:12]
+
+
 def react(client, slug, post, emoji='👍', me=who(1), on='1'):
     return client.post(f'/b/{slug}/react/{post["id"]}', data={'emoji': emoji, 'me': me, 'on': on})
 
@@ -485,18 +492,33 @@ def test_a_reaction_is_given_and_taken_back_by_who_gave_it(client):
     [other] = send(client, slug, message='another')
     assert 'reactions' not in messages(client, f'/b/{slug}')[0]
     for emoji, me in (('💩', who(1)), ('👍', who(1)), ('👍', who(2))):
-        assert react(client, slug, post, emoji, me).get_json() == {'success': True}
+        assert react(client, slug, post, emoji, me).get_json() == {'success': True, 'mark': mark(me)}
     listed = messages(client, f'/b/{slug}')
-    assert listed[1]['reactions'] == [{'emoji': '👍', 'by': ['visitor-', 'visitor-']}, {'emoji': '💩', 'by': ['visitor-']}]
+    assert listed[1]['reactions'] == [{'emoji': '👍', 'by': [mark(who(1)), mark(who(2))]},
+                                      {'emoji': '💩', 'by': [mark(who(1))]}]
     assert listed[1]['name'] == 'Ann' and 'reactions' not in listed[0]
     assert cells(slug, post) == ['Ann', '', f'💩 {who(1)};👍 {who(1)} {who(2)}']
     # What the list shows of who gave one takes none back, nor does anybody else.
-    assert react(client, slug, post, me='visitor-', on='0').status_code == 400
+    assert react(client, slug, post, me=mark(who(1)), on='0').status_code == 400
     assert react(client, slug, post, me=who(3), on='0').status_code == 200 and given(client, slug, post)['👍'] == 2
     assert react(client, slug, post, me=who(1), on='0').status_code == 200
     assert given(client, slug, post) == {'👍': 1, '💩': 1}
     react(client, slug, post, me=who(2), on='0'), react(client, slug, post, '💩', on='0')
     assert 'reactions' not in messages(client, f'/b/{slug}')[1] and cells(slug, post) == ['Ann']
+
+
+def test_what_the_list_shows_of_who_reacted_makes_no_id_that_shows_the_same(client):
+    '''It is a hash of the id, so an id made to begin with it is somebody else's. The answer says the caller's own every
+    time, as an answer may be lost.'''
+    slug = board_with(client, 'reactions')
+    [post] = send(client, slug)
+    for on in ('1', '1', '0', '0', '1'):        # given, there already, taken back, not there, given
+        assert react(client, slug, post, on=on).get_json() == {'success': True, 'mark': mark(who(1))}
+    [shown] = messages(client, f'/b/{slug}')[0]['reactions'][0]['by']
+    assert shown == mark(who(1)) and shown not in who(1)
+    made = (shown + '_' * 22)[:22]
+    assert react(client, slug, post, '💩', made).get_json()['mark'] == mark(made) != shown
+    assert [r['by'] for r in messages(client, f'/b/{slug}')[0]['reactions']] == [[shown], [mark(made)]]
 
 
 def test_the_same_reaction_sent_twice_changes_nothing_more(client):
@@ -517,7 +539,10 @@ def test_every_reaction_there_is_is_listed_in_the_pages_order_and_one_that_left_
     for emoji in reversed(wpaste.REACTIONS):
         assert react(client, slug, post, emoji).status_code == 200
     assert list(given(client, slug, post)) == wpaste.REACTIONS == '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩'.split()
-    assert f'data-reactions="{" ".join(wpaste.REACTIONS)}"' in client.get(f'/b/{slug}').text
+    offered = f'data-reactions="{" ".join(wpaste.REACTIONS)}"'
+    for path in (f'/b/{slug}', '/b/not-made-yet'):      # one may be set up while its page is open
+        assert offered in client.get(path).text
+    assert 'data-reactions' not in client.get('/').text
     monkeypatch.setattr(wpaste, 'REACTIONS', [emoji for emoji in wpaste.REACTIONS if emoji != '👍'])
     wpaste.boards.state(slug).bump()
     assert list(given(client, slug, post))[-1] == '👍' and react(client, slug, post, '👍').status_code == 400

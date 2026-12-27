@@ -371,13 +371,14 @@ curl -H 'X-TOTP: 123456' -d 'on=names,replies' -d 'off=preview' https://host/b/m
 - `/messages` then says `features`, those of `names`, `replies` and `reactions` that are on (absent when none is). A post's
   `reply` is `{"id": ..., "name": ..., "text": ...}`: the answered post's writer (absent when it has none), and its first
   words, at most 100 characters of the first line that says something, or of anything but a pasted text its file's name;
-  `text` is `null` when that post is gone. Its `reactions` are `[{"emoji": ..., "by": [...]}, ...]`, with the start of who
-  gave each.
+  `text` is `null` when that post is gone. Its `reactions` are `[{"emoji": ..., "by": [...]}, ...]`, with the mark of each
+  who gave it (below).
 - `POST /b/<board>/react/<post id>` gives a reaction (`on=1`) or takes it back (`on=0`); it says what is to be, so the same
   sent twice does no harm. `me` is who gives it: 22 letters, digits, `-` or `_` that the sender makes up once at random and
-  keeps, as only who has all of it takes the reaction back (the list shows everybody the first 8). It needs what a post
-  needs. `404` when the post is gone or the board has reactions off, `400` for an emoji that is not in the set, a `me` or
-  `on` it can't read, and a post that has its 100.
+  keeps, as only who has it takes the reaction back. The list shows everybody its mark instead, the first 12 characters of
+  the base64url of its SHA-256, and every `200` answers the caller's, `{"success": true, "mark": "..."}`, by which a client
+  knows its own. It needs what a post needs. `404` when the post is gone or the board has reactions off, `400` for an emoji
+  that is not in the set, a `me` or `on` it can't read, and a post that has its 100.
 - `/b/<board>/settings` takes `on` and `off`, names joined by commas, from the owner; every switch that is not named stays
   as it is, and a name it doesn't know is a `400` that changes nothing.
 

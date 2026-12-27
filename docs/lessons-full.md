@@ -327,9 +327,11 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
 ## 2026-12-26 Reactions
 - Changed: `POST /b/<board>/react/<post>` gives a post one of sixteen emoji (`on=1`) or takes it back (`on=0`), as `me`, 22
   random characters that a client makes up once for a board. In `/messages` a post may have `reactions`,
-  `[{emoji, by}]`, with the first 8 characters of each who gave one.
+  `[{emoji, by}]`, with the mark of each who gave one, the first 12 characters of the base64url of the SHA-256 of their
+  `me`; every `200` of `/react` answers the caller's as `mark`.
 - Why we had to change: a chat's shortest answer was a post of its own.
 - Original design was wrong because: nothing about a post could change once it was stored but its being there.
 - Lesson: a request that many may send about one thing says what is to be, never "the other of the two", so that one sent
   twice, or late, does no harm; and where there are no accounts, whoever did a thing is known by a secret of their own
-  making, of which others see enough to tell it apart and too little to act by it.
+  making, of which others see only what is worked out from it, one way, and long enough that nobody can make a secret that
+  gives the same: a part of the secret itself lets anyone make one that passes for theirs.

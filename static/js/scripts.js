@@ -395,6 +395,8 @@ const LOGIN_KEY = 'wpaste-login:';       // + the board's name
 window.addEventListener('storage', function(e) {
 	if (e.key === NAME_KEY) yourName.value = e.newValue || '';
 	if (BOARD && e.key === LOGIN_KEY + BOARD) drawLoggedIn();
+	// The mark of this browser's reactions, learnt in another tab, which may have drawn its list before (whoReacts).
+	if (BOARD && e.key === MARK_KEY && pollTimer) fetchMessages();
 });
 function drawLoggedIn() {
 	startPolling();
@@ -427,7 +429,10 @@ function setReply(post) {
 	line.hidden = !post;
 	if (post) line.firstChild.replaceChildren(...quoted(post));
 }
-document.querySelector('#replyTo button').addEventListener('click', () => setReply(null));
+document.querySelector('#replyTo button').addEventListener('click', () => {
+	setReply(null);
+	document.getElementById('message').focus({ preventScroll: true });       // the button goes with its line
+});
 document.getElementById('messageForm').addEventListener('reset', () => { if (!sending) setReply(null); });
 
 // `↩ Ann: “the new version is up…”`: a post that another answers, by who wrote it and its first words. Both are what
@@ -1041,18 +1046,29 @@ function drawFeatures(entry, message) {
 		return el;
 	});
 	const may = has('reactions') && canPost();
+	// What has the focus in the reactions may be made anew below: the emoji it stands for, or '' on ＋.
+	const held = entry.parts.reactions?.el?.contains(document.activeElement) ? document.activeElement.value : null;
 	part('reactions', (may || message.reactions) && { may: may }, () => {
 		const el = reactionRow(entry, may);
 		buttons.prepend(el);
 		return el;
 	});
-	part('given', message.reactions && { may: may, all: message.reactions }, ({ all }) => {
+	// Each emoji given, with how many gave it, and whether this browser is one of them.
+	const mine = myMark();
+	const given = message.reactions?.map(({ emoji, by }) => [emoji, by.length, by.includes(mine)]);
+	part('given', given && { may: may, all: given }, ({ all }) => {
 		const el = document.createElement('span');
 		el.className = 'given';
-		el.append(...all.map(({ emoji, by }) => reactionButton(emoji, `${emoji} ${by.length}`, by.includes(whoReacts().slice(0, 8)), may)));
+		el.append(...all.map(([emoji, count, own]) => reactionButton(emoji, `${emoji} ${count}`, own, may)));
 		entry.parts.reactions.el.prepend(el);
 		return el;
 	});
+	if (held !== null && document.activeElement === document.body) keepFocus(entry.parts.reactions.el, held);
+}
+
+// The focus stays in the reactions when what had it is made anew, or goes: on the same emoji's button, else on ＋.
+function keepFocus(row, emoji) {
+	(row?.querySelector(`.given [value="${emoji}"]`) || row?.querySelector('[aria-expanded]'))?.focus({ preventScroll: true });
 }
 
 // ===========================================================================
@@ -1062,7 +1078,18 @@ function drawFeatures(entry, message) {
 // one's own back. Who may not post sees them and can't tap.
 // ===========================================================================
 // Who gives them: what this browser made up for itself, for this board alone, so nobody can tell it is the same one on
-// another board. The server shows everybody its first 8 characters, and takes a reaction back only for who has it all.
+// another board, and takes a reaction back only for who has it. The list shows its mark instead, which the server says
+// with each reaction it takes: this browser knows its own by that, and a page over plain HTTP can't work it out.
+const MARK_KEY = 'wpaste-reacts-mark:' + BOARD;
+let reactsMark = '';
+function myMark() {
+	try { reactsMark = localStorage.getItem(MARK_KEY) || reactsMark; } catch (e) { /* storage blocked: as long as the page */ }
+	return reactsMark;
+}
+function keepMark(mark) {
+	reactsMark = mark;
+	try { localStorage.setItem(MARK_KEY, mark); } catch (e) { /* storage blocked */ }
+}
 let reactsAs = '';
 function whoReacts() {
 	const key = 'wpaste-reacts-as:' + BOARD;
@@ -1095,19 +1122,25 @@ function reactionRow(entry, may) {
 	more.setAttribute('aria-label', 'React');
 	more.setAttribute('aria-expanded', 'false');
 	all.className = 'all';
+	let scrolledUntil = 0;      // until when a tap on what ＋ opened counts for nothing
 	const open = (yes) => {
 		all.replaceChildren(...(yes ? document.body.dataset.reactions.split(' ') : []).map((emoji) => {
 			const given = row.querySelector(`.given [value="${emoji}"]`);
 			return reactionButton(emoji, emoji, given?.getAttribute('aria-pressed') === 'true', true);
 		}));
 		more.setAttribute('aria-expanded', String(yes));
-		if (yes) all.scrollIntoView({ block: 'nearest' });         // at the screen's end it would open unseen
+		if (!yes) return;
+		const from = scrollY;
+		all.scrollIntoView({ block: 'nearest' });         // at the screen's end it would open unseen
+		// Scrolled, an emoji stands where ＋ did, and the second tap of a double tap would give it.
+		if (scrollY !== from) scrolledUntil = performance.now() + ACTION_HOLD_MS;
 	};
 	row.append(more, all);
 	row.onclick = (e) => {
 		const el = e.target.closest('button');
 		if (el === more) open(!all.firstChild);
-		else if (el) react(entry, row, el, () => open(false));
+		// A key's click has no `detail`: it goes to what has the focus, however far the page has scrolled.
+		else if (el && !(e.detail && all.contains(el) && performance.now() < scrolledUntil)) react(entry, row, el, () => open(false));
 	};
 	return row;
 }
@@ -1120,12 +1153,16 @@ function react(entry, row, el, ended) {
 	const body = new FormData();
 	for (const [field, value] of Object.entries({ emoji: el.value, on: on ? '1' : '0', me: whoReacts() })) body.append(field, value);
 	let taken = false;
+	const focused = document.activeElement === el;      // the row takes no focus while it is held (inert)
 	holdTap(row, api('/react/' + entry.message.id), body, async (response) => {
+		const answer = await response.json().catch(() => ({}));
 		taken = response.ok;
-		if (!taken) showToast((await response.json().catch(() => ({}))).error || 'Action failed');
+		if (!taken) showToast(answer.error || 'Action failed');
+		else if (answer.mark) keepMark(answer.mark);
 	}, () => {
 		ended();
 		if (!taken) el.setAttribute('aria-pressed', String(!on));
+		if (focused && document.activeElement === document.body) keepFocus(row, el.value);
 	});
 }
 

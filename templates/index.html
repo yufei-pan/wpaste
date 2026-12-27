@@ -21,10 +21,11 @@
    scripts.js takes to draw the same again and keep it current; none for the default board or a board that doesn't
    exist. tojson is safe in a single-quoted attribute.
    features: which of the board's features are on (board_fields), for what they add to the compose box.
-   data-reactions: what a post can be given on a board (REACTIONS), as its owner may turn that on while the page is open.
+   data-reactions: what a post can be given on a named board (REACTIONS), as its owner may turn that on while the page is
+   open, and the board may not even be set up yet.
    data-wait: the most the server holds a poll of /last-update, in s (app.py, WAIT_MAX); none when it holds none.
    scripts.js asks for held polls only when it is there. #}
-<body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}' data-reactions="{{ reactions|join(' ') }}"{% endif %}>
+<body data-board="{{ board }}"{% if wait %} data-wait="{{ wait }}"{% endif %}{% if board %} data-reactions="{{ reactions|join(' ') }}"{% endif %}{% if board_state %} data-board-state='{{ board_state|tojson }}'{% endif %}>
   <div class="container">
     <header class="topbar">
       <div class="brand">
@@ -80,7 +81,7 @@
              title="Shown with what you post, and kept in this browser" autocomplete="nickname" spellcheck="false"{% if 'names' not in features %} style="display: none"{% endif %}>
 
       {# The post that the next one answers: setReply() in scripts.js writes it. #}
-      <div id="replyTo" class="reply-to" hidden><span class="answers"></span><button type="button" aria-label="Answer no post" title="Answer no post">×</button></div>
+      <div id="replyTo" class="reply-to" role="status" hidden><span class="answers"></span><button type="button" aria-label="Answer no post" title="Answer no post">×</button></div>
       <textarea id="message" name="message" dir="auto" placeholder="Type or paste a message…  Markdown renders automatically." rows="4"></textarea>
 
       <div class="uploads">

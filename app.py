@@ -15,6 +15,7 @@ from urllib.parse import unquote_plus, unquote_to_bytes
 import time
 import os
 import ast
+import base64
 import errno
 import functools
 import io
@@ -2127,9 +2128,19 @@ REACTIONS = '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 
 # The most one post takes, of all kinds together: far more than a group gives one (an estimate). Each one given or taken
 # back writes the post's row again, 2 KB when it is full, until the index is next compacted.
 REACTIONS_MAX = 100
-# Who gave one: what a browser made up for itself, 16 random bytes as base64url. The list shows everybody the first 8 of
-# its characters, enough for a browser to know its own by; one is taken back only by who has all 22.
-REACTS_AS, REACTS_AS_SHOWN = re.compile(r'[A-Za-z0-9_-]{22}'), 8
+# Who gave one: what a browser made up for itself, 16 random bytes as base64url. The row keeps it whole, and one is taken
+# back only by who has all of it. What the list shows everybody is its mark (reactor_mark), by which a browser knows its
+# own.
+REACTS_AS = re.compile(r'[A-Za-z0-9_-]{22}')
+# 72 bits of a hash: nobody makes up an id that has a given mark. A part of the id itself would show as the same from
+# whoever sends it with the rest made up.
+MARK_LENGTH = 12
+
+
+def reactor_mark(who):
+    '''The mark of an id that reactions are given by: the start of its SHA-256, as base64url. The answer to /react says the
+    caller's, as a page over plain HTTP can't work one out.'''
+    return base64.urlsafe_b64encode(hashlib.sha256(who.encode()).digest())[:MARK_LENGTH].decode()
 
 
 def read_reactions(cell):
@@ -2140,7 +2151,7 @@ def read_reactions(cell):
 def list_reactions(cell):
     '''A post's reactions as the list has them, in the order of REACTIONS; one that has left it stays, last.'''
     given, order = read_reactions(cell), {emoji: i for i, emoji in enumerate(REACTIONS)}
-    return [{"emoji": emoji, "by": [who[:REACTS_AS_SHOWN] for who in given[emoji]]}
+    return [{"emoji": emoji, "by": [reactor_mark(who) for who in given[emoji]]}
             for emoji in sorted(given, key=lambda emoji: order.get(emoji, len(order)))]
 
 
@@ -2170,8 +2181,9 @@ def react(slug, message_id):
             abort(404)
         author, reply, cell = said_cells(row)
         given = read_reactions(cell)
+        done = jsonify({"success": True, "mark": reactor_mark(me)})     # every 200: the one that said it may be lost
         if (me in given.get(emoji, ())) == (on == '1'):
-            return jsonify({"success": True})
+            return done
         if on == '0':
             given[emoji].remove(me)
         elif sum(map(len, given.values())) < REACTIONS_MAX:
@@ -2180,7 +2192,7 @@ def react(slug, message_id):
             return refused(f"This post has {REACTIONS_MAX} reactions, the most it takes.")
         state.index[message_id] = [*row[1:5], author, reply, ';'.join(' '.join([e, *by]) for e, by in given.items() if by)]
     state.bump()
-    return jsonify({"success": True})
+    return done
 
 
 @app.route('/last-update', methods=['GET'], defaults={'slug': None})

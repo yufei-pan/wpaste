@@ -1432,7 +1432,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       await send(p, text);
       await card(p, text).locator('.msg-name', { hasText: 'Ann' }).waitFor();
     }
-    await button(card(p, 'two'), 'React').click();
+    await offer(card(p, 'two'));
     await button(card(p, 'two'), '🎉').click();
     await button(card(p, 'two'), '🎉 1').click();
     await until('the reactions', () => reactions(card(p, 'two')), []);
@@ -1642,6 +1642,17 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   const reactions = (at) => at.locator('.given > *').evaluateAll((all) =>
     all.map((el) => el.textContent + (el.getAttribute('aria-pressed') === 'true' ? '*' : '')));
   const offered = (at) => at.locator('.all > *').allTextContents();
+  // Opens ＋ and waits until a tap on what it offers counts: it counts for nothing for half a second where the opening
+  // scrolled the page.
+  const offer = async (at) => { await button(at, 'React').click(); await sleep(600); };
+  // Two taps at one place, `between` ms apart, on whatever is there at each.
+  const tapTwice = async (what, between) => {
+    const p = what.page(), b = await what.boundingBox(), once = async () => { await p.mouse.down(); await p.mouse.up(); };
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await once();
+    await sleep(between);
+    await once();
+  };
   const EMOJI = '👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩'.split(' ');
 
   step('＋ offers what can be given, a tap gives it, a second tap takes one\'s own back, and every page shows it at once', async () => {
@@ -1654,6 +1665,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await post(board, 'meanwhile');
     await card(p, 'meanwhile').waitFor();
     same('what it offers once a list has come', await offered(at), EMOJI);
+    await sleep(600);        // the opening scrolled, where ＋ stood at the screen's end
     await button(at, '💩').click();
     await until('the reactions', () => reactions(at), ['💩 1*'], SOON);
     same('what it offers after a pick', await offered(at), []);
@@ -1678,16 +1690,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const id = await said(board, 'Ann', 'a post'), at = card(p, 'a post');
     await said(board, '', 'an answer', id);
     await at.last().waitFor();
-    const tapTwice = async (what, between) => {
-      const b = await what.boundingBox(), twice = async () => { await p.mouse.down(); await p.mouse.up(); };
-      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-      await twice();
-      await sleep(between);
-      await twice();
-    };
     const still = async () => Math.round((await button(at.last(), 'Reply').boundingBox()).y);
     for (const between of [0, 250]) {
-      await button(at.last(), 'React').click();
+      await offer(at.last());
       const before = await still();
       await tapTwice(at.last().locator('.all > *').last(), between);
       same('what is below has not moved', await still(), before);
@@ -1723,6 +1728,117 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the reactions', () => reactions(at), ['👍 1']);
     await button(at, '👍 1').click();
     await until('the reactions', () => reactions(at), ['👍 2*']);
+  });
+
+  // What has the focus, by its name or its words; 'nothing' when it is the page itself.
+  const focused = (p) => p.evaluate(() => {
+    const el = document.activeElement;
+    return el === document.body ? 'nothing' : el.getAttribute('aria-label') || el.textContent.trim() || el.id;
+  });
+
+  step('A double tap on ＋ at the screen\'s end gives nothing, and a key gives what it is pressed on at once', async () => {
+    const board = await chat('reactions');
+    for (let i = 0; i < 8; i++) await post(board, `older ${i}\nline\nline`);       // room to scroll up under the one
+    await post(board, `a post${'\nline'.repeat(30)}`);
+    const p = await open(board), at = card(p, 'a post'), more = button(at, 'React');
+    await until('the posts', () => cards(p), 9);
+    const toTheEnd = async () => {
+      await more.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - innerHeight + 2));
+      await sleep(300);
+    };
+    const given = async () => (await call(board, '/messages')).messages[0].reactions || [];
+    for (const between of [60, 250]) {
+      await toTheEnd();
+      const stood = (await more.boundingBox()).y;
+      await tapTwice(more, between);
+      same('the opening scrolled', (await more.boundingBox()).y < stood - 40, true);
+      await sleep(800);
+      same('what was given', await given(), []);
+      if ((await offered(at)).length) await more.click();
+      await until('what it offers', () => offered(at), []);
+    }
+    await toTheEnd();
+    await more.focus();
+    await p.keyboard.press('Enter');
+    await at.locator('.all [value="💩"]').focus();
+    await p.keyboard.press('Enter');
+    await until('the reactions', () => reactions(at), ['💩 1*']);
+  }, BOTH);
+
+  step('The focus stays on a reaction through a tap and the lists that follow, and the reply\'s × gives it to the text box', async () => {
+    const board = await chat('reactions,replies'), id = await post(board, 'a post'), p = await open(board), at = card(p, 'a post');
+    const press = async (on) => { await on.focus(); await p.keyboard.press('Enter'); };     // a key goes to what has the focus
+    await press(button(at, 'React'));
+    await press(at.locator('.all [value="💩"]'));
+    await until('the reactions', () => reactions(at), ['💩 1*']);
+    await until('the focus after a pick', () => focused(p), 'React');
+    await button(at, '💩 1').focus();
+    await reacts(board, id, '💩');
+    await until('the reactions', () => reactions(at), ['💩 2*']);
+    await until('the focus when another gives it', () => focused(p), '💩 2');
+    await p.keyboard.press('Enter');
+    await until('the reactions', () => reactions(at), ['💩 1']);
+    await until('the focus after a key', () => focused(p), '💩 1');
+    await reacts(board, id, '💩', 0, '0');
+    await until('the reactions', () => reactions(at), []);
+    await until('the focus when its button is gone', () => focused(p), 'React');
+    // A tap leaves no ring behind.
+    await reacts(board, id, '👍');
+    await button(at, '👍 1').click();
+    await until('the reactions', () => reactions(at), ['👍 2*']);
+    same('a ring', await p.evaluate(() => document.activeElement.matches(':focus-visible')), false);
+    await button(at, 'Reply').click();
+    await until('that a reply is set, as a screen reader is told', () => p.getByRole('status').filter({ hasText: '“a post”' }).count(), 1);
+    await press(button(p, 'Answer no post'));
+    same('the focus', await focused(p), 'message');
+  });
+
+  step('What the list shows of who reacted makes nothing that another browser takes for its own', async () => {
+    const board = await chat('reactions'), id = await post(board, 'a post'), p = await open(board), at = card(p, 'a post');
+    await offer(at);
+    await button(at, '👍').click();
+    await until('the reactions', () => reactions(at), ['👍 1*']);
+    const [shown] = (await call(board, '/messages')).messages[0].reactions[0].by;
+    await call(board, `/react/${id}`, { emoji: '💩', on: '1', me: shown.padEnd(22, '-').slice(0, 22) });
+    await until('the reactions', () => reactions(at), ['👍 1*', '💩 1']);
+  });
+
+  step('A browser knows its own reaction in its other tab too, when the answer that names it comes last', async () => {
+    const board = await chat('reactions');
+    await post(board, 'a post');
+    const p = await open(board), other = await open(board), at = card(p, 'a post'), there = card(other, 'a post');
+    // The answer is held until the other tab has drawn the list without it, and not for long after.
+    await stand(p, /\/react\//, (r) => late(r, () => until('in the other tab', () => reactions(there), ['👍 1'], SOON).catch(() => {})));
+    await offer(at);
+    await button(at, '👍').click();
+    for (const tab of [at, there]) await until('the reactions', () => reactions(tab), ['👍 1*']);
+  });
+
+  step('A reaction whose answer was lost is known as one\'s own after the next tap', async () => {
+    const board = await chat('reactions');
+    await post(board, 'a post');
+    const p = await open(board), at = card(p, 'a post');
+    const lost = await stand(p, /\/react\//, (r) => late(r, () => r.abort()));
+    await offer(at);
+    await button(at, '👍').click();
+    await says(p, 'No answer. It may have arrived');
+    await until('the reactions', () => reactions(at), ['👍 1']);
+    await lost();
+    await until('it takes a tap again', () => at.locator('.reactions').evaluate((el) => el.inert), false);
+    await button(at, '👍 1').click();
+    await until('the reactions', () => reactions(at), ['👍 1*']);
+    await p.reload();
+    await until('the reactions after a reload', () => reactions(at), ['👍 1*']);
+  });
+
+  step('A tab opened before its board was set up offers what can be given, once it is', async () => {
+    const p = await open(`/b/check-${run}-${count + 1}`, { ready: '[data-state=missing]' });      // the next board's
+    const board = await chat('reactions', 'private', { owner: false });
+    await post(board, 'a post');
+    await button(p, 'Log in').click();
+    await giveCode(p, board);
+    await button(card(p, 'a post'), 'React').click();
+    await until('what it offers', () => offered(card(p, 'a post')), EMOJI);
   });
 
   step('Who may not post on a board sees who answered whom and what they gave, and can do neither', async () => {
