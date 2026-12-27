@@ -505,6 +505,17 @@ def test_the_first_words_of_a_text_are_its_first_line_that_says_something(client
     assert replies(client, slug)['an answer'] == {'id': post['id'], 'text': words}
 
 
+def test_the_first_words_of_a_text_take_no_longer_the_more_signs_it_has():
+    '''The thousand characters that are looked at, full of marks that open and never close: about as long as as many letters.'''
+    def took(text):
+        start = time.process_time()
+        for _ in range(200):
+            wpaste.quote({'id': 'Aaaaaaa1', 'type': 'text', 'filename': 'Aaaaaaa1.txt', 'content': text})
+        return time.process_time() - start
+    for text in ('**a ' * 250, '`a' * 500, '**a`' * 250, '> ' * 500, '*a*' * 333):
+        assert took(text) < 0.1, text[:8]       # 0.5 ms each; 0.01 to 0.06 measured on a busy host
+
+
 @pytest.mark.parametrize('parts, words', [
     ({'text': (io.BytesIO(b'# Title'), 'notes.md')}, 'notes.md'), ({'message': 'x' * 70_000}, '{id}.txt')])
 def test_a_post_that_shows_as_a_file_is_quoted_by_its_name(client, parts, words):

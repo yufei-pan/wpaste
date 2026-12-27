@@ -1818,9 +1818,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const reply = async (to) => (await reached(button(card(p, to).last(), 'Reply'))).click();
     for (const [text, end] of [['arrives', (r) => r.continue()], ['fails', (r) => r.abort()]]) {
       await reply('the first');
-      const slow = await stand(p, /\/message$/, async (r) => { await sleep(500); await end(r); });
+      let tapped;
+      const second = new Promise((go) => { tapped = go; });
+      const slow = await stand(p, /\/message$/, async (r) => { await second; await end(r); });
       await send(p, text);
       await reply('the second');
+      tapped();
       await (text === 'arrives' ? card(p, text).waitFor() : says(p, 'No answer. It may have arrived'));
       await slow();
       same(`above the box once it ${text}`, await answering(p), `${ARROW}“the second”`);
@@ -1952,8 +1955,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   });
 
   step('A browser is somebody else on each board', async () => {
-    const by = [];
-    for (const board of [await chat('reactions'), await chat('reactions')]) {
+    const by = [], boards = [await chat('reactions'), await chat('reactions')];
+    for (const board of boards) {
       await post(board, 'a post');
       const p = await open(board), at = card(p, 'a post');
       await offer(at);
@@ -1962,6 +1965,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       by.push((await call(board, '/messages')).messages[0].reactions[0].by[0]);
     }
     same('the same on both', by[0] === by[1], false);
+    const back = await open(boards[0]);
+    await until('the reactions on the first, once it is somebody else on the second', () => reactions(card(back, 'a post')), ['🎉 1*']);
   });
 
   step('What ＋ has opened stays open while others react to that post', async () => {

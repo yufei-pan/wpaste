@@ -1784,9 +1784,9 @@ QUOTE_MAX, QUOTE_LOOKED_AT = 100, 1000
 NO_WORDS = re.compile(r'`{3,}[^`]*|~{3,}.*|[#>*+_~\-=|`: ]*')                          # fullmatch
 # The marks a line may begin with, each with its blank: a heading's, a quote's, a list item's, several in a row.
 LINE_MARKS = re.compile(r'^(?:(?:#+|>+|[-*+]) )+')
-# A closed pair of backticks, or of ** with no blank just inside, nor a ( or a / before the second, as in `f(**a, **b)` and
-# `src/**/x/**`. What backticks hold is as typed, so it is taken first.
-PAIR = re.compile(r'(?<!`)(`+)([^`]+)\1(?!`)|\*\*(?! )(.+?)(?<![ (/])\*\*')
+# A closed pair of backticks, or of ** with no other between them and no blank just inside, nor a ( or a / before the
+# second, as in `f(**a, **b)` and `src/**/x/**`. What backticks hold is as typed, so it is taken first.
+PAIR = re.compile(r'(?<!`)(`+)([^`]+)\1(?!`)|\*\*(?! )((?:[^*]|\*(?!\*))+)(?<![ (/])\*\*')
 
 
 def unpaired(line):
