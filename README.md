@@ -202,6 +202,28 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   last page load; a logged-in board's tab left open asks for its page once a day,
   so it stays logged in.
 
+**Features on this board.** The same *Settings* turn features on and off for that board alone. Three make a board more
+like a chat; each is off until the board's owner turns it on, and what they turn on or off shows on every open page by
+itself:
+
+- *Names*: a visitor types a name above the text box, once; their browser keeps it, for every board that has names, and
+  sends it with everything they post (a tap on an answer button too), and the post's card begins with it. With the field
+  empty a post has no name. A name is what somebody typed, at most 64 characters: anyone who may post could write yours,
+  so it is no proof of who wrote a post.
+- *Replies*: *Reply* on a card puts that post above the text box, and what is sent next, whatever it is, answers it. The
+  answer's card says whom and what it answers in one line, `↩ Ann: “the new version is up…”`, which goes to that post when
+  tapped, or says that it is gone. What an answer button posts is a reply to its question.
+- *Reactions*: ＋ on a card offers 👍 👎 ❤️ 😂 🤣 😮 😢 😡 🎉 🔥 👏 🙏 👀 ✅ 💯 💩, and the card shows what has been given and
+  how often. Whoever may post may give each of them once to a post; a second tap takes one's own back. "One's own" is this
+  browser's on this board, whoever sits at it, and another browser of the same person's is somebody else. A post takes 100
+  in all. Each one given or taken back is a change of the board, for which every open page fetches the list again, as for a
+  post.
+
+The other switches are the plugins' that put buttons on posts (see Plugins), each on until it is turned off: *Answer
+buttons*, and *Open for PDFs, books, HTML pages, pictures and text*. What a board had while a feature was on stays with its
+posts when it is turned off, and shows again when it is turned back on. The public board has no owner, so there the three
+are off and every plugin is on.
+
 **Wrong codes.** A board takes 10 wrong codes in a day (`TOTP_BOARD_MAX_FAILURES`), from everybody together. After that
 a code alone no longer gets in, from anywhere, and the board asks for three in a row: the login dialog keeps the ones you
 typed and waits for the next, which your app shows within 30 seconds. So a stranger who sends wrong codes costs you
@@ -230,8 +252,9 @@ curl -H 'X-TOTP: 123456' -F 'text=@notes.md' https://host/b/myboard/message
 posted (line breaks come back as LF, one leading byte-order mark is dropped, a byte that isn't UTF-8 shows as U+FFFD;
 `/text/<id>` sends the stored bytes), so a control or format character in one reaches your terminal if you print it raw,
 where the board's own address (the view above) replaces it. `messages` holds each post's `id`, `type`, `content` (a text
-post's text, else its file's address), `filename`, `timestamp` and `buttons`; then `last_update` (the board's clock as
-of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and `retention`.
+post's text, else its file's address), `filename`, `timestamp` and `buttons`, and, on a board with the feature on and only
+for a post that has them, `name`, `reply` and `reactions` (Features of a board, below); then `last_update` (the board's
+clock as of this list; `/last-update` answers it alone) and the board's `board`, `perm`, `authed`, `display` and `retention`.
 With `?limit=N` (a whole number of 1 or more, at most 4,300 digits, with whitespace around it ignored; anything else is
 a `400`) `messages` holds only the newest N posts, and `truncated` says whether posts were left out; every other field
 is the whole list's.
@@ -330,6 +353,33 @@ the `text`, `image`, `video` and `file` parts, each in the order sent). `https:/
 (`https://host/#message-<id>` on the public board) opens the page at that post and marks it for a moment; a login on the
 way keeps it, the first scroll or send takes the post out of the address (so a reload stays on the board), and the
 address of a post that is gone opens the board as usual.
+
+**Features of a board, for programs.** On a board that has names or replies on (above), a POST to `/message` takes them as
+two more fields of the form, in any order: `name`, and `reply`, the id of the post it answers. Every post of that POST
+carries both, and the answer's `posts` have each one's `name` and `reply` as stored, or lack them: a board with the feature
+off ignores its field. A `reply` that can't be an id is a `400` that stores nothing; whether the post is still there is not
+asked. Send them with `--form-string` where curl's `-F` would read a value that starts with `@` or `<` as a file.
+
+```bash
+curl -H 'X-TOTP: 123456' -d 'message=done' -d 'name=Claude' -d 'reply=k7RmQ2xw' https://host/b/myboard/message
+me=$(openssl rand -base64 18 | tr '+/' '-_' | cut -c1-22)                        # once, and kept
+curl -H 'X-TOTP: 123456' -d 'emoji=👀' -d 'on=1' -d "me=$me" https://host/b/myboard/react/k7RmQ2xw
+curl -H 'X-TOTP: 123456' https://host/b/myboard/settings                         # what can be switched, and how it stands
+curl -H 'X-TOTP: 123456' -d 'on=names,replies' -d 'off=preview' https://host/b/myboard/settings
+```
+
+- `/messages` then says `features`, those of `names`, `replies` and `reactions` that are on (absent when none is). A post's
+  `reply` is `{"id": ..., "name": ..., "text": ...}`: the answered post's writer (absent when it has none), and its first
+  words, at most 100 characters of the first line that says something, or of anything but a pasted text its file's name;
+  `text` is `null` when that post is gone. Its `reactions` are `[{"emoji": ..., "by": [...]}, ...]`, with the start of who
+  gave each.
+- `POST /b/<board>/react/<post id>` gives a reaction (`on=1`) or takes it back (`on=0`); it says what is to be, so the same
+  sent twice does no harm. `me` is who gives it: 22 letters, digits, `-` or `_` that the sender makes up once at random and
+  keeps, as only who has all of it takes the reaction back (the list shows everybody the first 8). It needs what a post
+  needs. `404` when the post is gone or the board has reactions off, `400` for an emoji that is not in the set, a `me` or
+  `on` it can't read, and a post that has its 100.
+- `/b/<board>/settings` takes `on` and `off`, names joined by commas, from the owner; every switch that is not named stays
+  as it is, and a name it doesn't know is a `400` that changes nothing.
 
 The names `default` and `main` are reserved for the public board, so no private
 board can take them. **Upgrading?** A board already named `main` can no longer be
@@ -546,11 +596,11 @@ A button POSTs to `/p/options/<id>` (`/b/<board>/p/options/<id>` on a named boar
 `value`; it answers 204, or `400 {"success": false, "error": "nothing to post"}` for a blank value. Nothing checks that
 the value is one of the post's options: whoever may tap may post any text anyway.
 
-**Whose word a reply is:** a post records no author, and anyone who may post on a board may post
-`re <id>: <anything>`, by a button or by hand. On the public board or an append board a reply is anyone's word. On a
-board that only its owner, and the programs the owner runs, can post to, a reply is the owner's tap or words only as
-long as none of those programs writes such a line by hand; for anything hard to undo, ask the owner to confirm another
-way.
+**Whose word a reply is:** a post records no author (a name, on a board that has names, is what somebody typed), and
+anyone who may post on a board may post `re <id>: <anything>`, by a button or by hand. On the public board or an append
+board a reply is anyone's word. On a board that only its owner, and the programs the owner runs, can post to, a reply is
+the owner's tap or words only as long as none of those programs writes such a line by hand; for anything hard to undo, ask
+the owner to confirm another way.
 
 ### Installing, removing, turning off
 
@@ -569,6 +619,9 @@ python app.py admin plugins                  # every plugin folder, on or off, a
 python app.py admin plugins disable <name>   # turn one off (plugins.disabled lists it, one name per line)
 python app.py admin plugins enable <name>    # and on again (also clears a listed name whose folder is gone)
 ```
+
+A board's owner can also turn a plugin that puts buttons on posts off for their own board alone, in its *Settings*: there
+its buttons, its page and its action are gone, and everywhere else it stays.
 
 Unlike the other admin commands, these are safe while the server runs: they only edit `plugins.disabled`, which the
 server watches (`python` is the server's own, as under Admin above). They act on the `plugins.disabled` beside the
@@ -643,7 +696,11 @@ abort`):
   buttons, logged): use `ctx.url()` and `ctx.static_url()` for addresses. Action buttons go only to a visitor who may
   post, whatever you return. A plugin keeps no data in its own folder: a write there (a `buttons` hook's too) changes the
   plugin, which reloads at the next poll, so a hook that writes there reloads the plugins at every poll. A malformed
-  button is dropped; an exception costs your buttons on that post and is logged once per reload.
+  button is dropped; an exception costs your buttons on that post and is logged once per reload. A plugin with `buttons`
+  has a switch in every private board's Settings, on until the board's owner turns it off; the board is then without the
+  plugin (no hook of it is asked for a post there, and its page and action answer 404).
+- `SWITCH = 'Answer buttons'`: what Settings calls that switch, a few words that say what goes with it; without one it is
+  the plugin's name.
 - `page(post, ctx)` returns anything Flask takes as an answer (a string, a dict for JSON, a `Response`, what
   `ctx.render` gives); returning nothing is a 500. A page button opens `/p/<name>/<id>` (on a named board
   `/b/<board>/p/<name>/<id>`) in a new tab, with `?value=` when the button has one. A page answers a GET, which passes
@@ -652,7 +709,8 @@ abort`):
   action.
 - `action(post, ctx)`, the same for an action button, which POSTs to that address with its value in the form field
   `value`, read as `flask.request.form.get('value')` (a button without a value sends none; a page of your own may send
-  a form's body, by script, of up to 100 fields and 128 KiB). It needs post permission:
+  a form's body, by script, of up to 100 fields and 128 KiB; `name` in it is the visitor's, where the board has names: see
+  `post_text`). It needs post permission:
   anything that writes is an action. An action that returns nothing (`None`) answers 204, done. Every answer of your
   action moves the board's clock, whatever its status and whatever you stored (you may have stored before it failed or
   redirected), so every open page of the board fetches the list again and draws the buttons your action may have
@@ -684,15 +742,16 @@ abort`):
 `ctx` is your plugin for this post: `name` and `requires` (your plugin's name and `REQUIRES`), `render(template,
 **vars)` (your `templates/`, always escaped whatever the file's name; a variable may have any name but `self`, Jinja's
 own name for the template, which `render` refuses), `static_url(path)` (your `static/`, served at
-`/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (every loaded plugin's ctx for
-this post, in name order), `defines(hook)` (whether that plugin's `plugin.py` held a function of that name once
-imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has none or it raised, which is logged once per
-reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
+`/p/<name>/static/<path>`), `url()` (this post's address for your plugin), `plugins()` (the ctx of every loaded plugin
+that is not turned off on the post's board, for this post, in name order), `defines(hook)` (whether that plugin's
+`plugin.py` held a function of that name once imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has
+none or it raised, which is logged once per reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
 answers Open with a viewer's `preview`), `anyone_may_post()` (whether strangers may post to the post's board: there
 draw no SVG a post holds, since how long that takes a browser is up to its maker), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
 `mime` when given, its parameters as given (`'text/plain; charset=utf-16'`; a bare text type gets `charset=utf-8`), else
 as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
-a text to the post's board, and returns the new post's id, or `None` for a blank text).
+a text to the post's board, and returns the new post's id, or `None` for a blank text; where the board has names and
+replies on, that post carries the name of who tapped and answers the post it was tapped on).
 
 A page of your own can take the board's theme: load `/static/js/theme.js` as a blocking script in its `<head>`, before
 any stylesheet, and `/static/css/style.css` for the palette (`--bg`, `--surface`, `--ink`, `--muted`, `--accent`,
@@ -786,6 +845,7 @@ def preview(post, ctx):
 - A long text post that holds right-to-left characters (Arabic, Hebrew, or an invisible direction mark such as U+200F) wraps after any character, mid-word, because Safari's engine can freeze on text that runs in both directions ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked): a plain post of more than 1,600 characters with a single such character, from end to end; the blocks of a Markdown post that hold one, once they come to more than 500 characters; and an HTML post all through, once it passes 500. *Copy* still gives the text as it was posted. What can still be slow, and when this goes: `docs/limitations.md`
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
 - Private boards protected by an authenticator-app code (TOTP)
+- Boards that are more like a chat, where their owner wants that: names that the browser remembers, replies that lead to what they answer, and emoji reactions, each turned on in the board's *Settings*
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, HTML reports as the pages they are, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
 - A plain-text view and headless posting for `curl`
 

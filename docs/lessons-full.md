@@ -294,3 +294,42 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
   the board's own page (`GET /b/<board>`) tells it too, with no limit, and has to.
 - Lesson: a limit guards an answer only where no other address gives the same one without it; and one that counts a
   visitor's requests also counts those their browser makes by itself, so it can shut out a visitor it was not meant for.
+
+## 2026-12-26 A board's owner turns features and plugins on or off there
+- Changed: `POST /b/<board>/settings` takes `on` and `off`, names joined by commas, beside `perm` and `retention`: the
+  core's features `names`, `replies` and `reactions`, each off until it is turned on, and every plugin with a `buttons`
+  hook, each on until it is turned off. A name that is no switch, or one in both, is a `400` that changes nothing. `GET`
+  of the same address answers `switches`, `[{name, label, on}]`. A plugin's `SWITCH` is what Settings calls it. The
+  board's row in `boards.nsv` may have an eighth cell, which holds what differs from the default (`names,-options`); the
+  header line keeps its seven names. `/messages` has `features`, those of the core that are on, only when one is.
+  `ctx.plugins()` leaves out a plugin that is off on the post's board.
+- Why we had to change: a board several people write on as a chat wants what a clipboard board would only be in the way
+  of, and a plugin could be turned off for the whole site alone, by whoever runs it.
+- Original design was wrong because: it took all boards for alike but for who may use them and how long posts stay.
+- Lesson: a switch is stored only where it differs from its default, so that what is added later comes with a default of
+  its own, and a name that a version doesn't know is kept and means nothing to it; and a form that holds many switches
+  sends the ones that were touched, never the state it was opened with, or two people who save at once undo each other.
+
+## 2026-12-26 A post can carry a name and the post it answers
+- Changed: `POST /message` takes the form fields `name` and `reply` (a post's id), and `posts` in its answer has each as
+  it was stored; a board without the feature ignores its field, and a `reply` that can't be an id is a `400`. A plugin's
+  action takes `name` too, and what it posts by `ctx.post_text` carries it and answers the post it was tapped on. In
+  `/messages` a post may have `name`, and `reply`, `{id, name, text}`, with `text` null once the answered post is gone. A
+  post's row may have cells after its file's name for them.
+- Why we had to change: on a board that many write on nobody could tell who had written what, and people addressed each
+  other by hand.
+- Original design was wrong because: a post held its content alone, and whatever was to go with it had to be written into
+  the text, where anybody can write anything and nothing can be updated.
+- Lesson: what goes with a thing that is sent is a field of the same body, never of the address, so whatever sends it
+  again sends that too; the answer says what of it was stored, or a sender can't tell that a part it knows was ignored;
+  and what one item shows of another is worked out where all of them are at hand, not where a part of the list arrives.
+
+## 2026-12-26 Reactions
+- Changed: `POST /b/<board>/react/<post>` gives a post one of sixteen emoji (`on=1`) or takes it back (`on=0`), as `me`, 22
+  random characters that a client makes up once for a board. In `/messages` a post may have `reactions`,
+  `[{emoji, by}]`, with the first 8 characters of each who gave one.
+- Why we had to change: a chat's shortest answer was a post of its own.
+- Original design was wrong because: nothing about a post could change once it was stored but its being there.
+- Lesson: a request that many may send about one thing says what is to be, never "the other of the two", so that one sent
+  twice, or late, does no harm; and where there are no accounts, whoever did a thing is known by a secret of their own
+  making, of which others see enough to tell it apart and too little to act by it.
