@@ -2099,7 +2099,14 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   }, [PHONE]);
 
   // What has too little contrast to be read (WCAG 2: 4.5 to 1), of all that shows text.
-  const unreadable = (p) => p.evaluate(() => {
+  // A card that is off the screen is not drawn (content-visibility), and WebKit leaves a colour that was changing there
+  // where it stood: every card is drawn first, and given time for its colours' 0.15 s.
+  const unreadable = async (p) => {
+    await p.evaluate(() => document.querySelectorAll('.message').forEach((el) => { el.style.contentVisibility = 'visible'; }));
+    await sleep(300);
+    return looked(p);
+  };
+  const looked = (p) => p.evaluate(() => {
     const parts = (colour) => colour.match(/[\d.]+/g).map(Number);
     const light = (colour) => {
       const [r, g, b] = parts(colour).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
