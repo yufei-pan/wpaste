@@ -49,6 +49,8 @@ import re
 
 import flask
 
+SWITCH = 'Answer buttons'       # what a board's Settings calls it
+
 # 32 buttons a post: a coding agent's multiple-choice question in a terminal offers at most 16 options (1 to 4
 # questions of 2 to 4), and a post may list more choices than that; at 390 px, 32 options of a 35-character label make
 # a 1,486 px row (measured 2026-12-13), under two phone screens. The rest show only in the post's text. A cap because

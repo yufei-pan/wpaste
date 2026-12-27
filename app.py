@@ -51,7 +51,7 @@ import filetype
 
 from boards import (Boards, BoardState, canonical_slug, clean_display, can,
                     new_secret, valid_secret_form, right_code, provisioning_uri, DAY,
-                    PERMS, DEFAULT_PERM, PUBLIC_PERM)
+                    PERMS, DEFAULT_PERM, PUBLIC_PERM, FEATURES, is_on)
 
 version = '1.7.0'
 
@@ -957,6 +957,7 @@ class Plugin:
     module: object        # the module itself, for the tests and a debugger: no request reads it
     dir: str
     jinja: object         # this plugin's templates/, autoescaped whatever a template's name; Jinja re-reads a change
+    switch: str | None    # what Settings calls it, where an owner can turn it off on their board; None: it has no switch
 
 
 class Registry:
@@ -967,6 +968,18 @@ class Registry:
         self.signature = signature
         self.plugins = plugins        # name -> Plugin, in name order
         self.logged = set()
+
+    def on_board(self, slug):
+        '''These plugins as a board has them: without the ones its owner has turned off there. Such a plugin isn't there
+        for that board: none of its hooks is asked, for a button, a page or an action.'''
+        on = switches_of(slug)
+        here = {name: plugin for name, plugin in self.plugins.items() if plugin.switch is None or on(name)}
+        if len(here) == len(self.plugins):
+            return self
+        view = Registry(self.load_id, self.signature, here)
+        view.logged = self.logged
+        view.load = self              # who holds these holds the load too, which is taken apart once nobody does (_drop_load)
+        return view
 
 
 def _drop_load(prefix, plugins):
@@ -1150,7 +1163,12 @@ class PluginHost:
         # never re-reads a template outside debug. Made even with no templates/ yet: render() then raises
         # TemplateNotFound, as for a missing template, and a templates/ added later is found.
         jinja = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(folder, 'templates')), autoescape=True)
-        return Plugin(name, requires, hooks, module, folder, jinja)
+        # What puts buttons on posts can be turned off on a board, by the words its SWITCH gives, else by its name. A viewer
+        # puts none there itself: its board turns off the plugin that asks it (preview). A feature's name is the feature's.
+        switch, said = None, namespace.get('SWITCH')
+        if 'buttons' in hooks and name not in FEATURES:
+            switch = said if isinstance(said, str) and said.strip() else name
+        return Plugin(name, requires, hooks, module, folder, jinja, switch)
 
 
 plugins = PluginHost(PLUGINS_DIR, PLUGINS_DISABLED, on_swap=lambda: bump_loaded_boards())
@@ -1234,6 +1252,12 @@ def resolve(slug, action, anew=False):
     if state is None:                 # deleted while this request was in flight
         abort(404)
     return state, perm, authed
+
+def switches_of(slug):
+    '''A board's switches as a function: whether the feature or plugin of a name is on there (is_on). The public board has
+    no owner: every feature is off and every plugin on.'''
+    meta = boards.meta(slug) if slug else None
+    return functools.partial(is_on, meta['switches'] if meta else '')
 
 def board_retention(slug):
     '''Resolve a board's retention (seconds; 0 = never purge).'''
@@ -1663,7 +1687,7 @@ def _build_list(state, authed):
         perm = meta and meta['perm']
     if perm is None or not can(perm, 'read', authed):
         return None
-    registry = plugins.current()    # once: the whole list is built with one version of the plugins
+    registry = plugins.current().on_board(state.slug)   # once: the whole list is built with one version of the plugins
     can_post = can(perm, 'post', authed)
     with_buttons = any('buttons' in p.hooks for p in registry.plugins.values())
     prefix = f'/b/{state.slug}' if state.slug else ''
@@ -2718,7 +2742,7 @@ def plugin_post(slug, name, message_id):
     if in_action:
         request.stream              # the body is read here, whole (SmallBodyRequest), not inside the action
         resolve(slug, 'post')       # it may have taken hours: the board may have been closed or deleted meanwhile
-    registry = plugins.take()
+    registry = plugins.take().on_board(state.slug)
     row = live_row(state, message_id)
     post = make_post(state, message_id, row) if row is not None else None
     plugin = registry.plugins.get(name)
@@ -2963,12 +2987,27 @@ def board_logout(slug):
 RETENTION_MAX_CHARS = 32
 
 
+def board_switches(slug):
+    '''What a board's owner can turn on or off there, in the order Settings shows it: the core's features, then the plugins
+    that have a switch.'''
+    on = switches_of(slug)
+    named = [(name, name.capitalize()) for name in FEATURES]
+    named += [(plugin.name, plugin.switch) for plugin in plugins.take().plugins.values() if plugin.switch]
+    return [{"name": name, "label": label, "on": on(name)} for name, label in named]
+
+
+@app.route('/b/<slug>/settings', methods=['GET'])
+def get_board_settings(slug):
+    state, _, _ = resolve(slug, 'admin')
+    return jsonify({"switches": board_switches(state.slug)})
+
+
 @app.route('/b/<slug>/settings', methods=['POST'])
 def board_settings(slug):
     form = request.form     # first: it can take any time to come, and the board be another one by then
     state, perm, authed = resolve(slug, 'admin')
     cslug = state.slug
-    # Both fields are checked before either is written: a refused change writes nothing and moves no clock. (A valid
+    # Every field is checked before any is written: a refused change writes nothing and moves no clock. (A valid
     # perm written before an invalid retention was refused left the new perm in the registry under the old clock, and
     # the kept lists, which carry the board's perm under that clock, then showed the old perm's controls and buttons
     # to every request until the board's next change.)
@@ -2991,6 +3030,15 @@ def board_settings(slug):
             except (ValueError, TypeError):
                 return jsonify({"success": False, "message": "Auto-delete takes a number with s, m, h or d after "
                                 "it (30m, 4h, 7d), or 0 for never."}), 400
+    # Which features and plugins to turn on, and which off, by name, joined by commas; every other stays as it is.
+    on, off = ([name.strip().lower() for name in form.get(field, '').split(',') if name.strip()] for field in ('on', 'off'))
+    if on or off:
+        known = [switch['name'] for switch in board_switches(cslug)]
+        for name in on + off:
+            if name not in known:
+                return jsonify({"success": False, "message": f"There is no switch {name!r} here, only {', '.join(known)}."}), 400
+            if name in on and name in off:
+                return jsonify({"success": False, "message": f"{name!r} can't be turned on and off at once."}), 400
     if 'dry_run' in form:         # nothing is written: how many posts the new retention would delete now
         now = time.time()
         return jsonify({"success": True, "deletes": sum(_stale(row, seconds, now) for _, _, row in live_rows(state))})
@@ -2998,6 +3046,8 @@ def board_settings(slug):
         boards.set_perm(cslug, newperm)
     if retention is not None:
         boards.set_retention(cslug, retention)
+    if on or off:
+        boards.set_switches(cslug, on, off)
     state.bump()
     m = boards.meta(cslug)
     if m is None:                     # deleted since resolve (the writes above found it gone too): as resolve answers

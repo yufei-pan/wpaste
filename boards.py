@@ -18,6 +18,8 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
     write:  registry[slug] = [secret, perm, retention, tokens, created, display]
     read:   registry[slug][1]=secret [2]=perm [3]=retention [4]=tokens
             [5]=created [6]=display
+A row may have one cell more, [7]: the board's switches (is_on). The header line keeps its seven names, as the wpaste
+command (another repo) reads no registry whose first line it doesn't know; TSVZ takes a row that is longer than it.
 '''
 import datetime
 import hmac
@@ -63,6 +65,22 @@ def can(perm, action, authed):
         return perm == 'public'
     # 'admin' and anything unknown: authenticated only.
     return False
+
+
+# ---------------------------------------------------------------------------
+# A board's switches: what its owner turns on or off there
+# ---------------------------------------------------------------------------
+# The core's own features, in the order Settings shows them. Each is off until a board's owner turns it on; a plugin that
+# has a switch is on until they turn it off.
+FEATURES = ()
+
+def is_on(cell, name):
+    '''Whether the feature or plugin `name` is on, by the board's cell of switches: what differs from the default, joined
+    by commas, a feature that is on by its name and a plugin that is off by its name behind a minus. So a board that
+    was never switched has an empty one, and gets a plugin that is added later. A name nobody knows any more stays in it
+    and means nothing.'''
+    marks = cell.split(',')
+    return name in marks if name in FEATURES else f'-{name}' not in marks
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +234,7 @@ class Boards:
             return [m for m in (self.meta(s) for s in list(self.registry)) if m]
 
     def meta(self, slug):
-        '''Return {slug, secret, perm, retention, created, display} or None.'''
+        '''Return {slug, secret, perm, retention, created, display, switches} or None.'''
         with self._lock:
             row = self.registry[slug] if slug in self.registry else None
             if row is None:
@@ -228,12 +246,13 @@ class Boards:
                 'retention': row[3],    # '' = inherit site default, else seconds
                 'created': row[5],
                 'display': row[6],
+                'switches': row[7] if len(row) > 7 else '',     # is_on reads it
             }
 
-    def _write_row(self, slug, *, secret, perm, retention, tokens, created, display):
-        # tokens is a list[str]; store comma-joined (tokens are url-safe, no commas).
+    def _write_row(self, slug, *, secret, perm, retention, tokens, created, display, switches=''):
+        # tokens is a list[str]; store comma-joined (tokens are url-safe, no commas). TSVZ leaves out an empty last cell.
         self.registry[slug] = [secret, perm, str(retention), ','.join(tokens),
-                               str(created), display]
+                               str(created), display, switches]
 
     def _change(self, slug, **fields):
         '''Write a board's row again with `fields` changed; False when there is no such board. Read and written under one
@@ -303,6 +322,21 @@ class Boards:
 
     def set_retention(self, slug, retention):
         return self._change(slug, retention=retention)
+
+    def set_switches(self, slug, on, off):
+        '''Turn the features and plugins named in `on` on and those in `off` off; every other stays as it is, though
+        another owner changes it at the same moment.'''
+        with self._lock:
+            meta = self.meta(slug)
+            if meta is None:
+                return False
+            marks = dict.fromkeys(filter(None, meta['switches'].split(',')))        # in order
+            for name, wanted in [(name, True) for name in on] + [(name, False) for name in off]:
+                mark, differs = (name, wanted) if name in FEATURES else (f'-{name}', not wanted)
+                marks.pop(mark, None)
+                if differs:
+                    marks[mark] = None
+            return self._change(slug, switches=','.join(marks))
 
     def regen_secret(self, slug):
         '''Admin: issue a fresh secret and invalidate every session.'''

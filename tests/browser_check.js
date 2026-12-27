@@ -136,6 +136,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await p.keyboard.type(await code(secret, steps, at));
     await p.keyboard.press('Enter');
   };
+  // The dialog opens once the server has said what can be switched.
+  const openSettings = async (p) => { await button(p, 'Settings').click(); await button(p, 'Save').waitFor(); };
   const send = async (p, text) => { await box(p).fill(text); await button(p, 'Send message').click(); };
   // Answers a request that matches with what `reply` does, until the function this gives is called.
   const stand = async (p, address, reply) => { await p.route(address, reply); return () => p.unroute(address); };
@@ -630,7 +632,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const second = await newBoard(), q = await open(second);
     await post(second, 'behind it');
     await card(q, 'behind it').waitFor();
-    await button(q, 'Settings').click();
+    await openSettings(q);
     await button(q, 'Save').focus();
     await q.keyboard.press('ControlOrMeta+C');
     same('the clipboard', (await clipboard(q)).text, '123456');
@@ -1211,12 +1213,12 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await other.waitForURL(`**${path}`);
     await card(other, 'the first post').waitFor();
     await card(p, 'the first post').waitFor();          // the login opens the other tab of the board too
-    await button(p, 'Settings').click();
+    await openSettings(p);
     await button(p, 'Delete board').click();
     await p.waitForURL(HOME + '/');
     same('asked', asked.length, 1);
     await until('the other tab', () => dotSays(other), 'no board');
-    await button(other, 'Settings').click();
+    await openSettings(other);
     await button(other, 'Delete board').click();        // gone already, as after an answer that was lost
     await other.waitForURL(HOME + '/');
     // The name of a board that anyone may read opens it.
@@ -1280,7 +1282,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await post(board, 'old enough');
     await sleep(1100);
     const field = p.getByLabel('Auto-delete messages after'), readable = p.getByRole('radio', { name: /Read-only/ });
-    await button(p, 'Settings').click();
+    await openSettings(p);
     await readable.check();
     await field.fill('7d');
     await button(p, 'Save').click();
@@ -1288,7 +1290,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'read-only');
     same('asked', asked, []);
     await p.reload();
-    await button(p, 'Settings').click();
+    await openSettings(p);
     same('what it shows', [await readable.isChecked(), await field.inputValue()], [true, '7d']);
     same('a stranger', (await fetch(`${SERVER}${board.path}/messages`)).status, 200);
     await field.fill('soon');
@@ -1308,6 +1310,36 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     answer = true;
     await button(p, 'Save').click();
     await until('the posts', () => cards(p), 0);
+  });
+
+  step('What the owner turns off in Settings goes from every open page by itself, and comes back when turned on', async () => {
+    const board = await newBoard('read'), p = await open(board), other = await open(board);
+    await post(board, 'Which?\n\n```options\nYes\n```');
+    await post(board, { file: file('notes.txt', 'words') });
+    const buttons = async (tab) => [await button(tab, 'Yes').count(), await tab.getByRole('link', { name: 'Open' }).count()];
+    for (const tab of [p, other]) await until('the buttons', () => buttons(tab), [1, 1]);
+    for (const [name, left] of [['Answer buttons', [0, 1]], [/^Open for/, [0, 0]]]) {
+      await openSettings(p);
+      await p.getByRole('checkbox', { name }).uncheck();
+      await button(p, 'Save').click();
+      await says(p, 'Settings saved');
+      for (const tab of [p, other]) await until('the buttons', () => buttons(tab), left);
+    }
+    await p.reload();
+    await openSettings(p);
+    // Another owner turns one on while this dialog is open: what was not touched here is left as they set it.
+    await call(board, '/settings', { on: 'options' });
+    await p.getByRole('checkbox', { name: /^Open for/ }).check();
+    await button(p, 'Save').click();
+    for (const tab of [p, other]) await until('the buttons', () => buttons(tab), [1, 1]);
+    await openSettings(p);
+    same('what it shows', await p.getByRole('checkbox', { name: /^(Open for|Answer)/ }).evaluateAll((all) => all.map((el) => el.checked)),
+      [true, true]);
+    await button(p, 'Close').click();
+    // Settings of a board whose login has ended asks for the code.
+    await endLogin();
+    await button(p, 'Settings').click();
+    await says(p, 'Enter the current code');
   });
 
   step('Delete and Delete all: what can\'t be deleted says why, and an ended login asks for the code', async () => {
@@ -1356,7 +1388,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await button(p, markup).waitFor();
     same('what a name made of itself', await p.locator('b').count(), 0);
     same('the board\'s name', await p.locator('.board-name').textContent(), '<b>x</b>');
-    await button(p, 'Settings').click();
+    await openSettings(p);
     await says(p, 'Settings — “<b>x</b>”');
     await button(p, 'Close').click();
     await button(p, 'Log out').click();
@@ -1402,17 +1434,17 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     // The table and the drawing, and on a phone the list: what can't wrap.
     same('what scrolls sideways', await p.locator('.content-container').evaluateAll((all) =>
       all.filter((el) => el.scrollWidth > el.clientWidth + 1).length), width === PHONE ? 3 : 2);
-    await button(p, 'Settings').click();
+    await openSettings(p);
     same('the page with a dialog is as wide as', await wide(p), width);
     same('Save is on the screen', await onScreen(button(p, 'Save')), true);
   }, BOTH);
 
   step('No field is under 16 px, which an iPhone zooms into', async () => {
     const board = await newBoard(), p = await open(board);
-    const small = () => p.locator('input:not([type=file], [type=radio]), textarea').evaluateAll((all) =>
+    const small = () => p.locator('input:not([type=file], [type=radio], [type=checkbox]), textarea').evaluateAll((all) =>
       all.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).map((el) => el.id));
     same('on the board', await small(), []);
-    await button(p, 'Settings').click();
+    await openSettings(p);
     same('in Settings', await small(), []);
     await button(p, 'Close').click();
     await button(p, 'Log out').click();
@@ -1483,7 +1515,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       await says(p, 'No answer');
       await sleep(900);            // the buttons' colours, which change over 0.15 s, and Send's half second
       same(`${colorScheme}, the board`, await unreadable(p), []);
-      await button(p, 'Settings').click();
+      await openSettings(p);
       same(`${colorScheme}, Settings`, await unreadable(p), []);
       await button(p, 'Log out').last().click();
       await says(p, 'This board is private.');

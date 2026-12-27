@@ -1,0 +1,229 @@
+'''What a board's owner turns on or off there, in Settings: the core's features, each off until it is turned on, and the
+plugins that put buttons on posts, each on until it is turned off.'''
+import gc
+import sys
+import threading
+import time
+import weakref
+
+import pytest
+
+import app as wpaste
+import boards
+from conftest import messages, new_board, upload
+from test_app import PNG
+
+
+def switch(client, slug, **form):
+    '''A change of the board's switches: on='names', off='options,preview'.'''
+    return client.post(f'/b/{slug}/settings', data=form)
+
+
+def switches(client, slug):
+    r = client.get(f'/b/{slug}/settings')
+    assert r.status_code == 200 and list(r.get_json()) == ['switches']
+    return r.get_json()['switches']
+
+
+def cell(slug):
+    '''The board's switches as its row in the registry holds them; None when the row has no such cell.'''
+    row = wpaste.boards.registry[slug]
+    return row[7] if len(row) > 7 else None
+
+
+BUTTONS = '''
+{switch}
+def buttons(post, ctx):
+    return [{{'label': '{label}', 'kind': 'page'}}, {{'label': 'act', 'kind': 'action'}}]
+def page(post, ctx):
+    return 'its page'
+def action(post, ctx):
+    ctx.post_text('its action')
+'''
+
+
+@pytest.fixture
+def two(plugin_dir):
+    '''Two plugins with buttons, `said` with a SWITCH and `plain` with none, and one with a page alone.'''
+    plugin_dir.write('said', BUTTONS.format(switch="SWITCH = 'Its own words'", label='said'))
+    plugin_dir.write('plain', BUTTONS.format(switch='', label='plain'))
+    plugin_dir.write('paged', "def page(post, ctx):\n    return 'a page with no button'\n")
+    return plugin_dir
+
+
+def labels(client, slug):
+    return [b['label'] for b in messages(client, f'/b/{slug}')[0]['buttons']]
+
+
+# --- the switches ------------------------------------------------------------------------------------------------------
+def test_settings_names_each_plugin_with_buttons_and_no_other(client, two):
+    slug, _ = new_board(client)
+    assert [s for s in switches(client, slug) if s['name'] not in boards.FEATURES] == [
+        {'name': 'plain', 'label': 'plain', 'on': True}, {'name': 'said', 'label': 'Its own words', 'on': True}]
+
+
+@pytest.mark.parametrize('said', ['7', "''", "' '", "['a']"])
+def test_a_switch_that_is_no_text_leaves_the_plugin_its_name(client, plugin_dir, said):
+    plugin_dir.write('odd', BUTTONS.format(switch=f'SWITCH = {said}', label='odd'))
+    slug, _ = new_board(client)
+    assert {'name': 'odd', 'label': 'odd', 'on': True} in switches(client, slug)
+
+
+def test_the_shipped_plugins_switches_say_what_they_do(client):
+    slug, _ = new_board(client)
+    assert [(s['name'], s['label'], s['on']) for s in switches(client, slug) if s['name'] not in boards.FEATURES] == [
+        ('options', 'Answer buttons', True), ('preview', 'Open for PDFs, books, HTML pages, pictures and text', True)]
+
+
+def test_a_plugin_turned_off_on_a_board_is_not_there_on_that_board_alone(client, two):
+    '''No button, no page and no action, and its hooks are not asked; on another board and on the public one it stays.'''
+    slug, _ = new_board(client)
+    other, _ = new_board(client)
+    ids = {}
+    for prefix in (f'/b/{slug}', f'/b/{other}', ''):
+        client.post(f'{prefix}/message', data={'message': 'a post'})
+        ids[prefix] = messages(client, prefix)[0]['id']
+    assert labels(client, slug) == ['plain', 'act', 'said', 'act']
+    assert switch(client, slug, off='said').status_code == 200
+    assert labels(client, slug) == ['plain', 'act'] and labels(client, other) == ['plain', 'act', 'said', 'act']
+    for prefix, there in ((f'/b/{slug}', False), (f'/b/{other}', True), ('', True)):
+        address = f'{prefix}/p/said/{ids[prefix]}'
+        assert client.get(address).status_code == (200 if there else 404)
+        assert client.post(address).status_code == (204 if there else 404)
+        assert [m['content'] for m in messages(client, prefix)] == ['its action'] * there + ['a post']
+    assert client.get(f'/b/{slug}/p/plain/{ids[f"/b/{slug}"]}').status_code == 200
+    assert client.get(f'/b/{slug}/p/paged/{ids[f"/b/{slug}"]}').status_code == 200      # it has no switch
+    assert switch(client, slug, on='said').status_code == 200
+    assert labels(client, slug) == ['plain', 'act', 'said', 'act'] and cell(slug) is None
+
+
+def test_with_preview_off_no_viewer_gives_open(client):
+    slug, _ = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'which?\n\n```options\nyes\n```'})
+    upload(client, 'image', PNG, 'dot.png', prefix=f'/b/{slug}')
+    [picture] = [m for m in messages(client, f'/b/{slug}') if m['type'] == 'image']
+    assert labels(client, slug) == ['Open']
+    assert switch(client, slug, off='preview').status_code == 200
+    assert [[b['label'] for b in m['buttons']] for m in messages(client, f'/b/{slug}')] == [[], ['yes']]
+    assert client.get(f'/b/{slug}/p/preview/{picture["id"]}').status_code == 404
+
+
+def test_another_plugin_does_not_find_one_that_is_off_on_the_board(client, two):
+    two.write('asks', "def page(post, ctx):\n    return ' '.join(other.name for other in ctx.plugins())\n")
+    slug, _ = new_board(client)
+    client.post(f'/b/{slug}/message', data={'message': 'a post'})
+    address = f'/b/{slug}/p/asks/{messages(client, f"/b/{slug}")[0]["id"]}'
+    assert client.get(address).text == 'asks paged plain said'
+    switch(client, slug, off='plain')
+    assert client.get(address).text == 'asks paged said'
+
+
+def test_only_what_is_named_changes_and_the_row_keeps_what_nobody_knows(client, two):
+    slug, _ = new_board(client, 'read')
+    meta = wpaste.boards.meta(slug)
+    assert cell(slug) is None                               # a board that was never switched has a row as before
+    wpaste.boards._change(slug, switches='-gone,later')     # a plugin that was removed, and a newer version's feature
+    assert switch(client, slug, off=' Said , plain').status_code == 200         # as they are typed
+    assert cell(slug) == '-gone,later,-said,-plain'
+    assert switch(client, slug, on='said', off='').status_code == 200
+    assert cell(slug) == '-gone,later,-plain'
+    assert switch(client, slug, off='plain').status_code == 200     # off already
+    assert switch(client, slug, perm='append').status_code == 200   # and every other change of the row keeps it
+    wpaste.boards.issue_token(slug)
+    assert cell(slug) == '-gone,later,-plain'
+    assert wpaste.boards.meta(slug) == {**meta, 'perm': 'append', 'switches': '-gone,later,-plain'}
+    assert [s['on'] for s in switches(client, slug)[-2:]] == [False, True]
+
+
+def test_the_switches_outlive_a_restart_under_the_header_of_before(client, two):
+    slug, _ = new_board(client)
+    switch(client, slug, off='said')
+    other, _ = new_board(client)
+    text, end = '', time.monotonic() + 10
+    while other not in text and time.monotonic() < end:         # TSVZ writes a moment later
+        time.sleep(0.02)
+        with open(wpaste.REGISTRY_FILE, encoding='utf-8') as f:
+            text = f.read()
+    assert text.split('\n')[0].split('\0') == boards.REGISTRY_HEADER == [
+        'slug', 'secret', 'perm', 'retention', 'tokens', 'created', 'display']
+    with open('again.nsv', 'w', encoding='utf-8') as f:
+        f.write(text)
+    again = boards.Boards(boards_dir='boards', registry_file='again.nsv', max_sessions=7)
+    try:
+        assert again.meta(slug) == wpaste.boards.meta(slug) and again.meta(slug)['switches'] == '-said'
+        assert again.meta(other)['switches'] == ''
+    finally:
+        again.registry.close()
+
+
+@pytest.mark.parametrize('form, says', [
+    ({'on': 'said,sayd'}, 'sayd'), ({'off': 'paged'}, 'paged'), ({'on': 'said', 'off': 'plain,said'}, 'said'),
+    ({'off': 'gone'}, 'gone'), ({'on': '-said'}, '-said'), ({'perm': 'public', 'off': 'sayd'}, 'sayd')])
+def test_a_switch_nobody_knows_or_one_turned_both_ways_is_refused_whole_and_named(client, two, form, says):
+    wpaste.plugins.take()
+    slug, _ = new_board(client)
+    wpaste.boards._change(slug, switches='-gone')
+    clock, before = wpaste.boards.state(slug).last_update, wpaste.boards.meta(slug)
+    for asked in ({'dry_run': '1'}, {}):
+        r = switch(client, slug, **form, **asked)
+        assert r.status_code == 400 and r.get_json()['success'] is False and repr(says) in r.get_json()['message']
+    assert wpaste.boards.meta(slug) == before and wpaste.boards.state(slug).last_update == clock
+
+
+def test_dry_run_turns_nothing_off(client, two):
+    slug, _ = new_board(client)
+    r = switch(client, slug, off='said', dry_run='1')
+    assert r.status_code == 200 and r.get_json() == {'success': True, 'deletes': 0} and cell(slug) is None
+
+
+def test_only_the_owner_sees_and_turns_the_switches(client, two):
+    slug, _ = new_board(client, 'public')
+    stranger = wpaste.app.test_client()
+    assert stranger.get(f'/b/{slug}/settings').status_code == 401
+    assert switch(stranger, slug, off='said').status_code == 401 and cell(slug) is None
+    for slug in ('no-such-board', 'main'):
+        assert client.get(f'/b/{slug}/settings').status_code == 404
+    assert client.get('/settings').status_code == 404
+
+
+def test_two_owners_who_switch_at_the_same_moment_undo_nothing(client, monkeypatch):
+    slug, _ = new_board(client)
+    real = wpaste.boards.meta
+    monkeypatch.setattr(wpaste.boards, 'meta', lambda slug: (real(slug), time.sleep(0.002))[0])
+    threads = [threading.Thread(target=wpaste.boards.set_switches, args=(slug, [], [f'p{i}'])) for i in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert sorted(cell(slug).split(',')) == sorted(f'-p{i}' for i in range(12))
+
+
+def test_a_switch_moves_the_clock_and_the_kept_list_follows(client, two):
+    slug, _ = new_board(client, 'read')
+    client.post(f'/b/{slug}/message', data={'message': 'a post'})
+    stranger, state = wpaste.app.test_client(), wpaste.boards.state(slug)
+    assert labels(stranger, slug) == ['plain', 'said']
+    clock = state.last_update
+    switch(client, slug, off='said')
+    assert state.last_update != clock
+    wpaste.board_lists.run_pending()
+    assert state.lists[False].clock == state.last_update and labels(stranger, slug) == ['plain']
+
+
+def test_a_replaced_load_is_freed_though_a_board_had_a_plugin_off(client, two):
+    '''A board's view of the plugins holds the load it is a view of, and lets it go with the request.'''
+    slug, _ = new_board(client)
+    switch(client, slug, off='said')
+    registry = wpaste.plugins.take()
+    view = registry.on_board(slug)
+    assert view is not registry and list(view.plugins) == ['paged', 'plain'] and view.logged is registry.logged
+    load, prefix = weakref.ref(registry), f'{wpaste.PLUGIN_PACKAGE}{registry.load_id}_'
+    del registry
+    two.write('late', '')
+    wpaste.plugins.take()
+    gc.collect()
+    assert load() is not None and [name for name in sys.modules if name.startswith(prefix)]
+    assert view.plugins['plain'].hooks['page'](None, None) == 'its page'
+    del view
+    gc.collect()
+    assert load() is None and not [name for name in sys.modules if name.startswith(prefix)]

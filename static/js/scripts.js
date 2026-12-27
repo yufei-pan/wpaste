@@ -1779,7 +1779,13 @@ function openLoginModal(slug, display, again = () => {}) {
 	};
 }
 
-function openSettingsModal() {
+// It opens once the server has said what can be switched on this board, so that nothing in it moves under a tap; without
+// that when no answer comes, or the board is gone.
+async function openSettingsModal() {
+	const answer = await fetchFresh(api('/settings'), POLL_TIMEOUT).catch(() => ({}));
+	if (modalOpen()) return;        // a double tap
+	if (answer.status === 401) { openLoginModal(BOARD, BOARD_DISPLAY); return; }
+	const { switches } = answer.ok ? await answer.json().catch(() => ({})) : {};
 	const levels = [
 		['private', 'Private', 'No public access. Code required to read or write.'],
 		['read',    'Read-only', 'Anyone can read. Code required to post or delete.'],
@@ -1791,6 +1797,11 @@ function openSettingsModal() {
 			<input type="radio" name="perm" value="${val}" ${val === BOARD_PERM ? 'checked' : ''}>
 			<span><strong>${label}</strong> — ${desc}</span>
 		</label>`).join('');
+	const boxes = (switches || []).map(({ name, label, on }) => `
+		<label class="perm-option">
+			<input type="checkbox" name="switch" value="${esc(name)}" ${on ? 'checked' : ''}>
+			<span>${esc(label)}</span>
+		</label>`).join('');
 	const node = document.createElement('div');
 	node.innerHTML = `
 		<h3 class="modal-title">Settings — “${esc(BOARD_DISPLAY)}”</h3>
@@ -1801,7 +1812,8 @@ function openSettingsModal() {
 				<input id="retentionInput" placeholder="inherit site default (e.g. 4h, 7d, 0=never)"
 				       value="${esc(BOARD_RETENTION)}">
 			</label>
-			<div class="modal-err" id="modalErr" role="alert"></div>
+			${boxes && `<fieldset class="perm-set switches"><legend>Features on this board</legend>${boxes}</fieldset>`}
+			<div class="modal-err" id="modalErr" role="alert">${switches ? '' : "The board's features could not be read. Close this and try again."}</div>
 			<div class="modal-actions">
 				<button type="submit" class="btn btn-primary">Save</button>
 				<button type="button" id="logoutBtn" class="btn">Log out</button>
@@ -1816,6 +1828,11 @@ function openSettingsModal() {
 		const fd = new FormData();
 		fd.append('perm', perm);
 		fd.append('retention', retention);
+		// Only what was switched here: another owner may have switched something else meanwhile.
+		const switched = Array.from(node.querySelectorAll('[name=switch]')).filter((box) => box.checked !== box.defaultChecked);
+		for (const state of ['on', 'off']) {
+			fd.append(state, switched.filter((box) => box.checked === (state === 'on')).map((box) => box.value).join(','));
+		}
 		// First only what it would delete now, which the server counts (`30` is seconds, `3M` three minutes): asked once.
 		fd.append('dry_run', '1');
 		let r = await post(api('/settings'), fd);

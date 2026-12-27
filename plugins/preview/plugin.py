@@ -11,6 +11,8 @@ Viewers are asked in name order; the first that says yes opens the post. One tha
 Open with a 500, logged under its own name: fix it or turn it off.'''
 from flask import abort
 
+SWITCH = 'Open for PDFs, books, HTML pages, pictures and text'     # what a board's Settings calls it
+
 
 def _viewer(ctx):
     '''The ctx of the first viewer, by name, that shows this post; None when none does.'''

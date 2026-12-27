@@ -954,6 +954,7 @@ textarea#message::placeholder { color: var(--muted); }
 .perm-set legend { padding: 0 0.4em; font-size: 0.8rem; color: var(--muted); }
 .perm-option { display: flex; gap: 0.55rem; align-items: flex-start; padding: 0.35rem 0; font-size: 0.88rem; cursor: pointer; }
 .perm-option input { margin-top: 0.25rem; }
+.switches { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
 .field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.88rem; margin-bottom: 1rem; }
 .field input {
     font: inherit;
