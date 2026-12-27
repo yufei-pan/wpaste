@@ -307,7 +307,15 @@ and in an HTML post alike, is outside these limits. On a board anyone may post t
 default board, or a board at the Public or Append level) none of it is parsed before a click: an HTML post (a
 `.html` or `.htm` file sent as a `text` part, or a paste that starts with `<` and does
 not look like Markdown, which takes in a PHP or an XML paste) shows its source, and
-Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. On every board a paste
+Show Rendered renders it as HTML; a Markdown post shows raw HTML as text. A picture in a
+post's text is a link there, in its own words (`![a chart](https://...)` reads "a chart") or
+else its address, so that no site it names is asked for anything until somebody follows
+the link; one inside a link (a badge) leaves its words in that link. So is
+a sound or a video of an HTML post after Show Rendered, which then shows no background
+picture and no picture in an SVG, and an element whose style might fetch something (it names
+an address, or calls a function other than those of colours, sums, moves and the like)
+without that style. A picture of at most 50 MB sent as a picture shows on every board. On
+every board a paste
 is Markdown when it has a fence, a link to an `http://`,
 `https://`, `/`, `#`, `./` or `../` address, a table separator row, or `**bold**` at a line's start or after a space or
 `(`, or two weaker signs (a heading, a list item, a quote, inline code, an underlined heading) and
@@ -339,7 +347,8 @@ Plugins). Pasted text (`message`) is stored with the line ends that were typed (
 sends each as CR LF; what `curl` sends, and a `text` file, is stored as it is) and shown
 by what it looks like; a paste over 64 KiB is kept as a file named `<id>.txt`. The other
 upload parts are `image`, `video` and `file`; a picture or a video that doesn't start as
-one is kept as a file (an SVG, a playlist). A file's name is stored at most 255 bytes of
+one is kept as a file (an SVG, a playlist), and so is a raster picture over 50 MB, which
+the page doesn't fetch by itself: its card has Open and Download. A file's name is stored at most 255 bytes of
 UTF-8 (what ext4, XFS and btrfs allow one name, so a download saves under it); a longer
 one is cut, keeping its extension (`report-….md` still shows as Markdown, `….tar.gz`
 still unpacks). A file name must be sent in UTF-8, as browsers do: a part whose name
@@ -435,9 +444,14 @@ fonts), and a style sheet, font, picture, video or sound at another address, on
 the board or another site, does not, so put them into the file. A video or sound
 opened by its address plays, where the browser plays its kind (under
 `MEDIA_CSP`, which keeps the board's origin and still runs nothing). On a board
-anyone may post to, an SVG file is sent as a download, never drawn; a private or
-read-only board shows it. A post whose type would be JavaScript (`.js`, `.mjs`)
-is sent as plain text, so no upload can run as a script on wpaste's pages.
+anyone may post to, a file's address shows only pictures (but no SVG), sounds,
+videos, PDFs and plain text; any other file, an HTML page or an SVG too, is a
+download there, so that on such a board no file's address opens as a page. Open
+still shows the source of one (see Plugins), and a private or read-only board
+shows it as before. So does a board that you have closed to strangers, with what
+they posted before: their HTML files open as pages, and their texts' pictures
+load. A post whose type would be JavaScript (`.js`, `.mjs`) is sent as plain
+text, so no upload can run as a script on wpaste's pages.
 
 A post the board draws (Markdown, HTML) is cleaned in the browser first (by DOMPurify), so that it can't act as the
 page: it runs no script, sets no style sheet, sends no form (a form's fields and text stay, and do nothing), opens
@@ -457,7 +471,8 @@ a restart. Seven ship with wpaste: `preview` puts an **Open** button on every po
 it in a new tab; `pdf` is such a viewer, showing a PDF in the browser's own viewer; `epub` is another, showing an EPUB
 book in a reader page of its own; `html` shows a post named `.html` or `.htm` on a private or Read-only board as the page it
 is, with its own styles; `picture` shows a picture on its own, which the browser lets you see at its full size (an
-image post, or, on a private or read-only board, a file named `.svg`, whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
+image post, a file that is a picture, as one over 50 MB is kept, or, on a private or read-only board, a file named `.svg`,
+whose scripts don't run); `text` shows a text file as plain text; and `options` turns a text post's options
 blocks into buttons that post a reply.
 
 The EPUB reader gives Open to a file post that is an EPUB book: a zip whose first entry is the `mimetype` file,
@@ -527,7 +542,8 @@ content="width=device-width">` about 980 px wide and shows it small, as it does 
 letters whether the page names it or not; another encoding is the one that the page's own `<meta>` or byte-order mark
 names, and where nothing names it (or a UTF-8 page holds a broken byte and no `<meta>` names UTF-8) the browser picks
 one. The first 1 MiB decides. A PDF or a picture that bears such a name opens as what it is. On a board anyone may post
-to, an HTML file's Open shows its source (the text viewer) and an HTML text post gets none; a paste has no such name, so
+to, an HTML file is a download at its own address, its Open shows its source (the text viewer), and an HTML text post gets
+no Open; a paste has no such name, so
 this viewer never takes one.
 
 The text viewer gives Open to a file post whose first 8 KiB are text: a log, CSV or JSON file dropped on the page, or a
@@ -749,7 +765,7 @@ that is not turned off on the post's board, for this post, in name order), `defi
 `plugin.py` held a function of that name once imported), `call(hook)` (runs it as `hook(post, ctx)`; `None` when it has
 none or it raised, which is logged once per reload), `answer(hook)` (runs it as the answer to this request, as the server runs a page or an action: how preview
 answers Open with a viewer's `preview`), `anyone_may_post()` (whether strangers may post to the post's board: there
-draw no SVG a post holds, since how long that takes a browser is up to its maker), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
+send no post under the type of a page, HTML or an SVG, or a stranger's opens under the board's address), `send_post(mime=None)` (wpaste's own sending of the post's bytes, inline, as
 `mime` when given, its parameters as given (`'text/plain; charset=utf-16'`; a bare text type gets `charset=utf-8`), else
 as `/file/<id>` sends it; never as JavaScript), and, in an action only, `post_text(text)` (posts
 a text to the post's board, and returns the new post's id, or `None` for a blank text; where the board has names on, that
@@ -837,7 +853,7 @@ def preview(post, ctx):
 ![The public board](etc/screenshot-board.png)
 
 - Text, Markdown, HTML, images, videos, and any other files — several at once
-- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file
+- Text files keep their name and show by it (`.md` as Markdown, code as plain text); SVG files show inline, except on a board anyone may post to, where they are a download like any other file and a picture named in a post's text is a link
 - Paste (<kbd>Ctrl/⌘</kbd>+<kbd>V</kbd>) or drag and drop anywhere on the page, or pick files; a picture or another file pasted into the text box is sent too, when the paste brings no other text, and cells from Excel or a paragraph from Word, which bring a picture of themselves, are pasted as the text they are. Each file shows as what it is (a picture picked under *Others* is a picture), a bar shows how far an upload is and how it ended (when no answer comes, the post may still have arrived, and the page says to look before sending again; a connection that breaks just then can leave the post there twice; a file that can't be read, such as a folder, stops the send before anything has gone), *Send* is *Stop* while what the form sends goes (a paste or a drop has no *Stop*), and what was typed and picked stays until it has been sent (when the board asks for a code first, as its login has ended, the page sends it once the code was right)
 - *Copy* gives back exactly the text that was pasted; <kbd>Ctrl/⌘</kbd>+<kbd>C</kbd> with nothing selected copies the newest message
 - Delete messages one at a time or all at once; messages expire on their own (`RETENTION_TIME`)

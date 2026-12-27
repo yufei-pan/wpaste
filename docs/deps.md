@@ -55,10 +55,14 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
   `@types/trusted-types`). Run with the options of `sanitize` in `static/js/render.js`, each one's reason beside it.
   The pitfalls: its defaults keep a `<form>`, `popover` and `command`; and its own name prefix (`SANITIZE_NAMED_PROPS`, not used)
   puts nothing on what refers to a name, so our `uponSanitizeAttribute` hook prefixes both with the post's own id
-  (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. At an update the
-  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls. At an
-  update or a change of `sanitize`, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's styles, run
-  `tests/browser_check.js` (its head says how; what a post must not do to the page is one of its steps), and by hand, on
+  (`REFERENCES`), or two posts made from one template reach into each other, and a table of contents, a label and an inline SVG's arrowheads stop working. It also keeps whatever has a browser fetch
+  something, which on a board anyone may post to is made a link or taken out (`LOADS`, `CALLS` with `FETCHES`, and our
+  `uponSanitizeElement` hook, which puts a link in a picture's place: read in 3.4.17, its walk goes on past an element that a
+  hook took out, and comes to what stands there now and cleans that too). At an update the
+  suite fails when the attributes it allows gain one of those that would let a post reach the page's controls, or fetch
+  something. At an update or a change of `sanitize`, of either hook, of `REFERENCES`, of `PAGE_CSP` or `POST_CSP` (`app.py`) or of a card's styles, run
+  `tests/browser_check.js` (its head says how; what a post must not do to the page, and what
+  a stranger's must not fetch, are steps of it), and by hand, on
   a throwaway server, in Chromium, WebKit and Firefox:
   - An uploaded HTML file opened by its address, and by Open on a private board (`plugins/html`), shows what it holds,
     runs no script, sends no form, follows no `<meta http-equiv="refresh">` and loads no style sheet, font, picture or
@@ -115,15 +119,18 @@ Brotli 1.2.1, and from 2026-12-23 TSVZ 5.21.
 
 - **Where and what we use:** `requirements.txt`; `app.py` calls `filetype.guess()` twice: on an upload's first 512
   bytes, to take an image only when they are one (`validate_image`), and on a file post's path, for the type it is
-  sent with when no other is given (`send_post_file`).
+  sent with when no other is given (`send_post_file`). `plugins/picture` puts the first question to a file post again,
+  with `filetype.image_match()`, which `guess()` asks first and which costs less where a file is no picture.
 - **Why:** a small table of magic numbers in pure Python with no dependencies of its own (h2non/filetype.py, MIT),
   where the standard library's `imghdr` is gone (Python 3.13) and `mimetypes` reads only names.
 - **Quirks and pitfalls:** it reads at most the first 8192 bytes, and returns the first matcher that fits, or `None`; a
   text post is never sniffed (its row's type decides, CLAUDE.md "Request flow"), since text starting `%PDF-`, `BM` or
-  `PK\x03\x04` (a zip's signature) would match. It knows no JPEG XL (1.2.0): `validate_image` sniffs its two signatures
-  itself. It calls a zip an EPUB (`application/epub+zip`) only when `mimetype` and its type sit at fixed offsets (30 and
-  38: the entry first, with no extra field); the epub plugin doesn't ask it, and reads the zip's header by its own
-  lengths.
+  `PK\x03\x04` (a zip's signature) would match. So would a file that is a text, by the two to four letters it knows a
+  BMP, a GIF, a DWG or a PSD by, so the picture viewer asks for a NUL in the head too, which a picture's holds; a lossy
+  WebP of 16 MB or more may hold none (`plugins/picture`). It knows no JPEG XL (1.2.0): `validate_image` sniffs its two
+  signatures itself. It calls a zip an EPUB (`application/epub+zip`) only when `mimetype` and its type sit at fixed
+  offsets (30 and 38: the entry first, with no extra field); the epub plugin doesn't ask it, and reads the zip's header
+  by its own lengths.
 
 ## foliate-js (commit 78914ae, 2026-05-01)
 

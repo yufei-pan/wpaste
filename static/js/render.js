@@ -11,14 +11,48 @@
 // - `popover` and `command`: what they open is drawn above the whole page, where all else in a post stays in its box;
 // - the page's names, and other posts': every id and name in a post gets the prefix `user-content-<its message's id>-`
 //   (the hook below), so the page never finds a post's element where it looks for its own (getElementById gives the
-//   document's first), and two posts made from one template keep to themselves.
+//   document's first), and two posts made from one template keep to themselves;
+// - where anyone may post (`trusted` is not `true`), whatever a browser would fetch by itself, from another site or from
+//   this one. A picture, a sound or a film gives way to a link to it (the hook below), and nothing else in the post keeps
+//   an address (LOADS, FETCHES). An `img-src` in the page's policy would not do: it makes no link, and a page keeps the
+//   policy it came with when its board is opened to strangers, or closed to them.
+const LOADS = ['src', 'background'];
 let namePrefix;		// of the post being cleaned
 let postNames;		// its elements' names, read at its first link that may mean a place outside it
-function sanitize(html, id) {
+let mayFetch;		// whether it shows the pictures it names
+function sanitize(html, id, trusted) {
 	namePrefix = `user-content-${id}-`;
 	postNames = null;
-	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });
+	mayFetch = trusted === true;
+	return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command', ...(mayFetch ? [] : LOADS)] });
 }
+
+// The link's words are the picture's own (`alt`), else its address, of which ADDRESS_SHOWN characters show at most, then
+// `…`; the link holds it whole. Inside a link of the post's (a badge) only the words stand, and that link leads where it
+// did; so do they for a picture that is written into the post (`data:`), which has no address to go to. What a film holds
+// (its files, a line for a browser that plays none) takes its place and is cleaned next. An address has a direction of its
+// own (<bdi>): beside right-to-left words a browser would else sort the signs of all of a paragraph's addresses as one, in
+// seconds for hundreds of them.
+// 200: of 320 pictures with no words in 29,604 Markdown files on one host, the longest address has 126 (2026-12-26). The
+// `u` counts characters, so none is cut in two.
+const ADDRESS_SHOWN = /^[^]{0,200}/u;
+DOMPurify.addHook('uponSanitizeElement', (element) => {
+	if (mayFetch || !/^(IMG|AUDIO|VIDEO|SOURCE)$/.test(element.nodeName)) return;
+	const address = element.getAttribute('src') || '', written = /^\s*data:/i.test(address);
+	let shown = element.getAttribute('alt')?.trim() || (written ? 'Picture' : '');
+	if (!shown && address) {
+		const [start] = ADDRESS_SHOWN.exec(address);
+		shown = document.createElement('bdi');
+		shown.textContent = start === address ? address : `${start}…`;
+	}
+	if (address && !written && !element.closest('a[href]')) {
+		const link = document.createElement('a');
+		link.href = address;
+		link.append(shown);
+		shown = link;
+	}
+	element.replaceWith(shown, ...element.childNodes);
+});
 
 // A post's names, and its references to them, get the prefix, so that the references go on working (a table of contents,
 // a label, the arrowheads and gradients of an inline SVG) and never reach an element of the page's or of another post's
@@ -29,6 +63,18 @@ const REFERENCES = [
 	[/^((xlink:)?href|usemap)$/, /^#(?=.)/],
 	[/^(style|fill|stroke|filter|mask|clip-path|marker-(start|mid|end))$/, /url\(\s*["']?#/gi],
 ];
+// The functions of CSS that a stranger's style or paint (the attributes of the last row) may call, none of which takes an
+// address: colours, sums, `var`, moves and gradients, and what else real HTML files call in these attributes (of 72,576 on
+// one host, 2026-12-26: `repeat` and, with it in a grid, `minmax`; `fit-content`, `inset`, `invert`), with their kin.
+// Another name costs that element its style, no more.
+const CALLS = 'rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark|calc|min|max|clamp|var|'
+	+ '(?:translate|scale|rotate|skew)(?:[xyz]|3d)?|matrix(?:3d)?|perspective|(?:repeating-)?(?:linear|radial|conic)-gradient|'
+	+ 'repeat|minmax|fit-content|inset|circle|ellipse|polygon|invert|blur|drop-shadow|cubic-bezier|steps|env';
+// What may have a style or a paint fetch something: a call (a name and its `(`) of any other function, but for a place in
+// the post, `url(#name)` with nothing after the name; or a backslash, by which a name can be written another way. A name is
+// taken from its start, as CSS takes it: letters, digits, `-`, `_` and every character past ASCII.
+const FETCHES = new RegExp(String.raw`\\|(?:^|[^-\w\x80-\uFFFF])(?!(?:${CALLS})\(`
+	+ String.raw`|url\([\t\n\f\r ]*(["']?)#[^\t\n\f\r "'()]*\1[\t\n\f\r ]*\))[-\w\x80-\uFFFF]+\(`, 'i');
 // Where no `#` is in the value, only these hold a name; most attributes of a big post (a table cell's style, a link's
 // address) are done with after this one look.
 const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;
@@ -37,6 +83,11 @@ const HOLDS_NAMES = /^(id|name|for|list|headers|aria-)/;
 const OUTSIDE = /^#(top|message-[a-z0-9]{8})$/i;
 DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
 	const { attrName, attrValue } = attribute;
+	if (!mayFetch && (/href$/.test(attrName) ? !/^(a|area)$/i.test(element.nodeName) && !attrValue.startsWith('#')
+		: REFERENCES.at(-1)[0].test(attrName) && FETCHES.test(attrValue))) {
+		attribute.keepAttr = false;		// an SVG's own picture or filter, say
+		return;
+	}
 	if (!attrValue.includes('#') && !HOLDS_NAMES.test(attrName)) return;
 	if (OUTSIDE.test(attrValue) && /^(xlink:)?href$/.test(attrName)) {
 		// A form's own properties can be hidden by its fields' names, and forms are taken out: none is asked.
@@ -53,7 +104,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (element, attribute) => {
 // Markdown is rendered by markdown-it, not marked, whose time grew faster than the text on shapes anyone can paste to a
 // public board (a list item's long paragraph, deep nesting; docs/deps.md, markdown-it). The shapes tried on markdown-it
 // say nothing of the ones that weren't, so its parse has a time limit too (`inTime`, below). Its options: `html` keeps
-// raw HTML for DOMPurify to clean, as marked did, or shows it as text (`rawHTML` below); `linkify` links bare
+// raw HTML for DOMPurify to clean, as marked did, or shows it as text (`trusted` below); `linkify` links bare
 // `https://`, `http://` and `ftp://` addresses and e-mail addresses (as `mailto:`), but not a bare `www.` address
 // (marked linked it); `breaks` makes a line break a <br> in a paste, and not in a Markdown file (the mode
 // 'markdown-file'), whose lines are often wrapped by hand: there it is a space, as in every Markdown viewer, and two
@@ -76,7 +127,7 @@ const PADDED_CELLS_MAX = 8000;
 // for over 15 s. Of 22,427 real Markdown files, the longer ones cut to 64 KiB, three have a paragraph with more, at
 // most 784 (2026-12-25), and show their source first.
 const PARAGRAPH_PARTS_MAX = 500;
-// Where raw HTML is kept (`rawHTML` below), these are tags. Anything else in angle brackets shows as the text it is, as
+// Where raw HTML is kept (`trusted` below), these are tags. Anything else in angle brackets shows as the text it is, as
 // every tag does where raw HTML is not kept: it is most often a word (`<int>`, `<post-id>`, "the <script> tag").
 // - A comment, which stays hidden.
 // - A tag of HTML's elements for text, lists, tables and pictures; `<a>` only with an attribute.
@@ -194,7 +245,8 @@ function makeMarkdownRenderer(html, breaks) {
 	});
 	return md;
 }
-// `rawHTML`: a Markdown post's raw HTML is kept for DOMPurify only when it is `true`; anything else (left out too)
+// `trusted`: whether only the board's owner may post there. Only when it is `true` does a post show the pictures it names
+// (`sanitize`), and is a Markdown post's raw HTML kept for DOMPurify; anything else (left out too)
 // shows it as text (markdown-it's raw HTML rules are off with `html: false`, so the renderer escapes it), and the
 // browser never parses it. scripts.js passes `true` on a board only its owner may post to, where a post that holds the
 // tab is the owner's own (docs/limitations.md); on a board anyone may post to, the browser's parse of raw HTML can hold
@@ -203,10 +255,10 @@ function makeMarkdownRenderer(html, breaks) {
 // and one of 2,000 `<b class=N><div>`, then 2,000 `</b>`, crashed the tab (2026-12-13, the post alone on a board).
 // `ms`: how long the parse of a Markdown post may run before it throws; with none given, as long as it takes, and a
 // paragraph may hold any number of parts.
-function renderHTML(content, mode, rawHTML, id, ms = Infinity) {
-	if (mode === 'html') return sanitize(content, id);
-	const html = rawHTML === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;
+function renderHTML(content, mode, trusted, id, ms = Infinity) {
+	if (mode === 'html') return sanitize(content, id, trusted);
+	const html = trusted === true, breaks = mode !== 'markdown-file', key = `${html} ${breaks}`;
 	if (!markdownRenderers.has(key)) markdownRenderers.set(key, makeMarkdownRenderer(html, breaks));
 	const env = { tableCellBudget: PADDED_CELLS_MAX, deadline: performance.now() + ms };
-	return sanitize(markdownRenderers.get(key).render(content, env), id);
+	return sanitize(markdownRenderers.get(key).render(content, env), id, trusted);
 }

@@ -1,5 +1,5 @@
-'''The picture viewer: Open for an image post and, where not anyone may post, for a file named .svg, shown on its own in a
-new tab. The tests load copies of the shipped viewers into a plugin folder of their own (plugin_dir); one test loads the
+'''The picture viewer: Open for an image post, for a picture kept as a file (one over PICTURE_MAX, or sent as a file) and,
+where not anyone may post, for a file named .svg, shown on its own in a new tab. The tests load copies of the shipped viewers into a plugin folder of their own (plugin_dir); one test loads the
 checkout's own folder.'''
 import pytest
 
@@ -49,9 +49,8 @@ def test_open_shows_a_picture_as_itself_and_runs_nothing(shipped, client, field,
 @pytest.mark.parametrize('perm, drawn', [('private', True), ('read', True), ('append', False), ('public', False),
                                           (None, False)])
 def test_no_viewer_draws_an_svg_where_anyone_may_post(shipped, client, perm, drawn):
-    """A stranger's post may hold a Markdown picture of any post's viewer address (`![](.../p/preview/<id>)`), which the
-    page draws with no click, and how long drawing an SVG takes a browser is up to its maker. So where anyone may post
-    (an append or a public board, and the public board, None here) the picture viewer takes no SVG, and Open shows its
+    """A browser opens an SVG as a page, and how long drawing it takes is up to its maker. So where anyone may post (an
+    append or a public board, and the public board, None here) the picture viewer takes no SVG, and Open shows its
     source; a binary file gets no Open there. An SVG in another encoding is a text too: its source goes out with no
     charset, for the browser to read. A private or a read board draws it, until it is opened to strangers. A picture the
     server knows shows as a picture on every board."""
@@ -97,14 +96,56 @@ def test_an_svg_opened_as_its_source_before_shows_as_a_picture_now(shipped, clie
     assert part.status_code == 206 and part.data == SVG[:4]
 
 
-def test_what_is_no_picture_is_left_to_the_other_viewers(shipped, client):
-    """A picture sent as a file shows as a file card, and a text or a video is no picture whatever its name. On a private
-    board, where the picture viewer takes a file named .svg at all."""
+@pytest.mark.parametrize('perm', ['private', None])
+def test_a_picture_over_the_bound_is_a_file_that_open_shows(shipped, client, monkeypatch, perm):
+    """Every visitor's browser fetches a picture by itself, so one with a byte more than PICTURE_MAX is stored as a file,
+    whole and under its name, on every board (None: the public one), and the answer says so. Open shows it as a picture,
+    under its own type; so does Open of a small one that was sent as a file. The bound is on what is a picture: an image that
+    is none is a file as ever, and gets no Open."""
+    monkeypatch.setattr(wpaste, 'PICTURE_MAX', len(PNG) + 10)
+    prefix = f'/b/{new_board(client, perm)[0]}' if perm else ''
+    for field, extra, name, kind, buttons in (('image', 10, 'at-it.png', 'image', OPEN), ('image', 11, 'over.png', 'file', OPEN),
+                                              ('file', 10, 'small.png', 'file', OPEN), ('image', None, 'no.png', 'file', [])):
+        data = b'\0' * 99 if extra is None else PNG + bytes(extra)
+        [made] = upload(client, field, data, name, prefix).get_json()['posts']
+        m = messages(client, prefix)[0]
+        assert (m['id'], m['type'], m['filename']) == (made['id'], kind, name) and made['type'] == kind
+        assert m['buttons'] == buttons and m['content'] == f'{prefix}/{kind}/{m["id"]}' and client.get(m['content']).data == data
+        r = client.get(f'{prefix}/p/preview/{m["id"]}')
+        assert r.status_code == (200 if buttons else 404)
+        if buttons:
+            assert r.data == data and r.mimetype == 'image/png' and r.headers['Content-Disposition'].startswith('inline')
+            assert r.headers['Content-Security-Policy'] == wpaste.POST_CSP
+
+
+@pytest.mark.parametrize('start', ['BMC', 'GIFT', 'AC1000', '8BPS'])
+def test_a_text_that_starts_as_a_pictures_name_does_is_shown_as_text(shipped, client, start):
+    """filetype knows a BMP, a GIF, a DWG or a PSD by two to four letters that a text can start with; a picture's first
+    512 bytes hold a NUL, and a text's hold none."""
     prefix = f'/b/{new_board(client)[0]}'
-    upload(client, 'file', PNG, 'as-a-file.png', prefix)
+    data = f'{start} event log\n2026-12-26 ok\n'.encode()
+    upload(client, 'file', data, 'bmc.log', prefix)
+    m = messages(client, prefix)[0]
+    r = client.get(f'{prefix}/p/preview/{m["id"]}')
+    assert m['buttons'] == OPEN and r.mimetype == 'text/plain' and r.data == data
+
+
+def test_a_large_webp_holds_no_nul_at_its_start_and_is_shown(shipped, client):
+    """A lossy WebP of 16 MB or more: all four bytes of its length can be other than 0, and its picture follows at once."""
+    prefix = f'/b/{new_board(client)[0]}'
+    data = b'RIFF\xea\rG\x01WEBPVP8 \xde\rG\x01\x10\xde\x41\x9d\x01*' + b'\xab' * 600
+    upload(client, 'file', data, 'large.webp', prefix)
+    m = messages(client, prefix)[0]
+    assert m['buttons'] == OPEN and client.get(f'{prefix}/p/preview/{m["id"]}').mimetype == 'image/webp'
+
+
+def test_what_is_no_picture_is_left_to_the_other_viewers(shipped, client):
+    """A text or a video is no picture whatever its name. On a private board, where the picture viewer takes a file named
+    .svg at all."""
+    prefix = f'/b/{new_board(client)[0]}'
     upload(client, 'text', SVG, 'as-text.svg', prefix)
     upload(client, 'video', b'\0\0\0\x18ftypisom' + bytes(12), 'clip.svg', prefix)       # an MP4's first box
-    assert [(m['type'], m['buttons']) for m in messages(client, prefix)] == [('video', []), ('text', []), ('file', [])]
+    assert [(m['type'], m['buttons']) for m in messages(client, prefix)] == [('video', []), ('text', [])]
     upload(client, 'file', b'%PDF-1.4\n', 'really-a-pdf.svg', prefix)
     m = messages(client, prefix)[0]
     assert m['buttons'] == OPEN and client.get(f'{prefix}/p/preview/{m["id"]}').mimetype == 'application/pdf'

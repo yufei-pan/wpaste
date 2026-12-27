@@ -54,8 +54,9 @@ def test_the_lists_clock_is_read_before_the_list_is_built(client, monkeypatch):
 
 def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(client):
     '''On a board anyone may post to an HTML post shows its source and Show Rendered renders it; on a private or
-    read board HTML renders as it did. The page is one text for both, so the help says both and the compose box
-    promises only what is true on every board: Markdown renders automatically (HTML is not named there).'''
+    read board HTML renders as it did, and a picture in a text shows. The page is one text for both, so the help says both
+    and the compose box promises only what is true on every board: Markdown renders automatically (HTML is not named
+    there).'''
     slug, _ = new_board(client)
     for url in ('/', f'/b/{slug}'):
         # What the browser shows: the page without its HTML comments (a bullet commented out is still in its bytes).
@@ -63,7 +64,8 @@ def test_the_pages_help_and_compose_box_say_what_renders_on_each_kind_of_board(c
         assert 'placeholder="Type or paste a message…  Markdown renders automatically."' in page
         assert page.count('<textarea ') == 1 and '<textarea id="message" name="message" dir="auto" ' in page
         assert ('renders automatically (on a board anyone may post to, HTML shows its source and '
-                '<em>Show Rendered</em> renders it); hit <em>Show Raw</em> on a rendered message to see the source.') in page
+                '<em>Show Rendered</em> renders it, and a picture in a text is a link to it); hit <em>Show Raw</em> on a '
+                'rendered message to see the source.') in page
         assert 'Markdown and HTML render automatically' not in page
 
 
@@ -463,8 +465,8 @@ def test_the_page_loads_dompurify_markdown_it_and_render_js_before_scripts_js_no
 
 
 def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name():
-    """What else would let a post reach the page's controls, or take the visitor's keys, is not among the attributes
-    DOMPurify allows, so `sanitize` names none of it: an update that adds one fails here. It allows on every element the
+    """What else would let a post reach the page's controls, take the visitor's keys, or have the browser fetch something
+    is not among the attributes DOMPurify allows, so `sanitize` names none of it: an update that adds one fails here. It allows on every element the
     union of its HTML, SVG, MathML and XML lists, so the union is what is asked. The control: it holds what `sanitize`
     does name, what a report needs, and one name of each list."""
     with open(os.path.join(ROOT, 'static', 'js', 'vendor', 'purify.min.js'), encoding='utf-8') as f:
@@ -476,9 +478,11 @@ def test_the_vendored_dompurify_keeps_out_of_a_post_what_sanitize_does_not_name(
     xml, = [set(re.findall(r'`([^`]+)`', found)) for found in re.findall(r'\[(`xlink:href`[^\]]*)\]', source)]
     allowed = html | svg | mathml | xml
     assert {'action', 'method', 'for', 'popover', 'command', 'popovertarget', 'commandfor', 'id', 'name', 'href', 'style',
-            'headers', 'tabindex', 'viewbox', 'columnalign', 'xlink:href'} <= allowed
+            'headers', 'tabindex', 'viewbox', 'columnalign', 'xlink:href', 'src', 'srcset', 'poster', 'background', 'fill',
+            'stroke', 'filter', 'mask', 'clip-path', 'marker-start', 'marker-mid', 'marker-end'} <= allowed
     assert not allowed & {'form', 'formaction', 'formmethod', 'formtarget', 'accesskey', 'autofocus', 'contenteditable',
-                          'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv'}
+                          'interestfor', 'ping', 'srcdoc', 'shadowrootmode', 'target', 'http-equiv', 'cursor', 'data',
+                          'imagesrcset'}
     tags, = [words for words in lists if 'blockquote' in words]
     assert {'form', 'input', 'button', 'label'} <= tags and not tags & {'iframe', 'object', 'embed', 'base', 'meta', 'link'}
 
@@ -502,12 +506,13 @@ def test_every_post_that_is_drawn_goes_through_sanitize():
     post covers, names or sends needs no script."""
     render, script = script_text('render.js'), script_text('scripts.js')
     assert [line for line in function_lines(render, 'sanitize') if 'return' in line] == [
-        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command'] });"]
+        "return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form'], FORBID_ATTR: ['popover', 'command', "
+        "...(mayFetch ? [] : LOADS)] });"]
     assert 'setConfig' not in '\n'.join(code_lines(render + script))
     returns = [line for line in function_lines(render, 'renderHTML') if re.search(r'\breturn\b', line)]
-    assert returns and all(re.search(r'\breturn sanitize\([^;|?]*, id\);$', line) for line in returns)
+    assert returns and all(re.search(r'\breturn sanitize\([^;|?]*, id, trusted\);$', line) for line in returns)
     assert [line for line in function_lines(script, 'buildTextElement') if 'HTML = ' in line] == [
-        'div.innerHTML = renderHTML(content, mode, rawHTML, id, ms);']
+        'div.innerHTML = renderHTML(content, mode, trusted, id, ms);']
 
 
 def test_the_page_takes_the_same_boards_for_open_as_the_server():

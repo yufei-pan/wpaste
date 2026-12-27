@@ -295,6 +295,44 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
 - Lesson: a limit guards an answer only where no other address gives the same one without it; and one that counts a
   visitor's requests also counts those their browser makes by itself, so it can shut out a visitor it was not meant for.
 
+## 2026-12-26 A picture in a stranger's text is a link
+- Changed: on a board anyone may post to, a picture in a post's text (Markdown, or HTML after Show Rendered) is a link to
+  the picture, whichever site it is on, and so is a sound or a video there; nothing else in the text has the browser fetch
+  anything. Copy's HTML of such a post says the same. A picture sent as a picture shows as before, and so does everything
+  on a private or Read-only board.
+- Why we had to change: the owner asked for it: where anyone may post, a visitor's browser asks for what a post's text
+  names only when the visitor taps it.
+- Original design was wrong because: the cleaning asked only what a post could do to the page; what a post has the browser
+  ask for is a second question, answered at the same place.
+- Lesson: what a stranger's text names is fetched by nobody who has not asked for it: it becomes a link where the text is
+  cleaned, by the board's permission as that post is drawn, since a page keeps the policy it was loaded with while the
+  permission changes; what fetches is found by trying every tag, attribute and style property the cleaner lets through, in
+  each browser, not by a list from memory; and where one thing can be written in many ways, as an address in CSS, the list
+  is of what stays, not of what goes.
+
+## 2026-12-26 A stranger's file opens only as what can't be a page
+- Changed: on a board anyone may post to, `/file/<id>` (and `/image`, `/video`) shows a picture, a sound, a video, a PDF
+  or plain text; any other type, HTML and JSON as well as the SVG of before, is sent as `application/octet-stream`, a
+  download. A private or Read-only board sends each type as before, and so does a viewer that names a type.
+- Why we had to change: the owner asked for it: on a board anyone may post to, a file's address shows only what a browser
+  shows in a viewer of its own.
+- Original design was wrong because: it asked only what such a page may do there (no script, no form), not whether the
+  board should show one at all.
+- Lesson: where strangers may post, what they send is shown only as types that a browser gives a viewer of its own, by a
+  list of those, not of the types that are pages, which grows with every browser and with the host's own table of
+  extensions; everything else is saved.
+
+## 2026-12-26 A picture over 50 MB is stored as a file
+- Changed: an `image` part of a `/message` over `PICTURE_MAX` (50 MiB) is stored under the type `file`, whole and under its
+  name, and the answer's `posts` says so. The page shows it as a file card, with Download and with Open, which shows the
+  picture in a tab of its own (the picture viewer now takes every file that is a picture). Posts stored before keep their
+  type.
+- Why we had to change: the owner asked for it: a very large picture shows as a file, which a tap opens.
+- Original design was wrong because: only the size of a whole post was bounded, by what the disk and the longest upload
+  allow, and what the page does by itself with a part of it was given no bound of its own.
+- Lesson: what a page fetches for every visitor without being asked has a bound of its own, in bytes, checked where it comes
+  in and set above what nearly every real one has; one over it is kept whole, a tap away.
+
 ## 2026-12-26 A board's owner turns features and plugins on or off there
 - Changed: `POST /b/<board>/settings` takes `on` and `off`, names joined by commas, beside `perm` and `retention`: the
   core's features `names`, `replies` and `reactions`, each off until it is turned on, and every plugin with a `buttons`

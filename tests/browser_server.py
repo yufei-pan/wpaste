@@ -20,8 +20,11 @@ if __name__ == '__main__':
 
 import flask  # noqa: E402
 
+import app as wpaste  # noqa: E402
 import epub_books  # noqa: E402
-from app import app  # noqa: E402
+
+app = wpaste.app
+wpaste.PICTURE_MAX = 1024 * 1024        # small, for the step that sends a picture over it
 
 # Every request since the last look, for this server or, as the browser's proxy, for any other site.
 SEEN = []
