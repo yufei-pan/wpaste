@@ -793,7 +793,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       <svg width="40" height="20"><linearGradient id="g"><stop stop-color="lime"/></linearGradient>
       <circle r="9" fill="url(#g)"/><circle r="9" mask="url(${away}/mask.png#a)"/></svg>
       <input type="image" src="${away}/input.png">
-      <p style="background: url(${away}/style.png)">a</p><p style="background: u\\72l(${away}/spelt.png)">b</p>
+      <p style="background: url(${away}/style.png)">a</p><p style="background: ur\\6c (${away}/spelt.png)">b</p>
       <p style="background: image-set('${away}/set.png' 1x)">c</p><p style="color: rgb(255, 0, 0); font-family: 'A B'">d</p>
       <p style="background: image-set('#' 0.1x, '${away}/second.png' 1x)">e</p>`;
     const of = /other\.example|\/image\//, now = async () => { await sleep(700); return asksFor(of); };

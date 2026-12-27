@@ -30,19 +30,25 @@ function sanitize(html, id, trusted) {
 // The link's words are the picture's own (`alt`), else its address, of which ADDRESS_SHOWN characters show at most, then
 // `…`; the link holds it whole. Inside a link of the post's (a badge) only the words stand, and that link leads where it
 // did; so do they for a picture that is written into the post (`data:`), which has no address to go to. What a film holds
-// (its files, a line for a browser that plays none) takes its place and is cleaned next.
+// (its files, a line for a browser that plays none) takes its place and is cleaned next. An address has a direction of its
+// own (<bdi>): beside right-to-left words a browser would else sort the signs of all of a paragraph's addresses as one, in
+// seconds for hundreds of them.
 // 200: of 320 pictures with no words in 29,604 Markdown files on one host, the longest address has 126 (2026-12-26). The
 // `u` counts characters, so none is cut in two.
 const ADDRESS_SHOWN = /^[^]{0,200}/u;
 DOMPurify.addHook('uponSanitizeElement', (element) => {
 	if (mayFetch || !/^(IMG|AUDIO|VIDEO|SOURCE)$/.test(element.nodeName)) return;
 	const address = element.getAttribute('src') || '', written = /^\s*data:/i.test(address);
-	const [start] = ADDRESS_SHOWN.exec(address);
-	let shown = element.getAttribute('alt')?.trim() || (written ? 'Picture' : start === address ? address : `${start}…`);
+	let shown = element.getAttribute('alt')?.trim() || (written ? 'Picture' : '');
+	if (!shown && address) {
+		const [start] = ADDRESS_SHOWN.exec(address);
+		shown = document.createElement('bdi');
+		shown.textContent = start === address ? address : `${start}…`;
+	}
 	if (address && !written && !element.closest('a[href]')) {
 		const link = document.createElement('a');
 		link.href = address;
-		link.textContent = shown;
+		link.append(shown);
 		shown = link;
 	}
 	element.replaceWith(shown, ...element.childNodes);
@@ -59,11 +65,11 @@ const REFERENCES = [
 ];
 // The functions of CSS that a stranger's style or paint (the attributes of the last row) may call, none of which takes an
 // address: colours, sums, `var`, moves and gradients, and what else real HTML files call in these attributes (of 72,576 on
-// one host, 2026-12-26: `repeat` and, with it in a grid, `minmax`; `fit-content`, `inset`, `invert`). Another name costs
-// that element its style, no more.
+// one host, 2026-12-26: `repeat` and, with it in a grid, `minmax`; `fit-content`, `inset`, `invert`), with their kin.
+// Another name costs that element its style, no more.
 const CALLS = 'rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color(?:-mix)?|light-dark|calc|min|max|clamp|var|'
 	+ '(?:translate|scale|rotate|skew)(?:[xyz]|3d)?|matrix(?:3d)?|perspective|(?:repeating-)?(?:linear|radial|conic)-gradient|'
-	+ 'repeat|minmax|fit-content|inset|invert';
+	+ 'repeat|minmax|fit-content|inset|circle|ellipse|polygon|invert|blur|drop-shadow|cubic-bezier|steps|env';
 // What may have a style or a paint fetch something: a call (a name and its `(`) of any other function, but for a place in
 // the post, `url(#name)` with nothing after the name; or a backslash, by which a name can be written another way. A name is
 // taken from its start, as CSS takes it: letters, digits, `-`, `_` and every character past ASCII.

@@ -110,6 +110,13 @@ async (page) => {
             // a picture with no words, which a stranger's Markdown shows as a link in the words of its address (render.js,
             // ADDRESS_SHOWN): markdown-it writes each `"` of it as three characters. `ب` is two bytes of the post's 64 KiB
             'a picture with no words, a long address': (n) => fill('"', n - 1, '**x** ب ![](<', '>)'),
+            // as many of them in a paragraph as PARAGRAPH_PARTS_MAX lets through, beside a right-to-left word
+            'pictures with no words x 499 a paragraph': (n) => {
+              const one = `![](<${'"'.repeat(66)}>)`;
+              let text = '**x**';
+              for (let i = 0; text.length + one.length + 20 < n; i++) text += (i % 499 ? '' : '\n\nب ') + one;
+              return text;
+            },
             // images in each other's alt texts, around brackets in each other, as deep as markdown-it's maxNesting lets
             // through, around many lines: 15.2.0 read the lines again for each image and, in it, for each bracket, and
             // looked each bracket's text up among the definitions
