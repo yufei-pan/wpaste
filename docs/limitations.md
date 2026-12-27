@@ -128,6 +128,18 @@ evidence.
 - Approved: 2026-12-15, chief's decision (C868), option "Known limitation (Recommended)"; undo words: "keep part of the
   held-poll slots for logged-in viewers".
 
+### Where anyone may post, the count of a reaction is not a count of people
+- Kind: known limitation.
+- What the operator sees: on a Public or Append board with reactions on, one person can give a post the same emoji again
+  and again: a script makes up a new id for each, and a browser whose data is cleared gets a new one. A post takes 100
+  reactions in all; one that is full takes no more. The owner can't take off a single reaction, only delete the post or
+  turn reactions off (Settings), which hides them all.
+- Why: such a board has no accounts, so there is nothing better to count by than what each browser made up for itself. A
+  reaction can be taken back only by who gave it, and none can be made to pass for somebody else's.
+- Revisit when: somebody does it on a real board. Then reactions could be for those logged in to the board alone.
+- Approved: 2026-12-26, chief's decision (C1570), option "Write both down as known limitations (Recommended)" (undo words:
+  "reactions only for people logged in to the board").
+
 ### A flood of requests slows every board for as long as it lasts
 - Kind: known limitation.
 - What the operator sees: while somebody floods a large board with requests, a new post shows seconds late on every open
@@ -204,12 +216,13 @@ evidence.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
-### Safari may delete the EPUB reader's saved places
+### Safari may delete the EPUB reader's saved places, and a visitor's name and reactions
 - Kind: known limitation.
-- What the operator sees: a book may open at its start again, and the board's theme choice be gone: Safari deletes what
-  a site's scripts stored after 30 days of use (days on which Safari is used) with no click, tap or key press on the
-  site or another of its registrable domain; scrolling doesn't count. A web app added to the Home Screen is exempt for
-  its own site.
+- What the operator sees: a book may open at its start again, and the board's theme choice be gone. On a board with
+  names the field "Your name" is empty again, and on one with reactions those a visitor gave are no longer shown as
+  theirs and can't be taken back. Safari deletes what a site's scripts stored after 30 days of use (days on which
+  Safari is used) with no click, tap or key press on the site or another of its registrable domain; scrolling doesn't
+  count. A web app added to the Home Screen is exempt for its own site.
 - Why: the place is kept in the browser only, by the owner's pick ("Yes, per browser (Recommended)", 2026-12-07); this
   is WebKit's tracking prevention. Keeping it on the server would reverse that pick. The 30 days are read in WebKit's
   source (`shouldRemoveAllButCookiesFor` in `ResourceLoadStatisticsStore.cpp`, branches safari-7625 and safari-7626,
@@ -218,7 +231,8 @@ evidence.
 - Revisit when: the owner loses a place to it, or a Safari has WebKit's change e5f3353 (2026-12-10): while Safari takes
   tracking data out of links, it ends this deletion for every site but a tracker and one reached from a tracker by a
   link with tracking data. Then the entry can go.
-- Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)".
+- Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)". Widened to the name and the
+  reactions 2026-12-26 by chief's decision (C1570; undo words: "reactions only for people logged in to the board").
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.
