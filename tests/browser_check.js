@@ -1593,16 +1593,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const board = await chat('names,replies', 'private'), p = await open(board);
     await said(board, '', 'the first');
     await said(board, '', 'the second');
-    const reply = (to) => button(card(p, to).last(), 'Reply').click();
+    const reply = async (to) => (await reached(button(card(p, to).last(), 'Reply'))).click();
     // A send that meets the ended login, and the list the page asks for in its place does too, before the code is typed.
     // While it goes another name is typed and, where `pressed`, Reply is on another post.
     const meets = async (go, pressed) => {
       await yourName(p).fill('Ben');
       await endLogin();
-      const slow = await stand(p, /\/message$/, async (r) => { await sleep(700); await r.continue(); });
+      let release;
+      const typed = new Promise((resolve) => { release = resolve; });
+      const slow = await stand(p, /\/message$/, async (r) => { await typed; await r.continue(); });
       await go();
       await yourName(p).fill('Cat');
       if (pressed) await reply(pressed);
+      release();
       await says(p, 'Enter the current code');
       await slow();
       await post(board, 'meanwhile');        // the poll that the server holds answers, and the list meets the ended login
@@ -1649,7 +1652,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const p = await open(board);
     await until('the posts', () => cards(p), 5);
     const line = async (has) => {
-      await button(card(p, has).last(), 'Reply').click();
+      await (await reached(button(card(p, has).last(), 'Reply'))).click();
       return (await answering(p)).replace(/“[\w]{8}\.txt”$/, '“(its id).txt”');
     };
     same('a text file', await line('notes.md'), `${ARROW}“notes.md”`);
@@ -1681,7 +1684,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       await said(board, '', `an answer to ${words.slice(0, 4)}`, await said(board, name, words));
     }
     const p = await open(board);
-    // Whether the first letter of the quoted words, and the last, can be seen.
+    // Whether the first letter of the quoted words, and the last, can be seen. (WebKit gives a letter that an ellipsis
+    // hides no width.)
     const ends = (at) => at.locator('.words').evaluate((el) => {
       const text = el.firstChild, boxes = [el, el.closest('.answers')].map((box) => box.getBoundingClientRect());
       return [0, text.length - 1].map((i) => {
@@ -1689,13 +1693,13 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
         range.setStart(text, i);
         range.setEnd(text, i + 1);
         const letter = range.getBoundingClientRect();
-        return boxes.every((box) => letter.left >= box.left - 1 && letter.right <= box.right + 1);
+        return letter.width > 0 && boxes.every((box) => letter.left >= box.left - 1 && letter.right <= box.right + 1);
       });
     });
     for (const start of ['שלום', 'left']) {
       const answer = card(p, `an answer to ${start}`);
       await until('what shows on the card', () => ends(answer.locator('.answers')), [true, false]);
-      await button(card(p, start).last(), 'Reply').click();
+      await (await reached(button(card(p, start).last(), 'Reply'))).click();
       await until('what shows above the box', () => ends(p.locator('#replyTo')), [true, false]);
       same('the line is one', (await p.locator('#replyTo .answers').boundingBox()).height < 40, true);
     }
@@ -1705,7 +1709,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const board = await chat('replies'), p = await open(board);
     await post(board, 'the first');
     await post(board, 'the second');
-    const reply = (to) => button(card(p, to).last(), 'Reply').click();
+    const reply = async (to) => (await reached(button(card(p, to).last(), 'Reply'))).click();
     for (const [text, end] of [['arrives', (r) => r.continue()], ['fails', (r) => r.abort()]]) {
       await reply('the first');
       const slow = await stand(p, /\/message$/, async (r) => { await sleep(500); await end(r); });
