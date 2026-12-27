@@ -32,10 +32,12 @@ takeBoardState(JSON.parse(document.body.dataset.boardState || 'null'));
 // (a login may do everything, so a session that ended or a board made private
 // elsewhere both land here). The answer carries the board's perm (_deny in
 // app.py): take it, so the strip shows what the locked panel says. A 401 here
-// always means private, so one without a perm (not wpaste's) says that.
+// always means private, so one without a perm (not wpaste's) says that. It says
+// nothing of the board's features, which stay as the page knew them, or what is
+// being written would lose its reply.
 async function takeDenial(response) {
 	const denial = (await response.json().catch(() => null)) || {};
-	takeBoardState({ perm: denial.perm || 'private', authed: false, display: BOARD_DISPLAY });
+	takeBoardState({ perm: denial.perm || 'private', authed: false, display: BOARD_DISPLAY, features: BOARD_FEATURES });
 	BOARD_LOCKED = true;
 }
 
@@ -461,15 +463,19 @@ async function readLastByte(file) {
 // browser has said) is "Stopped". No time limit: a slow link may take any time. When the board asks for a code (its
 // login has ended), `again` sends the same once the code was right.
 // It goes with the visitor's name and as the answer to the post that Reply was pressed on (replyTo), whatever it is: the
-// next send takes that, and it is back above the text box when the send fails. One sent again stays what it was.
+// next send takes that, and it is back above the text box when the send fails. Both are put into formData the first time
+// it goes, so that one sent again is what was sent, whatever was typed or pressed since.
 async function upload(formData, stop = new AbortController(), again = () => upload(formData)) {
 	// Whoever sends is done with a linked post: its hold (showLinked) would follow the list as the new post makes it
 	// taller, and take the compose box and its "Sent" off the screen.
 	letLinkedGo();
-	if (has('names')) formData.set('name', yourName.value);
-	if (has('replies') && !formData.has('reply')) formData.set('reply', replyTo ? replyTo.id : '');
-	const answered = replyTo && replyTo.id === formData.get('reply') ? replyTo : null;
-	if (answered) setReply(null);
+	if (!('answers' in formData)) {
+		formData.answers = replyTo;      // the post it answers, or null: replyTo itself, to tell it from a later one
+		if (has('names')) formData.set('name', yourName.value);
+		if (replyTo) formData.set('reply', replyTo.id);
+	}
+	const answered = formData.answers;
+	if (answered && replyTo === answered) setReply(null);
 	showUpload('uploading', '0%', 0);
 	const fail = (said) => {
 		showUpload('upload-failed', said, 0);
@@ -535,6 +541,7 @@ function uploadField(file, picker = 'file') {
 // neither does a second tap on Stop. At once while a dialog is over the page (a 401's login): no tap reaches Send there,
 // and the login's send of the same must find the form free. `inert`, not `disabled`, which Firefox keeps across a reload.
 let sending = null;         // the form's upload while it goes: { stop, at }
+let goesAgain = null;       // the formData of a send that met an ended login, while the login sends it again
 document.getElementById('messageForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
 	if (sending) {
@@ -542,23 +549,25 @@ document.getElementById('messageForm').addEventListener('submit', async function
 		return;
 	}
 	const text = document.getElementById('message');
-	const message = text.value;
-	const formData = new FormData();
-	formData.append('message', message);
-	for (const id of PICKERS) {
-		for (const file of document.getElementById(id).files) formData.append(uploadField(file, id), file);
+	let formData = goesAgain;
+	if (!formData) {
+		formData = new FormData();
+		formData.append('message', text.value);
+		for (const id of PICKERS) {
+			for (const file of document.getElementById(id).files) formData.append(uploadField(file, id), file);
+		}
 	}
+	const message = formData.get('message');
 	const send = this.querySelector('[type=submit]');
 	const others = this.querySelectorAll('.uploads, [type=reset]');
 	for (const part of others) part.inert = true;
 	sending = { stop: new AbortController(), at: performance.now() };
 	const showStop = setTimeout(() => { send.textContent = 'Stop'; }, ACTION_HOLD_MS);
-	// After a 401's login the same goes again: what Send was pressed with, and what was typed since stays in the box.
+	// After a 401's login the same goes again, as it was sent; what was typed since stays in the box.
 	const sent = await upload(formData, sending.stop, () => {
-		const typed = text.value;
-		text.value = message;
-		this.requestSubmit();
-		text.value = typed;
+		goesAgain = formData;
+		this.requestSubmit();       // the submit is handled at once, above
+		goesAgain = null;
 	});
 	clearTimeout(showStop);
 	if (sent) {

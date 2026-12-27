@@ -1572,6 +1572,59 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('who wrote them', () => writers(p).then((all) => all.sort()), ['Ann', 'Ben', 'Ben', 'Ben', 'Ben']);
   });
 
+  // What a card carries: who wrote it, and what it answers.
+  const carries = async (at) => [...await at.locator('.msg-name').allTextContents(), ...await at.locator('.answers').allTextContents()];
+
+  step('What is sent again after a login is what was sent, whatever the page heard or was pressed meanwhile', async () => {
+    const board = await chat('names,replies', 'private'), p = await open(board);
+    await said(board, '', 'the first');
+    await said(board, '', 'the second');
+    const reply = (to) => button(card(p, to).last(), 'Reply').click();
+    // A send that meets the ended login, and the list the page asks for in its place does too, before the code is typed.
+    // While it goes another name is typed and, where `pressed`, Reply is on another post.
+    const meets = async (go, pressed) => {
+      await yourName(p).fill('Ben');
+      await endLogin();
+      const slow = await stand(p, /\/message$/, async (r) => { await sleep(700); await r.continue(); });
+      await go();
+      await yourName(p).fill('Cat');
+      if (pressed) await reply(pressed);
+      await says(p, 'Enter the current code');
+      await slow();
+      await post(board, 'meanwhile');        // the poll that the server holds answers, and the list meets the ended login
+      await says(p, 'This board is private.');
+      await giveCode(p, board);
+      await card(p, 'the second').first().waitFor();
+    };
+    await reply('the first');
+    await meets(() => send(p, 'typed answer'), 'the second');
+    await until('what it carries', () => carries(card(p, 'typed answer')), ['Ben', '↩ “the first”']);
+    await until('above the box', () => answering(p), '↩ “the second”');       // the next one's, as it was pressed
+    await button(p, 'Answer no post').click();
+    await again();
+    await meets(() => send(p, 'typed alone'), 'the first');
+    await until('what it carries', () => carries(card(p, 'typed alone')), ['Ben']);
+    await until('above the box', () => answering(p), '↩ “the first”');
+    await again();
+    await meets(() => hand(p.locator('h2'), 'drop', [file('dropped.bin', 'x')]));
+    await until('what it carries', () => carries(card(p, 'dropped.bin')), ['Ben', '↩ “the first”']);
+    await until('above the box', () => answering(p), '');
+    await reply('the second');
+    await again();
+    await meets(() => send(p, 'typed again'));
+    await until('what it carries', () => carries(card(p, 'typed again')), ['Ben', '↩ “the second”']);
+    await until('above the box', () => answering(p), '');
+    // The login ends while a reply is being written: the line is still there after it.
+    await reply('the second');
+    await endLogin();
+    await post(board, 'once more');
+    await says(p, 'This board is private.');
+    await button(p, 'Enter code').click();
+    await giveCode(p, board);
+    await card(p, 'once more').waitFor();
+    await until('above the box', () => answering(p), '↩ “the second”');
+  });
+
   step('An answer button\'s reply answers its question, and the line says when the answered post is gone', async () => {
     const board = await chat('names,replies', 'public', { owner: false }), p = await open(board);
     const question = await said(board, 'Claude', 'Ship it?\n\n```options\nYes\n```');
