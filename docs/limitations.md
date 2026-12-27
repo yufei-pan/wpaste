@@ -216,7 +216,7 @@ evidence.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
-### Safari may delete the EPUB reader's saved places, and a visitor's name and reactions
+### Safari may delete the EPUB reader's saved places, and forget a visitor's name and which reactions are theirs
 - Kind: known limitation.
 - What the operator sees: a book may open at its start again, and the board's theme choice be gone. On a board with
   names the field "Your name" is empty again, and on one with reactions those a visitor gave are no longer shown as
