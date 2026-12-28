@@ -140,6 +140,19 @@ evidence.
 - Approved: 2026-12-26, chief's decision (C1570), option "Write both down as known limitations (Recommended)" (undo words:
   "reactions only for people logged in to the board").
 
+### On a Read-only board an HTML or SVG file opens as a page for everybody who reads it
+- Kind: known limitation.
+- What the operator sees: where strangers may post (Public, Append) such a file downloads. On a Read-only board Open shows
+  it as a page to every visitor, and so does its address for one that was sent as a file. Anyone may make a board and
+  set it to Read-only, so a page that a stranger wrote can stand at the site's own address. It runs no script and sends
+  no form, but it can look like any page and link to any site. The operator takes it away with its board: stop the
+  service, `admin remove-board`, start. A board that strangers posted to and that its owner then sets to Read-only shows
+  what they left as it shows everything else: its HTML files open, and the pictures its texts name load.
+- Why: a Read-only board is how an owner shows a report to people who have no code. With the fix, HTML that opens only for
+  somebody logged in to that board, all of them would get a download instead.
+- Revisit when: somebody uses such a page to deceive a visitor.
+- Approved: 2026-12-27, the owner picked "Leave it (Recommended)".
+
 ### A flood of requests slows every board for as long as it lasts
 - Kind: known limitation.
 - What the operator sees: while somebody floods a large board with requests, a new post shows seconds late on every open
