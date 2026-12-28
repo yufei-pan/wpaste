@@ -37,7 +37,11 @@
       </div>
 
       <form id="boardForm" class="board-switch" method="dialog" autocomplete="off">
-        <input id="boardInput" class="board-input" placeholder="open a private board…"
+        <button type="button" id="boardsBtn" class="board-list"
+                title="Boards you have opened" aria-label="Boards you have opened">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h.01M5.5 4H14M2 8h.01M5.5 8H14M2 12h.01M5.5 12H14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <input id="boardInput" class="board-input" placeholder="open a board…"
                aria-label="Private board name" autocomplete="off" spellcheck="false">
         <button type="submit" class="board-go" title="Open board" aria-label="Open board">→</button>
       </form>
@@ -78,7 +82,8 @@
         <li>Text that is clearly <strong>Markdown</strong> or <strong>HTML</strong> renders automatically (on a board anyone may post to, HTML shows its source and <em>Show Rendered</em> renders it, and a picture in a text is a link to it); hit <em>Show Raw</em> on a rendered message to see the source.</li>
         <li>Each message has <em>Copy</em> (always the original text), <em>Copy Links</em> (URL to the raw file), and <em>Delete</em>. Press <kbd>⌘/Ctrl</kbd>+<kbd>C</kbd> with nothing selected to copy the latest one.</li>
         <li>Images, videos, and any other files are supported, several at once.</li>
-        <li>Open a <strong>private board</strong> by name from the top bar — it's protected by an authenticator-app code (TOTP), no password.</li>
+        <li>Open a <strong>private board</strong> by name from the top bar — it's protected by an authenticator-app code (TOTP), no password.
+          {%- if empty_board_life %} One that is empty and unused for {{ empty_board_life }} is removed.{% endif %}</li>
       </ul>
     </details>
 

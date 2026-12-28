@@ -846,13 +846,27 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
     gap: 0;
     margin-left: auto;
 }
-.board-input {
-    font: inherit;               /* 16px: iPhone Safari zooms the page into a smaller field that takes the focus */
-    padding: 0.4em 0.7em;
-    width: clamp(150px, 22vw, 240px);
+/* The list of boards that were opened. Its width comes out of the field's, so the bar needs no more than without it. */
+.board-list {
+    flex: none;
+    width: 2.4rem;
+    padding: 0;
     border: 1px solid var(--border-strong);
     border-right: none;
     border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+}
+.board-list:hover { background: var(--surface-sunken); color: var(--ink); }
+.board-list svg { width: 1.2rem; height: 1.2rem; display: block; margin: auto; }
+.board-input {
+    font: inherit;               /* 16px: iPhone Safari zooms the page into a smaller field that takes the focus */
+    padding: 0.4em 0.7em;
+    width: calc(clamp(150px, 22vw, 240px) - 2.4rem);
+    border: 1px solid var(--border-strong);
+    border-right: none;
+    border-radius: 0;
     background: var(--surface);
     color: var(--ink);
 }
@@ -1043,6 +1057,32 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
 .code-form .btn { white-space: nowrap; }
 .modal-err { color: var(--danger-ink); font-size: 0.85rem; min-height: 1.2em; margin-top: 0.5rem; }
 
+/* The boards that were opened: a line each, the whole of it the link, but for its × */
+.opened-boards { list-style: none; margin: 0.8rem 0; padding: 0; border-top: 1px solid var(--border); }
+.opened-boards li { display: flex; align-items: center; min-height: 2.75rem; border-bottom: 1px solid var(--border); }
+.opened-boards li > :first-child { flex: 1; min-width: 0; padding: 0.55rem 0.25rem; overflow-wrap: anywhere; }
+.opened-boards b { font-weight: 600; }
+.opened-boards a { color: var(--accent); text-decoration: none; }
+.opened-boards a:hover { text-decoration: underline; }
+.opened-boards :focus-visible { outline-offset: -2px; }
+.opened-boards button {
+    flex: none;
+    align-self: stretch;
+    width: 2.75rem;              /* 44px, as wide as a finger needs (Apple's guideline), and as the line is high */
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 1.2rem;
+    color: var(--muted);
+    cursor: pointer;
+}
+.opened-boards li:not([inert]) button:hover { color: var(--danger); }   /* WebKit keeps the hover of a tapped button */
+.opened-boards [inert], .opened-boards [inert] a { color: var(--muted); }
+.opened-boards [inert] b { text-decoration: line-through; }
+/* In the ×'s place, and as wide, so a long name wraps as before. A longer word reaches into the name's padding. */
+.opened-boards [inert] button { display: flex; align-items: center; justify-content: flex-end; font-size: 0.7rem; }
+
 /* Settings modal */
 .perm-set { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.6rem 0.8rem; margin: 0 0 1rem; }
 .perm-set legend { padding: 0 0.4em; font-size: 0.8rem; color: var(--muted); }
@@ -1085,7 +1125,7 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
     .topbar .btn-danger { margin-left: 0; }   /* it follows the title here, not the board field */
     .board-switch { order: 3; flex: 1; margin-left: 0; }
     .theme-toggle, .source-link { order: 4; }
-    .board-input { width: 100%; }
+    .board-input { width: 100%; min-width: 0; }
 
     /* One column: the posts start as high as the compose box lets them, on a phone's first screen, and the help comes
        after them. */
@@ -1119,8 +1159,9 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
 /* Phones: the status shows as its dot alone. On a touch screen only the dot's
    colour tells the state (its title needs a mouse); screen readers still read
    the label (role="status"), which is clipped rather than display: none. The
-   first row then needs 339px in the test browser's font and up to 410px with
-   DejaVu Sans; narrower, Delete all takes a row of its own and the bar has
+   first row then needs 331px in the test browser's font (with the smaller gap
+   below 375px, at this file's end) and up to 410px with DejaVu Sans;
+   narrower, Delete all takes a row of its own and the bar has
    three rows (at 320px in either font, at 390px with DejaVu Sans). At every
    width the bar keeps its height as the state changes: where the word shows,
    it is as wide as "connecting". */
@@ -1137,4 +1178,17 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
         clip-path: inset(50%);
         white-space: nowrap;
     }
+}
+
+/* Narrow phones (many Androids are 360px wide): room for the whole of the board field's hint, beside the list of
+   boards, the arrow and, on the main board, two icons. At 320px Delete all has a row of its own, and there the link to
+   GitHub joins it. (The hint shows whole at 320 to 330px and from 342px on, in Chromium, WebKit and Firefox,
+   2026-12-27.) */
+@media (max-width: 374px) {
+    .topbar { column-gap: 0.5rem; }
+    .board-input { padding: 0.4em 0.5em; }
+    .board-go { padding: 0 0.6em; }
+}
+@media (max-width: 330px) {
+    .source-link { order: 1; }
 }

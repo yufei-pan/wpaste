@@ -399,6 +399,7 @@ window.addEventListener('storage', function(e) {
 	if (BOARD && e.key === MARK_KEY && pollTimer) fetchMessages();
 });
 function drawLoggedIn() {
+	keepOpened();       // a board set up elsewhere while this page was open goes into the list here
 	startPolling();
 	endWait();
 	lastKnownUpdate = 0;
@@ -1123,11 +1124,17 @@ function reactionButton(emoji, says, mine, may) {
 	return el;
 }
 
+// How long a tap that may be the second of a double one is not taken: 500 ms is Windows' default double-click time;
+// Android's double-tap timeout is 300 ms.
+const ACTION_HOLD_MS = 500;
+
 // Where the opening scrolled the page, something else stands where ＋ did, an emoji or the card's Delete, and the second tap
-// of a double tap would press it: until then no tap on the list counts. A key's click has no `detail`: it goes to what has
-// the focus, however far the page has scrolled.
-let scrolledUntil = 0;
-document.getElementById('messages').addEventListener('click', (e) => {
+// of a double tap would press it: until then no tap on the list counts, nor on the board's strip. So too on a page
+// reached from this site, from the start of its loading: the second tap of a double tap on a line of the list of boards
+// may land on what this page draws there, a Delete or Log out, and a phone may not count it as a second one (Delete,
+// below). A key's click has no `detail`: it goes to what has the focus, however far the page has scrolled.
+let scrolledUntil = document.referrer.startsWith(location.origin + '/') ? ACTION_HOLD_MS : 0;
+for (const id of ['messages', 'boardContext']) document.getElementById(id)?.addEventListener('click', (e) => {
 	if (!e.detail || performance.now() >= scrolledUntil) return;
 	e.preventDefault();
 	e.stopPropagation();
@@ -1427,7 +1434,9 @@ function buildMessage(message, time) {
 	const deleteButton = document.createElement('button');
 	deleteButton.textContent = 'Delete';
 	deleteButton.classList.add('delete-button');
-	deleteButton.onclick = function() { deleteMessage(message.id); };
+	// The second press of a double click deletes nothing: the first may have brought another card under it (a double click
+	// on Delete took two posts), and one on a line of the list of boards lands here on the board it led to.
+	deleteButton.onclick = function(e) { if (e.detail < 2) deleteMessage(message.id); };
 	buttonsContainer.appendChild(deleteButton);
 
 	if (textMode !== 'plain') {
@@ -1524,8 +1533,6 @@ function drawPluginButtons(container, message) {
 // board's clock, since it may have stored before it failed. But not once a 401
 // has stopped polling: the page then waits for a login, which starts it again, and
 // a refresh would draw a list and say "live" while nothing polls again.
-// 500 ms is Windows' default double-click time; Android's double-tap timeout
-// is 300 ms.
 //
 // ACTION_TIMEOUT bounds the wait for the answer (for its headers alone where
 // it is a plugin's, whose body is never read). An action is plugin code the
@@ -1535,7 +1542,6 @@ function drawPluginButtons(container, message) {
 // disabled and the board undrawn. So it counts as no answer (NO_ANSWER, which
 // holds for one that succeeds later too): its hold ends and the board redraws
 // again.
-const ACTION_HOLD_MS = 500;
 const ACTION_TIMEOUT = 30000;
 const actionHolds = new Set();      // the holds open now; a hold leaves it however it ends
 
@@ -1891,9 +1897,9 @@ function openModal(node) {
 	body.appendChild(node);
 	modal.hidden = false;
 	// A field before any button: what is typed or pasted then has a place to go (the setup dialog's first control is the
-	// secret's Copy button, not the code's field).
-	const focusable = body.querySelector('input') || body.querySelector('button, textarea, select');
-	if (focusable) focusable.focus();
+	// secret's Copy button, not the code's field). Without one the first link, else the dialog's Close, never a button of
+	// what it shows: a second Enter, meant for what opened the dialog, would press it.
+	(body.querySelector('input') || body.querySelector('a') || modal.querySelector('.modal-close')).focus();
 }
 
 function closeModal() {
@@ -1950,10 +1956,18 @@ function renderQR(container, text) {
 // ===========================================================================
 document.getElementById('boardForm').addEventListener('submit', async function(e) {
 	e.preventDefault();
-	const raw = document.getElementById('boardInput').value;
-	const slug = canonicalizeSlug(raw);
+	const field = document.getElementById('boardInput'), slug = canonicalizeSlug(field.value);
 	if (!slug) { showToast('A board\'s name needs a letter a to z or a digit, and “main” and “default” are the public board.'); return; }
-	if (slug === BOARD) { document.getElementById('boardInput').value = ''; return; }
+	// The board that is shown needs no going to, unless it is gone, or the page can't tell: a locked one polls no more.
+	if (slug === BOARD && !boardMissing() && !BOARD_LOCKED) { field.value = ''; return; }
+	goToBoard(slug);
+});
+
+// Whether the board of this page is not there, by the server's last answer: never set up, or removed.
+function boardMissing() { return connState === 'missing'; }
+
+// Leads to a board by its name: there, to its login, or, for a name that is free, to its setup.
+async function goToBoard(slug) {
 	let r;
 	try {
 		r = await fetch('/b/' + slug + '/access');
@@ -1967,7 +1981,60 @@ document.getElementById('boardForm').addEventListener('submit', async function(e
 	} else if (j.action === 'login') {
 		openLoginModal(j.slug, j.display);
 	}
-});
+}
+
+// ===========================================================================
+// The boards this browser has opened: each is kept in it under a key of its own, with the time it was last opened, so
+// that pages which load at the same moment lose none of them. A board goes in as its page is loaded and as a login to
+// it is drawn, and out by its × or once the server says that it is gone. A line shows the name in the board's address:
+// the one it calls itself is its maker's, and may read like another's. With storage blocked the list is empty.
+// ===========================================================================
+const OPENED_KEY = 'wpaste-opened:';       // + the board's name
+function openedBoards() {
+	try {
+		const when = (slug) => localStorage.getItem(OPENED_KEY + slug);
+		return Object.keys(localStorage).filter((key) => key.startsWith(OPENED_KEY))
+			.map((key) => key.slice(OPENED_KEY.length))
+			.filter((slug) => slug && canonicalizeSlug(slug) === slug).sort((a, b) => when(b) - when(a));
+	} catch (e) { return []; }
+}
+function keepOpened() {
+	try { localStorage.setItem(OPENED_KEY + BOARD, Date.now()); } catch (e) { /* storage blocked */ }
+}
+if (document.body.dataset.boardState) keepOpened();
+
+document.getElementById('boardsBtn').onclick = function() {
+	const boards = openedBoards(), node = document.createElement('div');
+	// The board one is on is no link: that would load the page anew, and a text half typed would go.
+	const lines = boards.map((slug) => `<li>
+			${slug === BOARD ? `<span><b>${slug}</b> (this board)</span>` : `<a href="/b/${slug}"><b>${slug}</b></a>`}
+			<button type="button" aria-label="Forget ${slug}" title="Forget">×</button></li>`);
+	node.innerHTML = `
+		<h3 class="modal-title">Boards you have opened</h3>
+		${lines.length ? `<ul class="opened-boards">${lines.join('')}</ul>`
+			: '<p class="modal-sub">Boards you open show up here.</p>'}
+		<p class="modal-sub">This list is kept in this browser only.</p>`;
+	openModal(node);
+	node.querySelectorAll('li').forEach((line, i) => {
+		const slug = boards[i], forget = line.lastElementChild;
+		// Off the list. Its line stays, struck out and dead, and says why where the × was, so that nothing moves under
+		// a finger: a second tap on × would forget the next board.
+		const strike = (said) => {
+			localStorage.removeItem(OPENED_KEY + slug);
+			if (!line.inert) forget.textContent = said;
+			line.inert = true;
+		};
+		forget.onclick = () => strike('forgotten');
+		// Only the server's own word takes a board off: a proxy in front of one that is down answers too, and a name made
+		// up at random is lost for good.
+		fetch(`/b/${slug}/access`).then((r) => r.json()).then((j) => {
+			if (j.ok === true && j.slug === slug && j.exists === false) strike('removed');
+		}).catch(() => {});
+	});
+	// Not closed at the tap on a line, or the second click of a double one would land on what lies under the list, but
+	// as the page is left, so that Back shows no list.
+	onpagehide = () => { if (node.isConnected) closeModal(); };
+};
 
 function openSetupModal(slug, display, secret, otpauth) {
 	const node = document.createElement('div');
@@ -2001,8 +2068,14 @@ function openSetupModal(slug, display, secret, otpauth) {
 		fd.append('code', code);
 		fd.append('display', display);
 		const r = await post('/b/' + slug + '/setup', fd);
-		// Closed first: Back would show this page as it was left, the secret on it.
-		if (r.ok) { closeModal(); window.location = '/b/' + slug; return; }
+		if (r.ok) {
+			closeModal();	// first: Back would show this page as it was left, the secret on it
+			if (slug !== BOARD) { window.location = '/b/' + slug; return; }
+			// On that board's own page nothing is loaded anew, as at a login, so a text half typed stays.
+			announceLogin(slug);
+			drawLoggedIn();
+			return;
+		}
 		const j = await r.json().catch(() => ({}));
 		document.getElementById('modalErr').textContent = j.message || 'Setup failed.';
 	};
@@ -2050,6 +2123,8 @@ function openLoginModal(slug, display, again = () => {}) {
 			node.waiting.forEach((send) => send());
 			return;
 		}
+		// Removed since this page learnt of it: on to where the field leads for a free name, its setup.
+		if (r.status === 404) { if (node.isConnected) goToBoard(slug); return; }
 		const j = await r.json().catch(() => ({}));
 		if (j.next_code) {
 			if (!before.endsWith(typed)) before = (before + typed).slice(-12);	// one sent twice counts once
@@ -2196,7 +2271,7 @@ function renderBoardContext() {
 	const lo = document.getElementById('ctxLogout');
 	if (lo) lo.onclick = doLogout;
 	const li = document.getElementById('ctxLogin');
-	if (li) li.onclick = function() { openLoginModal(BOARD, BOARD_DISPLAY); };
+	if (li) li.onclick = function() { if (boardMissing()) goToBoard(BOARD); else openLoginModal(BOARD, BOARD_DISPLAY); };
 }
 
 // The page came drawn in the board's state (index.html), taken above: draw it

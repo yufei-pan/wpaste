@@ -66,8 +66,11 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     return answer.json();
   };
   const session = (answer) => ({ name: 'session', value: /session=([^;]+)/.exec(answer.headers.get('set-cookie'))[1], url: HOME });
-  const newBoard = async (perm = 'private', { owner = true, display = '' } = {}) => {
-    const path = `/b/${display ? 'b-x-b' : `check-${run}-${++count}`}`, board = { path, secret: 'A'.repeat(32) };
+  // A name no board has had.
+  const unused = () => `/b/check-${run}-${++count}`;
+  const newBoard = async (perm = 'private', options = {}) => {
+    const { owner = true, display = '', path = display ? '/b/b-x-b' : unused() } = options;
+    const board = { path, secret: 'A'.repeat(32) };
     const setup = await fetch(`${SERVER}${path}/setup`, { method: 'POST', headers: NO_WAIT,
       body: new URLSearchParams({ secret: board.secret, code: await code(board.secret), display }) });
     if (!setup.ok) throw new Error(`setup answered ${setup.status}`);
@@ -1461,6 +1464,364 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await other.waitForURL(`**${known.path}`);
   });
 
+  // --- The boards this browser has opened
+  const showBoards = (p) => button(p, 'Boards you have opened').click();
+  const slugOf = (board) => board.path.slice(3);
+  // What the open list says, a line for each board: its name, and why it is struck out.
+  const listed = (p) => p.locator('.opened-boards li').evaluateAll((all) => all.map((line) =>
+    [...line.children].map((part) => part.textContent).filter((text) => text !== '×').join(': ')));
+  const places = (p) => p.locator('.opened-boards li').evaluateAll((all) => all.map((line) => line.getBoundingClientRect().top));
+  // What it says when it is opened anew.
+  const listedNow = async (p) => { await p.keyboard.press('Escape'); await showBoards(p); return listed(p); };
+  const removes = (board) => call(board, '/delete_board', {});
+  // A tap on the name in a struck line, which leads nowhere.
+  const tapDead = async (p, line) => {
+    const url = p.url();
+    await tap(p.locator('.opened-boards li').nth(line).locator('b'));
+    await sleep(500);
+    same('the page after a tap on a struck line', [p.url(), await p.getByRole('dialog').isVisible()], [url, true]);
+  };
+
+  step('A board once opened is in the list on every page, the last opened first; a tap goes there, and Back shows no list', async () => {
+    const [one, two, three] = [await newBoard(), await newBoard('read', { owner: false }), await newBoard('private', { owner: false })];
+    const p = await open('/');
+    await showBoards(p);
+    await says(p, 'Boards you open show up here.');
+    await says(p, 'This list is kept in this browser only.');
+    await button(p, 'Close').click();
+    for (const { path } of [one, two, three]) {
+      await p.goto(HOME + path);
+      await p.locator(LIVE).waitFor({ state: 'attached' });
+    }
+    // A name that was never set up is no board, and stays out.
+    await p.goto(HOME + unused());
+    await until('the dot', () => dotSays(p), 'no board');
+    await p.goto(HOME + one.path.toUpperCase().replace('/B/', '/b/'));
+    await p.locator(LIVE).waitFor({ state: 'attached' });
+    // A locked board is in it too, and the one that is shown is no link: a tap would lose what is typed.
+    await box(p).fill('half typed');
+    await showBoards(p);
+    same('the list', await listed(p), [`${slugOf(one)} (this board)`, slugOf(three), slugOf(two)]);
+    same('its links', await p.locator('.opened-boards a').allTextContents(), [slugOf(three), slugOf(two)]);
+    await tap(p.locator('.opened-boards li').first().locator('span'));
+    same('the text box', await box(p).inputValue(), 'half typed');
+    await p.goto(HOME);
+    await showBoards(p);
+    const link = p.getByRole('link', { name: slugOf(two) });
+    // A tab of its own leaves the list open here.
+    const tab = await brings('page', context, () => link.click({ modifiers: ['ControlOrMeta'] }));
+    await tab.waitForURL(`**${two.path}`);
+    await tab.close();
+    same('the list is open', await link.isVisible(), true);
+    // A browser keeps the page as it was left and shows that at Back; the driver's loads it anew, so it is looked at as it
+    // is left.
+    await p.evaluate(() => addEventListener('pagehide', () =>
+      sessionStorage.setItem('left', document.querySelector('[role=dialog]').checkVisibility() ? 'with the list' : 'without')));
+    await tap(link);
+    await p.waitForURL(`**${two.path}`);
+    same('the page was left', await p.evaluate(() => sessionStorage.getItem('left')), 'without');
+    await p.goto(HOME);
+    same('the list', await listedNow(p), [slugOf(two), slugOf(one), slugOf(three)]);
+  }, BOTH, EVERY);
+
+  step('× takes one board off the list, also at a double tap and with another tab open; Enter twice on the button goes to the last one', async () => {
+    const boards = [await newBoard(), await newBoard(), await newBoard()], names = boards.map(slugOf).reverse();
+    const p = await open(boards[0]);
+    // The only board there is, and the one that is shown: Enter twice opens the list and closes it.
+    await button(p, 'Boards you have opened').focus();
+    await p.keyboard.press('Enter');
+    await says(p, '(this board)');
+    await p.keyboard.press('Enter');
+    same('the list is open', await p.getByRole('dialog').isVisible(), false);
+    const home = await open('/');
+    await showBoards(home);
+    for (const board of boards.slice(1)) await (await open(board)).close();
+    const other = await open('/');
+    await showBoards(other);
+    const forget = button(other, `Forget ${names[1]}`), at = await forget.boundingBox();
+    for (let i = 0; i < 2; i++) await other.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await until('the list', () => listed(other), [names[0], `${names[1]}: forgotten`, names[2]]);
+    await tapDead(other, 1);
+    // This tab's list is from before the two others were opened.
+    await button(home, `Forget ${names[2]}`).click();
+    same('the list', await listedNow(home), [names[0]]);
+    // By the keyboard one goes on from where the × was, and a second Enter forgets no other.
+    for (const board of boards.slice(1)) await (await open(board)).close();
+    await other.reload();
+    await showBoards(other);
+    await button(other, `Forget ${names[0]}`).focus();
+    await other.keyboard.press('Enter');
+    await other.keyboard.press('Enter');
+    same('the list', await listed(other), [`${names[0]}: forgotten`, names[1]]);
+    await other.keyboard.press('Tab');
+    same('what has the focus', await other.evaluate(() => document.activeElement.textContent), names[1]);
+    for (const board of boards.slice(1)) await (await open(board)).close();
+    await other.reload();
+    await button(other, 'Boards you have opened').focus();
+    await other.keyboard.press('Enter');
+    await other.getByRole('dialog').waitFor();
+    await other.keyboard.press('Enter');
+    await other.waitForURL(`**${boards[2].path}`);
+  });
+
+  step('A board that is gone is struck out in the list and then off it; nothing but the board\'s own server says so', async () => {
+    const boards = [await newBoard(), await newBoard(), await newBoard()], names = boards.map(slugOf).reverse(), p = await open('/');
+    for (const board of boards) await (await open(board)).close();
+    await removes(boards[1]);
+    // A proxy in front of a server that is down answers with a page of its own, or anything else.
+    const answers = [(r) => r.abort(), (r) => r.fulfill({ status: 404, body: '<h1>Not Found</h1>' }),
+      (r) => r.fulfill({ status: 404, json: { exists: false } }), (r) => r.fulfill({ status: 200, json: null })];
+    for (const answer of answers) {
+      let asked = 0;
+      const back = await stand(p, /\/access$/, async (r) => { await answer(r); asked++; });
+      same('the list', await listedNow(p), names);
+      await until('the boards asked for', () => asked, 3);
+      await sleep(200);
+      same('the list after another\'s answer', await listed(p), names);
+      await back();
+    }
+    const [asked, go] = await held(p, /\/access$/);
+    await listedNow(p);
+    await asked;
+    const before = await places(p);
+    go();
+    await until('the list', () => listed(p), [names[0], `${names[1]}: removed`, names[2]]);
+    same('the places of its lines', await places(p), before);
+    await tapDead(p, 1);
+    await p.unroute(/\/access$/);
+    same('the list', await listedNow(p), [names[0], names[2]]);
+  });
+
+  step('A long list and a long name fit in the dialog, and a line says the name of a board\'s address', async (width) => {
+    // What a board calls itself is its maker's, and may read like another's.
+    const marked = await newBoard('private', { display: '<b>x</b>' }), p = await open(marked);
+    const long = ['w'.repeat(64), ...[20, 24, 28, 32, 36, 40].map((length) => 'made-up-'.repeat(9).slice(0, length) + 'x')];
+    await p.evaluate((names) => names.forEach((name, i) => localStorage.setItem('wpaste-opened:' + name, 99 - i)),
+      [...long, ...[...Array(20).keys()].map((i) => `made-up-${run}-${i}`)]);
+    await p.goto(HOME);
+    // None of these was ever set up, so each would be struck out: held back.
+    const back = await stand(p, /\/access$/, (r) => r.abort());
+    await showBoards(p);
+    same('the list', (await listed(p)).slice(0, 2), ['b-x-b', 'w'.repeat(64)]);
+    same('where it leads', await p.locator('.opened-boards a').first().getAttribute('href'), marked.path);
+    same('the page is as wide as', await wide(p), width);
+    same('the dialog scrolls sideways', await p.locator('.modal-card').evaluate((el) => el.scrollWidth > el.clientWidth), false);
+    same('each × is on the screen', await p.locator('.opened-boards button').evaluateAll((all) =>
+      all.filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return left < 0 || right > innerWidth || width < 44; }).length), 0);
+    const last = p.locator('.opened-boards li').last();
+    await last.scrollIntoViewIfNeeded();
+    same('the last line is on the screen', await onScreen(last), true);
+    // However long a name is, forgetting it moves nothing.
+    await p.locator('.modal-card').evaluate((el) => el.scrollTo(0, 0));
+    const before = await places(p);
+    for (const name of long) await button(p, `Forget ${name}`).evaluate((el) => el.click());
+    same('the first lines', (await listed(p)).slice(1, 8), long.map((name) => `${name}: forgotten`));
+    same('the places of its lines', await places(p), before);
+    await back();
+    // What names no board is none of the list's.
+    await p.evaluate(() => {
+      localStorage.clear();
+      for (const name of ['', '../x', 'X', 'main', 'a b']) localStorage.setItem(`wpaste-opened:${name}`, '1');
+      localStorage.setItem('wpaste-name', 'x');
+    });
+    same('the list', await listedNow(p), []);
+  }, BOTH);
+
+  step('Boards opened at the same moment are all in the list', async () => {
+    const boards = [];
+    for (let i = 0; i < 8; i++) boards.push(await newBoard());
+    const p = await open('/');
+    await Promise.all(boards.map((board) => open(board)));
+    await showBoards(p);
+    same('the list', (await listed(p)).sort(), boards.map(slugOf).sort());
+  }, BOTH, EVERY);
+
+  step('A double click on a line of the list goes to its board and presses nothing there or under it', async () => {
+    // There anyone may delete: the browser keeps the login of the board made last alone.
+    const [there, here] = [await newBoard('public'), await newBoard()], texts = [...Array(6).keys()].map((i) => `post ${i}`);
+    for (const board of [there, here]) {
+      for (const text of texts) await post(board, text);
+    }
+    await (await open(there)).close();
+    const p = await open(here, { before: (p) => p.addInitScript(() =>
+      addEventListener('click', () => { window.tappedAt = performance.now(); }, true)) });
+    const middle = (b) => [b.x + b.width / 2, b.y + b.height / 2];
+    const under = () => button(card(p, 'post 2'), 'Delete');
+    // A card's Delete is brought to the height of a line, where it may stand by chance; and for good: cards drawn on
+    // the way there move it, in WebKit.
+    const brought = (y) => until('the Delete is at the line', async () => {
+      const off = middle(await under().boundingBox())[1] - y;
+      await p.evaluate((by) => scrollBy(0, by), off);
+      await sleep(300);
+      return Math.abs(middle(await under().boundingBox())[1] - y) < 2;
+    });
+    // This board's list open, a Delete under the line that leads to that one: where to click.
+    const overLine = async () => {
+      await p.goto(HOME + here.path);
+      await until('the cards', () => cards(p), texts.length);
+      await showBoards(p);
+      const line = await p.getByRole('link', { name: slugOf(there) }).boundingBox();
+      const x = middle(await under().boundingBox())[0], y = middle(line)[1];
+      same('the Delete is within the line', x > line.x && x < line.x + line.width, true);
+      await brought(y);
+      return [x, y];
+    };
+    const arrived = () => until('the page', () => new URL(p.url()).pathname, there.path);
+
+    // The next page takes a moment to come, as over a network: the second tap lands on the page being left, and may
+    // count as a first one, so only the list over that page keeps it from the Delete.
+    let at = await overLine();
+    const slowly = async (r) => { await sleep(700); await r.continue().catch(() => {}); };
+    const back = await stand(p, `**${there.path}`, slowly);
+    for (let i = 0; i < 2; i++) await p.mouse.click(...at);
+    // (waitForURL takes the first of two goings for failed, in Firefox.)
+    await arrived();
+    await p.locator(LIVE).waitFor({ state: 'attached' });
+    same('the board that was left', await posts(here), [...texts].reverse());
+    await back();
+
+    // The next board is drawn before the second click, which finds a Delete there half a second on, as a second one.
+    at = await overLine();
+    await p.mouse.click(...at);
+    await arrived();
+    await until('the cards', () => cards(p), texts.length);
+    await brought(at[1]);
+    await sleep(500);
+    same('under the pointer', await p.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent, at), 'Delete');
+    await p.mouse.down({ clickCount: 2 });
+    await p.mouse.up({ clickCount: 2 });
+    await sleep(500);
+    same('the board it led to', await posts(there), [...texts].reverse());
+
+    // A phone may count both taps of a double one as a first: right after a board is reached a tap presses nothing,
+    // and a later one does. Tried again where the page took longer than that to come.
+    await until('a tap within half a second of leaving', async () => {
+      const before = await posts(there);
+      await p.goto(HOME + here.path);
+      await showBoards(p);
+      await p.getByRole('link', { name: slugOf(there) }).click();
+      await arrived();
+      const first = button(p.locator('.message').first(), 'Delete');
+      await first.waitFor();
+      same('it is on the screen', await onScreen(first), true);
+      await tap(first);
+      const tapped = await p.evaluate(() => window.tappedAt);
+      same('the tap landed', tapped > 0, true);
+      if (tapped >= 500) return false;
+      await sleep(500);
+      same('the board it led to', await posts(there), before);
+      await tap(first);
+      await until('the posts left', async () => (await posts(there)).length, before.length - 1);
+      return true;
+    });
+  }, BOTH, EVERY);
+
+  step('Nor does its second tap log one out of the board it goes to; a later one does', async () => {
+    const board = await newBoard();
+    await (await open(board)).close();
+    const p = await open('/');
+    // Pressed in the page itself, and tried again where the page took longer than that to come.
+    const tapped = () => p.evaluate(() => {
+      const early = performance.now() < 450;
+      if (early) document.getElementById('ctxLogout').dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+      return early;
+    });
+    await until('a tap within half a second of leaving', async () => {
+      await p.goto(HOME);
+      await showBoards(p);
+      await p.getByRole('link', { name: slugOf(board) }).click();
+      await until('the page', () => new URL(p.url()).pathname, board.path);
+      await p.locator(LIVE).waitFor({ state: 'attached' });     // the page's script has bound it
+      return tapped();
+    });
+    await sleep(600);
+    await p.reload();
+    await button(p, 'Settings').waitFor();
+    await sleep(600);
+    await button(p, 'Log out').click();
+    await says(p, 'This board is private.');
+  }, BOTH);
+
+  step('A board set up elsewhere while its page was open is in the list once one has logged in there', async () => {
+    const path = unused(), p = await open(path, { ready: '[data-state=missing]' });
+    const board = await newBoard('private', { owner: false, path });
+    await says(p, 'This board is private.');
+    await button(p, 'Enter code').click();
+    await giveCode(p, board);
+    await button(p, 'Settings').waitFor();
+    await showBoards(p);
+    same('the list', await listed(p), [`${slugOf(board)} (this board)`]);
+  });
+
+  step('A page that was locked as its board was removed leads to its setup, by its name and by a login', async () => {
+    const board = await newBoard('private', { owner: false }), p = await open(board);
+    await says(p, 'This board is private.');
+    await removes(board);
+    await p.getByLabel('Private board name').fill(slugOf(board));
+    await p.keyboard.press('Enter');
+    await says(p, `Create board “${slugOf(board)}”`);
+    await button(p, 'Close').click();
+    await button(p, 'Enter code').click();
+    await giveCode(p, board);
+    await says(p, `Create board “${slugOf(board)}”`);
+  });
+
+  step('The board field says whole what it is for at every width, on the main board, which has the most beside it', async () => {
+    const p = await open('/');
+    for (const width of [320, 360, 375, 390, 600, 899, 900, 1280]) {
+      await p.setViewportSize({ width, height: 760 });
+      same(`the page at ${width}`, await wide(p), width);
+      same(`the hint's room at ${width}`, await p.getByLabel('Private board name').evaluate((el) => {
+        const style = getComputedStyle(el), pen = document.createElement('canvas').getContext('2d');
+        pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return pen.measureText(el.placeholder).width <= el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      }), true);
+    }
+  });
+
+  step('The page of a board that is gone leads to its setup, by Log in and by its name', async () => {
+    const board = await newBoard(), p = await open(board);
+    await removes(board);
+    await until('the dot', () => dotSays(p), 'no board');
+    const byName = async () => {
+      await p.getByLabel('Private board name').fill(slugOf(board));
+      await p.keyboard.press('Enter');
+      await says(p, `Create board “${slugOf(board)}”`);
+    };
+    await byName();                     // on the page that was open as it went
+    await p.goto(HOME + board.path);    // and by a bookmark
+    await until('the dot', () => dotSays(p), 'no board');
+    await byName();
+    await button(p, 'Close').click();
+    await button(p, 'Log in').click();
+    await says(p, `Create board “${slugOf(board)}”`);
+    const secret = await p.locator('#secretText').textContent();
+    await p.keyboard.type(await code(secret));
+    await p.keyboard.press('Enter');
+    await button(p, 'Settings').waitFor();
+    await send(p, 'a new board');
+    await card(p, 'a new board').waitFor();
+    made.push({ path: board.path, secret });
+    same('the list', (await showBoards(p), await listed(p)), [`${slugOf(board)} (this board)`]);
+  });
+
+  step('What was typed on the page of a board that is gone is there once the board is set up from it', async () => {
+    const board = await newBoard(), p = await open(board);
+    await box(p).fill('half typed');
+    await removes(board);
+    await until('the dot', () => dotSays(p), 'no board');
+    await p.getByLabel('Private board name').fill(slugOf(board));
+    await p.keyboard.press('Enter');
+    await says(p, `Create board “${slugOf(board)}”`);
+    const secret = await p.locator('#secretText').textContent();
+    await p.keyboard.type(await code(secret));
+    await p.keyboard.press('Enter');
+    await until('the dot', () => dotSays(p), 'live');
+    made.push({ path: board.path, secret });
+    same('a dialog is over the page', await p.getByRole('dialog').isVisible(), false);
+    same('the text box', await box(p).inputValue(), 'half typed');
+  });
+
   step('A login opens every tab of the board, though the list one asked for before it comes last', async () => {
     const board = await newBoard('read', { owner: false });
     for (let i = 0; i < 13; i++) await post(board, `post ${i}`);
@@ -1575,6 +1936,24 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'Enter the current code');
   });
 
+  step('A double click on Delete takes one post, though the next card\'s Delete comes under its second', async () => {
+    const board = await newBoard();
+    for (const text of ['one', 'two', 'three']) await post(board, text);
+    const p = await open(board);
+    await until('the cards', () => cards(p), 3);
+    const at = (text) => button(card(p, text), 'Delete').boundingBox();
+    const first = await at('three');
+    await p.mouse.click(first.x + first.width / 2, first.y + first.height / 2);
+    await until('the cards', () => cards(p), 2);
+    same('the next card\'s Delete is where that one was', Math.abs((await at('two')).y - first.y) < 2, true);
+    await p.mouse.down({ clickCount: 2 });
+    await p.mouse.up({ clickCount: 2 });
+    await sleep(500);
+    same('the board', await posts(board), ['two', 'one']);
+    await tap(button(card(p, 'two'), 'Delete'));        // and one tap is one post
+    await until('the board', () => posts(board), ['one']);
+  }, BOTH, EVERY);
+
   step('Delete and Delete all: what can\'t be deleted says why, and an ended login asks for the code', async () => {
     const board = await newBoard(), p = await open(board);
     for (const text of ['one', 'two', 'three']) await post(board, text);
@@ -1634,6 +2013,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   step('With the site\'s storage blocked the board, its theme and a book work', async () => {
     const block = () => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } });
     const board = await newBoard(), p = await open(board, { before: (p) => p.addInitScript(block) });
+    await showBoards(p);
+    await says(p, 'Boards you open show up here.');
+    await button(p, 'Close').click();
     const reader = await read(board, 'plain_book', {}, { before: (p) => p.addInitScript(block) });
     await until('the book', async () => (await inView(reader)).startsWith('Chapter 1|'));
     await p.bringToFront();
@@ -2211,6 +2593,7 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const board = await chat('reactions', 'private', { owner: false });
     await post(board, 'a post');
     await button(p, 'Log in').click();
+    await says(p, 'Enter the current code');       // once the server has said that the board is there now
     await giveCode(p, board);
     await button(card(p, 'a post'), 'React').click();
     await until('what it offers', () => offered(card(p, 'a post')), EMOJI);
@@ -2399,6 +2782,10 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
       await button(p, 'Log out').last().click();
       await says(p, 'This board is private.');
       same(`${colorScheme}, a closed board`, await unreadable(p), []);
+      await p.evaluate((name) => localStorage.setItem(`wpaste-opened:${name}`, '1'), `check-${run}-none`);
+      await showBoards(p);
+      await p.getByText('removed', { exact: true }).waitFor();
+      same(`${colorScheme}, the list of boards`, await unreadable(p), []);
       await p.goto(HOME);
       await p.getByLabel('Private board name').fill(`check-${run}-none`);
       await p.keyboard.press('Enter');
