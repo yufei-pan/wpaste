@@ -11,6 +11,7 @@ Storage:
   - boards/<slug>/index.tsv   per-board TSVZ message index (same shape as the
                               default board's mainIndex.tsv).
   - boards/<slug>/<date>/<id>.<ext>   per-board files.
+  - boards/.used          when each board was last used, written by the sweep (app.py, last_uses).
 
 Registry row (mirrors the project-wide TSVZ "offset" gotcha: the value list
 INCLUDES the key at element [0], but writes assign only the trailing columns):
@@ -21,6 +22,7 @@ INCLUDES the key at element [0], but writes assign only the trailing columns):
 A row may have one cell more, [7]: the board's switches (is_on). The header line keeps its seven names, as the wpaste
 command (another repo) reads no registry whose first line it doesn't know; TSVZ takes a row that is longer than it.
 '''
+import contextlib
 import datetime
 import hmac
 import os
@@ -220,6 +222,7 @@ class Boards:
         self.registry = TSVZ.TSVZed(registry_file, header=REGISTRY_HEADER, verbose=False)
         self._states = {}             # slug -> BoardState
         self._wrong = {}              # slug -> deque: when its last wrong codes came (try_code)
+        self._used = {}               # slug -> when it was last used since the start, in ns (note_use)
         # Reentrant: mutators hold it across a read-modify-write AND call the
         # readers below (which also take it).
         self._lock = threading.RLock()
@@ -343,25 +346,34 @@ class Boards:
         secret = new_secret()
         return secret if self._change(slug, secret=secret, tokens=[]) else None
 
-    def delete(self, slug):
-        '''Remove a board: drop its registry row, live state, and files.'''
+    def delete(self, slug, unused_since=None):
+        '''Remove a board: drop its registry row, live state, and files. With `unused_since` (a time in ns) only when it
+        holds no post's file and nobody has used it after that: asked here, once nobody can store a post or begin a
+        request on it, as either may have come since the caller looked. Whether it was removed.'''
         with self._lock:
-            existed = slug in self.registry
-            if existed:
-                del self.registry[slug]
-            self._wrong.pop(slug, None)
-            st = self._states.pop(slug, None)
+            st = self._states.get(slug)
+            with st.rows if st is not None else contextlib.nullcontext():
+                if unused_since is not None and (self._used.get(slug, 0) > unused_since or self.holds_files(slug)):
+                    return False
+                if st is not None:
+                    st.deleted = True       # a post being stored has its row by now, or finds the board gone
             if st is not None:
-                with st.rows:               # a post being stored has its row by now, or finds the board gone
-                    st.deleted = True
+                del self._states[slug]
                 # Stop the per-board index's append thread before removing its file,
                 # or it errors flushing to a path that no longer exists.
                 try:
                     st.index.close()
                 except Exception:
                     pass
-            # Out of the name's way first: the name can be set up again at once, whatever becomes of the removal.
+            # Out of the name's way first: the name can be set up again at once, whatever becomes of the removal. And
+            # before its row goes: where the disk refuses, the board stays whole, and is loaded anew when it is next
+            # asked for.
             aside = self._set_aside(slug)
+            existed = slug in self.registry
+            if existed:
+                del self.registry[slug]
+            self._wrong.pop(slug, None)
+            self._used.pop(slug, None)
         if aside:
             shutil.rmtree(aside, ignore_errors=True)
             if os.path.exists(aside):
@@ -386,6 +398,21 @@ class Boards:
                 return any(os.listdir(day.path) for day in entries if day.is_dir())
         except FileNotFoundError:           # never opened, so it has no folder yet (or deleted this moment)
             return False
+
+    # --- use -----------------------------------------------------------------
+    def note_use(self, slug):
+        '''Somebody uses the board now (app.py, resolve). In memory, and written down by the sweep (app.py, last_uses):
+        a full or read-only disk keeps nobody from their board.'''
+        with self._lock:
+            if slug in self.registry:
+                self._used[slug] = time.time_ns()
+
+    def used(self, meta):
+        '''When a board was last used, in ns, as far as this process knows: what note_use has noted since the start, and
+        never before the board was made (the file of uses may still hold the time of one that had the name before). One
+        whose row is damaged there counts as used now, and stays.'''
+        made = int(meta['created']) * 10**9 if meta['created'].isdecimal() else time.time_ns()
+        return max(self._used.get(meta['slug'], 0), made)
 
     # --- codes ---------------------------------------------------------------
     def try_code(self, slug, typed, most):
@@ -431,6 +458,7 @@ class Boards:
         token = secrets.token_urlsafe(18)
         with self._lock:
             tokens = deque([*self._tokens(slug), token], maxlen=self.max_sessions)     # evicts the oldest when full
+            self.note_use(slug)
             return token if self._change(slug, tokens=tokens) else None
 
     def revoke_token(self, slug, token):

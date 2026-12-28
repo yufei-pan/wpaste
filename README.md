@@ -62,7 +62,7 @@ it can't write `mainIndex.tsv` or `boards.nsv`, or can't read or make `.wpaste_s
 
 Configurable keys: `BASE_DIR`, `INDEX_FILE`, `INDEX_REWRITE_INTERVAL`,
 `RETENTION_TIME`, `MAX_CONTENT_LENGTH`, `HOST`, `PORT`, `DEBUG`, plus the private-board keys `BOARDS_DIR`, `REGISTRY_FILE`,
-`SECRET_KEY`, `MAX_SESSIONS`, `PREFER_SECURE_COOKIES`,
+`SECRET_KEY`, `MAX_SESSIONS`, `PREFER_SECURE_COOKIES`, `EMPTY_BOARD_LIFE` (Private boards),
 `TOTP_BOARD_MAX_FAILURES`, `TRUSTED_PROXY_HOPS`. Sizes accept bytes or strings like
 `"16GB"`/`"100MB"`; durations accept seconds or strings like `"4h"`/`"30m"`
 (neither can be negative). `BASE_DIR` and `BOARDS_DIR` must be two folders, and `BASE_DIR` must not lie inside
@@ -111,7 +111,9 @@ of the board that is still open from before must be reloaded once: until then it
 in and keeps the cookie must now send the header `X-Wpaste` with its POSTs (below). `TOTP_MAX_FAILURES`,
 `TOTP_LOCKOUT_TIME`, `ACCESS_RATE_LIMIT` and `ACCESS_RATE_WINDOW` are gone (ignored, with a log line), and
 `TOTP_BOARD_MAX_FAILURES` counts a day, not five minutes: a config copied from an earlier example says 20, twice the
-default (Private boards). A code in the address (`?totp=`) is no longer read: send it in the `X-TOTP` header.
+default (Private boards). A code in the address (`?totp=`) is no longer read: send it in the `X-TOTP` header. Private
+boards that hold nothing and that nobody uses are now removed after 31 days, counted from the first start of this
+version (Private boards): set `EMPTY_BOARD_LIFE` to `0` before the restart to keep them all.
 
 **Upgrading from a version before 2026-12-13?** Four things change. Brotli is a new requirement: install
 it into the Python the server runs in before the
@@ -186,6 +188,11 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   board typed in the box (`My Board` for `my-board`); any other name is stored as the board's address name.
 - **Existing board** → if it's private you're asked for a code; if it allows
   public reading you just see it.
+- **Boards you have opened** → the button at the left of the box lists them by the name in their address, the last
+  opened first, so a long random name for one afternoon needs no writing down: tap one to go there, or × to take it off
+  the list. One that is gone is struck out and then drops off by itself. The list is kept in that browser only, where
+  anybody who uses the browser can read it, and it is no login: a private board still asks for its code once the login
+  has ended.
 - A board owner (anyone holding the code) can set the board's **permission**
   level and **retention** (*Auto-delete*: `30m`, `4h`, `7d`; a number alone is seconds, `0` is never, empty is the
   site's default) from *Settings*, which asks before it saves a retention that deletes posts at once:
@@ -201,6 +208,27 @@ protected by a **TOTP** authenticator code — no usernames, no passwords.
   newer login silently evicts the oldest device. A login lasts 31 days from the
   last page load; a logged-in board's tab left open asks for its page once a day,
   so it stays logged in.
+
+**An empty board goes by itself.** A private board that holds nothing and that nobody has used for `EMPTY_BOARD_LIFE`
+(31 days; `0` keeps every board) is removed for good: its code stops working, and its name is free for anyone. Using it
+is posting to it, deleting from it, reacting there, and anything done while logged in: having its page open, or a script
+that sends its code. So opening it at least once in every 31 days while logged in keeps it. A visit without a login
+doesn't count, and a board that holds a post stays, however long nobody comes. The server's log says how many went, and
+names none. When each board was last used is kept in `boards/.used`; while that file can't be written no board goes, and
+the log says so. The time counts while the server runs: after more than a day without it, or with a clock that was
+wrong, every board counts as used just then.
+
+**A removed board comes back** from a backup of the server's data that was made while it was there; where the name has
+been set up again since, this replaces that board, whose code stops working. With the server stopped, put its folder
+back into `boards/` (a board that was never opened has none), add its row to the end of `boards.nsv`, which is the last
+line of the backup's `boards.nsv` that begins with its name, and delete `boards/.used`, so that every board counts from
+the next start. Then start the server. For a board `my-board`:
+
+```bash
+cp -a BACKUP/boards/my-board boards/
+grep -a -P '^my-board\x00' BACKUP/boards.nsv | tail -n 1 >> boards.nsv
+rm boards/.used
+```
 
 **Features on this board.** The same *Settings* turn features on and off for that board alone. Three make a board more
 like a chat; each is off until the board's owner turns it on, and what they turn on or off shows on every open page by
@@ -862,7 +890,7 @@ def preview(post, ctx):
 - Arabic and Hebrew read from the right: the text box, each line of a plain post and each top-level block of a Markdown one take their direction from their first letter. Code in a Markdown post reads from the left, and each line of a code block takes its own direction
 - A long text post that holds right-to-left characters (Arabic, Hebrew, or an invisible direction mark such as U+200F) wraps after any character, mid-word, because Safari's engine can freeze on text that runs in both directions ([WebKit bug 336117](https://bugs.webkit.org/show_bug.cgi?id=336117); real Safari was not checked): a plain post of more than 1,600 characters with a single such character, from end to end; the blocks of a Markdown post that hold one, once they come to more than 500 characters; and an HTML post all through, once it passes 500. *Copy* still gives the text as it was posted. What can still be slow, and when this goes: `docs/limitations.md`
 - Light and dark themes: the page follows the device's setting, and the switch in the top bar picks one instead (remembered in that browser; switching back to the device's own scheme makes it automatic again). In dark, a post that sets its own colours shows on a light card
-- Private boards protected by an authenticator-app code (TOTP)
+- Private boards protected by an authenticator-app code (TOTP), a list of those this browser has opened, and none left over: an empty one that nobody uses goes by itself
 - Boards that are more like a chat, where their owner wants that: names that the browser remembers, replies that lead to what they answer, and emoji reactions, each turned on in the board's *Settings*
 - Plugins: buttons on posts and pages for them, swapped without a restart (PDFs open in the browser's viewer, HTML reports as the pages they are, pictures on their own at full size, EPUB books in a reader that keeps your place, text files and logs as plain text, and a post's choices as buttons that reply)
 - A plain-text view and headless posting for `curl`

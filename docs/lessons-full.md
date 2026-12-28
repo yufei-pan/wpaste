@@ -373,3 +373,23 @@ Entries before 2026-12-15: `docs/lessons-full-2026-12-early.md`, and before 2026
   twice, or late, does no harm; and where there are no accounts, whoever did a thing is known by a secret of their own
   making, of which others see only what is worked out from it, one way, and long enough that nobody can make a secret that
   gives the same: a part of the secret itself lets anyone make one that passes for theirs.
+
+## 2026-12-27 An empty board that nobody uses goes by itself
+- Changed: a private board that holds no post's file and that nobody has used for `EMPTY_BOARD_LIFE` (31 days, a new
+  config key; `0` for never) is removed by the sweep: its code stops working and its name is free. A use is a request
+  that is logged in to it, by a session or a code, and one that asks for more than to read, whoever sends it. The last
+  use of each board is kept in `boards/.used`, one file with the time it was written, which each sweep replaces whole.
+  `Boards.delete` takes an `unused_since` and moves the folder aside before the registry's row goes, for an owner's
+  deletion too: one that the disk refuses is an error, and leaves the board as it was, where it took the row and left
+  the files.
+- Why we had to change: the owner asked for it: anyone may make a board, a long random name for one afternoon too, and
+  each stayed for good, its name taken, until somebody deleted it by hand.
+- Original design was wrong because: a post had a time to live and the board that held it had none, so what nobody
+  needed any more could only grow.
+- Lesson: what is removed because a sign of life is missing is removed only by who was there to see one: it keeps the
+  time of its own last look with what it saw, and after a gap (it was off, an old copy was put back, the clock jumped)
+  counts everything from now; it reads its clock once for a whole look; it asks again under the lock that whoever gives
+  the sign needs; and it takes whatever it can't read or write as a reason to keep. A sign is noted where it costs its
+  giver nothing and can't fail, not written to a disk that may be full. What is kept over a restart is one file, written
+  anew beside itself and renamed over the old one, never a time set on a file that may belong to another account. And
+  the thing is taken away before its record, so that a refusal in between leaves it whole.

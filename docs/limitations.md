@@ -6,15 +6,17 @@ evidence.
 
 ### Successful setups and logins are not throttled
 - Kind: known limitation.
-- What the operator sees: anyone may make boards, as many and as fast as the server answers, and each stays until its
-  owner or the operator deletes it. One that is never used costs its row in the registry: 400 of them took no thread,
-  memory or CPU that could be measured. Boards in use cost more: 400 of them, loaded, took 400 threads and two thirds to
-  four fifths of a CPU core (an eighth once idle for ten minutes), and the slowest of 20 page loads took 50 to 470 ms,
-  against 5 to 10 without them (2026-12-25, in a container on a busy host). With that many boards in use, every page of
-  every board is slower, and with thousands the server reaches what its service may start (systemd's `TasksMax`) or hold
-  in memory, and then answers slowly or not at all. A restart doesn't help while they are there. What the operator does:
-  stop the service, `admin list`, `admin remove-board` for each board that isn't theirs, start. What logins leave
-  behind: the next entry.
+- What the operator sees: anyone may make boards, as many and as fast as the server answers. One that is empty and that
+  nobody uses goes by itself after `EMPTY_BOARD_LIFE` (31 days), its folder with it; its lines in the registry's file
+  stay (the next entry). Any other stays until its owner or the operator deletes it. One that is never used costs its
+  row in the registry and its entry in `boards/.used` until then: 400 of them took no thread, memory or CPU that could
+  be measured, but for the sweep's look at them once a minute, 1.5 ms for all 400 (2026-12-27). Boards in use cost
+  more: 400 of them, loaded, took 400 threads and two thirds to four fifths of a CPU core (an eighth once idle for ten
+  minutes), and the slowest of 20 page loads took 50 to 470 ms, against 5 to 10 without them (2026-12-25, in a
+  container on a busy host). With that many boards in use, every page of every board is slower, and with thousands the
+  server reaches what its service may start (systemd's `TasksMax`) or hold in memory, and then answers slowly or not at
+  all. A restart doesn't help while they are there. What the operator does: stop the service, `admin list`, `admin
+  remove-board` for each board that isn't theirs, start. What logins leave behind: the next entry.
 - Why: a successful setup or login needs a code that matches a secret the client holds, so it is no guess, and anyone
   may make a board by design. A limit per address needs a measured number and is only as good as the client address:
   with `TRUSTED_PROXY_HOPS` wrong, every visitor counts as one, and it would stop the owner too. The fix, if needed: a
@@ -23,6 +25,7 @@ evidence.
 - Approved: 2026-11-19, the owner picked "Known limitation (Recommended)". Put right 2026-12-24 (what a flood does to
   the pages), when the owner chose "Leave it", with the words "warn me if people seem to be exploiting it. so far all
   good".
+  Put right 2026-12-27 (empty boards go), when the owner chose "Empty and unused, 31 days (Recommended)".
 
 ### The board registry's file only grows
 - Kind: deferred.
@@ -229,13 +232,15 @@ evidence.
 - Revisit when: a real book shows it.
 - Approved: 2026-12-08, chief's decision (C602), option "Known limitation (Recommended)".
 
-### Safari may delete the EPUB reader's saved places, and forget a visitor's name and which reactions are theirs
+### Safari may delete the EPUB reader's saved places, and forget a visitor's name, boards and which reactions are theirs
 - Kind: known limitation.
 - What the operator sees: a book may open at its start again, and the board's theme choice be gone. On a board with
   names the field "Your name" is empty again, and on one with reactions those a visitor gave are no longer shown as
-  theirs and can't be taken back. Safari deletes what a site's scripts stored after 30 days of use (days on which
-  Safari is used) with no click, tap or key press on the site or another of its registrable domain; scrolling doesn't
-  count. A web app added to the Home Screen is exempt for its own site.
+  theirs and can't be taken back. The list of boards they have opened is empty: a board whose name was made up at random
+  and kept nowhere else can't be found again, and once it is empty it goes by itself. Safari deletes what a site's
+  scripts stored after 30 days of use (days on which Safari is used) with no click, tap or key press on the site or
+  another of its registrable domain; scrolling doesn't count. A web app added to the Home Screen is exempt for its own
+  site.
 - Why: the place is kept in the browser only, by the owner's pick ("Yes, per browser (Recommended)", 2026-12-07); this
   is WebKit's tracking prevention. Keeping it on the server would reverse that pick. The 30 days are read in WebKit's
   source (`shouldRemoveAllButCookiesFor` in `ResourceLoadStatisticsStore.cpp`, branches safari-7625 and safari-7626,
@@ -245,7 +250,9 @@ evidence.
   tracking data out of links, it ends this deletion for every site but a tracker and one reached from a tracker by a
   link with tracking data. Then the entry can go.
 - Approved: 2026-12-08, chief's decision (C600), option "Known limitation (Recommended)". Widened to the name and the
-  reactions 2026-12-26 by chief's decision (C1570; undo words: "reactions only for people logged in to the board").
+  reactions 2026-12-26 by chief's decision (C1570; undo words: "reactions only for people logged in to the board"), and
+  to the list of boards 2026-12-27 by chief's decision (C1694, option "Known limitation (Recommended)"; undo words: "keep
+  the list in the login cookie as well").
 
 ### A link in an EPUB book to a file its spine doesn't list does nothing
 - Kind: known limitation.

@@ -89,6 +89,7 @@ DEFAULT_CONFIG = {
     'SECRET_KEY': '',                                 # cookie signing key ('' = auto-generate)
     'MAX_SESSIONS': 7,                                # valid cookies kept per board
     'PREFER_SECURE_COOKIES': False,                   # set Secure flag on the session cookie
+    'EMPTY_BOARD_LIFE': '31d',                        # an empty board nobody uses for this long goes (0 = never)
     'TOTP_BOARD_MAX_FAILURES': 10,                    # wrong codes per board in a day (try_code)
     'TRUSTED_PROXY_HOPS': 0,                          # # of trusted reverse proxies (0 = none); enables X-Forwarded-*
 }
@@ -103,6 +104,7 @@ CONFIG_SEARCH_PATHS = [
 _SIZE_UNITS = {'B': 1, 'K': 1024, 'KB': 1024, 'M': 1024**2, 'MB': 1024**2,
                'G': 1024**3, 'GB': 1024**3, 'T': 1024**4, 'TB': 1024**4}
 _TIME_UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
+_TIME_NAMES = {'s': 'second', 'm': 'minute', 'h': 'hour', 'd': 'day'}
 
 def _amount(number, value):
     '''Sizes and durations are finite and >= 0: a negative retention would
@@ -131,6 +133,12 @@ def parse_duration(value):
             return _amount(float(s[:-1].strip()) * mult, value)
     return _amount(float(s), value)
 
+def say_duration(seconds):
+    '''Seconds as a person says them, in the largest unit that divides them: `31 days`, `36 hours`.'''
+    unit = max((unit for unit, size in _TIME_UNITS.items() if seconds % size == 0), key=_TIME_UNITS.get)
+    count = seconds // _TIME_UNITS[unit]
+    return f"{count} {_TIME_NAMES[unit]}{'' if count == 1 else 's'}"
+
 def _number(least, read=int):
     def rule(value):
         number = read(value)
@@ -152,7 +160,7 @@ CONFIG_RULES = {
     'BASE_DIR': _text, 'INDEX_FILE': _text, 'BOARDS_DIR': _text, 'REGISTRY_FILE': _text, 'HOST': _text,
     'SECRET_KEY': _text,
     'DEBUG': _switch, 'PREFER_SECURE_COOKIES': _switch,
-    'RETENTION_TIME': parse_duration, 'INDEX_REWRITE_INTERVAL': parse_duration,
+    'RETENTION_TIME': parse_duration, 'INDEX_REWRITE_INTERVAL': parse_duration, 'EMPTY_BOARD_LIFE': parse_duration,
     'MAX_CONTENT_LENGTH': _number(1, parse_size),
     'MAX_SESSIONS': _number(1), 'TOTP_BOARD_MAX_FAILURES': _number(1),
     'TRUSTED_PROXY_HOPS': _number(0), 'PORT': _number(0),
@@ -202,6 +210,8 @@ BOARDS_DIR = _config['BOARDS_DIR']
 REGISTRY_FILE = _config['REGISTRY_FILE']
 MAX_SESSIONS = _config['MAX_SESSIONS']
 PREFER_SECURE_COOKIES = _config['PREFER_SECURE_COOKIES']
+# How long an empty board that nobody uses stays (sweep). 31 days, as a login lasts (Flask's own default).
+EMPTY_BOARD_LIFE = _config['EMPTY_BOARD_LIFE']
 TOTP_BOARD_MAX_FAILURES = _config['TOTP_BOARD_MAX_FAILURES']
 TRUSTED_PROXY_HOPS = _config['TRUSTED_PROXY_HOPS']
 
@@ -1283,6 +1293,11 @@ def resolve(slug, action, anew=False):
     authed = board_authed(cslug, anew)
     if not can(perm, action, authed):
         _deny(perm)
+    # What counts as a use of the board (sweep): whatever is logged in, an open page's poll too, and whatever does more
+    # than read. So a post counts from the start of its upload; a stranger's look never does, nor does /access, which
+    # the page asks for every board of its list. Noted before the board is loaded: from here on the sweep leaves it.
+    if authed or action != 'read':
+        boards.note_use(cslug)
     state = boards.state(cslug)
     if state is None:                 # deleted while this request was in flight
         abort(404)
@@ -1378,13 +1393,50 @@ def compact(index):
     if index.dirty:
         index.rewrite(force=True)
 
+USES = '.used'      # in BOARDS_DIR. No board's name holds a dot.
+
+def last_uses(now, listed):
+    '''When each of the `listed` boards was last used, in ns: by what the last sweep wrote down and what is known since
+    (Boards.used). It is all written down anew here, as [now, {board: last use}], in a file that takes the old one's
+    place, so it outlives a restart, whoever owns the old one. A board that the file doesn't name counts as used now,
+    and so does every board when the file can't be gone by: missing, unreadable, or written more than a day from now in
+    either direction (the first start with this rule, a server that was off for weeks, an old backup, a clock that was
+    or is wrong). {} when it can't be written: no board goes, and the old file is taken away, as a restart would go by
+    it without the uses noted since; a missing one counts every board from then.'''
+    path, told = os.path.join(BOARDS_DIR, USES), {}
+    with contextlib.suppress(Exception):        # whatever is wrong with it, it says nothing
+        with open(path) as f:
+            written, saved = json.load(f)
+        if abs(now - written) < DAY * 10**9:
+            told = {m['slug']: int(saved[m['slug']]) for m in listed if m['slug'] in saved}
+    try:
+        uses = {m['slug']: max(told.get(m['slug'], now), boards.used(m)) for m in listed}
+        with open(f'{path}.new', 'w') as f:
+            json.dump([now, uses], f)
+        os.replace(f'{path}.new', path)
+    except Exception as e:      # caught whole: whatever stops this, the sweep goes on to every board's retention
+        # Never the error's own text: it may quote a cell of the registry, whose rows hold secrets.
+        why = getattr(e, 'strerror', None) or type(e).__name__
+        print(f"No empty board is removed while {path} can't be written: {why}")
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        return {}
+    return uses
+
 def sweep(compacting=False):
     '''Purge what has expired on every board. A board that nobody has opened since the start is loaded (for good: a
     thread, and its index in memory) only when it may have something to purge: a retention, and a post's file in its
-    folder. So a board that was made and never used costs its row in the registry. Each board is on its own: one that
-    can't be loaded or read stops no other's retention. With `compacting`, the index of each of these boards is
-    compacted too (compact).'''
-    for slug in [None] + [m['slug'] for m in boards.list_boards()]:
+    folder. So a board that was made and never used costs its row in the registry and its entry in the file of uses,
+    until it goes. Each board is on its own: one that can't be loaded or read stops no other's retention. With
+    `compacting`, the index of each of these boards is compacted too (compact).
+    Then a named board that holds no post's file and that nobody has used for EMPTY_BOARD_LIFE is removed, for good:
+    never on a doubt (last_uses).'''
+    # One reading of the clock, which everything is judged and written by: a clock that is put right while a sweep runs
+    # removes no board.
+    now, listed, removed = time.time_ns(), boards.list_boards(), 0
+    uses = last_uses(now, listed) if EMPTY_BOARD_LIFE else {}
+    unused_since = now - EMPTY_BOARD_LIFE * 10**9
+    for slug in [None] + [m['slug'] for m in listed]:
         try:
             state = default_board if slug is None else boards.loaded_state(slug)
             if state is None and board_retention(slug) and boards.holds_files(slug):
@@ -1396,8 +1448,18 @@ def sweep(compacting=False):
                     with state.rows:        # against Boards.delete: a deleted board's index is not written again
                         if not state.deleted:
                             compact(state.index)
+            if uses.get(slug, now) < unused_since and not boards.holds_files(slug):
+                state = boards.loaded_state(slug)
+                try:
+                    removed += boards.delete(slug, unused_since)
+                finally:
+                    if state is not None and state.deleted:
+                        state.bump()            # a poll held on it answers now
         except Exception as e:
             print(f"Sweep of board {slug or '(default)'} failed: {e}")
+    if removed:
+        print(f"Removed {'1 board that was' if removed == 1 else f'{removed} boards that were'} empty and unused for "
+              f"{say_duration(EMPTY_BOARD_LIFE)}")
 
 def _sweep_loop():
     '''A sweep every minute. The first one compacts, and then one every INDEX_REWRITE_INTERVAL (0: none does), by a
@@ -1502,7 +1564,8 @@ def index(slug):
         # left open asks for its page once a day: scripts.js). Polls never send it (SESSION_REFRESH_EACH_REQUEST): one
         # is often in flight across a login, and would write the old cookie over the login's. A page load seldom is (that
         # daily one can be, rarely), and the navigation after a setup or a login elsewhere goes out after its answer.
-        session.modified = True
+        # Without the logins that have ended: a browser takes 4 KB of cookie, some 60 of them.
+        session['b'] = {board: token for board, token in session['b'].items() if boards.valid_token(board, token)}
     if wants_plaintext(request):
         response = Response(render_plaintext(cslug), mimetype='text/plain')     # Werkzeug adds the charset
         response.content_length = response.calculate_content_length()
@@ -1524,6 +1587,7 @@ def index(slug):
     page = render_template('index.html', board=(cslug or ''), version=version, secure_cookies=PREFER_SECURE_COOKIES,
                            board_state=board_state, features=(board_state or {}).get('features', ()),
                            author_max=AUTHOR_MAX, reactions=REACTIONS,
+                           empty_board_life=EMPTY_BOARD_LIFE and say_duration(EMPTY_BOARD_LIFE),
                            display=((m and m['display']) or cslug), perm=perm, authed=authed,
                            can_post=can(perm, 'post', authed), can_delete=can(perm, 'delete', authed),
                            locked=bool(m) and not can(perm, 'read', authed),

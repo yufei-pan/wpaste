@@ -20,6 +20,9 @@
   "MAX_SESSIONS": 7,
   "PREFER_SECURE_COOKIES": false,
 
+  "_comment_empty": "EMPTY_BOARD_LIFE: a private board that holds nothing, and that nobody has posted to or opened while logged in for this long, is removed for good (0 = never). BOARDS_DIR/.used keeps when each was last used.",
+  "EMPTY_BOARD_LIFE": "31d",
+
   "_comment_security": "TOTP_BOARD_MAX_FAILURES is how many wrong codes a board takes in a day, from everybody together; after that it asks for three codes in a row, so nobody is locked out. TRUSTED_PROXY_HOPS is the number of reverse proxies that set X-Forwarded-Proto and X-Forwarded-Host (0 = none): set it to the real count, so that the server knows the address it was asked for (https, its own name), which the plain-text view of a board prints before each file.",
   "TOTP_BOARD_MAX_FAILURES": 10,
   "TRUSTED_PROXY_HOPS": 0
