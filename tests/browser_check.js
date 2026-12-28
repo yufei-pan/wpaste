@@ -277,6 +277,39 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await says(p, 'This board is read-only.');
   });
 
+  step('What is dragged from the page itself is no post, a link pressed as the mouse slips too; the text box takes it',
+    async (width, engine) => {
+      const board = await newBoard('public'), p = await open(board);
+      const text = '# Links\n\n**words** and [a page](https://example.com/a)';
+      await call(board, '/message', { image: picture() });
+      await send(p, text);
+      await card(p, 'a page').waitFor();
+      const link = (name) => p.getByRole('link', { name }), words = p.locator('.message strong');
+      const drag = async (at, to) => {
+        const b = await at.boundingBox(), [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+        await p.mouse.move(x, y);
+        await p.mouse.down();
+        await p.mouse.move(x + 6, y + 2);
+        await p.mouse.move(...(to || [x + 100, y + 8]), { steps: 4 });
+        await p.mouse.up();
+        await sleep(500);
+      };
+      // Playwright's WebKit takes the first 12 px for a click's, and hangs on a picture's drag.
+      await words.dblclick();
+      for (const at of [link('Copy Paste Board'), link(/Public board/), link('a page'), words,
+        ...(engine === 'webkit' ? [] : [p.locator('.message img')])]) {
+        await drag(at);
+        same(`the board after ${await at.evaluate((e) => e.outerHTML.slice(0, 60))}`, await posts(board),
+          [text, 'image photo.png']);
+      }
+      same('the page', new URL(p.url()).pathname, board.path);
+      await words.dblclick();
+      const field = await box(p).boundingBox();
+      await drag(words, [field.x + 60, field.y + 20]);
+      same('the text box', (await box(p).inputValue()).trim(), 'words');
+      same('the board', await posts(board), [text, 'image photo.png']);
+    }, [DESK], EVERY);
+
   step('A paste posts what was copied: text, a picture, files, and of a spreadsheet\'s cells the text', async () => {
     const board = await newBoard(), p = await open(board);
     await send(p, 'copied text');

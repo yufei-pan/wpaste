@@ -1780,14 +1780,28 @@ document.body.addEventListener('paste', function(e) {
 	postTransfer(e.clipboardData, pastesText(e.clipboardData) ? [] : e.clipboardData.files);
 });
 
+// Whether what is dragged is the page's own, which is no post: a link pressed as the mouse moves a few pixels is a drag to
+// the browser. Heard from the dragged element itself, a drag's end comes even when that has left the page meanwhile. Not a
+// mark on what is dragged: WebKit then leaves a link's text and a picture's file out of it, for any other window too.
+let ownDrag = false;
+document.addEventListener('dragstart', function(e) {
+	ownDrag = true;
+	e.target.addEventListener('dragend', function() { ownDrag = false; }, { once: true });
+});
+
+// Words or a link dragged onto a field are the field's, where the browser puts them if the page leaves the drag alone.
+function draggedToField(e) { return isEditable(e.target) && !e.dataTransfer.types.includes('Files'); }
+
 // The element under a dragged file is marked (.drag-over, a colour per scheme).
 document.body.addEventListener('dragover', function(e) {
+	if (draggedToField(e)) return;
 	e.preventDefault();
 	e.stopPropagation();
 	e.target.classList.add('drag-over');
 });
 
 document.body.addEventListener('dragenter', function(e) {
+	if (draggedToField(e)) return;
 	e.preventDefault();
 	e.stopPropagation();
 	e.target.classList.add('drag-over');
@@ -1801,12 +1815,11 @@ document.body.addEventListener('dragleave', function(e) {
 
 document.body.addEventListener('drop', function(e) {
 	e.target.classList.remove('drag-over');
-	if (isEditable(e.target) && !e.dataTransfer.files.length) {
-		return;   // text dropped into a field (the compose box…) lands in the field
-	}
+	if (draggedToField(e)) return;
 	e.preventDefault();
 	e.stopPropagation();
-	if (modalOpen()) return;   // after preventDefault: else the browser opens a dropped file in the page's place
+	// After preventDefault: else the browser opens a dropped file, or in Firefox a link, in the page's place.
+	if (modalOpen() || ownDrag) return;
 	if (!canPost()) { showToast('This board is read-only.'); return; }
 	postTransfer(e.dataTransfer);
 });

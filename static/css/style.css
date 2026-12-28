@@ -1068,10 +1068,11 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
    at most 828px: measured 2026-12-05 with DejaVu Sans, the widest common UI
    font, and a 17px classic scrollbar (807px without one; the scrollbar costs
    828 - 807 = 21px, not 17, because the board field's 22vw counts it too),
-   and on the main board 53px more for the link to GitHub (36.5px and the
-   gap of 16). So 900 leaves 19px to spare. The empty ::after is the line break between
-   the rows; it makes a line of its own, so the row-gap comes twice:
-   2 x 0.25rem between the rows. The status keeps its word down to 601px:
+   and on the main board 67px more for the link to GitHub: its 36.5px and
+   the gap of 16, and the field's 22vw again. So 900 leaves 5px to spare.
+   The empty ::after is the line break between the rows; it makes a line of
+   its own, so the row-gap comes twice: 2 x 0.25rem between the rows. The
+   status keeps its word down to 601px:
    with it, the first row fits a window down to 432px in the test browser's
    font and 514px with DejaVu Sans and DejaVu Sans Mono (measured 2026-12-05;
    a classic scrollbar adds its 17px), so 601 leaves 70px or more to spare. */
