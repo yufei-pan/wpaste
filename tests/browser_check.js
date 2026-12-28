@@ -804,6 +804,87 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     same('the source', await card(p, 'A page').locator('pre').textContent(), text);
   });
 
+  // Show Raw pressed, and then Show Rendered: how far the button is from where it was, once what comes late has come.
+  const stays = async (it, where) => {
+    for (const now of ['Show Rendered', 'Show Raw']) {
+      const { x, y } = await it.boundingBox();
+      await it.click();
+      await sleep(600);
+      const b = await it.boundingBox(), moved = [b.x - x, b.y - y].map(Math.round);
+      same(`${where}: what the button does next`, await it.textContent(), now);
+      same(`${where}, then ${now}: how far the button moved`, moved.map((by) => (Math.abs(by) <= 2 ? 0 : by)), [0, 0]);
+    }
+  };
+  // The blank room between a post and its buttons.
+  const room = (it) => it.evaluate((el) => {
+    const post = el.closest('.message').querySelector('.content-container').getBoundingClientRect();
+    return Math.round(el.parentNode.getBoundingClientRect().top - post.bottom);
+  });
+  const showRaw = (at) => at.getByRole('button', { name: /^Show R/ });
+
+  step('Show Raw and Show Rendered stay where they were pressed, whatever the post\'s height becomes', async () => {
+    const board = await chat(ALL, 'read'), id = await post(board, { image: picture() });
+    // The first is higher as it is drawn, the second as it was sent, and the third holds pictures.
+    const rows = [...Array(60).keys()], high = rows.map((i) => `## Part ${i}`).join('\n\n');
+    const wide = '| a | b |\n| --- | --- |\n' + rows.map((i) => `| ${i} | ${'https://example.com/a/'.repeat(9)} |`).join('\n');
+    const shots = [1, 2, 3, 4].map((i) => `![a](${board.path}/image/${id}?${i})`).join('\n\n');
+    for (const text of [shots, wide, high]) await post(board, { text: file('long.md', text) });
+    for (let i = 0; i < 12; i++) await post(board, `**${i}** ` + 'word '.repeat(150));
+    const p = await open(board);
+    await until('the cards', () => cards(p), 16);
+    const at = (i) => showRaw(p.locator('.message').nth(i));
+    for (const i of [12, 13, 14]) await stays(await reached(at(i)), `post ${i}`);
+    // The button pressed by a key while it is below the screen.
+    await at(12).focus();
+    await p.evaluate(() => scrollTo(0, 500));
+    await p.keyboard.press('Enter');
+    await until('it was pressed', () => at(12).textContent(), 'Show Rendered');
+    same('the page is where it was, and no room is left', [await p.evaluate(() => scrollY), await room(at(12))], [500, 0]);
+  }, BOTH, EVERY);
+
+  step('So they do on a post opened by its link, below cards that were never drawn, and the link is done with', async () => {
+    const board = await newBoard('read');
+    for (let i = 0; i < 4; i++) await post(board, `**${i}** ` + 'word '.repeat(150));
+    const id = await post(board, { text: file('tall.md', '<p style="height: 450px">tall</p>') });
+    for (let i = 0; i < 30; i++) await post(board, `**${i}** short`);
+    const p = await open(`${board.path}#message-${id}`), it = showRaw(card(p, 'tall.md'));
+    await until('it is on the screen', () => onScreen(it));
+    await sleep(600);                // the link's own go-to has settled
+    await stays(it, 'the linked post');
+    await it.click();
+    same('no room is left in the middle of a board', await room(it), 0);
+    same('the address', new URL(p.url()).hash, '');
+    const at = () => p.evaluate(() => scrollY), before = await at();
+    await p.mouse.move(200, 300);
+    await p.mouse.wheel(0, -900);
+    await until('the page goes with the wheel', async () => await at() < before - 200);
+  }, BOTH, EVERY);
+
+  step('So they do on the newest post, at the page\'s top, and the next that comes begins on the screen', async () => {
+    const board = await newBoard('read');
+    await post(board, { text: file('new.md', '<p style="height: 100px">tall</p>') });
+    const p = await open(board), it = showRaw(card(p, 'new.md'));
+    await until('it is on the screen', () => onScreen(it));
+    await stays(it, 'the post');
+    await it.click();
+    await post(board, 'the next\n'.repeat(20));
+    await until('it begins on the screen', async () => {
+      const b = await card(p, 'the next').boundingBox();
+      return !!b && b.y > 0 && b.y < p.viewportSize().height;
+    });
+  }, BOTH, EVERY);
+
+  step('Show Raw, then Delete, on the last post, taller than the screen, leaves the one above on the screen', async () => {
+    const board = await newBoard();
+    await post(board, { text: file('long.md', [...Array(60).keys()].map((i) => `## Part ${i}`).join('\n\n')) });
+    for (const text of ['third', 'second', 'first']) await post(board, text);
+    const p = await open(board), last = card(p, 'long.md');
+    await (await reached(showRaw(last))).click();
+    await button(last, 'Delete').click();
+    await until('it is gone', () => last.count(), 0);
+    await until('the one above is on the screen', () => onScreen(card(p, 'third')));
+  }, BOTH, EVERY);
+
   step('A stranger\'s HTML does nothing before a click: it fetches nothing and holds nobody\'s page', async () => {
     const board = await newBoard('public', { owner: false });
     const tags = [...Array(4000).keys()].map((i) => `<b class=${i}>`).join('');     // parsed, they hold a page for 13 s and more
@@ -2243,10 +2324,6 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the first post is on the screen', () => onScreen(card(p, 'the first post').locator('pre')));
     const starts = (await card(p, 'the first post').boundingBox()).y;
     same('and starts above', starts < 450, true);
-    const full = await chat(ALL), q = await open(full);
-    await post(full, 'the first post');
-    await card(q, 'the first post').waitFor();
-    same('with a name\'s field it starts a line lower', (await card(q, 'the first post').boundingBox()).y - starts < 55, true);
     const height = async () => Math.round((await box(p).boundingBox()).height), folded = await height();
     await box(p).focus();
     await until('the box opens', async () => await height() > folded);
@@ -2260,6 +2337,11 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     await until('the box stays open with text in it', async () => await height() > folded);
     const top = async (at) => (await at.boundingBox()).y;
     same('the help comes last', await top(p.getByText('How to use')) > await top(card(p, 'the first post')), true);
+    // Last: the login to this board takes the first one's place.
+    const full = await chat(ALL), q = await open(full);
+    await post(full, 'the first post');
+    await card(q, 'the first post').waitFor();
+    same('with a name\'s field it starts a line lower', (await card(q, 'the first post').boundingBox()).y - starts < 55, true);
   }, [PHONE]);
 
   // What has too little contrast to be read (WCAG 2: 4.5 to 1), of all that shows text.

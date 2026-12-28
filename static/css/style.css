@@ -715,6 +715,9 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
     color: var(--accent);
 }
 .buttons-container .copy-button:hover { background: var(--accent-tint); }
+/* As wide with either label: where the buttons stand on the right (reactions, below), the shorter one drew Delete under
+   the second press of a double-click. */
+.show-raw-button::after { content: "Show Rendered"; display: block; height: 0; visibility: hidden; }
 .buttons-container .delete-button { color: var(--danger); }
 .buttons-container .delete-button:hover { background: var(--danger); border-color: var(--danger); color: var(--on-fill); }
 

@@ -1189,13 +1189,14 @@ function react(entry, row, el, ended) {
 // browser's own jump came at the load, before there was a card. The cards and pictures above it take their real heights
 // only as they are drawn and loaded, and not every Safari keeps the scroll on what is in view meanwhile, so the page
 // goes to the card again each time the list's height changes, until the address names another place or the visitor
-// sends something (upload) or scrolls: the scroll is then not where this left it (to a pixel, as a browser may round
-// it). Until the next go-to the page stays at least as tall as that scroll needs (its min-height), so a list that gets
-// shorter moves nothing, and every move is the visitor's. The browsers that do keep the scroll are told not to for as
-// long: what they keep in view need not be that card.
+// sends something (upload), presses a Show Raw or scrolls: the scroll is then not where this left it (to a pixel, as a
+// browser may round it). Until the next go-to the page stays at least as tall as that scroll needs (its min-height), so
+// a list that gets shorter moves nothing, and every move is the visitor's. The browsers that do keep the scroll are
+// told not to for as long: what they keep in view need not be that card.
 let leaveLinked = () => {};     // ends the hold on the card a link named last
-// The visitor is done with a linked post, by a send or a scroll of their own: its hold ends, and the address lets go of
-// it, or every reload of the tab would jump back to it. An address that names another place ends the hold without this.
+// The visitor is done with a linked post, by a send, a Show Raw (its button stays, so the page scrolls) or a scroll of
+// their own: its hold ends, and the address lets go of it, or every reload of the tab would jump back to it. An address
+// that names another place ends the hold without this.
 function letLinkedGo() {
 	leaveLinked();
 	if (location.hash.startsWith('#message-')) history.replaceState(history.state, '', location.pathname + location.search);
@@ -1435,15 +1436,38 @@ function buildMessage(message, time) {
 		showRawButton.classList.add('show-raw-button');
 		messageElement.setAttribute('data-show-raw', view.mode === 'plain' ? 'true' : 'false');
 
+		// Both are kept once built: Firefox first draws a picture that is built anew with no height, though it has loaded it.
+		const built = { [view.mode]: view.el };
 		showRawButton.onclick = function() {
 			const isCurrentlyRaw = view.mode === 'plain';
 			const newMode = isCurrentlyRaw ? textMode : 'plain';
-			const newElement = buildTextElement(message.content, newMode, view.trusted, message.id);
+			const newElement = built[newMode] ||= buildTextElement(message.content, newMode, view.trusted, message.id);
+			const stood = showRawButton.getBoundingClientRect().top;
+			letLinkedGo();
+			contentContainer.style.marginBottom = '';
 			contentContainer.replaceChild(newElement, view.el);
 			view.el = newElement;
 			view.mode = newMode;
 			messageElement.setAttribute('data-show-raw', isCurrentlyRaw ? 'false' : 'true');
 			showRawButton.textContent = isCurrentlyRaw ? 'Show Raw' : 'Show Rendered';
+			// Out of the page, one that plays by itself has stopped, and may have no button to start it again.
+			for (const video of newElement.querySelectorAll('video[autoplay]')) video.play().catch(() => {});
+			// Pressed by a key, from further up the page: nothing in view has moved. (Two heights: Safari's innerHeight may
+			// shrink as the page is zoomed by a pinch, and the other is without what its folded toolbar leaves free.)
+			if (stood >= Math.max(innerHeight, document.documentElement.clientHeight)) return;
+			// The button stands under the post, whose height has changed: the page scrolls by as much, so that it is where it
+			// was pressed. The cards that this brings into view above are laid out first: one never drawn counts as 1000 px
+			// (.message in style.css), and would move the button again as it is drawn (in Playwright's WebKit 27.2; the others
+			// keep in place what is on the screen). At its top the page can't scroll back any further: the rest of what the
+			// post lost stays as room below it.
+			const moved = () => showRawButton.getBoundingClientRect().top - stood;
+			scrollBy(0, moved());
+			let above = messageElement;
+			while ((above = above.previousElementSibling) && above.getBoundingClientRect().bottom > 0) {
+				above.style.contentVisibility = 'visible';
+				scrollBy(0, moved());
+			}
+			if (moved() < 0) contentContainer.style.marginBottom = -moved() + 'px';
 		};
 
 		buttonsContainer.appendChild(showRawButton);
