@@ -92,6 +92,14 @@ def cache_control(r):
     return {d.strip() for d in r.headers.get('Cache-Control', '').split(',') if d.strip()}
 
 
+def test_the_title_leads_to_the_main_board_and_the_main_board_to_github(client):
+    slug, _ = new_board(client)
+    main, board = (client.get(url).get_data(as_text=True) for url in ('/', f'/b/{slug}'))
+    title = [re.search('<h1>(.*?)</h1>', page)[1] for page in (main, board)]
+    assert title == ['Copy Paste Board', '<a href="/" title="The main board">Copy Paste Board</a>']
+    assert [page.count('href="https://github.com/yufei-pan/wpaste"') for page in (main, board)] == [1, 0]
+
+
 def test_the_page_names_each_of_its_static_files_by_its_content(client):
     """Every file of static/ the page links (its scripts, the stylesheet, the icons) carries ?v= and a hash of its
     content, on the default board's page and on a named board's."""

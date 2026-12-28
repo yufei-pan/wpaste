@@ -153,6 +153,8 @@ body {
     letter-spacing: -0.02em;
     color: var(--ink);
 }
+.brand h1 a { color: inherit; text-decoration: none; }
+.brand h1 a:hover { color: var(--accent); }
 
 .live {
     display: inline-flex;
@@ -865,16 +867,17 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
 .board-go:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
 .topbar .btn-danger { margin-left: 0.25rem; }
 
-/* Light/dark switch: one icon (a half-filled circle) for both schemes. */
-.theme-toggle {
+/* Light/dark switch: one icon (a half-filled circle) for both schemes. Beside it on the main board, the link to wpaste's
+   page on GitHub. */
+.theme-toggle, .source-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0.6em;              /* with the 1.2em icon, as tall as .btn (1em + 2 x 0.7em) */
     color: var(--muted);
 }
-.theme-toggle:hover { color: var(--ink); }
-.theme-toggle svg { width: 1.2em; height: 1.2em; display: block; }
+.theme-toggle:hover, .source-link:hover { color: var(--ink); }
+.theme-toggle svg, .source-link svg { width: 1.2em; height: 1.2em; display: block; }
 
 /* The element a file is dragged over (scripts.js). !important: it shows over
    the element's own background. */
@@ -1064,8 +1067,9 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
    beside it (a narrow phone adds a row: see 600px below). On one row it needs
    at most 828px: measured 2026-12-05 with DejaVu Sans, the widest common UI
    font, and a 17px classic scrollbar (807px without one; the scrollbar costs
-   828 - 807 = 21px, not 17, because the board field's 22vw counts it too).
-   So 900 leaves 72px to spare. The empty ::after is the line break between
+   828 - 807 = 21px, not 17, because the board field's 22vw counts it too),
+   and on the main board 53px more for the link to GitHub (36.5px and the
+   gap of 16). So 900 leaves 19px to spare. The empty ::after is the line break between
    the rows; it makes a line of its own, so the row-gap comes twice:
    2 x 0.25rem between the rows. The status keeps its word down to 601px:
    with it, the first row fits a window down to 432px in the test browser's
@@ -1076,7 +1080,7 @@ a.answers:focus-visible { outline-offset: -2px; }       /* inside: the card cuts
     .topbar::after { content: ""; order: 2; flex-basis: 100%; }
     .topbar .btn-danger { margin-left: 0; }   /* it follows the title here, not the board field */
     .board-switch { order: 3; flex: 1; margin-left: 0; }
-    .theme-toggle { order: 4; }
+    .theme-toggle, .source-link { order: 4; }
     .board-input { width: 100%; }
 
     /* One column: the posts start as high as the compose box lets them, on a phone's first screen, and the help comes
