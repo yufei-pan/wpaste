@@ -2,8 +2,9 @@
 // WebKit, and in Firefox where a step copies or pastes. To run it:
 // 1. `python3 tests/browser_server.py -b 0.0.0.0:8000`, where the Playwright browser can reach it.
 // 2. The Playwright MCP's browser_run_code_unsafe with this `code`, SERVER being that server's address as the browser
-//    reaches it, one engine a call (a call over 300 s is aborted by the tool while its browser keeps running; Chromium and
-//    WebKit take two and a half to five minutes each, by the host's load, Firefox under one):
+//    reaches it, but never http://localhost:8000, the page's own (127.0.0.1 there: what the check itself asks is told by
+//    it from what a book asks), one engine a call (a call over 300 s is aborted by the tool while its browser keeps
+//    running; Chromium and WebKit take two and a half to five minutes each, by the host's load, Firefox under one):
 //      async (page) => { const SERVER = 'http://HOST:8000';
 //        return (0, eval)(await (await fetch(SERVER + '/check')).text())(page, SERVER, ['chromium']); }
 //    A fourth argument runs the steps whose names hold it, a fifth starts from the first step whose name holds it.
@@ -3081,7 +3082,8 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     const fonts = [['aes_font_book', HOME], ['obfuscated_font_book', HOME], ['obfuscated_font_book', 'http://wpaste.test']];
     for (const [name, site] of fonts) {
       const p = await openBook(name, {}, { site });
-      same(name, [await p.locator('.reader-error:visible').count(), (await inView(p)).length > 0], [0, true]);
+      await until(`${name} shows`, async () => (await inView(p)).startsWith('Chapter 1|'));
+      same(`${name}'s errors`, await p.locator('.reader-error:visible').count(), 0);
     }
     const abort = (r) => r.abort();
     for (const [lost, reply] of [[/\/file\//, abort], [/\/file\//, (r) => r.fulfill({ status: 404 })],
@@ -3115,9 +3117,9 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
         URL.createObjectURL = (blob) => { window.addresses.push(make.call(URL, blob)); return window.addresses.at(-1); };
       });
     };
+    await fetch(`${SERVER}/asked`, { headers: NO_WAIT });      // before it opens: its first chapter loads with the reader
     const p = await read(board, 'hostile_book', { board: board.path, post_id: kept }, { before });
     context.on('page', (tab) => tabs.push(tab));
-    await fetch(`${SERVER}/asked`, { headers: NO_WAIT });
     const titles = new Set();
     let last, files = 0;
     await goOn(p, async () => {
