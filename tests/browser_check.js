@@ -2112,6 +2112,44 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
   // A post by somebody, which may answer another.
   const said = async (board, name, message, reply = '') =>
     (await call(board, '/message', { message, name, reply })).posts[0].id;
+  step('A name has a colour of its own, the same wherever it stands, and it reads in both themes', async () => {
+    const board = await chat('names,replies'), p = await open(board), names = p.locator('.msg-name');
+    const inks = (of) => of.evaluateAll((all) => all.map((el) => getComputedStyle(el).color));
+    const first = await said(board, 'Ann', 'one');
+    await said(board, 'Ben', 'two', first);
+    await said(board, 'ann', 'three');         // as a phone and a laptop may write one name
+    await until('who wrote them', () => names.allTextContents(), ['ann', 'Ben', 'Ann']);
+    const [ann, ben, before] = await inks(names);
+    same('Ann has one colour', before, ann);
+    same('Ben has the same', ben === ann, false);
+    await (await reached(button(card(p, 'three'), 'Reply'))).click();
+    same('in the answered line and above the box', await inks(p.locator('.whose')), [ann, ann]);
+    await p.reload();
+    await names.nth(2).waitFor();
+    same('after a reload', await inks(names), [ann, ben, ann]);
+    // Names that differ by a number are no likelier to look alike than others: of 24 kinds of colour (a twelfth of the
+    // circle in either shade) ten have over six.
+    for (let i = 0; i < 10; i++) await said(board, `visitor ${i}`, `post ${i}`);
+    await until('the posts', () => names.count(), 13);
+    const kinds = new Set((await inks(names)).slice(0, 10).map((ink) => ink.match(/[\d.]+/g)).map(([light, , hue]) => `${light} ${Math.floor(hue / 30)}`));
+    same('kinds of colour', kinds.size > 6, true);
+    // Every colour that a name can have, each on a name of its own beside the newest post's.
+    await names.first().evaluate((name) => {
+      for (let i = 0; i < 720; i++) {
+        const one = name.cloneNode();
+        one.textContent = `hue ${i % 360}, shade ${i < 360 ? 0 : 1}`;
+        one.style.setProperty('--hue', i % 360);
+        one.style.setProperty('--shade', i < 360 ? 0 : 1);
+        name.after(one);
+      }
+    });
+    for (const theme of ['light', 'dark']) {
+      if (theme === 'dark') await p.getByLabel('Dark theme').click();
+      await until('the theme', () => ground(p), theme);
+      await until(`what does not read, ${theme}`, () => unreadable(p), []);     // a busy WebKit takes its time to redraw
+    }
+  });
+
   // What the line above the text box says; none when it is not there.
   const answering = async (p) => (await p.locator('#replyTo').isVisible() ? p.locator('#replyTo .answers').textContent() : '');
   const ARROW = '↩\uFE0E ';       // what begins it, and the line on the answering card: an arrow that no phone draws as an emoji
@@ -2737,9 +2775,19 @@ async (page, SERVER, ENGINES = ['chromium', 'webkit', 'firefox'], ONLY = '', FRO
     return looked(p);
   };
   const looked = (p) => p.evaluate(() => {
-    const parts = (colour) => colour.match(/[\d.]+/g).map(Number);
+    // Red, green, blue and how solid, each 0 to 255, as the screen gets them, however the colour is written (oklch).
+    const draw = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), known = new Map();
+    const parts = (colour) => {
+      if (!known.has(colour)) {
+        draw.clearRect(0, 0, 1, 1);
+        draw.fillStyle = colour;
+        draw.fillRect(0, 0, 1, 1);
+        known.set(colour, [...draw.getImageData(0, 0, 1, 1).data]);
+      }
+      return known.get(colour);
+    };
     const light = (colour) => {
-      const [r, g, b] = parts(colour).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+      const [r, g, b] = parts(colour).slice(0, 3).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
     };
     const ground = (el) => {

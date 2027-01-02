@@ -441,7 +441,23 @@ document.getElementById('messageForm').addEventListener('reset', () => { if (!se
 function quoted({ name, text }) {
 	const own = (said, of) => { const el = document.createElement('bdi'); el.className = of; el.textContent = said; return el; };
 	// U+FE0E: an iPhone shows the arrow alone as an emoji.
-	return ['↩\uFE0E ', ...(name ? [own(name, 'whose'), ': '] : []), ...(text === null ? ['a message that is gone'] : ['“', own(text, 'words'), '”'])];
+	return ['↩\uFE0E ', ...(name ? [inItsColour(own(name, 'whose')), ': '] : []), ...(text === null ? ['a message that is gone'] : ['“', own(text, 'words'), '”'])];
+}
+
+// Gives the element that shows a name the name's colour: a help to see at a glance who wrote what, and no proof of who did,
+// as a name is what somebody typed. Worked out from its text alone, whatever its capitals ("ann" on a laptop, "Ann" on a
+// phone), so it is the same in every browser with nothing sent or kept. One of 360 hues in one of two shades, as by the
+// hue alone nearly twice as many pairs of names look alike; style.css makes the colour of the two, one that reads in each
+// theme. The hash is FNV-1a's (over characters) with one more step at its end: without it numbered names come out in a
+// few colours only. It starts at a number that was searched for, by which 17 names of a board in use are all told apart
+// in both themes; others fall as chance has it. Another number gives every name another colour.
+function inItsColour(el) {
+	let hash = 0x362ad93;
+	for (const char of el.textContent.toLowerCase()) hash = Math.imul(hash ^ char.codePointAt(0), 0x01000193);
+	hash = Math.imul(hash ^ (hash >>> 15), 0x01000193) >>> 0;
+	el.style.setProperty('--hue', hash % 360);
+	el.style.setProperty('--shade', Math.floor(hash / 360) % 2);
+	return el;
 }
 
 // The first line of a text that has something on it, cut between characters where the server cuts (QUOTE_MAX in app.py).
@@ -1029,7 +1045,7 @@ function drawFeatures(entry, message) {
 		const el = document.createElement('bdi');
 		el.className = 'msg-name';
 		el.textContent = name;
-		entry.el.firstChild.prepend(el);        // the card's head line
+		entry.el.firstChild.prepend(inItsColour(el));        // the card's head line
 		return el;
 	});
 	const content = entry.el.querySelector('.content-container');       // the first: no element of the post itself

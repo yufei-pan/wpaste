@@ -33,6 +33,14 @@
     --warn-line: #efe0b6;
     --live: #25c065;             /* the same in both schemes: the pulse below repeats it */
 
+    /* A name's colour (.msg-name, .whose) is made of its own hue and shade (scripts.js, inItsColour) and of these: how
+       light it is, in the first shade and by how much more or less in the second, and how strong: in light as strong as
+       all 360 hues in both shades still meet the 4.5:1 above on --surface, where names stand (the least, worked out in
+       sRGB: 4.52 in light, 5.73 in dark). */
+    --name-light: 0.52;
+    --name-shade: -0.1;
+    --name-strength: 0.17;
+
     --drag-over: #f0f0f0;
     --backdrop: rgba(20, 28, 45, 0.45);
 
@@ -74,6 +82,9 @@
     --warn-ink: #e5c46e;
     --warn-tint: #332a12;
     --warn-line: #5a4a1f;
+
+    --name-light: 0.7;
+    --name-shade: 0.16;
 
     --drag-over: #262c36;
     --backdrop: rgba(0, 0, 0, 0.6);
@@ -503,6 +514,9 @@ textarea#message::placeholder { color: var(--muted); }
     font-weight: 700;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+.msg-name, .whose {
+    color: oklch(calc(var(--name-light) + var(--shade) * var(--name-shade)) var(--name-strength) var(--hue));
 }
 .message-meta:has(.msg-name) { flex-wrap: wrap; row-gap: 0.1rem; }
 /* The post that this one answers, on one line: under the head line of its card, and above the text box. Its parts are

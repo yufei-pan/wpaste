@@ -235,9 +235,10 @@ like a chat; each is off until the board's owner turns it on, and what they turn
 itself:
 
 - *Names*: a visitor types a name above the text box, once; their browser keeps it, for every board that has names, and
-  sends it with everything they post (a tap on an answer button too), and the post's card begins with it. With the field
-  empty a post has no name. A name is what somebody typed, at most 64 characters: anyone who may post could write yours,
-  so it is no proof of who wrote a post.
+  sends it with everything they post (a tap on an answer button too), and the post's card begins with it, in a colour
+  that the page works out from the name, so one name has one colour in every browser. With the field empty a
+  post has no name. A name is what somebody typed, at most 64 characters: anyone who may post could write yours, so it is
+  no proof of who wrote a post.
 - *Replies*: *Reply* on a card puts that post above the text box, and what is sent next, whatever it is, answers it. The
   answer's card says whom and what it answers in one line, `↩ Ann: “the new version is up…”`, which goes to that post when
   tapped, or says that it is gone. What an answer button posts is a reply to its question.
